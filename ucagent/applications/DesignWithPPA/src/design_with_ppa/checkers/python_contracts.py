@@ -1391,7 +1391,7 @@ class PythonExecutableSpecChecker(Checker):
                 "python_executable_spec_timeout",
                 f"The Python executable-spec smoke test exceeded {self.timeout} seconds.",
                 (
-                    "Run each of the three smoke nodes separately with RunTestCases and "
+                    "Run each of the three smoke nodes separately with RunDesignTests and "
                     "identify the first node that does not terminate. Bound every API wait "
                     "with max_cycles, repair its reference/adapter transaction progress, then "
                     "call Check again; increase the configured timeout only when the same "
@@ -1443,7 +1443,7 @@ class PythonExecutableSpecChecker(Checker):
                         "hand-write parser.addoption for --design-backend. The "
                         "conftest is workflow-managed read-only; a drifted copy "
                         "must be restored from the rendered plugin template, not "
-                        "edited in place. Rerun the smoke node with RunTestCases, "
+                        "edited in place. Rerun the smoke node with RunDesignTests, "
                         "then call Check."
                     ),
                     artifact=self.conftest_file,

@@ -1,7 +1,7 @@
 
 # 设计输入与架构合同
 
-本工作流只读取 `{DUT}/README.md` 和 `{DUT}/spec/**/*.md`，所有派生产物写入 `{OUT}`。先稳定 FG/FC/CK，再为每份 Spec 建立逐行映射。映射键只能是 `FG-*/FC-*/CK-*` 或带具体理由的 `IGNORE/FC-*/CK-*`，单个范围不得超过 100 个物理行。
+以只读的 `{DUT}/README.md`、`{DUT}/spec/**/*.md` 和 `CurrentTips` 列出的只读库为输入，所有派生产物写入 `{OUT}`。先建立 FG/FC/CK，再按 `guide_doc/design_spec_line_map.md` 为每份 Spec 建立逐行映射；每批行块不超过 100 个物理行。
 
 输入 Spec 中已有的标题或 FG/FC/CK 名称只是需求来源，不代表其结构已经完整。输出的 `{OUT}/{DUT}_functions_and_checks.md` 必须形成严格的三层 `FG -> FC -> CK` 树：每个 FG 至少包含一个 FC，每个 FC 至少包含一个可验证 CK，每个标签 ID 在全文唯一。应保留到原始 Spec 路径和行号的追溯关系；当输入只定义了 FG/FC、同一 CK 被多个功能引用或名称不满足规范时，必须拆分并补充唯一的规范标签，不能留下无 CK 的叶节点，也不能在多个父节点下重复定义同一 CK。
 
@@ -120,10 +120,12 @@ clock_reset:
 
 ## 完整行映射示例
 
-行映射由当前 Spec 原文派生，不是可脱离原文自由编写的设计说明；每个范围都必须能回查到
-对应文件的真实物理行。
+行映射由当前 Spec 原文派生，不是可脱离原文自由编写的设计说明；每个范围都必须能回查到真实
+物理行。以下示例假定当前源为 `Adder/spec/data_path.md`，共 28 行，后四行为不定义行为的文档元数据。
 
 ```text
+# Target: Adder/spec/data_path.md
+
 FG-ARITH/FC-ADD/CK-RESULT: 1-24
 IGNORE/FC-DOC/CK-CONTEXT: 25-28 # These prose lines identify authorship and do not define behavior.
 ```

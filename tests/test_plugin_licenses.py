@@ -43,7 +43,7 @@ def plugin_project(tmp_path, request):
     return project
 
 
-def assert_wheel_notices(wheel, repository):
+def assert_wheel_notices(wheel, repository, expression="Apache-2.0", files=NOTICE_FILES):
     """Check actual installed metadata and notice bytes, including editable wheels."""
     with zipfile.ZipFile(wheel) as archive:
         metadata_name = next(
@@ -51,10 +51,10 @@ def assert_wheel_notices(wheel, repository):
             if name.endswith(".dist-info/METADATA")
         )
         metadata = BytesParser().parsebytes(archive.read(metadata_name))
-        assert metadata["License-Expression"] == "Apache-2.0"
-        assert set(metadata.get_all("License-File")) == set(NOTICE_FILES)
+        assert metadata["License-Expression"] == expression
+        assert set(metadata.get_all("License-File")) == set(files)
         directory = metadata_name.rsplit("/", 1)[0]
-        for name in NOTICE_FILES:
+        for name in files:
             assert archive.read(f"{directory}/licenses/{name}") == (
                 repository / name
             ).read_bytes()
@@ -174,12 +174,13 @@ def test_core_metadata_matches_root_license(tmp_path):
     from build import ProjectBuilder
 
     project = tomllib.loads((REPOSITORY / "pyproject.toml").read_text())["project"]
-    assert project["license"] == "Apache-2.0"
-    assert set(project["license-files"]) == set(NOTICE_FILES)
+    mpl = "ucagent/applications/ToffeeUT/src/toffee_ut/skills/ucv4xs-workflow/references/LICENSE-MPL-2.0.txt"
+    assert project["license"] == "Apache-2.0 AND MPL-2.0"
+    assert set(project["license-files"]) == {*NOTICE_FILES, mpl}
     assert "License :: OSI Approved :: MIT License" not in project["classifiers"]
     checkout = tmp_path / "core"
-    (checkout / "ucagent").mkdir(parents=True)
-    for name in (*NOTICE_FILES, "pyproject.toml", "README.en.md", "ucagent/__init__.py"):
+    (checkout / mpl).parent.mkdir(parents=True)
+    for name in (*NOTICE_FILES, mpl, "pyproject.toml", "README.en.md", "ucagent/__init__.py"):
         shutil.copyfile(REPOSITORY / name, checkout / name)
     wheel = ProjectBuilder(checkout).build("wheel", tmp_path / "dist")
-    assert_wheel_notices(wheel, REPOSITORY)
+    assert_wheel_notices(wheel, REPOSITORY, project["license"], project["license-files"])

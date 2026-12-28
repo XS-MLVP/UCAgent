@@ -33,19 +33,14 @@
 
 - **[破坏性变更核心点]**: [详细说明，例如：旧版配置文件已失效，请参考新版规范更新]
 
+### 🔧 Chores & Maintenance
+
+- [与用户相关的维护更新]
+
 ### 📦 Assets
 
-- `ucagent-{{PACKAGE_VERSION}}-py3-none-any.whl` (platform)
-- `ucagent-docker` (platform)
+- [仅列出输入中明确确认的发布产物。Python 分发包、容器镜像和手册 PDF 分开描述。]
 
-*(注意：若某个分类下没有相关 commit，请直接从输出中省略该分类小标题。)*
+若某个分类没有可用内容，省略整个分类。不要根据版本号猜测产物文件名或把容器镜像列为 GitHub Release 附件。
 
-# Inputs
-
-- CURRENT_VERSION: {{RELEASE_TAG}}
-- PACKAGE_VERSION: {{PACKAGE_VERSION}}
-- COMMIT_LOGS: {{GIT_LOG_CONTENT}}
-
-# Action
-
-请基于上述输入，直接生成 Release Notes。
+请根据工作流随后提供的 `CURRENT_VERSION`、`PACKAGE_VERSION` 和 `COMMIT_LOGS` 生成说明。用实际版本替换标题中的 `{{CURRENT_VERSION}}`。

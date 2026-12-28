@@ -25,7 +25,7 @@
 
 该模块实现全加器逻辑功能：
 $$ \{cout, sum\} = a + b + cin $$
-即，输出的 `cout` 和 `sum` 拼接后应当等于输入 `a`、`b` 和 `cin` 的算术和。
+即，输出的 `cout` 和 `sum` 拼接后应当等于输入 `a`、`b` 和 `cin` 的 `WIDTH+1` 位无符号算术和。
 
 ## 2. 验证需求 (Verification Requirements)
 
@@ -45,5 +45,4 @@ $$ \{cout, sum\} = a + b + cin $$
 
 ## 4. Bug 分析
 
-如果在运行测试时发现 failures，请参考源码 `Adder/Adder.v` 进行调试。
-发现bug按照UCAgent的bug记录规范进行记录。
+示例 RTL [`Adder.v`](Adder.v) 有意将 `sum` 声明为 `[WIDTH-2:0]`。验证应按上面的规格检查完整结果和进位；观察到的截断应作为 DUT 缺陷记录。

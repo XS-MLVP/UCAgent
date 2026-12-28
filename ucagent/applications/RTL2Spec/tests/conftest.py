@@ -239,7 +239,7 @@ def complete_review(root: Path, module: str = "Sbuffer", config: str = "DefaultC
 
 @pytest.fixture
 def artifacts(command, workspace):
-    """Generate real signed fixture evidence and synchronize document metadata."""
+    """Generate fixture evidence and synchronize document metadata."""
     result = command._run("evidence", "Sbuffer")
     assert result["ok"], result
     draft(workspace)

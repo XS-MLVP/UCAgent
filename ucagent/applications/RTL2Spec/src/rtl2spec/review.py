@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .documents import ARTIFACT_TEXT, artifact_paths, document_sections, prose_text, template_version, markdown_tokens
-from .evidence import digest, local_path, output_root, read_json, receipt, validate_evidence
+from .evidence import digest, local_path, output_root, read_json, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .contracts import contract_rows, ids as reference_ids, ID_RE, source_locations
 from .sv_frontend import assignment_facts, expression_tokens
@@ -256,7 +256,7 @@ def review_sources(root: Path, manifest: dict, output_dir: str) -> dict[str, str
 
 def prepare_review(root: Path, module: str, config: str, *, generic: bool = False,
                    output_dir: str = "outputs") -> dict:
-    """Prepare a signed review baseline and preserve answers for unchanged behaviors."""
+    """Refresh the review baseline and preserve answers for unchanged behaviors."""
     folder = output_root(root, output_dir)
     manifest_path = local_path(root, folder / "evidence/manifest.json")
     manifest_hash = digest(manifest_path)
@@ -286,21 +286,19 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
         records = previous.get("behaviors")
         if previous.get("schema_version") != REVIEW_SCHEMA_VERSION or not isinstance(previous_baseline, dict):
             raise ValueError(f"{target}: expected schema_version={REVIEW_SCHEMA_VERSION}; remove the invalid review record and run review")
-        receipt(root, previous_baseline)
         previous_fingerprints = previous_baseline.get("behavior_fingerprints")
         if (not isinstance(records, list) or any(not isinstance(item, dict) or not isinstance(item.get("id"), str) for item in records)
                 or len({item["id"] for item in records}) != len(records)
                 or not isinstance(previous_fingerprints, dict)
                 or {item["id"] for item in records} != set(previous_fingerprints)
                 or any(item.get("fingerprint") != previous_fingerprints[item["id"]] for item in records)):
-            raise ValueError(f"{target}: expected unique behavior records matching the signed fingerprints; repair their IDs/fingerprints before running review")
+            raise ValueError(f"{target}: expected unique behavior records matching the baseline fingerprints; repair their IDs/fingerprints before running review")
         previous_behaviors = {item["id"]: item for item in records}
-        if {k: v for k, v in previous_baseline.items() if k != "signature"} == baseline:
+        if previous_baseline == baseline:
             return {"ok": True, "artifact": str(target.relative_to(root)), "preserved": True,
                     "preserved_behaviors": len(ids), "changed_behaviors": [], "changed_count": 0}
     manifest_unchanged = (
-        isinstance(previous_baseline, dict)
-        and previous_baseline.get("module") == module
+        previous_baseline.get("module") == module
         and previous_baseline.get("config") == config
         and previous_baseline.get("manifest_sha256") == baseline["manifest_sha256"]
         and previous_baseline.get("sources") == baseline["sources"]
@@ -311,15 +309,8 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
     changed = []
     for identifier in ids:
         old = previous_behaviors.get(identifier)
-        if (
-            manifest_unchanged
-            and isinstance(old, dict)
-            and previous_baseline.get("behavior_fingerprints", {}).get(identifier) == fingerprints[identifier]
-            and old.get("fingerprint") == fingerprints[identifier]
-        ):
-            kept = dict(old)
-            kept["fingerprint"] = fingerprints[identifier]
-            behaviors.append(kept)
+        if manifest_unchanged and old is not None and old.get("fingerprint") == fingerprints[identifier]:
+            behaviors.append(old)
             preserved += 1
         else:
             changed.append(identifier)
@@ -330,7 +321,7 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
                                   for aspect in ASPECTS
                               }})
     value = {
-        "schema_version": REVIEW_SCHEMA_VERSION, "baseline": receipt(root, baseline, sign=True),
+        "schema_version": REVIEW_SCHEMA_VERSION, "baseline": baseline,
         "behaviors": behaviors,
     }
     if (digest(design) != baseline["document_sha256"] or digest(manifest_path) != manifest_hash
@@ -354,7 +345,6 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str) ->
     baseline = value.get("baseline")
     if value.get("schema_version") != REVIEW_SCHEMA_VERSION or not isinstance(baseline, dict):
         raise ValueError(f"{target}: expected schema_version={REVIEW_SCHEMA_VERSION} and a tool-created baseline; run review")
-    receipt(root, baseline)
     ids = behavior_ids(text)
     if not ids or len(ids) != len(set(ids)):
         raise ValueError(f"{target}: define unique P-* behavior headings before review")
@@ -363,11 +353,10 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str) ->
                 "manifest_sha256": digest(local_path(root, folder / "evidence/manifest.json")),
                 "sources": review_sources(root, manifest, output_dir),
                 "behavior_fingerprints": fingerprints}
-    if {k: v for k, v in baseline.items() if k != "signature"} != expected:
+    if baseline != expected:
         raise ValueError(f"{target}: stale review after document/source changes; run review to refresh changed behaviors")
     behaviors = value.get("behaviors")
     if (not isinstance(behaviors, list) or any(not isinstance(b, dict) for b in behaviors)
-            or len(ids) != len(set(ids)) or not ids
             or sorted(b.get("id", "") for b in behaviors) != sorted(ids)):
         raise ValueError(f"{target}: behaviors must contain each current P-* exactly once")
     for behavior in behaviors:
@@ -459,7 +448,7 @@ def acceptance_hashes(root: Path, module: str, output_dir: str) -> dict[str, str
 
 def finalize(root: Path, module: str, config: str, *, generic: bool = False,
              output_dir: str = "outputs") -> dict:
-    """Run acceptance once, publish the report block and sign exact final artifact hashes."""
+    """Run acceptance once and publish the report block and final artifact hashes."""
     from .validation import validate
     from . import __version__
 
@@ -495,28 +484,31 @@ def finalize(root: Path, module: str, config: str, *, generic: bool = False,
     write_record(report, published_report, expected_bytes=original, before_publish=check_artifacts)
     expected = {**before, report_name: hashlib.sha256(published_report.encode("utf-8")).hexdigest()}
     check_artifacts()
-    record = receipt(root, {
+    record = {
         "schema_version": 1, "module": module, "config": config,
         "workflow": "generic-design-document" if generic else "xiangshan-design-document",
         "plugin_version": __version__, "template_version": template_version(),
         "completed_at": datetime.now(timezone.utc).isoformat(),
         "checks": result, "semantic_proof": "Unrun", "simulation": "Unrun", "formal": "Unrun",
         "artifact_sha256": expected,
-    }, sign=True)
+    }
     write_record(target, record, expected_bytes=previous_receipt, before_publish=check_artifacts)
     check_artifacts()
     return {"ok": True, "phase": "final", "warnings": result["warnings"], "artifact": str(target.relative_to(root))}
 
 
 def validate_acceptance(root: Path, module: str, config: str, output_dir: str) -> None:
-    """Reject forged or stale final acceptance after any delivered artifact changes."""
+    """Match the completed document checks and artifact hashes to this task."""
     target = local_path(root, output_root(root, output_dir) / "validation.json")
     value = read_json(target)
-    receipt(root, value)
     from . import __version__
 
     if (value.get("schema_version"), value.get("module"), value.get("config")) != (1, module, config):
         raise ValueError(f"{target}: wrong acceptance identity; run finalize")
+    checks = value.get("checks")
+    if (not isinstance(checks, dict) or checks.get("ok") is not True or checks.get("phase") != "final"
+            or any(value.get(field) != "Unrun" for field in ("semantic_proof", "simulation", "formal"))):
+        raise ValueError(f"{target}: expected successful final document checks only; run finalize")
     if value.get("plugin_version") != __version__ or value.get("template_version") != template_version():
         raise ValueError(f"{target}: acceptance uses a different plugin/template version; review changes and run finalize")
     if value.get("artifact_sha256") != acceptance_hashes(root, module, output_dir):

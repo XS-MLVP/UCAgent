@@ -4,6 +4,7 @@ from dataclasses import replace
 from contextlib import ExitStack
 import os
 import sys
+import secrets
 import shlex
 from pathlib import Path
 
@@ -16,8 +17,18 @@ from ucagent.interfaces.server.api_master.server import MasterApiServer
 
 def run_application(request: LaunchRequest):
     """Prepare one task and retain startup cleanup until its host accepts ownership."""
+    if request.master:
+        from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+        existing = MasterTaskClient.discover(request.task_options["workspace"])
+        if existing:
+            print(f"Master already serves this workspace at {existing.url}/task/. "
+                  "Use the existing Master credentials from .ucagent/master_db/connection.json.")
+            return 0
     with ExitStack() as workspace_cleanup:
         prepared, plan, agent_options = prepare_launch(request, cleanup=workspace_cleanup)
+        if request.prepare_only:
+            print(prepared.workspace)
+            return 0
         request = replace(request, interface=plan.interface)
         if not request.emulate_config:
             for loaded in prepared.plugins:
@@ -44,12 +55,10 @@ def run_application(request: LaunchRequest):
                 if prepared.cfg.get_value("agent_run.result_path", None):
                     raise PluginError(f"Plugin {plugin.name!r} before_launch must return None for a managed Super run")
                 return exit_code
-            if prepared.cfg.get_value("runtime_options.workflow_handoff_enabled", False):
-                from ucagent.launcher.workflow_handoff import run_workflow_application
-                return run_workflow_application(request, prepared, plan, agent_options)
 
         from ucagent.core.agent.execution import VerifyAgent
         from ucagent.runtime.host import RuntimeHost
+        from ucagent.runtime.executions import prepare_run, publish_owner
         from ucagent.interfaces.terminal.console import Console
         from ucagent.runtime.session import RuntimeSession
         from ucagent.interfaces.terminal.presentation import format_result, format_operation
@@ -70,9 +79,20 @@ def run_application(request: LaunchRequest):
             try:
                 configure_services(host.services, no_file_ops=request.mcp_no_file_tools)
                 if request.master:
-                    host.services.master_factory = lambda **kwargs: MasterApiServer(
-                        **{**kwargs, "workspace": prepared.project_root})
+                    # The control Agent lives in .ucagent/master, beside the database, not the tasks.
+                    host.controller.workspace_access.task_root = Path(prepared.launch_root)
+
+                    def create_master(**kwargs):
+                        """Bind saved workspace views to the current Master's execution records."""
+                        master = MasterApiServer(**{**kwargs, "workspace": prepared.launch_root})
+                        host.controller.workspace_queries.task_status = master.saved_task_status
+                        return master
+
+                    host.services.master_factory = create_master
                 configure_agent_sessions(agent, prepared)
+                local_owner = False
+                if not request.master and not request.emulate_config:
+                    local_owner = prepare_run(host, prepared.launch_root or agent.workspace)
                 session = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
                 console = (Console(host, session=session, tui_factory=enter_tui)
                            if mode == "console" or (request.interface == "tui") or (mode == "master" and sys.stdin.isatty()) else None)
@@ -82,8 +102,16 @@ def run_application(request: LaunchRequest):
                 host.services.console_input = lambda line: session.execute_line(line, foreground=False)
                 host.services.last_command = lambda: session.session.last_command
                 host.services.terminal_prepare = lambda server: server.enter_pty_mode()
-                host.start()
+                if host.start()["instance"] != "ready":
+                    # A restored, completed mission may already be closing under this launch policy.
+                    return host.wait()["exit_code"]
                 with host.signals():
+                    if local_owner:
+                        owner = host.services.start("attachment", lambda: host.services.command_factory(
+                            host="127.0.0.1", port=0, sock="", password=secrets.token_urlsafe(32)))
+                        if not owner["ok"]:
+                            raise RuntimeError(owner["message"])
+                        publish_owner(host, host.services.get("attachment"))
                     if "mcp" in plan.services:
                         result = host.services.start_mcp(
                             host=request.mcp_host, port=request.mcp_port,
@@ -110,7 +138,8 @@ def run_application(request: LaunchRequest):
                         commands = remaining
                     if prepared.initial_workflow and not request.emulate_config:
                         host.agent_sessions.start_initial_task(
-                            workflow=prepared.initial_workflow,
+                            workflow=prepared.initial_workflow, task_name=request.task_name,
+                            preparation=request.preparation, source_workspace=request.source,
                             applications=prepared.initial_applications, plugins=prepared.initial_plugins,
                             dut_name=prepared.dut_name,
                             instruction=request.initial_instruction or prepared.cfg.get_value("multi.global.launch.loop_msg"),
@@ -150,15 +179,15 @@ def configure_services(services, *, no_file_ops=False):
     from ucagent.interfaces.server.api_mcp import McpServer, _collect_mcp_tools
     from ucagent.interfaces.server.api_terminal import WebTerminalServer
 
-    from ucagent.interfaces.server.worker_mcp import worker_endpoint
+    from ucagent.interfaces.server.sub_mcp import sub_endpoint
     session = getattr(services.agent, "execution_session", None)
     if getattr(services.agent, "multi_agent", None) is not None:
-        services.agent.multi_agent.endpoint_factory = worker_endpoint
+        services.agent.multi_agent.endpoint_factory = sub_endpoint
     elif session is not None and services.agent.backend.requires_mcp:
         def endpoint(tools, cfg):
             """Apply workflow tool requirements before exposing the private endpoint."""
             visible = _collect_mcp_tools(services.agent, no_file_ops)
-            return worker_endpoint(visible if no_file_ops else tools, cfg)
+            return sub_endpoint(visible if no_file_ops else tools, cfg)
         session.mcp_factory = endpoint
     services.client_factory = MasterClient
     services.master_factory = MasterApiServer

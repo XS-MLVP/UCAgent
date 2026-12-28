@@ -6,10 +6,10 @@ from langchain_core.messages import AIMessage
 from multi_agent_fakes import install_planner
 from test_multi_agent import make_agent, stage, tool, finish, submit_ready
 from test_multi_agent_supervisor import plan_message
-from test_multi_agent_worker_context import ContextModel, call
+from test_multi_agent_sub_context import ContextModel, call
 
 
-def test_worker_can_use_authorized_model_rounds_without_graph_restart(tmp_path, monkeypatch):
+def test_sub_can_use_authorized_model_rounds_without_graph_restart(tmp_path, monkeypatch):
     """Seventy-five real model/tool rounds fit an authorized eighty-round logical budget."""
     import ucagent.core.backends.langchain.agent as backend_module
     models = []
@@ -34,13 +34,13 @@ def test_worker_can_use_authorized_model_rounds_without_graph_restart(tmp_path, 
 
     monkeypatch.setattr(backend_module, "get_chat_model", factory)
     monkeypatch.setattr(backend_module, "negotiate_openai_api_mode", lambda cfg, **kwargs: None)
-    value = make_agent(tmp_path, limits={"worker_model_rounds": 80})
+    value = make_agent(tmp_path, limits={"sub_model_rounds": 80})
     value.message_echo = lambda *args, **kwargs: None
     try:
-        value.multi_agent.submit({"plan_id": "long", "tasks": [{"id": "t", "instruction": "Long work"}]})
+        value.multi_agent.submit({"plan_id": "long", "tasks": [{"task_ref": "t", "instruction": "Long work"}]})
         result = finish(value.multi_agent, "long", 15)
         assert result["plans"]["long"]["state"] == "completed", result["tasks"]
-        assert result["metrics"]["worker_starts"] == 1
+        assert result["metrics"]["sub_attempt_starts"] == 1
         assert value.multi_agent.records[value.multi_agent.plans["long"]["task_refs"]["t"]].rounds == 75
     finally:
         value._startup_cleanup.close()
@@ -57,14 +57,14 @@ def test_supervisor_can_use_its_full_model_budget(tmp_path, monkeypatch):
             return AIMessage(content="Verified complete")
         if turn < 8:
             return call("CurrentTips")
-        return plan_message(context, "eight", [{"id": "t", "instruction": "Write evidence"}])
+        return plan_message(context, "eight", [{"task_ref": "t", "instruction": "Write evidence"}])
 
     planner = install_planner(value, monkeypatch, decide)
 
-    def run(worker):
+    def run(sub):
         """Satisfy the actual stage gate after the full planning round budget."""
-        tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-        submit_ready(worker, summary="Evidence ready")
+        tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+        submit_ready(sub, summary="Evidence ready")
 
     value.multi_agent.runner_factory = run
     try:
@@ -77,14 +77,14 @@ def test_supervisor_can_use_its_full_model_budget(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("field", ["inputs", "outputs"])
 @pytest.mark.parametrize("path", ["out/*_map.txt", "out/?.txt", "out/[ab].txt", "out/directory"])
-def test_artifact_patterns_and_directories_fail_before_worker_start(tmp_path, field, path):
-    """A bad artifact contract is corrected before it can waste a complete worker attempt."""
+def test_artifact_patterns_and_directories_fail_before_sub_start(tmp_path, field, path):
+    """A bad artifact contract is corrected before it can waste a complete sub attempt."""
     value = make_agent(tmp_path)
     (tmp_path / "out/directory").mkdir(parents=True, exist_ok=True)
     try:
         with pytest.raises(ValueError, match="concrete file"):
             value.multi_agent.submit({"plan_id": "bad", "tasks": [
-                {"id": "t", "instruction": "Work", field: [path]}]})
+                {"task_ref": "t", "instruction": "Work", field: [path]}]})
         assert value.multi_agent.records == {}
         assert value.multi_agent.driver.active_lease is None
     finally:
@@ -99,28 +99,28 @@ def test_complete_substage_keeps_subtree_and_parent_gates(tmp_path, group):
         **({} if group else {"output_files": ["out/child.txt"]})), stage("next")])
     observed = []
 
-    def run(worker):
+    def run(sub):
         """Use explicit child completion while retaining validation and root ownership."""
-        observed.append(worker.thread_id)
-        current = tool(worker, "CurrentTips")
-        assert "Complete" not in {item.name for item in worker.test_tools}
+        observed.append(sub.thread_id)
+        current = tool(sub, "CurrentTips")
+        assert "Complete" not in {item.name for item in sub.test_tools}
         assert value.stage_manager.stage_index == 0
-        failed = tool(worker, "CompleteSubStage", step_token=current["step_token"])
+        failed = tool(sub, "CompleteSubStage", step_token=current["step_token"])
         assert not failed["validation"].get("complete")
-        tool(worker, "EditTextFile", path="out/child.txt", content="child evidence")
-        tool(worker, "SetCurrentStageJournal", journal="Child evidence created")
-        result = tool(worker, "CompleteSubStage", step_token=failed["step_token"])
+        tool(sub, "EditTextFile", path="out/child.txt", content="child evidence")
+        tool(sub, "SetCurrentStageJournal", journal="Child evidence created")
+        result = tool(sub, "CompleteSubStage", step_token=failed["step_token"])
         assert result["validation"]["complete"] and result["scope_done"]
-        stale = tool(worker, "CompleteSubStage", step_token=failed["step_token"])
+        stale = tool(sub, "CompleteSubStage", step_token=failed["step_token"])
         assert stale["error_code"] == "STALE_STEP_TOKEN"
-        done = tool(worker, "CurrentTips")
+        done = tool(sub, "CurrentTips")
         assert done["scope_done"] and done["next_action"] == "SubmitTaskResult"
-        assert worker.record.result is None
-        submit_ready(worker, summary="Authorized subtree complete")
+        assert sub.record.result is None
+        submit_ready(sub, summary="Authorized subtree complete")
 
     value.multi_agent.runner_factory = run
     try:
-        value.multi_agent.submit({"plan_id": "subtree", "tasks": [{"id": "t", "instruction": "Work"}]})
+        value.multi_agent.submit({"plan_id": "subtree", "tasks": [{"task_ref": "t", "instruction": "Work"}]})
         result = finish(value.multi_agent, "subtree")
         assert result["plans"]["subtree"]["state"] == "completed", result
         assert value.stage_manager.get_current_stage().name == "next"
@@ -135,30 +135,30 @@ def test_stage_submission_leaves_final_checker_authoritative(tmp_path, valid):
     value = make_agent(tmp_path, limits={"task_max_attempts": 1})
     submitted = []
 
-    def run(worker):
+    def run(sub):
         """Check and submit before optionally simulating external artifact invalidation."""
-        missing = tool(worker, "SubmitTaskResult", summary="Too soon")
+        missing = tool(sub, "SubmitTaskResult", summary="Too soon")
         assert missing["error_code"] == "STAGE_CHECK_REQUIRED"
-        tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-        checked = tool(worker, "Check", stage_args={"full_output": True})
+        tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+        checked = tool(sub, "Check", stage_args={"full_output": True})
         assert checked["check_pass"]
-        missing = tool(worker, "SubmitTaskResult", summary="Missing journal")
+        missing = tool(sub, "SubmitTaskResult", summary="Missing journal")
         assert missing["error_code"] == "STAGE_JOURNAL_REQUIRED"
-        tool(worker, "SetCurrentStageJournal", journal="Actual completion evidence")
-        result = tool(worker, "SubmitTaskResult", summary="Actual completion evidence", timeout=500)
+        tool(sub, "SetCurrentStageJournal", journal="Actual completion evidence")
+        result = tool(sub, "SubmitTaskResult", summary="Actual completion evidence", timeout=500)
         assert result["submitted"] and result["validation_pending"]
         assert value.stage_manager.stage_index == 0
-        assert worker.record.result["timeout"] == 500
-        assert worker.record.result["stage_args"] == {"full_output": True}
+        assert sub.record.result["timeout"] == 500
+        assert sub.record.result["stage_args"] == {"full_output": True}
         submitted.append(result)
         with pytest.raises(PermissionError, match="stopped"):
-            tool(worker, "EditTextFile", path="out/late.txt", content="too late")
+            tool(sub, "EditTextFile", path="out/late.txt", content="too late")
         if not valid:
             (tmp_path / "out/result.md").unlink()
 
     value.multi_agent.runner_factory = run
     try:
-        value.multi_agent.submit({"plan_id": "finish", "scope": "stage", "tasks": [{"id": "t", "instruction": "Close step"}]})
+        value.multi_agent.submit({"plan_id": "finish", "scope": "stage", "tasks": [{"task_ref": "t", "instruction": "Close step"}]})
         result = finish(value.multi_agent, "finish")
         assert result["plans"]["finish"]["state"] == ("completed" if valid else "failed"), result
         assert len(submitted) == 1
@@ -173,10 +173,10 @@ def test_graph_limit_configuration_is_preserved_and_failure_is_logged(tmp_path, 
                         ContextModel(choose=lambda model, messages: call("CurrentTips")))
     monkeypatch.setattr(backend_module, "negotiate_openai_api_mode", lambda cfg, **kwargs: None)
     value = make_agent(tmp_path, config_overrides={"common.agent.recursion_limit": 10},
-                       limits={"task_max_attempts": 1, "worker_model_rounds": 80})
+                       limits={"task_max_attempts": 1, "sub_model_rounds": 80})
     value.message_echo = lambda *args, **kwargs: None
     try:
-        value.multi_agent.submit({"plan_id": "guard", "tasks": [{"id": "t", "instruction": "Read"}]})
+        value.multi_agent.submit({"plan_id": "guard", "tasks": [{"task_ref": "t", "instruction": "Read"}]})
         result = finish(value.multi_agent, "guard")
         event = next(e for e in result["events"] if e["event"] == "task_finished")
         assert event["state"] == "failed" and event["error_type"] == "GraphRecursionError"
@@ -201,16 +201,16 @@ def test_submission_cannot_bypass_review_or_skill_gate(tmp_path, gate):
         config_overrides={"skill.use_skill": gate == "skill"})
     submissions = []
 
-    def run(worker):
+    def run(sub):
         """Submit an actual output but deliberately leave the extra gate unsatisfied."""
-        tool(worker, "EditTextFile", path="out/result.md", content="evidence")
-        assert tool(worker, "Check")["check_pass"]
-        tool(worker, "SetCurrentStageJournal", journal="Evidence written; gate remains")
-        submissions.append(tool(worker, "SubmitTaskResult", summary="Evidence written; gate remains"))
+        tool(sub, "EditTextFile", path="out/result.md", content="evidence")
+        assert tool(sub, "Check")["check_pass"]
+        tool(sub, "SetCurrentStageJournal", journal="Evidence written; gate remains")
+        submissions.append(tool(sub, "SubmitTaskResult", summary="Evidence written; gate remains"))
 
     value.multi_agent.runner_factory = run
     try:
-        value.multi_agent.submit({"plan_id": "gated", "tasks": [{"id": "t", "instruction": "Close step"}]})
+        value.multi_agent.submit({"plan_id": "gated", "tasks": [{"task_ref": "t", "instruction": "Close step"}]})
         result = finish(value.multi_agent, "gated")
         assert len(submissions) == 1
         if gate == "human":

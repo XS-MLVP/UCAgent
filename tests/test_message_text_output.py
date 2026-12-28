@@ -11,12 +11,12 @@ from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, Sys
 from langchain_core.tools import tool
 
 from test_langchain_message_accounting import _FakeSummaryModel, _middleware
-from test_multi_agent_worker_context import ContextModel
+from test_multi_agent_sub_context import ContextModel
 from ucagent.core.agent.execution import VerifyAgent
 from ucagent.core.backends.langchain.agent import UCAgentLangChainBackend
 from ucagent.core.backends.langchain.content import content_text, format_message, text_message
 from ucagent.core.backends.langchain.middleware.messages import summarize_messages
-from ucagent.core.multi_agent.super_agent.worker import BoundTool, WorkerSession
+from ucagent.core.multi_agent.super_agent.sub import BoundTool, SubSession
 from ucagent.util.config import Config
 import ucagent.util.log as log_util
 
@@ -137,19 +137,19 @@ def test_file_output_preserves_exact_stream_endings(message_log, capsys, custom_
     assert (output.getvalue() if custom_handler else capsys.readouterr().out) == expected
 
 
-def test_parallel_worker_blocks_do_not_share_partial_buffers(message_log):
-    """Sub identities stay on headers and complete worker blocks remain independently readable."""
-    owner = SimpleNamespace(message_echo_handler=lambda text, end: None, cfg=Config({"agent_run": {"id": None, "attempt": 1}}))
+def test_parallel_sub_blocks_do_not_share_partial_buffers(message_log):
+    """Sub identities stay on headers and complete sub blocks remain independently readable."""
+    owner = SimpleNamespace(message_echo_handler=lambda text, end: None, cfg=Config({"agent_run": {"task_id": None, "client_id": None}}))
     owner.message_echo = MethodType(VerifyAgent.message_echo, owner)
 
     def emit(index):
-        """Write a complete task message through the actual worker and agent log path."""
-        worker = WorkerSession.__new__(WorkerSession)
-        worker.parent, worker.record = owner, SimpleNamespace(key=f"plan/task-{index}", attempt=1)
-        worker.message_sender = f"Sub:plan/task-{index}"
-        worker.message_echo(format_message(
+        """Write a complete task message through the actual sub and agent log path."""
+        sub = SubSession.__new__(SubSession)
+        sub.parent, sub.record = owner, SimpleNamespace(key=f"plan/task-{index}", sub_attempt=1)
+        sub.message_sender = f"Sub:plan/task-{index}"
+        sub.message_echo(format_message(
             AIMessage(content=f"body-{index}\nend-{index}"),
-            sender=worker.message_sender,
+            sender=sub.message_sender,
         ))
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -160,15 +160,15 @@ def test_parallel_worker_blocks_do_not_share_partial_buffers(message_log):
         assert header + f"\n\nbody-{index}\nend-{index}\n" in text
 
 
-def test_worker_raw_output_is_attributed_once():
+def test_sub_raw_output_is_attributed_once():
     """Command backends gain one Sub prefix without duplicating formatted headers."""
     messages = []
-    worker = WorkerSession.__new__(WorkerSession)
-    worker.parent = SimpleNamespace(message_echo=lambda text, end="\n": messages.append(text), cfg=Config({"agent_run": {"id": None, "attempt": 1}}))
-    worker.record = SimpleNamespace(key="prepare-a/task-1", attempt=1)
-    worker.message_sender = "Sub:prepare-a/task-1"
-    worker.message_echo("working on fragment")
-    worker.message_echo("\n" + " AI Message · Sub:prepare-a/task-1 ".center(80, "=") + "\nbody")
+    sub = SubSession.__new__(SubSession)
+    sub.parent = SimpleNamespace(message_echo=lambda text, end="\n": messages.append(text), cfg=Config({"agent_run": {"task_id": None, "client_id": None}}))
+    sub.record = SimpleNamespace(key="prepare-a/task-1", sub_attempt=1)
+    sub.message_sender = "Sub:prepare-a/task-1"
+    sub.message_echo("working on fragment")
+    sub.message_echo("\n" + " AI Message · Sub:prepare-a/task-1 ".center(80, "=") + "\nbody")
     assert messages[0] == "[Sub:prepare-a/task-1] working on fragment"
     assert messages[1].count("Sub:prepare-a/task-1") == 1
 
@@ -258,9 +258,9 @@ def test_focused_tui_display_suppresses_raw_tool_results():
     message = ToolMessage(content="raw read result", name="ReadTextFile", tool_call_id="read")
     assert backend.format_message(message) == ""
 
-    worker = SimpleNamespace(parent=SimpleNamespace(suppress_tool_result_messages=True),
+    sub = SimpleNamespace(parent=SimpleNamespace(suppress_tool_result_messages=True),
                              test_tools=[], message_sender="Sub:task")
-    backend.vagent = worker
+    backend.vagent = sub
     assert backend.format_message(message) == ""
 
 
@@ -296,7 +296,7 @@ def test_check_tool_result_uses_readable_context():
     assert "internal" not in rendered
 
 
-def test_bound_worker_check_display_uses_readable_context():
+def test_bound_sub_check_display_uses_readable_context():
     """A Sub's bound Check tool projects the same actionable fields as a direct Check."""
     raw = json.dumps({
         "check_pass": False,
@@ -370,7 +370,7 @@ def test_interrupted_stream_closes_last_text_line():
 def test_nested_task_arguments_have_literal_newlines():
     """Task instruction lists are readable without escaped newline sequences or duplicate call IDs."""
     reply = AIMessage(content="", tool_calls=[{"name": "SubAgentTool", "id": "call-id", "args": {
-        "tasks": [{"id": "one", "instruction": "first\n\nsecond", "outputs": ["out/one"]}]}}])
+        "tasks": [{"task_ref": "one", "instruction": "first\n\nsecond", "outputs": ["out/one"]}]}}])
     rendered = format_message(reply)
     assert "\\n" not in rendered
     assert "instruction: first\n            \n            second" in rendered
@@ -410,7 +410,7 @@ def test_display_projection_preserves_protocol_and_user_json():
     """Only explicitly marked prompts and control tools may hide orchestration envelopes."""
     from ucagent.core.multi_agent.super_agent.display import planning_message
     from ucagent.core.tools.delegation import SupervisorTool, NoArgs
-    from ucagent.core.multi_agent.super_agent.worker import BoundTool
+    from ucagent.core.multi_agent.super_agent.sub import BoundTool
 
     output = io.StringIO()
     backend = make_output_backend([], output)
@@ -419,25 +419,25 @@ def test_display_projection_preserves_protocol_and_user_json():
         SupervisorTool(name="SubAgentTool", description="submit", args_schema=NoArgs, service=None, action="submit"),
         SupervisorTool(name="ReadTextFile", description="read", args_schema=NoArgs, service=None, action="read")]
     context = {"stage": "mission: example\ncurrent_stage:\n  task: write report", "planning_token": "keep-token",
-               "roles": {"worker": {}}, "max_subagents": 2}
+               "profiles": {"sub": {}}, "max_parallel_subs": 2}
     raw = json.dumps(context)
     prompt = backend.get_human_message(raw, display_text=planning_message(context))
     tips = ToolMessage(content=raw, tool_call_id="c", name="CurrentTips")
     file_body = ToolMessage(content=raw, tool_call_id="read", name="ReadTextFile")
     for msg in (prompt, tips):
         rendered = backend.format_message(msg)
-        assert context["stage"] in rendered and "keep-token" not in rendered and "roles" not in rendered
+        assert context["stage"] in rendered and "keep-token" not in rendered and "profiles" not in rendered
         assert msg.content == raw
     assert raw in backend.format_message(file_body)
     assert raw in backend.format_message(HumanMessage(content=raw))
-    worker_tips = BoundTool(name="CurrentTips", description="tips", args_schema=NoArgs, worker=None, action="tips")
-    backend.vagent.test_tools = [worker_tips]
-    worker_raw = json.dumps({"tips": context["stage"], "step_token": "worker-token", "budget": {"rounds": 1}})
-    worker_message = ToolMessage(content=worker_raw, name="CurrentTips", tool_call_id="w")
-    assert context["stage"] in backend.format_message(worker_message)
-    assert "worker-token" not in backend.format_message(worker_message)
-    assert worker_message.content == worker_raw
-    history_owner = SimpleNamespace(backend=backend, messages_get_raw=lambda: [prompt, worker_message])
+    sub_tips = BoundTool(name="CurrentTips", description="tips", args_schema=NoArgs, sub=None, action="tips")
+    backend.vagent.test_tools = [sub_tips]
+    sub_raw = json.dumps({"tips": context["stage"], "step_token": "sub-token", "budget": {"rounds": 1}})
+    sub_message = ToolMessage(content=sub_raw, name="CurrentTips", tool_call_id="w")
+    assert context["stage"] in backend.format_message(sub_message)
+    assert "sub-token" not in backend.format_message(sub_message)
+    assert sub_message.content == sub_raw
+    history_owner = SimpleNamespace(backend=backend, messages_get_raw=lambda: [prompt, sub_message])
     history = VerifyAgent.message_get_str(history_owner, 0, 2)
     assert all("token" not in text for text in history)
 
@@ -449,13 +449,13 @@ def test_control_results_keep_failures_and_validation_details():
     result = {"plans": {"p": {"state": "failed", "tasks": ["p/t"], "validation": {
         "complete": False, "diagnostic": {"stage": "evidence-stage", "error": "artifact missing",
                                             "next_action": "write out/result"}}}},
-        "tasks": [{"task_id": "p/t", "state": "failed", "summary": "repair needed", "artifacts": {},
-                   "error": "worker stopped", "budget": {"seconds_remaining": 2}}],
-        "running": 0, "max_subagents": 2, "workflow_state": "failed", "metrics": {"plans": 1},
+        "tasks": [{"sub_id": "p/t", "state": "failed", "summary": "repair needed", "artifacts": {},
+                   "error": "sub stopped", "budget": {"seconds_remaining": 2}}],
+        "running": 0, "max_parallel_subs": 2, "workflow_state": "failed", "metrics": {"plans": 1},
         "events": [{"event": "task_finished", "error": "tool failure"}, {"event": "plan_submitted"}]}
     rendered = control_result("status", json.dumps(result))
     assert all(text in rendered for text in ("failed", "p/t", "artifact missing", "write out/result",
-                                            "repair needed", "worker stopped", "tool failure", "evidence-stage"))
+                                            "repair needed", "sub stopped", "tool failure", "evidence-stage"))
     assert all(text not in rendered for text in ("budget", "metrics", "plan_submitted", "seconds_remaining"))
     rejected = {"submitted": False, "error_code": "SUBSTAGES_REMAIN", "error": "finish the substage",
                 "tips": "current task\nnext step", "step_token": "hidden", "next_action": "CompleteSubStage"}
@@ -469,7 +469,7 @@ def test_control_results_keep_failures_and_validation_details():
 
 @pytest.mark.parametrize("streaming", [False, True])
 def test_real_multi_messages_keep_protocol_in_model_and_render_readable_bodies(tmp_path, monkeypatch, streaming):
-    """Real Super/worker graphs retain tokens and continuation context while emitting clean messages."""
+    """Real Super/sub graphs retain tokens and continuation context while emitting clean messages."""
     import ucagent.core.backends.langchain.agent as backend_module
     from test_multi_agent import make_agent
 
@@ -478,7 +478,7 @@ def test_real_multi_messages_keep_protocol_in_model_and_render_readable_bodies(t
     instruction = "Write the evidence.\nKeep the output concise."
 
     def decide(model, messages):
-        """Exercise current tips, delegation, worker continuation and final result feedback."""
+        """Exercise current tips, delegation, sub continuation and final result feedback."""
         if "SubAgentTool" in model.names:
             context = json.loads(next(m.content for m in reversed(messages) if isinstance(m, HumanMessage)))
             assert context["planning_token"]
@@ -488,10 +488,10 @@ def test_real_multi_messages_keep_protocol_in_model_and_render_readable_bodies(t
             if len(model.seen) == 1:
                 return AIMessage(content="", tool_calls=[{"name": "CurrentTips", "id": "super-tips", "args": {}}])
             tips = json.loads(messages[-1].content)
-            assert tips["planning_token"] == context["planning_token"] and "roles" in tips
+            assert tips["planning_token"] == context["planning_token"] and "profiles" in tips
             return AIMessage(content="", tool_calls=[{"name": "SubAgentTool", "id": "dispatch", "args": {
                 "plan_id": "readable", "planning_token": context["planning_token"],
-                "tasks": [{"id": "task", "instruction": instruction}]}}])
+                "tasks": [{"task_ref": "task", "instruction": instruction}]}}])
         turn = len(model.seen)
         if turn == 1:
             context = json.loads(messages[-1].content)
@@ -500,7 +500,7 @@ def test_real_multi_messages_keep_protocol_in_model_and_render_readable_bodies(t
             assert context["user_instruction"] == "Please verify the artifact."
             assert context["operator_guidance"] == []
             assert context["validation_feedback"] is None
-            return AIMessage(content="", tool_calls=[{"name": "CurrentTips", "id": "worker-tips", "args": {}}])
+            return AIMessage(content="", tool_calls=[{"name": "CurrentTips", "id": "sub-tips", "args": {}}])
         if turn == 2:
             assert json.loads(messages[-1].content)["step_token"]
             assert "budget" in json.loads(messages[-1].content)
@@ -539,8 +539,8 @@ def test_real_multi_messages_keep_protocol_in_model_and_render_readable_bodies(t
         assert agent.multi_agent.workflow_state == "completed", agent.multi_agent.status()
         rendered = output.getvalue()
         assert rendered.count(" AI Message · ") == 9
-        worker_id = next(iter(agent.multi_agent.records))
-        assert f" Human Message · Sub:DUT/{worker_id} ".center(80, "=") + "\n\n" + instruction in rendered
+        sub_id = next(iter(agent.multi_agent.records))
+        assert f" Human Message · Sub:DUT/{sub_id} ".center(80, "=") + "\n\n" + instruction in rendered
         assert "Please verify the artifact." in rendered
         assert "Previous result:\nworkflow: running" in rendered
         assert "Workflow verified." in rendered

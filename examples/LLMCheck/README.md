@@ -9,57 +9,52 @@
 
 ## 1. 功能配置
 
-要启用此功能，需要在 `setting.yaml` （ucagent/setting.yaml）或项目特定的配置文件中配置 `vmanager.llm_suggestion` 部分。
-
-**需要使用API模式（支持把Backend切换到Claude Code 或者 Open Code等代码智能体）**
+在任务 YAML 的 `vmanager.llm_suggestion` 下启用评审，并配置评审模型的 OpenAI 兼容 API。评审模型与任务的主后端独立：主任务可用 LangChain、内置 CLI 后端或由独立 MCP 客户端驱动。
 
 ### 1.1 启用 Fail Refinement
 
-当阶段检查失败时，LLM 会分析错误并给出建议。当`Check Fail`达到一定次数后调用（默认3次）
+启用此功能的阶段连续检查失败达到阈值后，LLM 会分析错误并给出建议；默认阈值为 3 次。
 
 ```yaml
 vmanager:
   llm_suggestion:
     check_fail_refinement:
       enable: true
-      ...
 ```
 
-或者通过以下环境变量启用，例如：
+模型连接可由下列环境变量提供；用全局默认配置时也可用同一组变量启用评审：
 ```bash
 export ENABLE_LLM_FAIL_SUGGESTION=true
-export FAIL_SUGGESTION_MODEL=glm-4.6
-export FAIL_SUGGESTION_API_KEY=<your_key>
-export FAIL_SUGGESTION_API_BASE=https://apis.iflow.cn/v1
+export FAIL_SUGGESTION_MODEL="<model_name>"
+export FAIL_SUGGESTION_API_KEY="<api_key>"
+export FAIL_SUGGESTION_API_BASE="https://<provider>/v1"
 ```
 
 ### 1.2 启用 Pass Check
 
-当阶段Complete检查通过时，LLM 会再次审查。通过 LLM 显式批准后，阶段才算最终完成。
+当 `Complete` 的 Checker 通过时，LLM 会再次审查。评审模型调用 `ApproveStagePass(pass_or_not=true)` 后，阶段才算完成。
 
 ```yaml
 vmanager:
   llm_suggestion:
     check_pass_refinement:
       enable: true
-      ...
 ```
 
-或者通过以下环境变量启用，例如：
+模型连接与启用方式如下：
 ```bash
 export ENABLE_LLM_PASS_SUGGESTION=true
-export PASS_SUGGESTION_MODEL=glm-4.6
-export PASS_SUGGESTION_API_KEY=<your_key>
-export PASS_SUGGESTION_API_BASE=https://apis.iflow.cn/v1
+export PASS_SUGGESTION_MODEL="<model_name>"
+export PASS_SUGGESTION_API_KEY="<api_key>"
+export PASS_SUGGESTION_API_BASE="https://<provider>/v1"
 ```
 
-## 其他
+## 运行示例
 
-### 在MCP模式下启用
+例如，在仓库根目录用含上述设置的任务 YAML 启动 Adder 单元测试：
 
-如果要在纯MCP模式下启用 LLM 检查，需要在UCagent先执行命令：`agent_unbreak`，否则LLM check会被中断
+```bash
+make test_Adder CFG=/absolute/path/to/config.yaml BACKEND=opencode
+```
 
-### 建议
-
-1. LLM 检查建议使用强的推理模型
-2. 长时间运行建议用API模式（或者 backend=<your_code_agent>）
+若任务正在暂停，先恢复任务再触发检查。阶段过滤、模型连接和排障详见 [LLM Check 与 Refinement](../../docs/content/02_usage/06_llm_check.md)。

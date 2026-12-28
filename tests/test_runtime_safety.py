@@ -177,7 +177,7 @@ def test_global_cancel_failure_retains_task_for_shutdown_retry(global_runtime, m
 def test_review_invalidates_when_prior_stage_content_changes(tmp_path, field):
     """Rewording earlier unresolved work invalidates review without claiming state progress."""
     work = StageWork(tmp_path, "DUT")
-    stages = [SimpleNamespace(name=name, is_skipped=lambda: False, is_reached=lambda: True)
+    stages = [SimpleNamespace(name=name, is_skipped=lambda: False, is_completed=lambda: False, is_reached=lambda: True)
               for name in ("first", "second")]
     work.update(stages, 0, "human", "input", "Owner: provide contract", "missing R1")
     work.update(stages, 1, "review", "", "", "Reviewed full scope")

@@ -3,6 +3,7 @@
 import json
 import hashlib
 import os
+from pathlib import Path
 
 import pytest
 import yaml
@@ -56,7 +57,8 @@ def test_launch_lock_and_last_formal_validation(tmp_path, monkeypatch):
         assert read_status(workspace)['activity']['loop'] == 'unknown'
         hook = GenerationActivity()
         assert hook.runtime_activity_sink(Config({}), workspace) is None
-        sink = hook.runtime_activity_sink(Config({'act4_run': {'workspace': str(workspace)}}), workspace)
+        task = Path(command[1])
+        sink = hook.runtime_activity_sink(Config({'act4_run': {'workspace': str(task)}}), task)
         sink({'service': 'ready', 'loop': 'failed', 'reason': 'rate_limited', 'last_activity_at': 42, 'check': None})
         assert read_status(workspace)['activity']['reason'] == 'rate_limited'
         with pytest.raises(SystemExit):
@@ -65,6 +67,9 @@ def test_launch_lock_and_last_formal_validation(tmp_path, monkeypatch):
 
     monkeypatch.setattr("ucagent_act4.run_config.subprocess.call", active)
     assert launch([str(source)]) == 0
+    run_root = workspace
+    workspace = run_root / "task-1@H@act4@privileged-suite-generation"
+    assert read_status(run_root) == read_status(workspace)
     runtime = workspace / ".ucagent"
     (runtime / "ucagent_info.json").write_text(json.dumps({"stage_index": 1, "stages_info": {"1": {"task": {"title": "build"}, "is_completed": False}}}))
     (runtime / "last_validation.json").write_text(json.dumps({"operation": "Complete", "stage_index": 1, "passed": False, "diagnostic": {"owner": "assets"}}))
@@ -78,6 +83,7 @@ def test_launch_lock_and_last_formal_validation(tmp_path, monkeypatch):
         (reports / directory / "test-assets.json").write_text(json.dumps({"configs": {"rv32": {"status": "complete", "checks": checks}}}))
     status = read_status(workspace)
     assert status["process"] == "stopped" and not status["all_completed"]
+    assert read_status(run_root) == status and status["workspace"] == str(workspace)
     assert status["last_validation"]["operation"] == "Complete" and status["current_blocker"]["owner"] == "assets"
     assert status["configs"]["rv32"]["runner_pass_summaries"] == 1
     assert status["reported_sail_coverage"] is None

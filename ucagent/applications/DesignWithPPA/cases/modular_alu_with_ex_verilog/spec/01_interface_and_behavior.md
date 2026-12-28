@@ -1,3 +1,4 @@
+
 # Interface and behavior
 
 The design is a purely combinational unsigned datapath. The top module name is

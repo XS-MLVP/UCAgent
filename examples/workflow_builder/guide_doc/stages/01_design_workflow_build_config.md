@@ -1,3 +1,4 @@
+
 # Stage 01: design_workflow_build_config
 
 ## 阶段目标
@@ -24,49 +25,19 @@
 5. 第2.3步：检查 {BUILD_CONFIG} 中所有 files.public/files.internal 的 template，必须属于 guide_doc/workflow_build_yaml_guide.md 的支持集合。禁止使用未知模板名，禁止让 Builder 生成空文件。
 6. 第3步：workflow_spec 必须在初次构建前完整规划全部业务 Checker 和全部业务阶段。checkers 使用中心化定义，每项必须包含唯一 name、详细 description、entry.file/class_name/method、完整 source、 显式 fixtures 和 tests；source 中入口类必须继承 Checker，do_check 方法体第一条语句必须是非空 docstring， tests 至少包含一个 expected_pass=true 和一个 expected_pass=false。fixture 只能写入 .workflow/checker_tests/cases/<CheckerName>/。Checker 参数要求目录时，tests.args 必须指向目录，fixtures 必须分别声明目录下的实际文件，禁止用单个 txt 文件冒充目录。workflow_spec.stages 每项必须声明 description、 reference_files、output_files 和 checker 绑定及 args；Checker 路径参数只能引用当前或更早阶段的输出及静态输入，禁止引用未来阶段才产生的报告。required_checkers 必须与中心 Checker 名称逐项一致，每个 Checker 至少绑定一个阶段。禁止提交缺少这些字段的旧格式 workflow_build.yaml。
 7. 第4步：配置必须包含子工作流运行所需的 guide_doc/overview.md、guide_doc/environment_setup.md、guide_doc/operation.md 或真实业务阶段 GuideDoc、内部 tool/checker 检查器、MCP 测试入口，以及 install.py、.install/README.md、.install/manifest.json 迁移设施。`directories.internal` 必须显式包含 `.workflow/tool_tests/logs`，因为工具 direct runner 和 Stage 03 基础设施 Checker 都把它作为固定日志目录；Builder 会确保该目录存在。禁止默认包含 guide_doc/tool_generation.md 和 guide_doc/checker_generation.md；这些是 WFB 生成工具链的参考文档，应使用当前 WFB 的 guide_doc/tool_generation_guide.md 和 guide_doc/checker_generation_guide.md。
-8. 第5步：确认 root.path 精确为 `{TEST_WORKFLOW_ROOT}`，root.overwrite 为 false，所有输出位于 {OUT} 或 {WFGEN_DIR}。禁止添加 `./`，也禁止使用 workflow.name 作为 root.path；产品名与固定交付目录不是同一个概念。调用 Builder 前必须先通过带 `expected_root={TEST_WORKFLOW_ROOT}` 的 WorkflowBuildConfigChecker，不能先生成错误目录再修正。
+8. 确认 `root.path` 精确为 `{TEST_WORKFLOW_ROOT}`、`root.overwrite: false`。用本阶段 `Check` 的 `workflow_build_config_check` 结果确认根目录和构建规格都通过后，再进入构建阶段。
 9. 第5.1步：在 Complete 前必须确认 {BUILD_CONFIG} 能被 YAML parser 正常解析。解析后必须逐项确认根级 acceptance 存在， files.internal 中存在 .workflow/acceptance_rules.yaml，且全部 template 名称来自 guide_doc/workflow_build_yaml_guide.md 的支持表。
 10. 第5.1.1步：逐项比较 runtime_contract.required_input、Makefile 的 prepare_input 检查和 acceptance.required_public_files/dirs。Makefile 不得强制检查未声明的输入；每个声明为必需的 file/directory 都必须有对应示例和 acceptance 路径。特别检查 metadata、checksums.sha256 等固定输入，禁止 README、Makefile、manifest 三处出现不同必需级别。
-11. 第5.2步：只有五份 reference_files 都已被 ReadTextFile 读取且 {BUILD_CONFIG} 解析成功后，才允许使用 Check 预跑本阶段 checker；如果 checker 失败，只修改其明确指出的构建配置问题。禁止为迁就 workflow_build.yaml 单方面改变 manifest 或实现计划。
+11. 读取配置声明的全部引用并完成 YAML 自审后，先调用 `WorkflowPlanAppender` 写入本阶段记录，再调用 `Check`。按构建预检和覆盖报告修正 `{BUILD_CONFIG}`，不单方面修改已冻结的规划。
 12. 第6步：使用 SetCurrentStageJournal 记录阶段数、Checker 数、声明文件数、schema 校验结果和配置路径，然后 Complete。
 
 ## 关键文件的最小可通过版本
 
-`workflow_build.yaml` 不能只列名称。最小 Checker 必须带实现、docstring、正反 fixture、测试和阶段绑定：
-
-```yaml
-root:
-  path: workflow
-  overwrite: false
-workflow_spec:
-  checkers:
-    - name: ResultChecker
-      description: 检查结构化结果状态和证据文件
-      entry: {file: checkers/result_checker.py, class_name: ResultChecker, method: do_check}
-      source: |
-        class ResultChecker(Checker):
-            def do_check(self, timeout=0, **kwargs):
-                """Validate structured result evidence."""
-                return True, {"message": "fixture"}
-      fixtures:
-        - {path: .workflow/checker_tests/cases/ResultChecker/pass.json, content: "{\"status\": \"passed\"}"}
-        - {path: .workflow/checker_tests/cases/ResultChecker/fail.json, content: "{\"status\": \"failed\"}"}
-      tests:
-        - {fixture: .workflow/checker_tests/cases/ResultChecker/pass.json, expected_pass: true}
-        - {fixture: .workflow/checker_tests/cases/ResultChecker/fail.json, expected_pass: false}
-  stages:
-    - name: analyze
-      description: 分析并验证输入
-      reference_files: [input/{DUT}/requirements.md]
-      output_files: ["{OUT}/{DUT}/analysis/result.json"]
-      checker: [{name: ResultChecker, args: {}}]
-```
-
-同时必须声明 workflow、root、runtime_contract、directories、files、makefile、config 和 acceptance；全部模板名必须来自支持表。
+以 `wfgen/workflow_build_schema.yaml` 为结构参考，使用 `guide_doc/workflow_build_yaml_guide.md` 的「workflow_spec 完整规划」所示的 Checker、`tests.args` 与绑定格式。完整 `{BUILD_CONFIG}` 须覆盖清单中的全部业务阶段和 Checker；记录阶段数、Checker 数和正反测试的验证结果。
 
 ## 常见示例
 
-一次正常执行会先读取本指导、全部业务 reference 和 `wfgen/workflow_implementation_plan.md`，完成 `design_workflow_build_config` 的真实工作，读取 Checker 或测试输出确认结论，然后调用 `WorkflowPlanAppender` 追加本阶段的决策、产物、问题和后续约束。只有规划追加成功且配置中的 Checker 全部通过，才调用 `SetCurrentStageJournal` 和 `Complete`。
+完成 `{BUILD_CONFIG}` 和 YAML 自审后，按 `guide_doc/stages/README.md` 的「阶段记录示例」调用 `WorkflowPlanAppender`，然后 `Check`。查看构建预检和需求覆盖结果；通过后用 `SetCurrentStageJournal` 记录证据并 `Complete`。
 
 ## Checker 与通过条件
 
@@ -81,7 +52,7 @@ workflow_spec:
 | Checker 连续失败 | 产物只满足文件存在，没有满足字段或证据契约 | 阅读完整 Checker 返回值和本阶段最小版本，修正生成逻辑后重跑；不得删除 Checker |
 | Stage 1 结构检查通过但 Stage 2 的 `test_checkers` 失败 | 正向 fixture 的真实类型与 Checker 参数不一致，例如源码要求目录而测试传入 `valid_input.txt` | 在 `{BUILD_CONFIG}` 中用多个 fixture 文件构成目录，并让测试参数指向其父目录；启用 `run_planned_checker_tests` 后必须在 Stage 1 临时预检通过，禁止只修生成侧 spec |
 | 生成工作流运行时某阶段必然报告结果文件不存在 | 阶段 Checker 参数绑定了后续阶段才声明的输出，例如 smoke 阶段提前检查最终 simulation report | 在 workflow_spec 中把当前阶段真实证据加入当前 output_files 并检查它，或把 Checker 绑定移动到证据生成阶段；BUILD-SPEC-012 必须在 Stage 1 通过 |
-| workspace 根目录多出与 `workflow.name` 同名的工程目录 | 把产品名称误当成 `root.path`，先构建到错误位置后才改成固定交付目录 | `root.path` 必须精确为 `{TEST_WORKFLOW_ROOT}`；先运行带 `expected_root` 的 WorkflowBuildConfigChecker，通过后才能调用 Builder。不得依赖后续阶段删除越界目录 |
+| 根目录报告不匹配 | 把产品名填入了 `root.path` | 将 `root.path` 改为 `{TEST_WORKFLOW_ROOT}`，通过本阶段 `Check` 后再调用 Builder |
 | 规划检查失败 | 覆盖了旧内容、阶段顺序错误或记录过短 | 保留原文件，使用 WorkflowPlanAppender 追加当前唯一阶段记录 |
 | 为了通过而修改候选结果 | 把工作流缺陷误当成一次性产物问题 | 修正生成规范、工具或 Checker，并保留失败证据；禁止代替工作流手工伪造结果 |
 

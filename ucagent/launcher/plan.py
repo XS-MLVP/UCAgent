@@ -15,6 +15,10 @@ class LaunchRequest:
 
     task_options: dict[str, Any] = field(repr=False)
     plugin_selectors: tuple[str, ...] | None = None
+    task_name: str | None = None
+    preparation: dict[str, Any] | None = None
+    source: str | None = None
+    prepare_only: bool = False
     initial_instruction: str | None = field(default=None, repr=False)
     workspace_base: str = "/tmp/ucagent_workspace_base"
     temporary_prefix: str | None = None
@@ -35,6 +39,7 @@ class LaunchRequest:
     msg_file: str | None = None
     web_console_session: dict | None = None
     applications: list[str] | None = None
+    switch_config: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,7 +73,7 @@ def build_launch_plan(request: LaunchRequest, cfg) -> LaunchPlan:
                  and not launch.exit_on_completion else request.interface)
     mode = ("master" if request.master else "console" if interface != "none"
             else "service" if request.services else "once")
-    default_model = (mode == "once" and not request.emulate_config
+    default_model = (mode == "once" and not request.emulate_config and not request.prepare_only
                      and role != "global")
     model_commands = {name for spec in DEFERRED_COMMANDS if spec.model
                       for name in (spec.name, *spec.aliases)}
@@ -80,7 +85,7 @@ def build_launch_plan(request: LaunchRequest, cfg) -> LaunchPlan:
     elif role != "global" and launch.loop:
         startup_commands.append("loop" + (" " + shlex.quote(launch.loop_msg) if launch.loop_msg else ""))
     commands = [*startup_commands, *cfg.get_value("init_cmds", [])]
-    model_requested = not request.emulate_config and (default_model or any(
+    model_requested = not request.emulate_config and not request.prepare_only and (default_model or any(
         tokens and tokens[0] in model_commands for tokens in (shlex.split(command) for command in commands)))
     managed = backend_class.capabilities.managed_sessions
     if model_requested and backend_class.requires_mcp and not start_mcp and not managed:

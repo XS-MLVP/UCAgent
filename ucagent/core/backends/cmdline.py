@@ -255,10 +255,10 @@ class UCAgentCmdLineBackend(AgentBackendBase):
         if base_url := self._model_environment["OPENAI_API_BASE"]:
             env["OPENAI_BASE_URL"] = base_url
         env.update({"UCAGENT_WORKSPACE": str(self.vagent.workspace),
-                    "UCAGENT_WORKER_MCP_URL": self.endpoint["url"],
-                    "UCAGENT_WORKER_MCP_TOKEN": self.endpoint["token"],
-                    "UCAGENT_WORKER_SESSION_DIR": str(self.directory),
-                    "UCAGENT_WORKER_PROMPT_FILE": str(self.prompt_file)})
+                    "UCAGENT_SUB_MCP_URL": self.endpoint["url"],
+                    "UCAGENT_SUB_MCP_TOKEN": self.endpoint["token"],
+                    "UCAGENT_SUB_SESSION_DIR": str(self.directory),
+                    "UCAGENT_SUB_PROMPT_FILE": str(self.prompt_file)})
         if self._cancel_requested.is_set() or self.vagent.is_break():
             return None
         try:

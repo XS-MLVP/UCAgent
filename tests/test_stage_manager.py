@@ -13,7 +13,6 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 repo_root = os.path.abspath(os.path.join(current_dir, ".."))
 repo_package_root = os.path.join(repo_root, "ucagent")
 sys.path.insert(0, repo_root)
-sys.path.insert(0, os.path.join(repo_root, "ucagent/applications/UnitTest/src"))
 
 loaded_ucagent = sys.modules.get("ucagent")
 loaded_ucagent_path = os.path.abspath(getattr(loaded_ucagent, "__file__", "") or "")
@@ -23,7 +22,6 @@ if loaded_ucagent is not None and not loaded_ucagent_path.startswith(repo_packag
             del sys.modules[module_name]
 
 import ucagent.core.stage.vmanager as vmanager
-from unit_test.checkers.unit_test import _report_failure_message
 from ucagent.core.stage.vstage import VerifyStage
 from ucagent.core.stage.vmanager import (
     ArgsDoCheck,
@@ -33,22 +31,9 @@ from ucagent.core.stage.vmanager import (
     ToolSetCurrentStageJournal,
     ToolSetSkillUsage,
 )
-from unit_test.report_store import TestProtocolRuntimeHook
-from unit_test.test_runner import RunTestCasesManagerTool
 from ucagent.core.tools.uctool import to_mcp_tool
 from ucagent.util import functions as fc
 from ucagent.util.config import Config
-
-
-def test_run_test_cases_contract_rejects_non_test_scripts():
-    description = RunTestCasesManagerTool().description
-
-    assert "real pytest verification tests" in description
-    assert "not a Python script runner" in description
-    assert "temporary pytest test" in description
-    assert "maintenance script" in description
-    assert "file-editing tools" in description
-    assert "RunSkillScript" in description
 
 
 def test_set_skill_usage_contract_describes_observed_evidence_only():
@@ -204,7 +189,6 @@ class _RecordingCheckStage:
 def _cfg():
     """Use the resolved configuration interface required by the real stage manager."""
     return Config({
-        "tools": {"RunTestCases": {"test_dir": "tests"}},
         "mission": {"name": "mission"},
         "vmanager": {"llm_suggestion": {"check_fail_refinement": None, "check_pass_refinement": None}},
         "skill": {"use_skill": False},
@@ -383,7 +367,7 @@ def test_tool_do_check_passes_stage_args_to_function():
     result = tool.invoke({
         "timeout": 12,
         "stage_args": {
-            "refined": {"CK-1": "done"},
+            "metadata": {"item-1": "done"},
             "note": "extra",
             "detail": True,
         },
@@ -394,7 +378,7 @@ def test_tool_do_check_passes_stage_args_to_function():
         12,
         {
             "stage_args": {
-                "refined": {"CK-1": "done"},
+                "metadata": {"item-1": "done"},
                 "note": "extra",
                 "detail": True,
             },
@@ -415,7 +399,7 @@ def test_mcp_check_preserves_stage_args():
     result = asyncio.run(mcp_tool.run({
         "timeout": 13,
         "stage_args": {
-            "refined": {"CK-2": "done"},
+            "metadata": {"item-2": "done"},
             "detail": False,
         },
     }, context=None))
@@ -425,7 +409,7 @@ def test_mcp_check_preserves_stage_args():
         13,
         {
             "stage_args": {
-                "refined": {"CK-2": "done"},
+                "metadata": {"item-2": "done"},
                 "detail": False,
             },
         },
@@ -455,19 +439,19 @@ def test_check_and_complete_schemas_expose_one_stage_args_object():
 def test_check_arguments_accept_only_stage_args_json_object():
     structured = ArgsDoCheck.model_validate({
         "stage_args": {
-            "refined": {"FG-A/FC-A/CK-A": "reviewed"},
-            "generated": {"FG-A/FC-A/CK-A": "generated"},
-            "bug_list": [{"bug_name": "overflow"}],
+            "metadata": {"group-a/item-a": "reviewed"},
+            "results": {"group-a/item-a": "generated"},
+            "items": [{"name": "overflow"}],
         },
     })
 
     assert structured.stage_args == {
-        "refined": {"FG-A/FC-A/CK-A": "reviewed"},
-        "generated": {"FG-A/FC-A/CK-A": "generated"},
-        "bug_list": [{"bug_name": "overflow"}],
+        "metadata": {"group-a/item-a": "reviewed"},
+        "results": {"group-a/item-a": "generated"},
+        "items": [{"name": "overflow"}],
     }
     with pytest.raises(ValueError):
-        ArgsDoCheck.model_validate({"refined": {"CK": "reviewed"}})
+        ArgsDoCheck.model_validate({"metadata": {"item": "reviewed"}})
 
 
 def test_check_accepts_json_string_stage_args_fallback():
@@ -479,13 +463,13 @@ def test_check_accepts_json_string_stage_args_fallback():
 
     result = ToolDoCheck().set_function(check_func).invoke({
         "timeout": 15,
-        "stage_args": '{"refined":{"FG-A/FC-A/CK-A":"reviewed"}}',
+        "stage_args": '{"metadata":{"group-a/item-a":"reviewed"}}',
     })
 
     assert result == "ok"
     assert calls == [(
         15,
-        {"stage_args": {"refined": {"FG-A/FC-A/CK-A": "reviewed"}}},
+        {"stage_args": {"metadata": {"group-a/item-a": "reviewed"}}},
     )]
 
 
@@ -499,13 +483,13 @@ def test_mcp_check_accepts_json_string_stage_args_fallback():
     mcp_tool = to_mcp_tool(ToolDoCheck().set_function(check_func))
     result = asyncio.run(mcp_tool.run({
         "timeout": 16,
-        "stage_args": '{"generated":{"FG-A/FC-A/CK-A":"generated"}}',
+        "stage_args": '{"results":{"group-a/item-a":"generated"}}',
     }, context=None))
 
     assert result == "ok"
     assert calls == [(
         16,
-        {"stage_args": {"generated": {"FG-A/FC-A/CK-A": "generated"}}},
+        {"stage_args": {"results": {"group-a/item-a": "generated"}}},
     )]
 
 
@@ -513,7 +497,7 @@ def test_check_rejects_invalid_or_non_object_stage_args_string():
     tool = ToolDoCheck().set_function(lambda timeout, **kwargs: "not called")
 
     invalid_json = tool.invoke({"stage_args": "not-json"})
-    json_array = tool.invoke({"stage_args": '[{"refined":{}}]'})
+    json_array = tool.invoke({"stage_args": '[{"metadata":{}}]'})
     invalid_full_output = tool.invoke({"stage_args": {"full_output": "yes"}})
     invalid_timeout_string = tool.invoke({"stage_args": {"timeout": "long"}})
     invalid_timeout_negative = tool.invoke({"stage_args": {"timeout": -5}})
@@ -540,13 +524,13 @@ def test_check_passes_stage_args_timeout_through_to_manager_function():
 
     result = ToolDoCheck().set_function(check_func).invoke({
         "timeout": 15,
-        "stage_args": {"timeout": 5000, "refined": {"CK": "reviewed"}},
+        "stage_args": {"timeout": 5000, "metadata": {"item": "reviewed"}},
     })
 
     assert result == "ok"
     assert calls == [(
         15,
-        {"stage_args": {"timeout": 5000, "refined": {"CK": "reviewed"}}},
+        {"stage_args": {"timeout": 5000, "metadata": {"item": "reviewed"}}},
     )]
 
 
@@ -562,8 +546,8 @@ def test_mcp_complete_preserves_stage_args():
     result = asyncio.run(mcp_tool.run({
         "timeout": 14,
         "stage_args": {
-            "generated": {"CK-3": "done"},
-            "bug_list": [{"bug_name": "overflow"}],
+            "results": {"item-3": "done"},
+            "items": [{"name": "overflow"}],
             "detail": True,
         },
     }, context=None))
@@ -573,8 +557,8 @@ def test_mcp_complete_preserves_stage_args():
         14,
         {
             "stage_args": {
-                "generated": {"CK-3": "done"},
-                "bug_list": [{"bug_name": "overflow"}],
+                "results": {"item-3": "done"},
+                "items": [{"name": "overflow"}],
                 "detail": True,
             },
         },
@@ -609,7 +593,7 @@ def test_stage_manager_check_and_complete_forward_stage_args(tmp_path):
 
     check_ret = manager.check(9, stage_args={
         "full_output": True,
-        "refined": {"CK": "check"},
+        "metadata": {"item": "check"},
         "detail": True,
     })
     missing_journal = manager.complete(10, stage_args={"full_output": True})
@@ -620,7 +604,7 @@ def test_stage_manager_check_and_complete_forward_stage_args(tmp_path):
     stage.journal = "Recorded the current work and check results"
     complete_ret = manager.complete(10, stage_args={
         "full_output": True,
-        "refined": {"CK": "complete"},
+        "metadata": {"item": "complete"},
     })
 
     assert check_ret["check_pass"] is True
@@ -630,11 +614,11 @@ def test_stage_manager_check_and_complete_forward_stage_args(tmp_path):
     assert manager.validation_revision == 2
     assert stage.calls == [
         {
-            "stage_args": {"refined": {"CK": "check"}, "detail": True},
+            "stage_args": {"metadata": {"item": "check"}, "detail": True},
             "timeout": 9,
         },
         {
-            "stage_args": {"refined": {"CK": "complete"}},
+            "stage_args": {"metadata": {"item": "complete"}},
             "timeout": 10,
             "is_complete": True,
         },
@@ -686,6 +670,45 @@ def test_complete_missing_journal_skips_validation_and_preserves_state(full_outp
     assert manager._repeat_failure_state == {0: {"count": 2}}
 
 
+def test_disabling_pass_review_after_rejection_keeps_the_human_gate():
+    """Retry Complete with the live stage flag and keep the two approval decisions independent."""
+    class ReviewStage(_RecordingCheckStage):
+        """Use the actual per-stage model decision for a passing deterministic check."""
+        set_approved = VerifyStage.set_approved
+        get_approved = VerifyStage.get_approved
+        set_force_unactive = VerifyStage.set_force_unactive
+        meta_set_llm_pass_suggestion = VerifyStage.meta_set_llm_pass_suggestion
+
+    stage = ReviewStage()
+    stage.meta_data = {}
+    stage.need_pass_llm_suggestion = True
+    stage.task_info = lambda: 'Review the current stage'
+    stage.is_hmcheck_needed = lambda: True
+    stage.get_hmcheck_state = lambda: (None, '')
+    manager = _bare_manager()
+    manager.stage_index = 0
+    manager.stages = [stage]
+    manager.agent = SimpleNamespace(_need_human=False)
+    reviews = []
+
+    def reject(messages, reviewed):
+        """Record the model decision through the same interface as ApproveStagePass."""
+        reviews.append(reviewed)
+        manager.tool_stage_approve(False)
+        return 'Missing evidence'
+
+    manager.llm_pass_suggestion = SimpleNamespace(suggest=reject)
+    assert 'Missing evidence' in manager.complete(9)['error']
+    assert not manager.agent._need_human and not stage.get_approved()
+    stage.need_pass_llm_suggestion = False
+    retry = manager.complete(9)
+    assert not retry['complete'] and manager.agent._need_human
+    assert reviews == [stage] and len(stage.calls) == 2
+    stage.need_pass_llm_suggestion = True
+    assert 'Missing evidence' in manager.complete(9)['error']
+    assert reviews == [stage, stage]
+
+
 def test_complete_with_journal_still_requires_human_approval():
     """A recorded journal permits validation but does not authorize stage completion."""
     stage = _RecordingCheckStage()
@@ -735,14 +758,14 @@ def test_stage_manager_merges_stage_args_timeout_budget():
     # truncated and a smaller one never shrinks the effective budget.
     manager.check(9, stage_args={
         "timeout": 5000,
-        "refined": {"CK": "check"},
+        "metadata": {"item": "check"},
     })
     manager.check(600, stage_args={"timeout": 30})
     complete_ret = manager.complete(10, stage_args={"timeout": 77})
 
     assert complete_ret["complete"] is True
     assert stage.calls == [
-        {"stage_args": {"refined": {"CK": "check"}}, "timeout": 5000},
+        {"stage_args": {"metadata": {"item": "check"}}, "timeout": 5000},
         {"stage_args": {}, "timeout": 600},
         {"stage_args": {}, "timeout": 77, "is_complete": True},
     ]
@@ -777,7 +800,7 @@ def test_verify_stage_expands_stage_args_at_checker_boundary(tmp_path):
     passed, _info = stage._do_check(
         timeout=9,
         stage_args={
-            "refined": {"FG-A/FC-A/CK-A": "done"},
+            "metadata": {"group-a/item-a": "done"},
             "detail": True,
         },
     )
@@ -785,32 +808,28 @@ def test_verify_stage_expands_stage_args_at_checker_boundary(tmp_path):
     assert passed is True
     assert calls == [{
         "timeout": 9,
-        "refined": {"FG-A/FC-A/CK-A": "done"},
+        "metadata": {"group-a/item-a": "done"},
         "detail": True,
     }]
 
 
-def test_report_wrapper_promotes_dynamic_bug_diagnostic_to_failure_summary():
+def test_report_wrapper_promotes_nested_diagnostic_to_failure_summary():
+    """Promote the explicit diagnostic while preserving its repair details."""
     diagnostic = {
-        "error_code": "ROOT_CAUSE_RELATION_INVALID",
-        "error": "ROOT reverse relations do not match BG references.",
+        "error_code": "INDEX_MISMATCH",
+        "error": "Index entries do not match the data files.",
         "details": {
-            "repair_scope": ["ROOT reverse relations"],
+            "repair_scope": ["index entries"],
         },
-        "next_action": "Repair the listed exact relations, then call Check.",
+        "next_action": "Update the listed index entries, then call Check.",
     }
-    wrapped = _report_failure_message(
-        diagnostic,
-        {"tests": {"test_cases": {}}},
-        stdout="pytest output",
-        include_stdout=True,
-    )
+    wrapped = {"diagnostic": diagnostic, "report": {"cases": {}}, "stdout": "test output"}
 
     summary = StageManager._build_failure_summary(
-        SimpleNamespace(name="dynamic_bug_stage"),
+        SimpleNamespace(name="index_validation"),
         [{
-            "checker_name": "dynamic_bug_check",
-            "checker_class": "UnityChipCheckerTestCase",
+            "checker_name": "index_check",
+            "checker_class": "ExampleChecker",
             "checked_in_last_run": True,
             "last_check_pass": False,
             "last_msg": wrapped,
@@ -818,46 +837,44 @@ def test_report_wrapper_promotes_dynamic_bug_diagnostic_to_failure_summary():
         stage_index=22,
     )
 
-    assert wrapped["diagnostic"] == diagnostic
-    assert wrapped["REPORT"] == {"tests": {"test_cases": {}}}
-    assert wrapped["STDOUT"] == "pytest output"
-    assert summary["error_code"] == "ROOT_CAUSE_RELATION_INVALID"
+    assert summary["error_code"] == "INDEX_MISMATCH"
     assert summary["details"] == diagnostic["details"]
 
 
-def test_waveform_batch_review_diagnostic_preserves_full_tool_call():
+def test_batch_review_diagnostic_preserves_full_tool_call():
+    """Preserve nested tool arguments and explicit false flags in the summary."""
     diagnostic = {
-        "error_code": "WAVEFORM_SEMANTIC_BATCH_REVIEW_REQUIRED",
-        "error": "Two current waveform records require one semantic review batch.",
+        "error_code": "BATCH_REVIEW_REQUIRED",
+        "error": "Review both records in a single batch.",
         "next_action": "Prepare and submit the complete batch, then call Check once.",
         "review_batch_call": {
-            "tool": "ReviewWaveInfoEvidenceBatch",
+            "tool": "ReviewPendingItems",
             "arguments": {
-                "target_file": "unit_test/Demo_bug_analysis.md",
+                "target_file": "output/items.json",
                 "items": [
                     {
-                        "bug_tag": "BG-DYNAMIC-80",
-                        "checkpoint_path": "FG-A/FC-A/CK-A",
-                        "test_case_tag": "TC-unit_test/tests/test_a.py::test_a",
+                        "item_id": "item-80",
+                        "group_path": "group-a/items/80",
+                        "source": "inputs/a.txt:3",
                         "receipt_id": "a" * 32,
                     },
                     {
-                        "bug_tag": "BG-DYNAMIC-90",
-                        "checkpoint_path": "FG-B/FC-B/CK-B",
-                        "test_case_tag": "TC-unit_test/tests/test_b.py::test_b",
+                        "item_id": "item-90",
+                        "group_path": "group-b/items/90",
+                        "source": "inputs/b.txt:7",
                         "receipt_id": "b" * 32,
                     },
                 ],
             },
         },
-        "rerun_test": False,
-        "rerun_waveinfo": False,
+        "rerun_validation": False,
+        "regenerate_inputs": False,
     }
     summary = StageManager._build_failure_summary(
-        SimpleNamespace(name="record_and_report_bugs"),
+        SimpleNamespace(name="review_records"),
         [{
-            "checker_name": "final_waveform_bug_analysis_check",
-            "checker_class": "UnityChipCheckerWaveformBugAnalysis",
+            "checker_name": "review_check",
+            "checker_class": "BatchReviewChecker",
             "checked_in_last_run": True,
             "last_check_pass": False,
             "last_msg": {
@@ -870,46 +887,32 @@ def test_waveform_batch_review_diagnostic_preserves_full_tool_call():
 
     assert summary["error_code"] == diagnostic["error_code"]
     assert summary["review_batch_call"] == diagnostic["review_batch_call"]
-    assert summary["rerun_test"] is False
-    assert summary["rerun_waveinfo"] is False
+    assert summary["rerun_validation"] is False
+    assert summary["regenerate_inputs"] is False
 
 
 def test_check_failure_summary_precedes_verbose_diagnostics():
     class FailingStage:
-        name = "comprehensive_verification_and_bug_analysis"
+        name = "validate_results"
 
         @staticmethod
         def do_check(**_kwargs):
             return False, [{
-                "name": "UnityChipCheckerTestCase",
+                "name": "ResultChecker",
                 "checker_name": "test_check",
-                "checker_class": "UnityChipCheckerTestCase",
+                "checker_class": "ResultChecker",
                 "checked_in_last_run": True,
                 "last_check_pass": False,
                 "count_fail": 866,
                 "last_msg": {
-                    "STDOUT": "verbose pytest output" * 5000,
-                    "error": (
-                        "[Test Association Missing] Toffee recorded 8 executed tests without "
-                        "checkpoint associations: test_Demo_env_fixture.py::test_env_input."
-                    ),
+                    "STDOUT": "verbose validation output" * 5000,
+                    "error": "Missing source at output/items.json:8.",
                     "diagnostic": {
-                        "error_code": "TEST_ASSOCIATION_MISSING",
-                        "error": (
-                            "[Test Association Missing] Toffee recorded 8 executed tests "
-                            "without checkpoint associations: "
-                            "test_Demo_env_fixture.py::test_env_input."
-                        ),
-                        "observed": {
-                            "unassociated_tests": [
-                                "test_Demo_env_fixture.py::test_env_input"
-                            ],
-                        },
-                        "expected": "Every executed test has checkpoint associations.",
-                        "next_action": (
-                            "Associate the listed test with its exact checkpoint, then "
-                            "call `Check` again."
-                        ),
+                        "error_code": "SOURCE_MISSING",
+                        "error": "Missing source at output/items.json:8.",
+                        "observed": {"missing_sources": ["output/items.json:8"]},
+                        "expected": "Every item has a source.",
+                        "next_action": "Add the missing source and call `Check` again.",
                     },
                 },
             }]
@@ -927,9 +930,9 @@ def test_check_failure_summary_precedes_verbose_diagnostics():
     assert result["failure_summary"]["stage_index"] == 25
     assert result["failure_summary"]["failed_validation_gate_index"] == 0
     assert "checker" not in str(result["failure_summary"]).lower()
-    assert result["failure_summary"]["error_code"] == "TEST_ASSOCIATION_MISSING"
-    assert "test_Demo_env_fixture.py::test_env_input" in result["failure_summary"]["error"]
-    assert rendered.index("failure_summary:") < rendered.index("verbose pytest output")
+    assert result["failure_summary"]["error_code"] == "SOURCE_MISSING"
+    assert "output/items.json:8" in result["failure_summary"]["error"]
+    assert rendered.index("failure_summary:") < rendered.index("verbose validation output")
 
 
 def test_line_map_failure_summary_preserves_concrete_repair_fields():
@@ -939,9 +942,9 @@ def test_line_map_failure_summary_preserves_concrete_repair_fields():
         @staticmethod
         def do_check(**_kwargs):
             return False, [{
-                "name": "UnityChipBatchCheckerFileLineMap",
+                "name": "LineMapChecker",
                 "checker_name": "functional_line_mapping_batch_check",
-                "checker_class": "UnityChipBatchCheckerFileLineMap",
+                "checker_class": "LineMapChecker",
                 "checked_in_last_run": True,
                 "last_check_pass": False,
                 "last_msg": {
@@ -992,7 +995,7 @@ def test_line_map_failure_summary_keeps_complete_uncovered_content():
     }
     check_info = [{
         "checker_name": "functional_line_mapping_batch_check",
-        "checker_class": "UnityChipBatchCheckerFileLineMap",
+        "checker_class": "LineMapChecker",
         "checked_in_last_run": True,
         "last_check_pass": False,
         "last_msg": {
@@ -1024,20 +1027,20 @@ def test_line_map_failure_summary_keeps_complete_uncovered_content():
 
 def test_check_reports_batch_advance_as_progress_not_failure():
     class BatchStage:
-        name = "generate_random_test_cases"
+        name = "generate_items"
         is_batch_success = True
 
         @staticmethod
         def do_check(**_kwargs):
             return False, [{
-                "name": "RandomTestCasesChecker",
-                "checker_name": "random_test_check",
-                "checker_class": "RandomTestCasesChecker",
+                "name": "ItemBatchChecker",
+                "checker_name": "item_batch_check",
+                "checker_class": "ItemBatchChecker",
                 "checked_in_last_run": True,
                 "last_check_pass": False,
                 "last_msg": {
                     "success": "The current batch completed.",
-                    "current_batch": [{"CK": "FG-A/FC-A/CK-NEXT"}],
+                    "current_batch": [{"id": "item-next"}],
                 },
             }]
 
@@ -1057,11 +1060,11 @@ def test_check_reports_batch_advance_as_progress_not_failure():
     assert result["progress_summary"]["validation_gate_index"] == 0
     assert "checker" not in str(result["progress_summary"]).lower()
     assert manager.last_check_info["check_info"][0]["checker_class"] == (
-        "RandomTestCasesChecker"
+        "ItemBatchChecker"
     )
     assert "check_info" not in result
     assert result["progress_summary"]["progress"]["current_batch"] == [
-        {"CK": "FG-A/FC-A/CK-NEXT"}
+        {"id": "item-next"}
     ]
     assert "not a gate failure" in result["progress_summary"]["diagnostic_note"]
     assert "Do not redo the completed batch" in result["action"]
@@ -1190,26 +1193,26 @@ def test_public_check_result_recursively_hides_validation_implementation_identit
     }
 
 
-def test_failure_summary_preserves_test_function_contract_issues():
+def test_failure_summary_preserves_multiple_validation_issues():
     diagnostic = {
-        "error_code": "TEST_FUNCTION_CONTRACT_VIOLATION",
-        "error": "Found two invalid test function names.",
+        "error_code": "INVALID_FUNCTION_NAMES",
+        "error": "Found two invalid function names.",
         "observed": {
             "issue_count": 2,
             "issues": [
-                "tests/test_Demo_api.py:3-3: test_api_basic is invalid",
-                "tests/test_Demo_random_x.py:8-8: test_random_ is invalid",
+                "src/first.py:3-3: first is invalid",
+                "src/second.py:8-8: second is invalid",
             ],
         },
-        "expected": "Every test function uses its stage-specific prefix.",
+        "expected": "Every function uses its stage-specific prefix.",
         "next_action": "Rename both functions, then call `Check` again.",
     }
     summary = StageManager._build_failure_summary(
-        SimpleNamespace(name="basic_api_functional_test"),
+        SimpleNamespace(name="validate_function_names"),
         [{
-            "name": "UnityChipCheckerDutApiTest",
-            "checker_name": "api_test_check",
-            "checker_class": "UnityChipCheckerDutApiTest",
+            "name": "FunctionNameChecker",
+            "checker_name": "function_name_check",
+            "checker_class": "FunctionNameChecker",
             "checked_in_last_run": True,
             "last_check_pass": False,
             "last_msg": {
@@ -1221,7 +1224,7 @@ def test_failure_summary_preserves_test_function_contract_issues():
         stage_index=12,
     )
 
-    assert summary["error_code"] == "TEST_FUNCTION_CONTRACT_VIOLATION"
+    assert summary["error_code"] == "INVALID_FUNCTION_NAMES"
     assert summary["observed"] == diagnostic["observed"]
     assert summary["next_action"] == diagnostic["next_action"]
 
@@ -1229,25 +1232,25 @@ def test_failure_summary_preserves_test_function_contract_issues():
 def test_failure_without_explicit_diagnostic_preserves_all_checker_output():
     """Preserve raw Check and Complete failures after satisfying completion prerequisites."""
     raw_message = {
-        "error": "[Test Function Failure] Check test functions failed.",
+        "error": "Input validation failed.",
         "details": [
-            "test_bad_name must start with test_api_Demo_env_",
-            "test_missing_env first arg must be env",
+            "Item names must start with item_",
+            "Each item requires a value",
         ],
-        "STDOUT": "full pytest stdout",
-        "STDERR": "full pytest stderr",
+        "STDOUT": "full validation stdout",
+        "STDERR": "full validation stderr",
     }
 
     class FailingStage(_RecordingCheckStage):
         """Return raw validation failure after the journal prerequisite is satisfied."""
-        name = "evaluate_env_fixture"
+        name = "validate_inputs"
 
         @staticmethod
         def do_check(**_kwargs):
             return False, [{
-                "name": "UnityChipCheckerTestMustPass",
-                "checker_name": "env_fixture_test_check",
-                "checker_class": "UnityChipCheckerTestMustPass",
+                "name": "ValidationChecker",
+                "checker_name": "input_check",
+                "checker_class": "ValidationChecker",
                 "checked_in_last_run": True,
                 "last_check_pass": False,
                 "last_msg": raw_message,
@@ -1265,7 +1268,6 @@ def test_failure_without_explicit_diagnostic_preserves_all_checker_output():
 
     assert "failure_summary" not in result
     assert result["check_info"][0]["last_msg"] == raw_message
-    assert "TEST_FUNCTION_FAILURE" not in str(result)
     assert "original `check_info`" in result["action"]
     assert "preserved without summarization" in result["action"]
 
@@ -1319,7 +1321,7 @@ def test_stage_args_full_output_preserves_raw_output_with_diagnostic(tmp_path):
 
     result = manager.check(30, stage_args={
         "full_output": True,
-        "refined": {"CK-A": "done"},
+        "metadata": {"item-a": "done"},
     })
 
     assert result["failure_summary"]["error_code"] == "EXPLICIT_FAILURE"
@@ -1331,10 +1333,10 @@ def test_stage_args_full_output_preserves_raw_output_with_diagnostic(tmp_path):
     assert (event["operation"], event["stage_index"], event["passed"]) == ("Check", 0, False)
     assert event["diagnostic"] == {"error_code": "EXPLICIT_FAILURE", "failed_validation_gate_index": 0,
                                    "next_action": raw_message["diagnostic"]["next_action"]}
-    assert "complete raw output" not in str(event) and "CK-A" not in str(event)
+    assert "complete raw output" not in str(event) and "item-a" not in str(event)
     assert calls == [{
         "timeout": 30,
-        "stage_args": {"refined": {"CK-A": "done"}},
+        "stage_args": {"metadata": {"item-a": "done"}},
     }]
 
 
@@ -1391,7 +1393,7 @@ def test_disabled_fail_suggestion_omits_duplicate_check_info():
     manager.stage_index = 0
     manager.stages = [
         SimpleNamespace(
-            name="test_case_implementation_in_batch",
+            name="process_items_in_batch",
             need_fail_llm_suggestion=False,
         )
     ]
@@ -1685,12 +1687,25 @@ class _RecordingChecker:
         return True, "ok"
 
 
+def test_filtered_skills_are_optional_only_for_non_forced_stages(tmp_path):
+    """Missing optional skills may be filtered; required skills and path checks still apply."""
+    stage = _make_verify_stage(tmp_path, 'sample', {})
+    stage.cfg = SimpleNamespace(skill=SimpleNamespace(use_skill=True))
+    stage.force_use_skill = False
+    assert stage._init_skill_list(['ext/demo/missing']) == {}
+    with pytest.raises(ValueError, match='outside'):
+        stage._init_skill_list(['../outside'])
+    stage.force_use_skill = True
+    with pytest.raises(ValueError, match='not found'):
+        stage._init_skill_list(['ext/demo/missing'])
+
+
 def test_optional_skill_usage_does_not_block_check_or_complete(tmp_path):
     calls = []
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"unittest/optional-skill": [False, False, False]}
+    stage.skill_list = {"example/optional-skill": [False, False, False]}
 
     check_pass, _check_info = stage._do_check()
     complete_pass, _complete_info = stage._do_check(is_complete=True)
@@ -1709,7 +1724,7 @@ def test_stage_without_configured_skills_skips_skill_usage_gate(tmp_path):
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
     stage.force_use_skill = True
-    stage.cfg.skill.general_skill_list = ["unittest/general-optional"]
+    stage.cfg.skill.general_skill_list = ["example/general-optional"]
 
     check_pass, _check_info = stage._do_check()
     complete_pass, _complete_info = stage._do_check(is_complete=True)
@@ -1767,7 +1782,7 @@ def test_status_omits_skill_list_for_stage_without_configured_skills(tmp_path):
 def test_status_keeps_skill_list_for_configured_stage_skill(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
     stage.title = lambda: "skill-stage"
-    stage.skill_list = {"unittest/example": [False, False, False]}
+    stage.skill_list = {"example/example": [False, False, False]}
     stage.is_reached = lambda: False
     stage.is_skipped = lambda: False
     stage.get_time_start_str = lambda: ""
@@ -1788,12 +1803,12 @@ def test_status_keeps_skill_list_for_configured_stage_skill(tmp_path):
 
     status = manager.status()
 
-    assert status["stage_list"][0]["skill_list"] == ["unittest/example"]
+    assert status["stage_list"][0]["skill_list"] == ["example/example"]
 
 
 def test_set_skill_usage_skips_injected_stage_skills_when_support_disabled(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
-    stage.skill_list = {"unittest/required-skill": [False, False, False]}
+    stage.skill_list = {"example/required-skill": [False, False, False]}
     stage.cfg.skill.use_skill = False
     manager = _bare_manager()
     manager.stage_index = 0
@@ -1809,7 +1824,7 @@ def test_forced_skill_usage_does_not_block_intermediate_check(tmp_path):
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"unittest/required-skill": [False, False, False]}
+    stage.skill_list = {"example/required-skill": [False, False, False]}
     stage.force_use_skill = True
 
     passed, _check_info = stage._do_check()
@@ -1822,7 +1837,7 @@ def test_skill_readiness_diagnostic_keeps_successful_check_intact(tmp_path):
     """Inspecting completion readiness cannot revoke the Check needed by SetSkillUsage."""
     calls = []
     stage = _make_precheck_gate_stage(tmp_path, [_RecordingChecker(calls, "checker")])
-    stage.skill_list = {"unittest/required-skill": [False, False, False]}
+    stage.skill_list = {"example/required-skill": [False, False, False]}
     stage.force_use_skill = True
     assert stage._do_check()[0]
     assert stage.check_pass
@@ -1843,12 +1858,12 @@ def test_forced_skill_usage_complete_failure_is_named_and_actionable(tmp_path):
         ],
     )
     stage.skill_list = {
-        "unittest/required-a": [True, False, False],
-        "unittest/required-b": [False, True, False],
+        "example/required-a": [True, False, False],
+        "example/required-b": [False, True, False],
     }
     stage.force_use_skill = True
     stage.meta_set_journal("Implementation reviewed; required Skill evidence remains incomplete")
-    stage.cfg.skill.general_skill_list = ["unittest/general-optional"]
+    stage.cfg.skill.general_skill_list = ["example/general-optional"]
     manager = _bare_manager()
     manager.stage_index = 3
     manager.stages = [None, None, None, stage]
@@ -1864,30 +1879,30 @@ def test_forced_skill_usage_complete_failure_is_named_and_actionable(tmp_path):
     assert summary["error_code"] == "SKILL_USAGE_INCOMPLETE"
     assert summary["remaining_validation_gates_not_run"] == 2
     assert summary["observed"]["incomplete_skills"] == {
-        "unittest/required-a": {"list": True, "read": False, "use": False},
-        "unittest/required-b": {"list": False, "read": True, "use": False},
+        "example/required-a": {"list": True, "read": False, "use": False},
+        "example/required-b": {"list": False, "read": True, "use": False},
     }
     assert summary["expected"]["applied_method_usage"] == {
-        "unittest/required-a": {"list": True, "read": True, "use": True},
-        "unittest/required-b": {"list": True, "read": True, "use": True},
+        "example/required-a": {"list": True, "read": True, "use": True},
+        "example/required-b": {"list": True, "read": True, "use": True},
     }
     assert summary["expected"]["no_applicable_usage"] == {
-        "unittest/required-a": {
+        "example/required-a": {
             "list": True,
             "read": True,
             "use": False,
             "reason": "Explain why this checked stage has no applicable object.",
         },
-        "unittest/required-b": {
+        "example/required-b": {
             "list": True,
             "read": True,
             "use": False,
             "reason": "Explain why this checked stage has no applicable object.",
         },
     }
-    assert "unittest/general-optional" not in str(summary)
+    assert "example/general-optional" not in str(summary)
     assert "checker" not in str(summary).lower()
-    assert 'SetSkillUsage(skill_usage={"unittest/required-a"' in summary[
+    assert 'SetSkillUsage(skill_usage={"example/required-a"' in summary[
         "next_action"
     ]
     assert "no applicable object" in summary["next_action"]
@@ -1901,7 +1916,7 @@ def test_complete_reaches_checker_after_forced_skill_usage_is_complete(tmp_path)
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"unittest/required-skill": [True, True, True]}
+    stage.skill_list = {"example/required-skill": [True, True, True]}
     stage.force_use_skill = True
     stage.meta_data = {}
     stage.meta_set_skill_usage(stage.get_skill_usage(), validated=True)
@@ -1917,7 +1932,7 @@ def test_complete_accepts_validated_no_applicable_skill_outcome(tmp_path):
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"unittest/dynamic-bug-recording": [True, True, False]}
+    stage.skill_list = {"example/review-items": [True, True, False]}
     stage.force_use_skill = True
     stage.desc = "generic stage"
     stage.task_list = []
@@ -1925,9 +1940,7 @@ def test_complete_accepts_validated_no_applicable_skill_outcome(tmp_path):
         stage.get_skill_usage(),
         validated=True,
         reasons={
-            "unittest/dynamic-bug-recording": (
-                "No confirmed dynamic DUT Bug exists in this checked stage."
-            )
+            "example/review-items": "No pending items require review.",
         },
     )
 
@@ -1942,7 +1955,7 @@ def test_complete_requires_set_skill_usage_validation_after_evidence(tmp_path):
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"unittest/required-skill": [True, True, True]}
+    stage.skill_list = {"example/required-skill": [True, True, True]}
     stage.force_use_skill = True
 
     passed, check_info = stage._do_check(is_complete=True)
@@ -2027,7 +2040,7 @@ def test_invalid_direct_stage_args_uses_named_gate(tmp_path):
 def test_current_tips_distinguish_optional_and_forced_skills(tmp_path):
     stage = SimpleNamespace(
         force_use_skill=False,
-        skill_list={"unittest/example-skill": [False, False, False]},
+        skill_list={"example/example-skill": [False, False, False]},
         reference_files={},
         detail=lambda: {"name": "generic-stage"},
     )
@@ -2039,12 +2052,10 @@ def test_current_tips_distinguish_optional_and_forced_skills(tmp_path):
         {
             "skill": {
                 "no_applicable_examples": {
-                    "ext/unittest/dynamic-bug-recording": (
-                        "For example, when no confirmed dynamic DUT Bug exists: "
-                        "{\"ext/unittest/dynamic-bug-recording\": {\"list\": true, "
-                        "\"read\": true, \"use\": false, \"reason\": \"No confirmed "
-                        "dynamic DUT Bug exists in this checked stage; no recording "
-                        "action was needed.\"}}."
+                    "ext/example/review-items": (
+                        "For example, when no items require review: "
+                        "{\"ext/example/review-items\": {\"list\": true, "
+                        "\"read\": true, \"use\": false, \"reason\": \"No pending items require review.\"}}."
                     ),
                 },
             },
@@ -2070,15 +2081,15 @@ def test_current_tips_distinguish_optional_and_forced_skills(tmp_path):
     )
     assert "-> Check -> SetSkillUsage -> Complete" in forced_tips
     assert "use=false with a nonempty reason" in forced_tips
-    assert "No confirmed dynamic DUT Bug exists" not in forced_tips
+    assert "No pending items require review" not in forced_tips
 
     stage.skill_list = {
-        "ext/unittest/dynamic-bug-recording": [False, False, False]
+        "ext/example/review-items": [False, False, False]
     }
-    dynamic_bug_tips = manager.get_current_tips()
+    review_tips = manager.get_current_tips()
 
-    assert '"use": false' in dynamic_bug_tips
-    assert "No confirmed dynamic DUT Bug exists" in dynamic_bug_tips
+    assert '"use": false' in review_tips
+    assert "No pending items require review" in review_tips
 
 
 def test_passing_check_records_text_skill_use_only_after_list_and_read(tmp_path):
@@ -2086,18 +2097,18 @@ def test_passing_check_records_text_skill_use_only_after_list_and_read(tmp_path)
     stage = _make_precheck_gate_stage(
         tmp_path, [_RecordingChecker(calls, "checker")]
     )
-    stage.skill_list = {"unittest/required-skill": [False, False, False]}
+    stage.skill_list = {"example/required-skill": [False, False, False]}
     stage.force_use_skill = True
     os.makedirs(
         os.path.join(
             fc.get_workspace_skill_root(str(tmp_path)),
-            "unittest/required-skill",
+            "example/required-skill",
         )
     )
     open(
         os.path.join(
             fc.get_workspace_skill_root(str(tmp_path)),
-            "unittest/required-skill/SKILL.md",
+            "example/required-skill/SKILL.md",
         ),
         "w",
         encoding="utf-8",
@@ -2115,30 +2126,30 @@ def test_passing_check_records_text_skill_use_only_after_list_and_read(tmp_path)
     first_result = manager.check(30)
 
     assert first_result["check_pass"] is True
-    assert stage.skill_list["unittest/required-skill"] == [False, False, False]
+    assert stage.skill_list["example/required-skill"] == [False, False, False]
     assert save_calls == []
 
     stage.set_usage_skill_list(
-        "unittest/required-skill", listed=True, read=True
+        "example/required-skill", listed=True, read=True
     )
     second_result = manager.check(30)
 
     assert second_result["check_pass"] is True
-    assert stage.skill_list["unittest/required-skill"] == [True, True, False]
+    assert stage.skill_list["example/required-skill"] == [True, True, False]
     assert save_calls == []
 
     result = manager.set_current_stage_skill_usage({
-        "unittest/required-skill": {"list": True, "read": True, "use": True},
+        "example/required-skill": {"list": True, "read": True, "use": True},
     })
 
     assert result == "All required stage Skills have complete usage evidence."
-    assert stage.skill_list["unittest/required-skill"] == [True, True, True]
+    assert stage.skill_list["example/required-skill"] == [True, True, True]
     assert save_calls == [True]
 
 
 def test_skill_read_evidence_is_persisted_only_for_real_skill_directory(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
-    stage.skill_list = {"unittest/required-skill": [False, False, False]}
+    stage.skill_list = {"example/required-skill": [False, False, False]}
     stage.force_unactive = False
     save_calls = []
     manager = SimpleNamespace(
@@ -2149,38 +2160,38 @@ def test_skill_read_evidence_is_persisted_only_for_real_skill_directory(tmp_path
 
     stage.on_file_read(
         True,
-        ".ucagent/skills-shadow/unittest/required-skill/SKILL.md",
+        ".ucagent/skills-shadow/example/required-skill/SKILL.md",
         "shadow",
     )
-    assert stage.skill_list["unittest/required-skill"] == [False, False, False]
+    assert stage.skill_list["example/required-skill"] == [False, False, False]
     assert save_calls == []
 
     stage.on_file_read(
         True,
-        ".ucagent/skills/unittest/required-skill/SKILL.md",
+        ".ucagent/skills/example/required-skill/SKILL.md",
         "real",
     )
-    assert stage.skill_list["unittest/required-skill"] == [False, True, False]
+    assert stage.skill_list["example/required-skill"] == [False, True, False]
     assert save_calls == [True]
 
-    stage.skill_list["unittest/required-skill"] = [False, False, False]
+    stage.skill_list["example/required-skill"] = [False, False, False]
     stage.on_file_read(
         True,
         os.path.join(
             fc.get_workspace_skill_root(str(tmp_path)),
-            "unittest/required-skill/SKILL.md",
+            "example/required-skill/SKILL.md",
         ),
         "real absolute path",
     )
-    assert stage.skill_list["unittest/required-skill"] == [False, True, False]
+    assert stage.skill_list["example/required-skill"] == [False, True, False]
     assert save_calls == [True, True]
 
 
 def test_set_skill_usage_records_optional_non_use_without_requiring_all(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
     stage.skill_list = {
-        "unittest/used-skill": [False, False, False],
-        "unittest/unused-skill": [False, False, False],
+        "example/used-skill": [False, False, False],
+        "example/unused-skill": [False, False, False],
     }
     manager = _bare_manager()
     manager.workspace = str(tmp_path)
@@ -2188,28 +2199,28 @@ def test_set_skill_usage_records_optional_non_use_without_requiring_all(tmp_path
     manager.stages = [stage]
     manager.save_stage_info = lambda: None
     stage.set_usage_skill_list(
-        "unittest/used-skill", listed=True, read=True, used=True
+        "example/used-skill", listed=True, read=True, used=True
     )
     stage.check_pass = True
 
     result = manager.set_current_stage_skill_usage({
-        "unittest/used-skill": {"list": True, "read": True, "use": True},
+        "example/used-skill": {"list": True, "read": True, "use": True},
     })
 
     assert "Optional stage Skill usage was recorded" in result
     assert stage.skill_list == {
-        "unittest/used-skill": [True, True, True],
-        "unittest/unused-skill": [False, False, False],
+        "example/used-skill": [True, True, True],
+        "example/unused-skill": [False, False, False],
     }
 
 
 def test_set_skill_usage_accepts_complete_forced_evidence(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
-    stage.skill_list = {"unittest/required-skill": [False, False, False]}
+    stage.skill_list = {"example/required-skill": [False, False, False]}
     stage.force_use_skill = True
     skill_dir = os.path.join(
         fc.get_workspace_skill_root(str(tmp_path)),
-        "unittest/required-skill",
+        "example/required-skill",
     )
     os.makedirs(skill_dir)
     open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8").close()
@@ -2220,45 +2231,39 @@ def test_set_skill_usage_accepts_complete_forced_evidence(tmp_path):
     manager.save_stage_info = lambda: None
     stage.check_pass = True
     stage.set_usage_skill_list(
-        "unittest/required-skill", listed=True, read=True
+        "example/required-skill", listed=True, read=True
     )
     stage.check_pass = True
 
     result = manager.set_current_stage_skill_usage({
-        "unittest/required-skill": {
+        "example/required-skill": {
             "list": True,
             "read": True,
             "use": False,
-            "reason": (
-                "No applicable Bug was confirmed; completed the Skill's no-Bug "
-                "branch without running its script."
-            ),
+            "reason": "No pending items require review.",
         },
     })
 
     assert result == (
         "All required stage Skills have complete usage evidence. "
-        "No-applicable-work was recorded for: unittest/required-skill."
+        "No-applicable-work was recorded for: example/required-skill."
     )
     assert stage.skill_list == {
-        "unittest/required-skill": [True, True, False],
+        "example/required-skill": [True, True, False],
     }
     assert stage.meta_data["skill_usage"]["validated"] is True
     assert stage.meta_data["skill_usage"]["reasons"] == {
-        "unittest/required-skill": (
-            "No applicable Bug was confirmed; completed the Skill's no-Bug "
-            "branch without running its script."
-        )
+        "example/required-skill": "No pending items require review."
     }
 
 
 def test_set_skill_usage_requires_check_for_current_forced_evidence(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
-    stage.skill_list = {"unittest/required-skill": [True, True, False]}
+    stage.skill_list = {"example/required-skill": [True, True, False]}
     stage.force_use_skill = True
     skill_dir = os.path.join(
         fc.get_workspace_skill_root(str(tmp_path)),
-        "unittest/required-skill",
+        "example/required-skill",
     )
     os.makedirs(skill_dir)
     open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8").close()
@@ -2268,11 +2273,11 @@ def test_set_skill_usage_requires_check_for_current_forced_evidence(tmp_path):
     manager.stages = [stage]
 
     result = manager.set_current_stage_skill_usage({
-        "unittest/required-skill": {
+        "example/required-skill": {
             "list": True,
             "read": True,
             "use": False,
-            "reason": "No applicable Bug exists in the current stage result.",
+            "reason": "No pending items require review.",
         },
     })
 
@@ -2282,11 +2287,11 @@ def test_set_skill_usage_requires_check_for_current_forced_evidence(tmp_path):
 
 def test_set_skill_usage_requires_reason_for_no_applicable_outcome(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
-    stage.skill_list = {"unittest/required-skill": [True, True, False]}
+    stage.skill_list = {"example/required-skill": [True, True, False]}
     stage.force_use_skill = True
     skill_dir = os.path.join(
         fc.get_workspace_skill_root(str(tmp_path)),
-        "unittest/required-skill",
+        "example/required-skill",
     )
     os.makedirs(skill_dir)
     open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8").close()
@@ -2297,7 +2302,7 @@ def test_set_skill_usage_requires_reason_for_no_applicable_outcome(tmp_path):
     stage.check_pass = True
 
     result = manager.set_current_stage_skill_usage({
-        "unittest/required-skill": {
+        "example/required-skill": {
             "list": True,
             "read": True,
             "use": False,
@@ -2310,31 +2315,31 @@ def test_set_skill_usage_requires_reason_for_no_applicable_outcome(tmp_path):
 
 def test_skill_usage_restore_accepts_only_current_evidence_contract(tmp_path):
     original = _make_precheck_gate_stage(tmp_path, [])
-    original.skill_list = {"unittest/required-skill": [True, True, False]}
+    original.skill_list = {"example/required-skill": [True, True, False]}
     original.force_use_skill = True
     original.meta_set_skill_usage(
         original.get_skill_usage(),
         validated=True,
-        reasons={"unittest/required-skill": "No applicable work remained."},
+        reasons={"example/required-skill": "No applicable work remained."},
     )
     persisted_meta = original.meta_data.copy()
 
     restored = _make_precheck_gate_stage(tmp_path, [])
-    restored.skill_list = {"unittest/required-skill": [False, False, False]}
+    restored.skill_list = {"example/required-skill": [False, False, False]}
     restored.force_use_skill = True
     restored.meta_data = persisted_meta
 
     assert restored.restore_skill_usage() is True
     assert restored.skill_list == {
-        "unittest/required-skill": [True, True, False]
+        "example/required-skill": [True, True, False]
     }
     assert restored.is_skill_usage_validated() is True
 
     stale = _make_precheck_gate_stage(tmp_path, [])
-    stale.skill_list = {"unittest/required-skill": [False, False, False]}
+    stale.skill_list = {"example/required-skill": [False, False, False]}
     stale.meta_data = {
         "skill_usage": {
-            "unittest/required-skill": {
+            "example/required-skill": {
                 "list": True,
                 "read": True,
                 "use": True,
@@ -2344,15 +2349,21 @@ def test_skill_usage_restore_accepts_only_current_evidence_contract(tmp_path):
 
     assert stale.restore_skill_usage() is False
     assert stale.skill_list == {
-        "unittest/required-skill": [False, False, False]
+        "example/required-skill": [False, False, False]
     }
     assert "skill_usage" not in stale.meta_data
 
 
-def test_stage_activation_invalidates_previous_current_test_report(tmp_path):
-    current_report = tmp_path / ".ucagent/current_test_report.json"
-    current_report.parent.mkdir()
-    current_report.write_text('{"stale": true}', encoding="utf-8")
+def test_stage_activation_invalidates_plugin_transient_result(tmp_path):
+    """Stage initialization calls the active plugin's hook with the workspace."""
+    transient = tmp_path / "example-result.json"
+    transient.write_text('{"stale": true}', encoding="utf-8")
+
+    def clear_result(workspace):
+        """Remove just this plugin's cached result before a stage starts."""
+        assert workspace == str(tmp_path)
+        transient.unlink()
+
     stage = VerifyStage.__new__(VerifyStage)
     stage.workspace = str(tmp_path)
     stage.pre_cmds = []
@@ -2362,20 +2373,21 @@ def test_stage_activation_invalidates_previous_current_test_report(tmp_path):
     stage.name = "new-stage"
     stage.reference_file_patterns = []
     stage.reference_files = {}
-    stage.vmanager = SimpleNamespace(runtime_hooks=[TestProtocolRuntimeHook()], stages=[stage], ucagent_info={})
+    stage.vmanager = SimpleNamespace(runtime_hooks=[SimpleNamespace(on_stage_start=clear_result)],
+                                     stages=[stage], ucagent_info={})
 
     stage.on_init()
 
-    assert not current_report.exists()
+    assert not transient.exists()
 
 
 def test_set_skill_usage_rejects_unobserved_claims(tmp_path):
     stage = _make_precheck_gate_stage(tmp_path, [])
-    stage.skill_list = {"unittest/required-skill": [True, True, False]}
+    stage.skill_list = {"example/required-skill": [True, True, False]}
     stage.force_use_skill = True
     skill_dir = os.path.join(
         fc.get_workspace_skill_root(str(tmp_path)),
-        "unittest/required-skill",
+        "example/required-skill",
     )
     os.makedirs(skill_dir)
     open(os.path.join(skill_dir, "SKILL.md"), "w", encoding="utf-8").close()
@@ -2385,11 +2397,11 @@ def test_set_skill_usage_rejects_unobserved_claims(tmp_path):
     manager.stages = [stage]
 
     result = manager.set_current_stage_skill_usage({
-        "unittest/required-skill": {"list": True, "read": True, "use": True},
+        "example/required-skill": {"list": True, "read": True, "use": True},
     })
 
     assert "has not passed `Check`" in result
-    assert stage.skill_list["unittest/required-skill"] == [True, True, False]
+    assert stage.skill_list["example/required-skill"] == [True, True, False]
 
 
 def test_stage_manager_warns_on_undeclared_stage_args():

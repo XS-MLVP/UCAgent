@@ -110,15 +110,15 @@ def test_cancellation_closes_real_provider_connection(stalled_http, responses, s
     assert not requests._thread.is_alive()
 
 
-def test_quit_cancels_actual_worker_graph_and_deduplicates_requests(tmp_path, stalled_http):
-    """Runtime shutdown reaches the worker HTTP request and preserves uncompleted stage state."""
+def test_quit_cancels_actual_sub_graph_and_deduplicates_requests(tmp_path, stalled_http):
+    """Runtime shutdown reaches the Sub HTTP request and preserves uncompleted stage state."""
     agent = make_agent(tmp_path, config_overrides={
         "common.agent.openai.api_mode": "chat_completions", "common.agent.openai.model_name": "test-model",
         "common.agent.openai.openai_api_key": "test-only", "common.agent.openai.openai_api_base": stalled_http.url,
         "common.agent.openai.max_retries": 0})
     host = RuntimeHost(agent, shutdown_timeout=1)
     host.start()
-    agent.multi_agent.submit({"plan_id": "waiting", "tasks": [{"id": "read", "instruction": "Wait for model"}]})
+    agent.multi_agent.submit({"plan_id": "waiting", "tasks": [{"task_ref": "read", "instruction": "Wait for model"}]})
     try:
         assert stalled_http.entered.wait(5)
         first_index = agent.stage_manager.stage_index
@@ -132,8 +132,8 @@ def test_quit_cancels_actual_worker_graph_and_deduplicates_requests(tmp_path, st
         assert agent.stage_manager.stage_index == first_index
         events = agent.multi_agent._events
         assert sum(e["event"] == "plan_cancel_requested" for e in events) == 1
-        worker_id = agent.multi_agent.plans["waiting"]["task_refs"]["read"]
-        assert agent.multi_agent.records[worker_id].state == "cancelled"
+        sub_id = agent.multi_agent.plans["waiting"]["task_refs"]["read"]
+        assert agent.multi_agent.records[sub_id].state == "cancelled"
     finally:
         host.request_shutdown()
         host.wait(3)
@@ -383,15 +383,15 @@ def test_stream_cancellation_closes_connection_after_first_token(stalled_http):
 
 
 def test_quit_cancels_all_parallel_model_connections(tmp_path, stalled_http):
-    """All parallel worker requests stop, rather than only the latest model session."""
-    agent = make_agent(tmp_path, max_subagents=2, config_overrides={
+    """All parallel Sub requests stop, rather than only the latest model session."""
+    agent = make_agent(tmp_path, max_parallel_subs=2, config_overrides={
         "common.agent.openai.api_mode": "chat_completions", "common.agent.openai.model_name": "test-model",
         "common.agent.openai.openai_api_key": "test-only", "common.agent.openai.openai_api_base": stalled_http.url,
         "common.agent.openai.max_retries": 0})
     host = RuntimeHost(agent, shutdown_timeout=1)
     host.start()
     agent.multi_agent.submit({"plan_id": "parallel", "scope": "task", "tasks": [
-        {"id": str(i), "instruction": "Write own result", "outputs": [f"out/{i}.md"]} for i in range(2)]})
+        {"task_ref": str(i), "instruction": "Write own result", "outputs": [f"out/{i}.md"]} for i in range(2)]})
     try:
         deadline = time.monotonic() + 5
         while stalled_http.connections < 2:

@@ -2,17 +2,17 @@
 # ACT4 工作流环境准备指南
 
 先按 `guide_doc/act4_resources_guide.md` 完成 `prepare_resources`，固定 ACT4、规范和目标源码版本。
-在 `prepare_environment` 用 ACT4Resources 读取该版本的依赖清单与 CI 安装说明，再探测、安装缺项并复验。环境准备不是测试验证，
+在 `prepare_environment` 读取所选版本的依赖清单与 CI 安装说明：生成流程使用已导入的 `riscv-arch-test/`，香山交付可通过 `ACT4Resources` 读取已选来源。接着探测、安装缺项并复验。环境准备不是测试验证，
 不得把“工具已安装”写成“资产已通过构建/运行”。
 
 ## 1. 操作顺序
 
-1. 检查当前 host probes。已存在且版本/能力满足选定输入的工具直接复用；准备动作也会核对既有输出中的工具证据和持久化安装，不自行复制工具到本轮目录。
-2. 只阅读当前工作流输入中依赖软件的安装说明；审查工作流此时不读取 CTP、coverpoints、testgen 或用例。
+1. 调用 `Check(stage_args={"action":"probe"})`，读取 `host.json` 和探测日志。提示需要计划是预期结果；先核对版本和能力再决定复用或安装。
+2. 只阅读所选输入的依赖清单和安装说明；已有 CTP、coverpoints、testgen 和用例的审查留在 `review_audit`。
 3. 创建下面完整 schema 的 `plan.yaml`，为每项写明版本依据、实测探测和复验规则。
-4. 对缺失的公开软件提供安装命令并实际执行；无公开安装介质、许可证或平台支持时写明原因。
+4. 对缺失的公开软件提供安装命令，再调用 `Check(stage_args={"action":"prepare"})` 执行计划；无公开安装介质、许可证或平台支持时写明原因。
 5. 检查 `receipt.json`、日志和摘要；安装后探测不匹配时不得标为可用。
-6. 完成环境阶段后再进入本工作流下一阶段。所有 shell 命令先 source 本工作流输出中的 `activate.sh`。
+6. 核对结果后调用 `Complete()`；运行后续需要这些工具的 shell 命令前，先 source 本工作流输出中的 `activate.sh`。
 
 ## 2. 安装计划格式
 
@@ -27,7 +27,7 @@ pip install --prefix、cp、mkdir、chmod；不支持在这里运行 mise/Ruby �
 后续原生验证仍必须实际执行。若探测命令成功但匹配失败，先检查字面版本与正则，不要直接重装。
 生成流程应按冻结的 `docs/ctp/Makefile` 核对渲染依赖；能运行 `asciidoctor-pdf --version` 不代表 Ruby 能加载该构建所要求的扩展（如 `asciidoctor-lists`）。
 
-两条生成路线的 `native_smoke` 选一个已有的小 suite 和一个 Sail 配置，不必使用待开发的扩展。
+两条生成路线必填 `native_smoke`，选一个已有的小 suite 和一个 `config/sail/<目标>/test_config.yaml`，不必使用待开发的扩展。
 不要在 `tools` 固定宿主机的 Verilator 版本。准备阶段会在 PATH 和用户工具目录 `~/.local/share/ucagent/act4/tools/verilator-*/bin` 中寻找同目录、同版本的 `verilator` 和 `verilator_coverage`，试用编译和分层读回参数，再执行冒烟测试。缺失时请操作者提供兼容的独立安装后重试，不修改系统默认版本。
 在导入基线的临时副本中实际编译并运行非空 ELF 集，再从独立工作目录收集并读回有 bin 的 Verilator 数据库。
 分别查看 `summary.md`、`smoke-*.log` 和 `receipt.json`。覆盖不可用不抵销成功的模型运行，也不是 0% 命中；
@@ -135,4 +135,4 @@ tools:
 `activate.sh` 仅为后续 shell 命令提供 PATH，不改 UCAgent 主进程环境。插件内部 review 和 handoff
 命令从验证后的收据加载同一 PATH；Python 项目依赖仍在隔离工作副本通过锁文件准备。
 
-模板和检查器使用与本指南一致的 schema；不可为兼容旧计划而自动转换其它字段名。
+若计划字段不符合契约，按 `guide_doc/act4_environment_guide.md section 2` 修正 `plan.yaml` 后重新准备。

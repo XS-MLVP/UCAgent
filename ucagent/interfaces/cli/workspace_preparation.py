@@ -3,7 +3,7 @@ from argparse import ArgumentTypeError
 import json
 
 
-def _json_object(value):
+def parse_preparation_options(value):
     """Parse a JSON object for the workflow's preparation options."""
     try:
         options = json.loads(value)
@@ -31,5 +31,5 @@ def add_preparation_arguments(parser):
     parser.add_argument("--source", required=True)
     parser.add_argument("--workspace", required=True)
     parser.add_argument("--dut", required=True)
-    parser.add_argument("--options", type=_json_object, default={})
+    parser.add_argument("--options", type=parse_preparation_options, default={})
     parser.add_argument("--timeout", type=_positive_int, default=900)

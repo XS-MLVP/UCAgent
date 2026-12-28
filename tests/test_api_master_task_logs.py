@@ -1,3 +1,4 @@
+from master_workspace_fixture import reserve_workspace, ready_workspace
 import os
 import json
 import shutil
@@ -22,15 +23,27 @@ from ucagent.interfaces.server.api_master.common import (
 from ucagent.util.config import Config
 
 
-def test_master_launch_workspace_defaults_to_master_workspace():
+@pytest.mark.parametrize("field", ["launch_type", "runtime"])
+def test_rejects_unknown_executor_fields(tmp_path, field):
+    """An obsolete executor field cannot accidentally select the default process."""
+    server = MasterApiServer(workspace=str(tmp_path))
+    try:
+        with pytest.raises(ValueError, match="launch_mode"):
+            server._normalized_launch_request({field: "docker"})
+        assert not server._tasks
+    finally:
+        server.stop()
+
+
+def test_task_reservation_uses_canonical_root():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
 
-        ws = server._create_workspace()
+        ws = reserve_workspace(server)
 
         assert ws["base_root"] == os.path.abspath(master_ws)
         assert ws["workspace_dir"].startswith(os.path.abspath(master_ws) + os.sep)
-        assert os.path.basename(ws["workspace_dir"]) == ws["workspace_id"]
+        assert os.path.basename(ws["workspace_dir"]) == ws["workspace_id"] + "@Adder@toffee-ut@ut"
         assert ws["task_id"] == ws["workspace_id"]
 
 
@@ -38,7 +51,7 @@ def test_task_record_reuses_launch_workspace_task_id():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
 
-        ws = server._create_workspace()
+        ws = reserve_workspace(server)
         task = server._create_task_record({
             "task_id": ws["task_id"],
             "workspace_id": ws["workspace_id"],
@@ -64,7 +77,7 @@ def test_master_server_uses_passed_config_for_launch_defaults():
         assert server._launch_cluster_config()["image"] == "123123123"
 
 
-def test_compiled_workspace_archive_uses_sync_workspace_ignore_patterns():
+def test_task_workspace_archive_uses_sync_workspace_ignore_patterns():
     with tempfile.TemporaryDirectory() as master_ws:
         cfg = Config({
             "launch": {"file_browser_roots": []},
@@ -73,33 +86,29 @@ def test_compiled_workspace_archive_uses_sync_workspace_ignore_patterns():
                     "ignore_patterns": [
                         "*.pyc",
                         "__pycache__",
-                        "uc_test_report/",
+                        "reports/",
                     ],
                 },
             },
         }).freeze()
         server = MasterApiServer(workspace=master_ws, cfg=cfg)
-        ws = server._create_workspace()
-        picker_workspace = ws["picker_workspace"]
-        os.makedirs(os.path.join(picker_workspace, "pkg", "__pycache__"), exist_ok=True)
-        os.makedirs(os.path.join(picker_workspace, "uc_test_report"), exist_ok=True)
-        with open(os.path.join(picker_workspace, "keep.txt"), "w", encoding="utf-8") as fh:
+        ws = reserve_workspace(server)
+        workspace_dir = ws["workspace_dir"]
+        os.makedirs(os.path.join(workspace_dir, "pkg", "__pycache__"), exist_ok=True)
+        os.makedirs(os.path.join(workspace_dir, "reports"), exist_ok=True)
+        with open(os.path.join(workspace_dir, "keep.txt"), "w", encoding="utf-8") as fh:
             fh.write("keep")
-        with open(os.path.join(picker_workspace, "pkg", "keep.py"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(workspace_dir, "pkg", "keep.py"), "w", encoding="utf-8") as fh:
             fh.write("keep")
-        with open(os.path.join(picker_workspace, "pkg", "module.pyc"), "wb") as fh:
+        with open(os.path.join(workspace_dir, "pkg", "module.pyc"), "wb") as fh:
             fh.write(b"ignored")
-        with open(os.path.join(picker_workspace, "pkg", "__pycache__", "module.pyc"), "wb") as fh:
+        with open(os.path.join(workspace_dir, "pkg", "__pycache__", "module.pyc"), "wb") as fh:
             fh.write(b"ignored")
-        with open(os.path.join(picker_workspace, "uc_test_report", "index.html"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(workspace_dir, "reports", "index.html"), "w", encoding="utf-8") as fh:
             fh.write("ignored")
-        ws["compile"] = {
-            "status": "success",
-            "simulator": "verilator",
-            "picker_workspace": picker_workspace,
-        }
+        ws["materialized"] = True
 
-        archive_path, _filename, temp_dir = server._create_compiled_workspace_archive(ws, "compiled")
+        archive_path, _filename, temp_dir = server._create_task_workspace_archive(ws, "compiled")
         try:
             with tarfile.open(archive_path, "r:gz") as tf:
                 names = set(tf.getnames())
@@ -111,23 +120,23 @@ def test_compiled_workspace_archive_uses_sync_workspace_ignore_patterns():
         assert "workspace/pkg/module.pyc" not in names
         assert "workspace/pkg/__pycache__" not in names
         assert "workspace/pkg/__pycache__/module.pyc" not in names
-        assert "workspace/uc_test_report" not in names
-        assert "workspace/uc_test_report/index.html" not in names
+        assert "workspace/reports" not in names
+        assert "workspace/reports/index.html" not in names
 
 
-def test_relaunch_ucagent_info_workspace_can_be_archived_without_compile():
+def test_task_archive_preserves_runtime_info():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
-        ws = server._create_workspace()
-        picker_workspace = ws["picker_workspace"]
-        os.makedirs(os.path.join(picker_workspace, ".ucagent"), exist_ok=True)
-        with open(os.path.join(picker_workspace, ".ucagent", "ucagent_info.json"), "w", encoding="utf-8") as fh:
+        ws = reserve_workspace(server)
+        workspace_dir = ws["workspace_dir"]
+        os.makedirs(os.path.join(workspace_dir, ".ucagent"), exist_ok=True)
+        with open(os.path.join(workspace_dir, ".ucagent", "ucagent_info.json"), "w", encoding="utf-8") as fh:
             json.dump({"dut_name": "Adder", "selected_module": "Adder"}, fh)
-        with open(os.path.join(picker_workspace, "keep.txt"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(workspace_dir, "keep.txt"), "w", encoding="utf-8") as fh:
             fh.write("keep")
-        ws["compile"] = {}
+        ws["materialized"] = True
 
-        archive_path, _filename, temp_dir = server._create_compiled_workspace_archive(ws, "relaunch")
+        archive_path, _filename, temp_dir = server._create_task_workspace_archive(ws, "relaunch")
         try:
             with tarfile.open(archive_path, "r:gz") as tf:
                 names = set(tf.getnames())
@@ -160,7 +169,7 @@ def test_master_source_overrides_process_launch_cli(monkeypatch):
 
         argv, _env = server._build_ucagent_command(
             {},
-            {"workspace_dir": master_ws, "picker_workspace": master_ws, "dut_name": "Adder"},
+            {"workspace_dir": master_ws, "workspace_dir": master_ws, "dut_name": "Adder"},
             {"host": "127.0.0.1", "port": 8765, "password": "pw"},
         )
 
@@ -173,7 +182,7 @@ def test_task_launch_command_preserves_human_mode():
 
         argv, _env = server._build_ucagent_command(
             {"human": True, "launch_mode": "docker_swarm"},
-            {"workspace_dir": master_ws, "picker_workspace": master_ws, "dut_name": "Adder"},
+            {"workspace_dir": master_ws, "workspace_dir": master_ws, "dut_name": "Adder"},
             {"host": "0.0.0.0", "port": 8765, "password": "pw"},
         )
 
@@ -190,7 +199,7 @@ def test_task_launch_command_preserves_skill_mode(use_skill, expected_option):
 
         argv, _env = server._build_ucagent_command(
             {"use_skill": use_skill},
-            {"workspace_dir": master_ws, "picker_workspace": master_ws, "dut_name": "Adder"},
+            {"workspace_dir": master_ws, "workspace_dir": master_ws, "dut_name": "Adder"},
             {"host": "0.0.0.0", "port": 8765, "password": "pw"},
         )
 
@@ -210,7 +219,7 @@ def test_task_launch_command_auto_selects_mcp_port_from_default_args():
 
         argv, _env = server._build_ucagent_command(
             server._normalized_launch_request({}),
-            {"workspace_dir": master_ws, "picker_workspace": master_ws, "dut_name": "Adder"},
+            {"workspace_dir": master_ws, "workspace_dir": master_ws, "dut_name": "Adder"},
             {"host": "0.0.0.0", "port": 8765, "password": "pw"},
         )
 
@@ -230,7 +239,7 @@ def test_task_launch_command_prefers_requested_mcp_port_over_default():
 
         argv, _env = server._build_ucagent_command(
             server._normalized_launch_request({"mcp_server_port": 5001}),
-            {"workspace_dir": master_ws, "picker_workspace": master_ws, "dut_name": "Adder"},
+            {"workspace_dir": master_ws, "workspace_dir": master_ws, "dut_name": "Adder"},
             {"host": "0.0.0.0", "port": 8765, "password": "pw"},
         )
 
@@ -257,7 +266,7 @@ def test_launch_request_env_overrides_default_env():
                     "PASS_SUGGESTION_MODEL": "web-model",
                 },
             },
-            {"workspace_dir": master_ws, "picker_workspace": master_ws, "dut_name": "Adder"},
+            {"workspace_dir": master_ws, "workspace_dir": master_ws, "dut_name": "Adder"},
             {"host": "127.0.0.1", "port": 8765, "password": "pw"},
         )
 
@@ -286,7 +295,7 @@ def test_launch_request_env_resolves_references_from_same_payload():
                     "ENABLE_LLM_PASS_SUGGESTION": "$ENABLE_LLM_SUGGESTION",
                 },
             },
-            {"workspace_dir": master_ws, "picker_workspace": master_ws, "dut_name": "Adder"},
+            {"workspace_dir": master_ws, "workspace_dir": master_ws, "dut_name": "Adder"},
             {"host": "127.0.0.1", "port": 8765, "password": "pw"},
         )
 
@@ -430,7 +439,7 @@ def test_docker_host_master_keeps_host_gateway_and_publishes_task_ports():
 
         argv, _env = server._build_ucagent_command(
             {"launch_mode": "docker", "use_zip_workspace": True, "task_id": "ws1"},
-            {"workspace_dir": master_ws, "picker_workspace": master_ws, "dut_name": "Adder"},
+            {"workspace_dir": master_ws, "workspace_dir": master_ws, "dut_name": "Adder"},
             {"host": "0.0.0.0", "port": 8765, "password": "pw"},
         )
 
@@ -475,7 +484,7 @@ def test_docker_container_master_uses_configured_network_alias_for_task():
 
         argv, _env = server._build_ucagent_command(
             {"launch_mode": "docker", "use_zip_workspace": True, "task_id": "ws1"},
-            {"workspace_dir": master_ws, "picker_workspace": master_ws, "dut_name": "Adder"},
+            {"workspace_dir": master_ws, "workspace_dir": master_ws, "dut_name": "Adder"},
             {"host": "0.0.0.0", "port": 8765, "password": "pw"},
             master_host,
         )
@@ -519,6 +528,57 @@ def test_swarm_task_cmd_proxy_uses_service_dns_over_agent_task_ip():
         assert task["cmd_api"]["tcp_url"] == "http://10.0.1.109:8765"
         assert task["cmd_api"]["base_url_internal"] == "http://127.0.0.1:8765"
         assert server._cmd_proxy_url(task, "api/status") == "http://ucagent-test-task:8765/api/status"
+
+
+def test_console_readiness_tracks_the_listener_without_blocking_task_start(tmp_path, monkeypatch):
+    """An optional console can come online late or become unavailable before process exit."""
+    server = MasterApiServer(workspace=str(tmp_path))
+    try:
+        task = server._create_task_record({
+            "task_id": "task-1", "launch_mode": "process",
+            "cmd_api": {"enabled": True, "port": 8765, "status": "starting"},
+            "terminal_api": {"enabled": False, "status": "stopped"},
+            "web_console": {"enabled": True, "port": 0, "status": "starting"},
+        })
+        task.update(process_status="starting", pid=os.getpid())
+        available = {8765}
+        monkeypatch.setattr(server, "_probe_child_service", lambda svc, task: svc.get("port") in available)
+        server._refresh_task_states()
+        assert task["process_status"] == "running" and task["web_console"]["status"] == "starting"
+        task["web_console"]["port"] = 8012
+        available.add(8012)
+        server._refresh_task_states()
+        assert task["web_console"]["status"] == "running"
+        available.remove(8012)
+        server._refresh_task_states()
+        assert task["process_status"] == "running" and task["web_console"]["status"] == "unavailable"
+        task.update(pid=None, process_status="stopping")
+        available.clear()
+        server._refresh_task_states()
+        assert task["process_status"] == "stopped" and task["web_console"]["status"] == "stopped"
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize("process,console", [("stopped", "running"), ("running", "unavailable")])
+def test_stale_console_links_never_reach_the_old_port(tmp_path, process, console):
+    """An old browser tab cannot reconnect to the former listener after shutdown."""
+    from starlette.websockets import WebSocketDisconnect
+
+    server = MasterApiServer(workspace=str(tmp_path))
+    try:
+        task = server._create_task_record({"task_id": "task-1", "web_console": {
+            "enabled": True, "port": 8012, "status": console}})
+        task["process_status"] = process
+        with TestClient(server._app) as client, patch.object(server, "_web_console_proxy_url") as upstream:
+            assert client.get("/task/task-1/web-console/").status_code == 503
+            with pytest.raises(WebSocketDisconnect) as closed:
+                with client.websocket_connect("/task/task-1/web-console/ws"):
+                    pytest.fail("Stale console accepted")
+            assert closed.value.code == 4503
+            upstream.assert_not_called()
+    finally:
+        server.stop()
 
 
 def test_swarm_task_finish_keeps_service_for_debug_logs():
@@ -572,7 +632,7 @@ def test_swarm_launch_removes_exited_same_name_service_before_create():
                 "env": {},
                 "mounts": [],
                 "network": "",
-                "picker_workspace": "/tmp",
+                "workspace_dir": "/tmp",
                 "command": ["ucagent", "/work", "Adder"],
             }
 
@@ -597,7 +657,7 @@ def test_swarm_launch_removes_exited_same_name_service_before_create():
             cluster = server._start_task_docker_swarm(
                 task,
                 {},
-                {"workspace_dir": master_ws, "picker_workspace": master_ws, "use_zip_workspace": False},
+                {"workspace_dir": master_ws, "workspace_dir": master_ws, "use_zip_workspace": False},
                 {"enabled": True, "port": 8765},
                 {"enabled": False},
                 {"enabled": False},
@@ -631,7 +691,7 @@ def test_swarm_launch_rejects_active_same_name_service():
                 "env": {},
                 "mounts": [],
                 "network": "",
-                "picker_workspace": "/tmp",
+                "workspace_dir": "/tmp",
                 "command": ["ucagent", "/work", "Adder"],
             }), \
                 patch.object(server, "_docker_swarm_service_state", return_value={
@@ -645,7 +705,7 @@ def test_swarm_launch_rejects_active_same_name_service():
                 server._start_task_docker_swarm(
                     task,
                     {},
-                    {"workspace_dir": master_ws, "picker_workspace": master_ws, "use_zip_workspace": False},
+                    {"workspace_dir": master_ws, "workspace_dir": master_ws, "use_zip_workspace": False},
                     {"enabled": True, "port": 8765},
                     {"enabled": False},
                     {"enabled": False},
@@ -694,22 +754,13 @@ def test_relaunch_drops_finished_old_task_record_before_launch():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
         client = TestClient(server._app)
-        ws = server._create_workspace()
+        ws = ready_workspace(server)
         workspace_id = ws["workspace_id"]
-        picker_workspace = ws["picker_workspace"]
-        os.makedirs(picker_workspace, exist_ok=True)
+        workspace_dir = ws["workspace_dir"]
+        os.makedirs(workspace_dir, exist_ok=True)
         with server._workspaces_lock:
             ws_locked = server._workspaces[workspace_id]
-            ws_locked["compile"] = {
-                "status": "success",
-                "simulator": "verilator",
-                "picker_workspace": picker_workspace,
-                "dut_name": "Adder",
-                "selected_module": "Adder",
-                "main_verilog_path": os.path.join(picker_workspace, "Adder.v"),
-                "compiled_main_verilog_path": os.path.join(picker_workspace, "Adder.v"),
-                "picker_extra_args": [],
-            }
+            ws_locked["materialized"] = True
         old_task = server._create_task_record(
             {
                 "task_id": ws["task_id"],
@@ -740,22 +791,22 @@ def test_relaunch_drops_finished_old_task_record_before_launch():
             )
 
         with patch.object(server, "_run_task_launch", side_effect=fake_run_launch):
-            response = client.post("/api/relaunch", json={"task_id": old_task["task_id"]})
+            response = client.post("/api/relaunch", json={"expected_client_id": old_task["client_id"], "task_id": old_task["task_id"]})
 
         assert response.status_code == 200
         assert launched[0]["task_id"] == old_task["task_id"]
         assert server._tasks[old_task["task_id"]]["process_status"] == "pending"
 
 
-def test_relaunch_ucagent_info_preserves_requested_zip_workspace():
+def test_relaunch_preserves_canonical_workspace():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
         client = TestClient(server._app)
-        ws = server._create_workspace()
+        ws = ready_workspace(server)
         workspace_id = ws["workspace_id"]
-        picker_workspace = ws["picker_workspace"]
-        os.makedirs(os.path.join(picker_workspace, ".ucagent"), exist_ok=True)
-        with open(os.path.join(picker_workspace, ".ucagent", "ucagent_info.json"), "w", encoding="utf-8") as fh:
+        workspace_dir = ws["workspace_dir"]
+        os.makedirs(os.path.join(workspace_dir, ".ucagent"), exist_ok=True)
+        with open(os.path.join(workspace_dir, ".ucagent", "ucagent_info.json"), "w", encoding="utf-8") as fh:
             json.dump({"dut_name": "Adder", "selected_module": "Adder"}, fh)
 
         old_task = server._create_task_record(
@@ -784,67 +835,32 @@ def test_relaunch_ucagent_info_preserves_requested_zip_workspace():
             )
 
         with patch.object(server, "_run_task_launch", side_effect=fake_run_launch):
-            response = client.post("/api/relaunch", json={"task_id": old_task["task_id"], "use_zip_workspace": True})
+            response = client.post("/api/relaunch", json={"expected_client_id": old_task["client_id"], "task_id": old_task["task_id"], "use_zip_workspace": True})
 
         assert response.status_code == 200
-        assert launched[0]["_relaunch_from_ucagent_info"] is True
-        assert launched[0]["use_zip_workspace"] is True
+        assert launched[0]["workspace_id"] == workspace_id
+        assert launched[0]["use_zip_workspace"] is False
 
 
-def test_manual_relaunch_workspace_uses_directory_name_for_ids():
-    with tempfile.TemporaryDirectory() as master_ws:
-        server = MasterApiServer(workspace=master_ws)
-        picker_workspace = os.path.join(master_ws, "my_1234", "workspace")
-        os.makedirs(os.path.join(picker_workspace, ".ucagent"), exist_ok=True)
-        with open(os.path.join(picker_workspace, ".ucagent", "ucagent_info.json"), "w", encoding="utf-8") as fh:
-            json.dump(
-                {
-                    "workspace_id": "my_1234",
-                    "task_id": "my_1234",
-                    "dut_name": "Adder",
-                    "selected_module": "Adder",
-                },
-                fh,
-            )
-
-        target = server._resolve_relaunch_target(sub_workspace="my_1234")
-
-        assert target["workspace_id"] == "my_1234"
-        assert target["task_id"] == "my_1234"
-        assert target["workspace"]["workspace_id"] == "my_1234"
-        assert target["workspace"]["task_id"] == "my_1234"
-        assert target["workspace"]["workspace_dir"] == os.path.join(master_ws, "my_1234")
-        assert target["workspace"]["picker_workspace"] == picker_workspace
+def test_manual_relaunch_reads_canonical_project_identity(tmp_path):
+    from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity
+    server = MasterApiServer(workspace=str(tmp_path))
+    task_id, root = allocate_task_workspace(tmp_path, "Adder", "toffee-ut:ut")
+    write_workspace_identity(root, "single", "Adder", task_id=task_id, workflow="toffee-ut:ut", prepared=True)
+    target = server._resolve_relaunch_target(sub_workspace=root.name)
+    assert target["task_id"] == task_id
+    assert target["workspace"]["workspace_dir"] == str(root)
+    server.stop()
 
 
-def test_manual_relaunch_workspace_rejects_stale_info_ids():
-    with tempfile.TemporaryDirectory() as master_ws:
-        server = MasterApiServer(workspace=master_ws)
-        picker_workspace = os.path.join(master_ws, "my_1234", "workspace")
-        os.makedirs(os.path.join(picker_workspace, ".ucagent"), exist_ok=True)
-        with open(os.path.join(picker_workspace, ".ucagent", "ucagent_info.json"), "w", encoding="utf-8") as fh:
-            json.dump(
-                {
-                    "workspace_id": "old_workspace_id",
-                    "task_id": "old_task_id",
-                    "dut_name": "Adder",
-                    "selected_module": "Adder",
-                },
-                fh,
-            )
-
-        try:
-            server._resolve_relaunch_target(sub_workspace="my_1234")
-        except ValueError as exc:
-            message = str(exc)
-        else:
-            raise AssertionError("Expected stale relaunch identity to be rejected")
-
-        assert "Relaunch workspace identity mismatch" in message
-        assert "old_workspace_id" in message
-        assert "old_task_id" in message
-        assert "my_1234" in message
-        assert ".ucagent/ucagent_info.json" in message
+def test_manual_relaunch_rejects_unregistered_directory(tmp_path):
+    server = MasterApiServer(workspace=str(tmp_path))
+    root = tmp_path / "unregistered/.ucagent"
+    root.mkdir(parents=True)
+    (root / "ucagent_info.json").write_text('{"dut_name":"Adder"}')
+    with pytest.raises(ValueError, match="prepared Single task"):
+        server._resolve_relaunch_target(sub_workspace="unregistered")
+    server.stop()
 
 
 def test_process_task_cmd_proxy_can_use_agent_reported_tcp_url():
@@ -870,6 +886,50 @@ def test_process_task_cmd_proxy_can_use_agent_reported_tcp_url():
 
         assert task["cmd_api"]["base_url_internal"] == "http://10.0.1.109:8765"
         assert server._cmd_proxy_url(task, "api/status") == "http://10.0.1.109:8765/api/status"
+
+
+def test_process_logs_remain_writable_without_master_readers(tmp_path):
+    """A local Single inherits append-only log files and can write without a Master reader."""
+    server = MasterApiServer(workspace=str(tmp_path))
+    try:
+        task = server._create_task_record({"workspace_dir": str(tmp_path), "cli_args_structured": {"agent_role": "single"},
+            "resolved_command": [sys.executable, "-c", "import sys; print('after restart'); print('err', file=sys.stderr)"]})
+        proc = server._start_task_process(task, os.environ.copy())
+        assert proc.wait(timeout=5) == 0
+        assert proc.stdout is None and proc.stderr is None
+        assert "after restart" in _tail_file(task["stdout_log_path"])
+        assert "err" in _tail_file(task["stderr_log_path"])
+    finally:
+        server.stop()
+
+
+def test_super_survives_disconnected_master_diagnostic_pipes():
+    """Simulate a vanished Master while a managed CLI is emitting commands and shutdown messages."""
+    import subprocess
+    import textwrap
+
+    program = textwrap.dedent("""
+        import sys
+        from ucagent.launcher import entry
+
+        def run():
+            "Emit diagnostic echoes after the parent has closed both read ends."
+            for stream in (sys.stdout, sys.stderr):
+                print('command', file=stream, flush=True)
+                print('shutdown', file=stream, flush=True)
+            return True
+
+        entry.run = run
+        entry.main()
+    """)
+    reader, writer = os.pipe()
+    os.close(reader)
+    with os.fdopen(writer, "wb") as sink, tempfile.TemporaryFile() as configuration:
+        fd = configuration.fileno()
+        result = subprocess.run([sys.executable, "-c", program],
+            env={**os.environ, "UCAGENT_LAUNCH_CONFIG_FD": str(fd)}, pass_fds=(fd,),
+            stdout=sink, stderr=sink, timeout=15, cwd=os.path.dirname(current_dir))
+    assert result.returncode == 0
 
 
 def test_master_task_log_capture_drains_fast_failed_process():
@@ -968,22 +1028,16 @@ def test_master_task_logs_show_normal_outer_logs_without_web_console_noise():
 def test_relaunch_ucagent_info_switches_between_config_backups():
     with tempfile.TemporaryDirectory() as master_ws:
         server = MasterApiServer(workspace=master_ws)
-        ws = server._create_workspace()
+        ws = ready_workspace(server)
         workspace_id = ws["workspace_id"]
-        picker_workspace = ws["picker_workspace"]
-        info_dir = os.path.join(picker_workspace, ".ucagent")
+        workspace_dir = ws["workspace_dir"]
+        info_dir = os.path.join(workspace_dir, ".ucagent")
         info_path = os.path.join(info_dir, "ucagent_info.json")
         os.makedirs(info_dir, exist_ok=True)
 
         with server._workspaces_lock:
             ws_locked = server._workspaces[workspace_id]
-            ws_locked["compile"] = {
-                "status": "success",
-                "simulator": "verilator",
-                "picker_workspace": picker_workspace,
-                "dut_name": "Adder",
-                "selected_module": "Adder",
-            }
+            ws_locked["materialized"] = True
 
         with open(info_path, "w", encoding="utf-8") as fh:
             json.dump({"config_file": "config_a.yaml", "stage_index": 3, "a_state": True}, fh)
@@ -1044,7 +1098,7 @@ def test_agent_list_keeps_cached_launch_task_id_after_task_record_delete():
         task = server._create_task_record({"task_id": "task-1", "client_id": "agent-1"})
         task["process_status"] = "stopped"
 
-        removed = client.delete("/api/task/task-1")
+        removed = client.delete("/api/task/task-1", params={"expected_client_id": "agent-1"})
         assert removed.status_code == 200
 
         response = client.get("/api/agents")
@@ -1089,3 +1143,73 @@ def test_master_registration_keeps_zero_index_and_structured_stage_details(tmp_p
             assert record["current_stage_index"] == index
             assert record["task_list"]["task_list"]["stage_list"] == rows
     assert client.get("/static/share/stage-view.js").status_code == 200
+
+
+@pytest.mark.parametrize("mode", ["docker", "docker_swarm", "k8s"])
+@pytest.mark.parametrize("cli", [True, False])
+def test_container_management_settings_are_a_read_only_file(tmp_path, monkeypatch, mode, cli):
+    """Check file and directory flags in every executor's actual launch arguments."""
+    from unittest.mock import MagicMock
+    server = MasterApiServer(workspace=str(tmp_path))
+    monkeypatch.delenv("UCAGENT_MASTER_SOURCE", raising=False)
+    prepared = ready_workspace(server)
+    settings = tmp_path / ".ucagent/setting.yaml"
+    settings.write_text("runtime_options:\n  ut_workers: 7\n")
+    target = str(settings)
+    task = {"task_id": prepared["task_id"], "resolved_command": ["python", "ucagent.py", "/task", "Adder"],
+            "stdout_log_path": "", "stderr_log_path": ""}
+    mounts = server._cluster_mounts(prepared)
+    assert (target, target) in mounts
+    assert not any(source in {str(tmp_path), str(settings.parent)} for source, _ in mounts)
+    assert (target, target) not in server._cluster_mounts({**prepared, "use_zip_workspace": True})
+    monkeypatch.setattr(server, "_docker_cli_available", lambda: cli)
+    client = MagicMock()
+    client.containers.run.return_value.id = "test"
+    client.api.create_service.return_value = {"ID": "test"}
+    client.api.inspect_service.return_value = {"Spec": {"TaskTemplate": {"Networks": [{"Target": "ucagent_net"}]}}}
+    monkeypatch.setattr(server, "_docker_sdk_client", lambda: client)
+    monkeypatch.setattr(server, "_write_docker_env_file", lambda *args: "/tmp/unused")
+    monkeypatch.setattr(server, "_start_external_log_capture", lambda *args: None)
+    monkeypatch.setattr(server, "_docker_sdk_log_capture", lambda *args: None)
+    monkeypatch.setattr(server, "_remove_exited_swarm_service_before_launch", lambda *args: None)
+    commands = []
+    def execute(argv, **kwargs):
+        """Capture the Docker command without contacting an executor."""
+        commands.append(argv)
+        return 0, "test", ""
+    monkeypatch.setattr(server, "_run_control_command", execute)
+    args = task, {}, prepared, {}, {}, {}
+    if mode == "k8s":
+        pod = server._k8s_manifest(*args)["spec"]["template"]["spec"]
+        volume = next(vol for vol in pod["volumes"] if vol["hostPath"]["path"] == target)
+        assert volume["hostPath"]["type"] == "File"
+        bindings = {vol["mountPath"]: vol for vol in pod["containers"][0]["volumeMounts"]}
+        assert bindings[target]["readOnly"] and not bindings[prepared["workspace_dir"]]["readOnly"]
+    else:
+        getattr(server, "_start_task_" + mode)(*args)
+        if cli:
+            assert f"type=bind,source={target},target={target},readonly" in commands[0]
+        elif mode == "docker":
+            volumes = client.containers.run.call_args.kwargs["volumes"]
+            assert volumes[target] == {"bind": target, "mode": "ro"}
+            assert volumes[prepared["workspace_dir"]]["mode"] == "rw"
+        else:
+            mounts = client.api.create_service.call_args.kwargs["task_template"]["ContainerSpec"]["Mounts"]
+            assert [item["Target"] for item in mounts if item["ReadOnly"]] == [target]
+    server.stop()
+
+
+def test_refuse_redirected_or_conflicting_management_settings(tmp_path, monkeypatch):
+    """An implicit bind must not follow a link or conflict with a wider writable mount."""
+    server = MasterApiServer(workspace=str(tmp_path))
+    prepared = ready_workspace(server)
+    settings = tmp_path / ".ucagent/setting.yaml"
+    settings.symlink_to(tmp_path / "other.yaml")
+    with pytest.raises(ValueError, match="non-symlink"):
+        server._cluster_mounts(prepared)
+    settings.unlink()
+    settings.write_text("{}")
+    monkeypatch.setattr(server, "_launch_cluster_config", lambda: {"extra_mounts": [f"{tmp_path}:{tmp_path}"]})
+    with pytest.raises(ValueError, match="conflicts"):
+        server._cluster_launch_context({}, {}, prepared, "docker")
+    server.stop()

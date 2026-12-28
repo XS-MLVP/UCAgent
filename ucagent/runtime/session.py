@@ -83,10 +83,17 @@ class RuntimeSession:
                 "enabled" if self._history_writable else "disabled")
         self.host.output.subscribe(self.queue_output, replay=True)
         self.host.messages.subscribe(self.queue_message, replay=True)
+        self.host.events.subscribe_commands(self._receive_command)
         self.host.add_cleanup(self.close)
+
+    def _receive_command(self, row):
+        """Local submissions render inline, other sessions publish a shared receipt."""
+        if row["session_id"] != self.session.id and not row.get("sub_id"):
+            self.queue_output(row["text"])
 
     def close(self):
         """Release only this session's subscriptions, leaving tasks and services untouched."""
+        self.host.events.unsubscribe_commands(self._receive_command)
         self.host.output.unsubscribe(self.queue_output)
         self.host.messages.unsubscribe(self.queue_message)
 

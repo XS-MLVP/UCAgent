@@ -280,10 +280,12 @@ flowchart LR
 | 文档状态 | Draft / Review / Frozen |
 | RTL/source 基线 | `[full commit or source digest]` |
 | 适用配置 | `[config]` |
-| RTL 生成状态 | `[success / partial / failed]` |
+| RTL 生成状态 | `[success / partial / provided]` |
 | RTL 证据 | `[manifest path, hash, port count]` |
 | Mermaid 图形源码 | `[Markdown code fence count]` |
 | 生成日期 | `[YYYY-MM-DD]` |
+
+<!-- GENERATOR: RTL 生成状态填写 manifest 中的事实。香山为 success 或 partial；通用 RTL 为 provided。 -->
 
 | 范围或条件 | 裁定 | 理由 / 证据 |
 | --- | --- | --- |

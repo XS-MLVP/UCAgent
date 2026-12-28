@@ -47,6 +47,26 @@ def test_terminal_hook_without_stop_message_is_success(tmp_path: Path) -> None:
     assert result.stderr == ""
 
 
+def test_hook_and_saved_workspace_follow_the_selected_progress(tmp_path):
+    """An exited default workflow must not stop its active scoped task."""
+    from ucagent.runtime.workspace.access import is_workspace, load_info
+    from ucagent.util.config import Config, save_runtime_config
+    from ucagent.util.functions import save_ucagent_info
+
+    cfg = Config({"vmanager": {"progress_file": "scoped.json"}})
+    cfg._temp_cfg = {"DUT": "DUT", "OUT": "output"}
+    save_runtime_config(str(tmp_path), cfg)
+    active = {"stage_index": 0, "is_agent_exit": False}
+    save_ucagent_info(tmp_path, active, file_name="scoped.json")
+    assert is_workspace(tmp_path)
+    save_ucagent_info(tmp_path, {"stage_index": 1, "is_agent_exit": True})
+    assert load_info(tmp_path) == active
+    config = tmp_path / "hook.yaml"
+    config.write_text("hooks:\n  continue: keep-going\n  stop: done\n", encoding="utf-8")
+    result = _run_hook(tmp_path, config, "continue|stop")
+    assert result.returncode == 0 and result.stdout.strip() == "keep-going", result.stderr
+
+
 def test_active_hook_without_continue_message_is_failure(tmp_path: Path) -> None:
     """An active run with a missing continue prompt must remain diagnosable."""
 

@@ -23,7 +23,7 @@ This Code applies to all community spaces—online or offline—including reposi
 
 Project maintainers are responsible for clarifying and enforcing this Code. They may take appropriate corrective action in response to unacceptable behavior, including warning, temporary suspension, or permanent removal from community spaces.
 
-If you witness or experience a violation of this Code, please report it via a repository issue marked as confidential or by contacting the maintainers privately. Reports will be reviewed promptly and kept confidential to the extent possible.
+If you witness or experience a violation of this Code, please contact the maintainers privately at `unitychip@bosc.ac.cn`. Reports will be reviewed promptly and kept confidential to the extent possible.
 
 ## Alignment with the Project License
 

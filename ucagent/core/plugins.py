@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
+from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 import yaml
 
@@ -112,14 +113,58 @@ class PluginWorkflow:
     purpose: str = ""
     inputs: Mapping[str, str] = field(default_factory=dict)
     outputs: Mapping[str, str] = field(default_factory=dict)
+    skill_packages: Mapping[str, str] = field(default_factory=dict)
+    in_place_for: tuple[str, ...] = ()
+    validate_launch_source: Callable | None = None
+    launch_source_help: str = ""
+    source_categories: Mapping[str, str] = field(default_factory=dict)
+    source_suffixes: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    required_source_categories: tuple[str, ...] = ()
+    validate_launch_settings: Callable | None = None
+    manual_launch: bool = True
+    resume_blocker: str = ""
 
     def __post_init__(self):
         """Normalize optional catalog metadata without registering any business tools."""
+        if not isinstance(self.in_place_for, tuple) or any(
+            not isinstance(name, str) or not _PLUGIN_NAME_RE.fullmatch(name) for name in self.in_place_for
+        ):
+            raise PluginError("Workflow in_place_for must contain workflow names from this application")
+        if not isinstance(self.skill_packages, Mapping) or any(
+            not isinstance(dist, str) or not _PLUGIN_NAME_RE.fullmatch(dist)
+            or not isinstance(package, str) or not package.isidentifier()
+            for dist, package in self.skill_packages.items()
+        ):
+            raise PluginError("Workflow skill_packages must map distribution names to top-level package names")
         for name in ("inputs", "outputs"):
             value = getattr(self, name)
             if not isinstance(value, Mapping) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in value.items()):
                 raise PluginError(f"Workflow {name} must map file paths to descriptions")
         from ucagent.core.workspace.preparation import PreparationOptions
+        if self.validate_launch_source is not None and not callable(self.validate_launch_source):
+            raise PluginError("Workflow validate_launch_source must be callable")
+        if not isinstance(self.launch_source_help, str):
+            raise PluginError("Workflow launch_source_help must be a string")
+        if not isinstance(self.resume_blocker, str):
+            raise PluginError("Workflow resume_blocker must be a string")
+        if type(self.manual_launch) is not bool:
+            raise PluginError("Workflow manual_launch must be a boolean")
+        if self.validate_launch_settings is not None and not callable(self.validate_launch_settings):
+            raise PluginError("Workflow validate_launch_settings must be callable")
+        if (not isinstance(self.source_categories, Mapping)
+                or any(not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", key)
+                       or key in {"config", "misc"} or not isinstance(label, str) or not label.strip()
+                       for key, label in self.source_categories.items())):
+            raise PluginError("Workflow source_categories must map role IDs to labels, excluding config and misc")
+        if (not isinstance(self.source_suffixes, Mapping)
+                or any(role not in self.source_categories or not isinstance(suffixes, tuple)
+                       or any(not isinstance(value, str) or not value for value in suffixes)
+                       for role, suffixes in self.source_suffixes.items())):
+            raise PluginError("Workflow source_suffixes must map declared categories to tuples of filename suffixes")
+        if (not isinstance(self.required_source_categories, tuple)
+                or any(not isinstance(name, str) or name not in self.source_categories for name in self.required_source_categories)
+                or len(set(self.required_source_categories)) != len(self.required_source_categories)):
+            raise PluginError("Workflow required_source_categories must be a tuple of unique declared tags")
         if self.prepare_workspace is not None and not callable(self.prepare_workspace):
             raise PluginError("Workflow prepare_workspace must be callable")
         if self.preparation_schema is not None and (not isinstance(self.preparation_schema, type) or
@@ -483,13 +528,15 @@ def configured_plugin_search_paths(cfg: Any) -> tuple[Path, ...]:
         values = []
     if not isinstance(values, list):
         raise PluginError("Configuration value plugin.search_paths must be a list")
+    source = Path(cfg.__dict__.get("_config_sources", {}).get("plugin.search_paths", ""))
+    base = source.parent.parent if source.parts[-2:] == (".ucagent", "setting.yaml") else Path.cwd()
     paths = []
     for value in values:
         if not isinstance(value, str) or not value.strip():
             raise PluginError(
                 "Configuration value plugin.search_paths must contain non-empty strings"
             )
-        paths.append(Path(value).expanduser().resolve())
+        paths.append((base / Path(value).expanduser()).resolve())
     _local_plugin_manifests(paths)
     return tuple(paths)
 
@@ -802,6 +849,12 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
         workflow_python_requirements = _validate_python_requirements(
             owner, workflow.python_requirements, check_dependencies=False
         )
+        if workflow.skill_packages:
+            dependencies = {canonicalize_name(Requirement(req).name)
+                            for req in (*plugin.python_requirements, *workflow_python_requirements)}
+            for dist in workflow.skill_packages:
+                if canonicalize_name(dist) not in dependencies:
+                    raise PluginError(f"{owner} Skill distribution must be a declared dependency: {dist}")
         workflow_command_requirements = _validate_command_requirements(
             owner, workflow.command_requirements, check_dependencies=False
         )
@@ -847,6 +900,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                     _resolve_skill_root(root, Path(path), "workflow skill")
                     for path in workflow.skill_paths
                 ),
+                skill_packages=dict(workflow.skill_packages), in_place_for=workflow.in_place_for,
                 python_requirements=workflow_python_requirements,
                 command_requirements=workflow_command_requirements,
                 template_target=workflow.template_target,
@@ -854,8 +908,17 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                 runtime_config_keys=workflow_runtime_config_keys,
                 purpose=workflow.purpose, inputs=dict(workflow.inputs), outputs=dict(workflow.outputs),
                 prepare_workspace=workflow.prepare_workspace, preparation_schema=workflow.preparation_schema,
+                validate_launch_source=workflow.validate_launch_source, launch_source_help=workflow.launch_source_help,
+                source_categories=workflow.source_categories, source_suffixes=workflow.source_suffixes,
+                required_source_categories=workflow.required_source_categories,
+                validate_launch_settings=workflow.validate_launch_settings, manual_launch=workflow.manual_launch,
+                resume_blocker=workflow.resume_blocker,
             )
         )
+    for workflow in plugin.workflows:
+        missing = set(workflow.in_place_for) - workflow_names
+        if missing:
+            raise PluginError(f"Workflow {workflow.name!r} references unknown in_place_for workflows: {sorted(missing)}")
     if plugin.default_workflow is not None and (
         not isinstance(plugin.default_workflow, str) or plugin.default_workflow not in workflow_names
     ):
@@ -933,7 +996,7 @@ def _load_local_plugin(path: Path, *, check_dependencies: bool) -> LoadedPlugin:
         root, Path(python_path_values[0]), "python_path", directory=True
     )
     # Later python_path entries name sibling import roots, e.g. a dependency
-    # plugin's src like ../UnitTest/src; unlike the first entry they may escape
+    # plugin's src like ../OtherApplication/src; unlike the first entry they may escape
     # the plugin project directory.
     extra_paths = []
     for value in python_path_values[1:]:
@@ -1311,6 +1374,7 @@ def load_pointer_workflow_plugin(
 def collect_plugin_resources(
     plugins: Sequence[LoadedPlugin],
     selected_workflow: tuple[LoadedPlugin, PluginWorkflow] | None = None,
+    *, include_package_skills: bool = True,
 ) -> tuple[list[Path], list[tuple[str, Path]]]:
     """Collect active plugin resources plus resources from one selected workflow."""
 
@@ -1365,6 +1429,26 @@ def collect_plugin_resources(
             workflow.guide_doc_paths,
             workflow.skill_paths,
         )
+        if include_package_skills:
+            for dist, package in workflow.skill_packages.items():
+                try:
+                    distribution = metadata.distribution(dist)
+                except metadata.PackageNotFoundError:
+                    continue
+                root = Path(distribution.locate_file(package)).resolve()
+                directory = root / 'skills'
+                if not directory.is_dir():
+                    continue
+                # A namespace shared by distributions must not contribute unrelated skills.
+                owned = {str(f) for f in distribution.files or () if str(f).startswith(f'{package}/skills/')}
+                if not any(f.endswith('/SKILL.md') and Path(distribution.locate_file(f)).is_file() for f in owned):
+                    continue
+                if directory.is_symlink() or any(
+                    p.is_symlink() or (p.is_file() and f'{package}/{p.relative_to(root).as_posix()}' not in owned)
+                    for p in directory.rglob('*')
+                ):
+                    raise PluginError(f"Unexpected resource in installed Skill collection: {directory}")
+                append_resources(loaded.plugin.name, (), (_resolve_skill_root(root, directory, 'package skill'),))
     return guide_docs, skills
 
 
@@ -1400,9 +1484,13 @@ def create_plugin_manager_tools_registry(
     """Build the selected plugins' stage manager-tool registry by tool name.
 
     The same manager-tool class may arrive through several plugins (a shared
-    library referenced by both); only a name collision between different
-    classes is an error.
+    library referenced by both). Distinct plugin classes must not share a
+    name. Task assembly checks the tools enabled for that particular task.
     """
+    if not any(loaded.plugin.manager_tools for loaded in plugins):
+        return {}
+    from ucagent.core.stage.vmanager import ManagerTool
+
     registry: dict[str, type[Any]] = {}
     owners: dict[str, str] = {}
     for loaded in plugins:
@@ -1411,13 +1499,24 @@ def create_plugin_manager_tools_registry(
                 raise PluginError(
                     f"Plugin {loaded.plugin.name!r} manager_tools must be classes"
                 )
-            # Manager tools are pydantic tools: their ``name`` only exists on
-            # instances, so read it from a throwaway unbound instance.
-            tool_name = tool_class().name
-            if not isinstance(tool_name, str) or not tool_name.strip():
+            if not issubclass(tool_class, ManagerTool):
                 raise PluginError(
                     f"Plugin {loaded.plugin.name!r} manager tool "
-                    f"{tool_class.__name__!r} has no tool name"
+                    f"{tool_class.__name__!r} must subclass ManagerTool"
+                )
+            # Manager tools are pydantic tools: their ``name`` only exists on
+            # instances, so read it from a throwaway unbound instance.
+            try:
+                tool_name = tool_class().name
+            except (TypeError, ValueError) as exc:
+                raise PluginError(
+                    f"Plugin {loaded.plugin.name!r} manager tool "
+                    f"{tool_class.__name__!r} must be constructible without arguments"
+                ) from exc
+            if not isinstance(tool_name, str) or not tool_name or tool_name != tool_name.strip():
+                raise PluginError(
+                    f"Plugin {loaded.plugin.name!r} manager tool "
+                    f"{tool_class.__name__!r} needs a nonempty name without surrounding whitespace"
                 )
             if tool_name in registry:
                 if registry[tool_name] is not tool_class:
@@ -1440,7 +1539,7 @@ def create_plugin_runtime_hooks(plugins: Sequence[LoadedPlugin]) -> list[Any]:
     returns a callback for changed, non-secret live execution summaries, or None.
     For autonomous StageWork, an optional
     ``stage_work_handoff_blocker(manager)`` runs before an external-input
-    pause or a completed-stage exit. It must be read-only and return None
+    pause on unfinished stages. It must be read-only and return None
     (no objection) or a nonempty continuation instruction. A veto is subject
     to existing stall limits and does not approve a check, exit or human review.
     The same hook class registered through several plugins instantiates once.
@@ -1513,7 +1612,7 @@ def plugin_summary(loaded: LoadedPlugin) -> dict[str, Any]:
         "source": loaded.source,
         "tool_factories": len(plugin.tool_factories),
         "checkers": [checker.__name__ for checker in plugin.checkers],
-        "manager_tools": [tool_class().name for tool_class in plugin.manager_tools],
+        "manager_tools": list(create_plugin_manager_tools_registry([loaded])),
         "runtime_hooks": [factory.__name__ for factory in plugin.runtime_hooks],
         "command_factories": [factory.__name__ for factory in plugin.command_factories],
         "launch_hooks": [
@@ -1546,6 +1645,7 @@ def plugin_summary(loaded: LoadedPlugin) -> dict[str, Any]:
                 "skills": [
                     str(path.relative_to(plugin.root)) for path in workflow.skill_paths
                 ],
+                "skill_packages": dict(workflow.skill_packages),
                 "python_requirements": list(workflow.python_requirements),
                 "command_requirements": [
                     {

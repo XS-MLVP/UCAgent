@@ -13,7 +13,7 @@ authors = [
     {name = "XS-MLVP", email = "unitychip@bosc.ac.cn"},
 ]
 dependencies = [
-    "UCAgent",
+    "UCAgent>=2.6.0,<4.0.0",
 ]
 
 [project.entry-points."ucagent.plugins"]

@@ -12,8 +12,8 @@ from test_master_managed import managed, prepare
 from test_multi_launch import process_fixture
 from test_multi_agent import agent
 from ucagent.core.multi_agent.super_agent.service import MultiAgentService
-from ucagent.core.multi_agent.super_agent.view import WorkerSnapshotChanged
-from ucagent.runtime.agent_view import runtime_agent_snapshot, runtime_agent_display, runtime_worker_snapshot
+from ucagent.core.multi_agent.super_agent.view import SubSnapshotChanged
+from ucagent.runtime.agent_view import runtime_agent_snapshot, runtime_agent_display, runtime_sub_snapshot
 from ucagent.runtime.task_contracts import TaskUnavailable
 from ucagent.util.config import Config
 
@@ -107,7 +107,7 @@ def test_shutdown_rejects_a_start_that_is_still_resolving_inputs(runtime, monkey
     """A start admitted before closing cannot publish a late task after its input lookup returns."""
     if existing:
         task = start(runtime)["task_id"]
-        runtime.client.rows[task].update(role="single", process_status="stopped")
+        runtime.client.rows[task].update(agent_role="single", process_status="stopped")
     before = copy.deepcopy(runtime.client.rows)
     lookup = runtime.client.tasks
     def finish_lookup(**filters):
@@ -197,51 +197,54 @@ def test_guidance_returns_real_operation_and_continuation_succeeds(view, runtime
 
 
 @pytest.fixture
-def capture_host():
+def capture_host(tmp_path):
     """Keep the real capture owner while controlling a retry at the file-snapshot boundary."""
     service = MultiAgentService.__new__(MultiAgentService)
     service._cv = threading.RLock()
-    record = SimpleNamespace(key='stage-001-build-sub-001', attempt=1, state='running', plan_id='plan',
+    record = SimpleNamespace(key='stage-001-build-sub-001', sub_attempt=1, state='running', plan_id='plan',
                              display_state={'statistics': {'Tool Calls': 1}})
     service.records = {record.key: record}
-    record.worker = SimpleNamespace(display=SimpleNamespace(snapshot=lambda: {'statistics': {'Tool Calls': 1}}))
-    service.status = lambda plan_id=None: {'tasks': [{'task_id': record.key, 'attempt': record.attempt,
+    record.sub = SimpleNamespace(isolated=False, display=SimpleNamespace(snapshot=lambda: {'statistics': {'Tool Calls': 1}}))
+    service.status = lambda plan_id=None: {'tasks': [{'sub_id': record.key, 'sub_attempt': record.sub_attempt,
         'state': record.state, 'stage_index': 0, 'display_name': '1-build-1'}]}
     service.recovery_status = lambda: {}
     service.stage_issues = lambda: []
     service.operator_instructions = []
-    host = SimpleNamespace(agent=SimpleNamespace(multi_agent=service, cfg=Config({
+    host = SimpleNamespace(agent=SimpleNamespace(multi_agent=service, workspace=str(tmp_path), cfg=Config({
         'agent_run': {'task_id': 'task', 'client_id': 'run'}, 'agent': {'backend': {'key_name': 'blank'}}})),
+        events=SimpleNamespace(identity={'task_id': 'task', 'client_id': 'run', 'agent_role': 'super'}),
         snapshot=lambda: {'instance': 'ready', 'execution': 'running'},
         operations=SimpleNamespace(stages=None), registry=SimpleNamespace(describe=lambda: []),
         controller=SimpleNamespace(mission_info=lambda **kw: {}, status=lambda: {},
                                   changed_files=lambda **kw: [], tool_list=lambda **kw: []))
+    host.controller.agent = host.agent
     return host, service, record
 
 
-@pytest.mark.parametrize('reader', ['tree', 'worker', 'persistent'])
-def test_snapshot_retries_without_mixing_worker_attempts(capture_host, reader):
+@pytest.mark.parametrize('reader', ['tree', 'sub', 'persistent'])
+def test_snapshot_retries_without_mixing_sub_attempts(capture_host, reader):
     """A retry between the scheduler read and telemetry capture cannot splice old counters into the new run."""
     host, service, record = capture_host
     calls = []
     def transition():
         """Start attempt two exactly while the first attempt's display is being read."""
         calls.append('old')
-        record.attempt = 2
-        record.worker = SimpleNamespace(display=SimpleNamespace(snapshot=lambda: {'statistics': {'Tool Calls': 2}}))
+        record.sub_attempt = 2
+        record.sub = SimpleNamespace(isolated=True, display=SimpleNamespace(snapshot=lambda: {'statistics': {'Tool Calls': 2}}))
         return {'statistics': {'Tool Calls': 1}}
-    record.worker.display.snapshot = transition
+    record.sub.display.snapshot = transition
     if reader == 'tree':
         child = runtime_agent_snapshot(host)['children'][0]
-    elif reader == 'worker':
-        child = runtime_worker_snapshot(host, record.key)
+    elif reader == 'sub':
+        child = runtime_sub_snapshot(host, record.key)
     else:
         child = runtime_agent_display(host, {'mission_name': 'Super', 'task_index': 0,
                                             'task_list': {'stage_list': []}})['children'][0]
     assert calls == ['old']
-    assert child['attempt'] == 2 and child['statistics']['Tool Calls'] == 2
+    assert child['sub_attempt'] == 2 and child['statistics']['Tool Calls'] == 2
+    assert child['workspace_active'] and child['workspace_mode'] == 'isolated'
     assert child['status'] == 'running' and child['client_id'] == 'run'
-    assert child['task_id'] == 'task' and child['role'] == 'sub'
+    assert child['task_id'] == 'task' and child['agent_role'] == 'sub'
 
 
 def test_snapshot_retry_is_bounded_and_does_not_return_mixed_facts(capture_host):
@@ -250,23 +253,23 @@ def test_snapshot_retry_is_bounded_and_does_not_return_mixed_facts(capture_host)
     calls = []
     def transition():
         """Advance the attempt on every capture to exhaust the bounded retry."""
-        calls.append(record.attempt)
-        record.attempt += 1
+        calls.append(record.sub_attempt)
+        record.sub_attempt += 1
         return {'statistics': {'Tool Calls': 99}}
-    record.worker.display.snapshot = transition
-    with pytest.raises(WorkerSnapshotChanged):
-        service.worker_snapshots(record.key)
+    record.sub.display.snapshot = transition
+    with pytest.raises(SubSnapshotChanged):
+        service.sub_snapshots(record.key)
     assert calls == [1, 2, 3]
 
 
-@pytest.mark.parametrize('path', ['/api/runtime/status', '/api/runtime/worker/sub'])
+@pytest.mark.parametrize('path', ['/api/runtime/status', '/api/runtime/sub/sub'])
 def test_unstable_snapshot_returns_retryable_http_status(view, monkeypatch, path):
     """Both live read routes report a transient snapshot conflict without a false empty result."""
     _, http = view
     def unstable(*args, **kwargs):
         """Fail capture after its retry budget is exhausted."""
-        raise WorkerSnapshotChanged('Sub execution changed during capture; refresh task status.')
-    name = 'runtime_worker_snapshot' if '/worker/' in path else 'runtime_agent_snapshot'
+        raise SubSnapshotChanged('Sub execution changed during capture; refresh task status.')
+    name = 'runtime_sub_snapshot' if '/sub/' in path else 'runtime_agent_snapshot'
     monkeypatch.setattr('ucagent.runtime.agent_view.' + name, unstable)
     response = http.get(path)
     assert response.status_code == 503

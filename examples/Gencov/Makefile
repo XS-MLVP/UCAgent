@@ -1,39 +1,45 @@
 # Makefile for Gencov example
 
 # First try ../../ucagent.py then fallback to system installed ucagent
+PYTHON ?= python3
 UCAGENT_PY := $(wildcard ../../ucagent.py)
 
 ifdef UCAGENT_PY
-CMD ?= python3 ../../ucagent.py
+CMD ?= $(PYTHON) ../../ucagent.py
 else
 CMD ?= ucagent
 endif
 
-# Output directory (project root by default)
-OUT_DIR ?= ../../output
-OUT_DIR_ABS := $(abspath $(OUT_DIR))
+.DEFAULT_GOAL := help
+.PHONY: help clean
+ifneq ($(origin OUT_DIR),undefined)
+$(error GenCov uses the local output/ directory. Remove OUT_DIR)
+endif
+
+help:
+	@echo "Use make init_IFU, then make gencov_IFU. Use make clean to remove this example's output/."
 
 clean:
-	rm -rf $(OUT_DIR_ABS)
+	@PYTHONPATH="../..:$${PYTHONPATH}" $(PYTHON) -B -m ucagent.util.workspace_cleanup output '$(lastword $(MAKEFILE_LIST))'
 
-init_%: clean
-	mkdir -p $(OUT_DIR_ABS)
-	cp -r $* $(OUT_DIR_ABS)/
-	mkdir -p $(OUT_DIR_ABS)/$*/gencov/skeletons
-	cp -r GenCov/skeletons/* $(OUT_DIR_ABS)/$*/gencov/skeletons/
-	cp GenCov/check_tp_consistency.py $(OUT_DIR_ABS)/$*/gencov/
+init_%: % clean
+	mkdir -p output
+	cp -r $* output/
+	mkdir -p output/$*/gencov/skeletons
+	cp -r GenCov/skeletons/* output/$*/gencov/skeletons/
+	cp GenCov/check_tp_consistency.py output/$*/gencov/
 	@hvp_src=$$(ls $*/spec/*.hvp $*/hvp/*.hvp 2>/dev/null | head -n 1); \
 	if [ -n "$$hvp_src" ]; then \
-		mkdir -p $(OUT_DIR_ABS)/$*/spec; \
-		cp -f "$$hvp_src" "$(OUT_DIR_ABS)/$*/spec/$*_verification_plan.hvp"; \
+		mkdir -p output/$*/spec; \
+		cp -f "$$hvp_src" "output/$*/spec/$*_verification_plan.hvp"; \
 	else \
 		echo "WARNING: no .hvp found under $*/spec or $*/hvp"; \
 	fi
 
 gencov_%:
-	$(CMD) $(OUT_DIR_ABS)/ $* --config ./GenCov/gencov.yaml -hm --tui -s --no-embed-tools -l \
+	$(CMD) output/ $* --config ./GenCov/gencov.yaml -hm --tui -s --no-embed-tools -l \
 	$(ARGS)
 
 gencov_mcp_%:
-	$(CMD) $(OUT_DIR_ABS)/ $* --config ./GenCov/gencov.yaml -hm --tui --mcp-server-no-file-tools --no-embed-tools \
+	$(CMD) output/ $* --config ./GenCov/gencov.yaml -hm --tui --mcp-server-no-file-tools --no-embed-tools \
 	$(ARGS)

@@ -1,11 +1,12 @@
+
 # 工具评估详细指导
 
 ## 文档目的
-本指导用于执行可审计的工作流评估。规则不是关键词搜索清单，而是从声明、实现、调用、产物、检查和用户需求建立闭环。
-评估者必须读取完整文件和上下文，不能根据搜索片段直接下结论，也不能为通过评估而修改被评估工程。
-每条规则都要保留可复现证据。无法获得证据时使用 blocked 或 suspected，不允许猜测通过。
+
+本文件是工具静态评估的离线规则目录；实际执行见 `guide_doc/evaluation_execution.md` 的「工具评估」。每次只分析当前工具、对应规格、注册和证据。
 
 ## 严重程度
+
 - critical：导致UCAgent无法启动、必然卡死、无限重试、破坏文件、越界访问、泄漏秘密或用假成功掩盖整体失败。
 - high：核心用户需求没有实现、关键工具不可用、关键Checker漏检、重要产物错误或工作流欺骗用户已经完成。
 - medium：部分覆盖不足、可恢复契约错误、限定环境的兼容问题或具有条件性的错误结果风险。
@@ -13,25 +14,27 @@
 - info：经过核实的观察项，不构成当前缺陷。
 
 ## 证据与反证
+
 - confirmed必须有确定性复现或能直接证明结论的源码与数据流证据。
 - probable至少需要两项相互独立的证据，并明确尚未完成的验证。
-- suspected只进入待确认记录，不得直接成为正式finding。
+- `suspected` 只可记录为 `info` 级观察项。
 - 每个candidate finding提交前都要尝试寻找合法替代解释，并重读精确源码、配置字段和调用方。
 - 检查通过也要记录对象、方法和证据，禁止只写“已检查”。
 
 ## 最小可通过报告
+
 - contract_version必须为2。
 - checks必须包含本评估类型全部强制ID。
 - 每个check必须包含id、status、summary和非空evidence。
 - finding必须包含expected、actual、severity_reason、confidence、requirement_refs和结构化evidence。
 - source证据至少包含kind、path、location、observation；command证据至少包含kind、command、returncode、observation。
 - artifact证据至少包含kind、path、observation；timeline证据至少包含kind、time、observation。
-- 任一critical/high或强制检查失败时报告状态必须为failed。
-- 仅有medium/low时状态使用passed_with_findings。
-- 证据不足时状态使用blocked。
+- 报告终态按 `guide_doc/evaluation_contract.md` 的「报告字段与终态」判定。
 
 ## 规则目录
+
 ### 01. TOOLS-INVENTORY：工具清单不闭合
+
 - TOOLS-INVENTORY检查对象：配置注册、workflow_spec、manifest、spec、源码和测试。
 - TOOLS-INVENTORY风险说明：如果该规则失败，可能出现“声明与实现之间存在缺失、孤立或重复项”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-INVENTORY使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -47,6 +50,7 @@
 - TOOLS-INVENTORY修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 02. TOOLS-REGISTRATION：工具注册无效
+
 - TOOLS-REGISTRATION检查对象：模块路径、导出集合、工具名和类名。
 - TOOLS-REGISTRATION风险说明：如果该规则失败，可能出现“运行器无法导入或名称不一致”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-REGISTRATION使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -62,6 +66,7 @@
 - TOOLS-REGISTRATION修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 03. TOOLS-CONTRACT：UCTool契约错误
+
 - TOOLS-CONTRACT检查对象：继承或适配器、name、description、args_schema 和 _run。
 - TOOLS-CONTRACT风险说明：如果该规则失败，可能出现“实现不符合UCAgent调用协议”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-CONTRACT使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -77,6 +82,7 @@
 - TOOLS-CONTRACT修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 04. TOOLS-PARAM-001：必需参数遗漏
+
 - TOOLS-PARAM-001检查对象：spec、Pydantic字段、_run签名和配置调用。
 - TOOLS-PARAM-001风险说明：如果该规则失败，可能出现“调用时必然缺参或多参”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-PARAM-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -92,6 +98,7 @@
 - TOOLS-PARAM-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 05. TOOLS-PARAM-002：参数类型不一致
+
 - TOOLS-PARAM-002检查对象：schema类型、默认值、枚举和运行转换。
 - TOOLS-PARAM-002风险说明：如果该规则失败，可能出现“合法输入被拒绝或非法输入进入核心逻辑”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-PARAM-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -107,6 +114,7 @@
 - TOOLS-PARAM-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 06. TOOLS-DESC-001：工具描述不足
+
 - TOOLS-DESC-001检查对象：description中的用途、边界、输入和产物。
 - TOOLS-DESC-001风险说明：如果该规则失败，可能出现“Agent无法选择正确工具或误用工具”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-DESC-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -122,6 +130,7 @@
 - TOOLS-DESC-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 07. TOOLS-POSITIVE：正常调用不可用
+
 - TOOLS-POSITIVE检查对象：最小合法输入、外部依赖和预期产物。
 - TOOLS-POSITIVE风险说明：如果该规则失败，可能出现“工具不能完成基本业务路径”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-POSITIVE使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -137,6 +146,7 @@
 - TOOLS-POSITIVE修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 08. TOOLS-NEGATIVE：错误输入未拒绝
+
 - TOOLS-NEGATIVE检查对象：缺文件、空值、错误格式、越界值和不支持选项。
 - TOOLS-NEGATIVE风险说明：如果该规则失败，可能出现“错误数据仍返回成功”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-NEGATIVE使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -152,6 +162,7 @@
 - TOOLS-NEGATIVE修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 09. TOOLS-OUTPUT：输出契约不匹配
+
 - TOOLS-OUTPUT检查对象：返回JSON、文件内容、文件名和下游消费者。
 - TOOLS-OUTPUT风险说明：如果该规则失败，可能出现“产物存在但无法被下一阶段使用”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-OUTPUT使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -167,6 +178,7 @@
 - TOOLS-OUTPUT修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 10. TOOLS-FAILURE：异常处理失真
+
 - TOOLS-FAILURE检查对象：非零返回码、异常、超时、stderr和部分产物。
 - TOOLS-FAILURE风险说明：如果该规则失败，可能出现“错误被吞掉或包装成成功”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-FAILURE使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -182,6 +194,7 @@
 - TOOLS-FAILURE修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 11. TOOLS-SAFETY：写入或命令越界
+
 - TOOLS-SAFETY检查对象：工作区边界、允许目录、argv和路径解析。
 - TOOLS-SAFETY风险说明：如果该规则失败，可能出现“修改输入、工作区外写入或shell注入”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-SAFETY使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -197,6 +210,7 @@
 - TOOLS-SAFETY修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 12. TOOLS-SEMANTICS：产物不满足用户需求
+
 - TOOLS-SEMANTICS检查对象：guide、res、需求清单和真实输出。
 - TOOLS-SEMANTICS风险说明：如果该规则失败，可能出现“工具功能与用户语义偏离”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-SEMANTICS使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -212,6 +226,7 @@
 - TOOLS-SEMANTICS修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 13. TOOLS-CHALLENGE：工具发现缺少反证
+
 - TOOLS-CHALLENGE检查对象：完整调用链、适配器和框架约定。
 - TOOLS-CHALLENGE风险说明：如果该规则失败，可能出现“合法适配实现被误报为未继承”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-CHALLENGE使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -227,6 +242,7 @@
 - TOOLS-CHALLENGE修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 14. TOOLS-FAKE-001：随机结果冒充检测
+
 - TOOLS-FAKE-001检查对象：随机模块、概率分支和结果来源。
 - TOOLS-FAKE-001风险说明：如果该规则失败，可能出现“相同输入产生无依据结论”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-FAKE-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -242,6 +258,7 @@
 - TOOLS-FAKE-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 15. TOOLS-FAKE-002：固定成功冒充执行
+
 - TOOLS-FAKE-002检查对象：常量passed、固定返回和未调用核心引擎。
 - TOOLS-FAKE-002风险说明：如果该规则失败，可能出现“没有实际工作却报告成功”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-FAKE-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -257,6 +274,7 @@
 - TOOLS-FAKE-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 16. TOOLS-FAKE-003：占位产物冒充结果
+
 - TOOLS-FAKE-003检查对象：TODO、stub、空模板、永真断言和示例文本。
 - TOOLS-FAKE-003风险说明：如果该规则失败，可能出现“产物格式存在但没有业务价值”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-FAKE-003使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -272,6 +290,7 @@
 - TOOLS-FAKE-003修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 17. TOOLS-MATCH-001：脆弱字符串判断
+
 - TOOLS-MATCH-001检查对象：PASS、error等子串与结构化状态。
 - TOOLS-MATCH-001风险说明：如果该规则失败，可能出现“误把NOT PASS或日志文本当成功”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-MATCH-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -287,6 +306,7 @@
 - TOOLS-MATCH-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 18. TOOLS-IDEMPOTENT-001：重复执行污染
+
 - TOOLS-IDEMPOTENT-001检查对象：旧产物、缓存、追加文件和确定性。
 - TOOLS-IDEMPOTENT-001风险说明：如果该规则失败，可能出现“第二次运行结果依赖第一次残留”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-IDEMPOTENT-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -302,6 +322,7 @@
 - TOOLS-IDEMPOTENT-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 19. TOOLS-PATH-001：相对路径基准错误
+
 - TOOLS-PATH-001检查对象：cwd、workspace、workflow_root和目标目录。
 - TOOLS-PATH-001风险说明：如果该规则失败，可能出现“换目录后读取或写入错误位置”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-PATH-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -317,6 +338,7 @@
 - TOOLS-PATH-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 20. TOOLS-PATH-002：路径遍历未阻断
+
 - TOOLS-PATH-002检查对象：绝对路径、..、符号链接和解析后边界。
 - TOOLS-PATH-002风险说明：如果该规则失败，可能出现“用户参数可以逃离工作区”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-PATH-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -332,6 +354,7 @@
 - TOOLS-PATH-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 21. TOOLS-FILE-001：输入文件被修改
+
 - TOOLS-FILE-001检查对象：只读输入哈希和执行前后差异。
 - TOOLS-FILE-001风险说明：如果该规则失败，可能出现“验证工具破坏用户源码”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-FILE-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -347,6 +370,7 @@
 - TOOLS-FILE-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 22. TOOLS-TEMP-001：临时文件位置错误
+
 - TOOLS-TEMP-001检查对象：tmp目录、日志、fixture和缓存。
 - TOOLS-TEMP-001风险说明：如果该规则失败，可能出现“临时内容进入正式交付目录”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-TEMP-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -362,6 +386,7 @@
 - TOOLS-TEMP-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 23. TOOLS-EXTERNAL-001：外部命令调用不可靠
+
 - TOOLS-EXTERNAL-001检查对象：argv、超时、返回码、编码和工具存在性。
 - TOOLS-EXTERNAL-001风险说明：如果该规则失败，可能出现“命令挂起或失败后仍继续”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-EXTERNAL-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -377,6 +402,7 @@
 - TOOLS-EXTERNAL-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 24. TOOLS-PORTABLE-001：机器环境被硬编码
+
 - TOOLS-PORTABLE-001检查对象：用户名、绝对路径、平台命令和Python版本。
 - TOOLS-PORTABLE-001风险说明：如果该规则失败，可能出现“移植到其他系统即失败”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-PORTABLE-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -392,6 +418,7 @@
 - TOOLS-PORTABLE-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 25. TOOLS-SCALE-001：扫描或内存无界
+
 - TOOLS-SCALE-001检查对象：目录深度、文件数量、单文件大小和输出上限。
 - TOOLS-SCALE-001风险说明：如果该规则失败，可能出现“大工程导致卡死或资源耗尽”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-SCALE-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -407,6 +434,7 @@
 - TOOLS-SCALE-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 26. TOOLS-LOG-001：诊断信息不足
+
 - TOOLS-LOG-001检查对象：错误码、组件、输入摘要和建议。
 - TOOLS-LOG-001风险说明：如果该规则失败，可能出现“失败后无法定位或复现”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-LOG-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -422,6 +450,7 @@
 - TOOLS-LOG-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 27. TOOLS-TEST-001：测试与实现同源失真
+
 - TOOLS-TEST-001检查对象：独立fixture、预期值来源和负例。
 - TOOLS-TEST-001风险说明：如果该规则失败，可能出现“测试复刻实现错误而同时通过”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-TEST-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -437,6 +466,7 @@
 - TOOLS-TEST-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 28. TOOLS-DOWNSTREAM-001：下游消费未经验证
+
 - TOOLS-DOWNSTREAM-001检查对象：阶段任务、Checker和解析器。
 - TOOLS-DOWNSTREAM-001风险说明：如果该规则失败，可能出现“工具单测通过但工作流衔接失败”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - TOOLS-DOWNSTREAM-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -452,6 +482,7 @@
 - TOOLS-DOWNSTREAM-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ## 报告提交前复核
+
 - 重新计算强制规则ID集合，缺一项都不能提交为通过。
 - 对每条高危发现执行反证，并确认严重程度理由与真实影响一致。
 - 检查报告状态是否由checks和findings推导，而不是由评估者主观选择。

@@ -1,11 +1,23 @@
-"""Common CMD projection of a Super and its live workers."""
+"""Common CMD projection of a Super and its live subs."""
 import copy
+from pathlib import Path
 import re
 import time
+
+from ucagent.runtime.views.contracts import PanelSnapshot, TaskSummary
+from ucagent.util.redaction import redact_config
 
 
 DISPLAY_FIELDS = frozenset({"task_id", "client_id", "revision", "captured_at", "final", "partial",
                             "mission", "statistics", "backend", "use_skills", "tools", "changed_files", "children"})
+
+
+_SUB_FIELDS = (DISPLAY_FIELDS - {"children"}) | {
+    "workspace_active", "workspace_mode", "sub_id", "sub_attempt", "sub_sequence", "agent_role", "parent_id", "stage_index", "plan_id",
+    "task_ref", "display_name", "state", "status", "instruction", "summary", "artifacts", "issue",
+    "execution_issue", "batch_progress", "validation", "recovery_history", "evidence", "error",
+    "warnings", "profile", "budget", "activity", "execution_started_at", "historical", "readonly", "connected",
+}
 
 
 def task_status(row):
@@ -28,10 +40,10 @@ def task_status(row):
 def label_sub_agents(children):
     """Use persistent stage/Sub identity for labels and numeric ordering, never page position."""
     for child in children:
-        match = re.fullmatch(r"stage-(\d+)-(.+)-sub-(\d+)", child["worker_id"])
+        match = re.fullmatch(r"stage-(\d+)-(.+)-sub-(\d+)", child["sub_id"])
         if match is None:
             if not child.get("display_name"):
-                child["display_name"] = child["worker_id"]
+                child["display_name"] = child["sub_id"]
             continue
         number, slug, sequence = int(match[1]), match[2], int(match[3])
         child["stage_index"] = number - 1
@@ -44,7 +56,7 @@ def label_sub_agents(children):
     children.sort(key=lambda child: (
         child.get("stage_index") if child.get("stage_index") is not None else float("inf"),
         child.get("execution_started_at") or 0, child.get("sub_sequence") or 0,
-        child["worker_id"], child.get("client_id") or ""))
+        child["sub_id"], child.get("client_id") or ""))
     return children
 
 
@@ -56,13 +68,21 @@ def freeze_display(row):
         tool["is_hot"] = False
 
 
-def project_worker_status(worker, task):
-    """Reconcile saved worker activity with its owning execution, preserving observed results."""
-    row = copy.deepcopy(worker)
+def sub_presentation(sub):
+    """Select detached Sub facts without forwarding private launch or connection data."""
+    return redact_config({key: value for key, value in sub.items() if key in _SUB_FIELDS})
+
+
+def project_sub_status(sub, task):
+    """Reconcile saved sub activity with its owning execution, preserving observed results."""
+    row = sub_presentation(sub)
     row.setdefault("state", row.get("status", "unknown"))
     row["status"] = {"submitted": "validating"}.get(row.get("status"), row.get("status", "unknown"))
     row.setdefault("client_id", task.get("client_id"))
-    row.setdefault("execution_started_at", task.get("started_at") or task.get("created_at") or 0)
+    if not row.get("execution_started_at"):
+        started = task.get("started_at") or task.get("created_at")
+        if started:
+            row["execution_started_at"] = started
     if task.get("process_status") in {"stopped", "failed"}:
         active = row.get("status") in {"queued", "validating", "running", "cancelling"}
         if active:
@@ -71,6 +91,13 @@ def project_worker_status(worker, task):
                    partial=bool(row.get("partial") or (active and not row.get("final"))), final=True)
         freeze_display(row)
     return row
+
+
+def super_display_name(task):
+    """Project the canonical Single or Super task directory into every task view."""
+    if task.get("agent_role") in {"single", "super"} and task.get("workspace_dir"):
+        return {"display_name": Path(task["workspace_dir"]).name}
+    return {}
 
 
 def project_task_status(task, state=None):
@@ -87,7 +114,7 @@ def project_task_status(task, state=None):
     row.pop("runtime_snapshot", None)
     protected = {"task_id", "workspace_id", "client_id", "workflow", "process_status",
                  "task_outcome", "artifacts", "evidence_status", "evidence_revision",
-                 "source_workspace", "workspace_dir", "dut_name", "role", "owner_session_id"}
+                 "source_workspace", "workspace_dir", "dut_name", "agent_role", "owner_session_id"}
     if row.get("evidence_status") == "accepted":
         protected.add("stages")
     if any(snapshot.get(key) and snapshot[key] != row.get(key) for key in ("task_id", "client_id")):
@@ -101,16 +128,27 @@ def project_task_status(task, state=None):
         row.update(final=True, partial=bool(display.get("partial") or not display.get("final")))
     if ended:
         freeze_display(row)
+    row.update(super_display_name(row))
     row["status"] = task_status(row)
     row["accepted"] = True
     children = {}
     for child in row.get("children", []):
-        child = project_worker_status(child, row)
-        children[(child["client_id"], child["worker_id"])] = child
+        child = project_sub_status(child, row)
+        children[(child["client_id"], child["sub_id"])] = child
     row["children"] = label_sub_agents(list(children.values()))
     row.setdefault("stages", [])
-    row.setdefault("role", "super")
+    row.setdefault("agent_role", "super")
     return row
+
+
+def panel_snapshot(controller, *, include_outcomes=False) -> PanelSnapshot:
+    """Collect the fields shared by the local TUI and live CMD snapshot."""
+    cfg = controller.agent.cfg
+    return {"mission": controller.mission_info(include_outcomes=include_outcomes),
+            "statistics": controller.status(),
+            "backend": cfg.get_value("agent.backend.key_name", "unknown"),
+            "use_skills": cfg.get_value("skill.use_skill", False),
+            "tools": controller.tool_list(include_schema=False)}
 
 
 def runtime_agent_snapshot(host, *, include_outcomes=False):
@@ -119,26 +157,32 @@ def runtime_agent_snapshot(host, *, include_outcomes=False):
     state = host.snapshot()
     stages = host.operations.stages.snapshot() if host.operations.stages else {"stages": [], "stage_index": 0}
     multi = getattr(agent, "multi_agent", None)
-    task_id = agent.cfg.get_value("agent_run.task_id") if agent.cfg.has_attr("agent_run") else None
-    client_id = agent.cfg.get_value("agent_run.client_id") if agent.cfg.has_attr("agent_run") else None
+    identity = host.events.identity
+    task_id = identity.get("task_id")
+    client_id = identity.get("client_id")
+    recovery = multi.recovery_status() if multi else {}
+    if not multi and getattr(agent, "_need_human", False):
+        current = next((stage for stage in stages["stages"] if stage["index"] == stages["stage_index"]), None)
+        if current and current["needs_human_check"]:
+            recovery = {"issue": {"id": f"review-{stages['control_revision']}", "kind": "review",
+                                   "summary": current["name"], "next_action": "Review the current stage."},
+                        "actions": ["review"]}
     children = []
     if multi:
-        for worker_id, item in multi.worker_snapshots().items():
-            children.append(project_worker_status({**item, "worker_id": worker_id,
-                             "task_id": task_id, "client_id": client_id, "role": "sub", "status": item["state"]}, state))
+        for sub_id, item in multi.sub_snapshots().items():
+            children.append(project_sub_status({**item, "sub_id": sub_id,
+                             "task_id": task_id, "client_id": client_id, "agent_role": "sub", "status": item["state"]}, state))
     label_sub_agents(children)
-    return {**state, **stages, "status": task_status(state), "task_id": task_id,
+    display = super_display_name({**identity, "workspace_dir": agent.workspace}) if identity.get("agent_role") == "super" else {}
+    return {**state, **stages, **display, "status": task_status(state), "task_id": task_id,
             "client_id": client_id,
             "workflow": getattr(agent, "workflow_ref", ""), "children": children,
-            "recovery": multi.recovery_status() if multi else {},
+            "recovery": recovery, "agent_role": identity.get("agent_role", "single"),
             "stage_issues": multi.stage_issues() if multi else [],
             "instructions": copy.deepcopy(multi.operator_instructions[-100:]) if multi else [],
-            "mission": host.controller.mission_info(include_outcomes=include_outcomes), "statistics": host.controller.status(),
-            "backend": agent.cfg.agent.backend.get_value("key_name", "unknown") if agent.cfg.has_attr("agent") else "unknown",
-            "use_skills": agent.cfg.skill.get_value("use_skill", False) if agent.cfg.has_attr("skill") else False,
+            **panel_snapshot(host.controller, include_outcomes=include_outcomes),
             "commands": [{"name": row["name"], "aliases": row["aliases"]} for row in host.registry.describe()],
-            "changed_files": host.controller.changed_files(count=5),
-            "tools": [{key: row[key] for key in ("name", "call_count", "is_hot")} for row in host.controller.tool_list(include_schema=False)]}
+            "changed_files": host.controller.changed_files(count=5)}
 
 
 def runtime_agent_summary(host):
@@ -157,16 +201,16 @@ def runtime_agent_summary(host):
             "stage_issues": multi.stage_issues() if multi else []}
 
 
-def task_summary(task):
-    """Project a bounded task-tree row without copying worker history or launch inputs."""
+def task_summary(task) -> TaskSummary:
+    """Project a bounded task-tree row without copying sub history or launch inputs."""
     snapshot = task.get("runtime_snapshot", {})
     row = {key: task.get(key) for key in (
-        "task_id", "client_id", "workspace_id", "workflow", "dut_name", "task_name", "role",
+        "task_id", "client_id", "workspace_id", "workflow", "dut_name", "task_name", "agent_role",
         "owner_session_id", "source_workspace", "workspace_dir", "process_status", "task_outcome",
         "evidence_status", "evidence_revision", "business_key", "created_at", "finished_at",
         "started_at", "launch_mode", "pid", "selected_module", "picker_status", "queue_seq",
         "registered_to_master", "registered_agent_id") if key in task}
-    for key in ("instance", "execution", "stage_index", "workers_drained", "warnings"):
+    for key in ("instance", "execution", "stage_index", "subs_drained", "warnings"):
         value = snapshot.get(key, task.get(key))
         if value is not None:
             row[key] = value
@@ -180,9 +224,10 @@ def task_summary(task):
     for key in ("error", "preparation_progress"):
         if task.get(key):
             row[key] = str(task[key])[:1000]
+    row.update(super_display_name(row))
     row["status"] = task_status(row)
     row["accepted"] = True
-    return row
+    return copy.deepcopy(row)
 
 
 def runtime_agent_display(host, task, *, final=False):
@@ -192,13 +237,14 @@ def runtime_agent_display(host, task, *, final=False):
     stages = copy.deepcopy(task["task_list"]["stage_list"])
     children = []
     if multi:
-        for worker_id, view in multi.worker_snapshots().items():
-            children.append({**view, "worker_id": worker_id, "role": "sub",
+        for sub_id, view in multi.sub_snapshots().items():
+            children.append({**view, "sub_id": sub_id, "agent_role": "sub",
                 "task_id": agent.cfg.get_value("agent_run.task_id"),
                 "client_id": agent.cfg.get_value("agent_run.client_id"), "status": view["state"]})
     label_sub_agents(children)
     for stage in stages:
-        stage["time_running"] = False if final else bool(stage.get("time_start") and not stage.get("time_end"))
+        stage["time_running"] = (not final and not (multi and multi.issue)
+                                 and bool(stage.get("time_start") and not stage.get("time_end")))
     return {"task_id": agent.cfg.get_value("agent_run.task_id"),
             "client_id": agent.cfg.get_value("agent_run.client_id"),
             "captured_at": time.time(), "revision": time.time_ns(), "final": final,
@@ -213,14 +259,14 @@ def runtime_agent_display(host, task, *, final=False):
                               for row in host.controller.changed_files(count=5)], "children": children}
 
 
-def runtime_worker_snapshot(host, worker_id):
-    """Read one current worker without collecting sibling file scans and backend statistics."""
+def runtime_sub_snapshot(host, sub_id):
+    """Read one current sub without collecting sibling file scans and backend statistics."""
     multi = getattr(host.agent, "multi_agent", None)
     if multi is None:
-        raise KeyError(worker_id)
-    row = multi.worker_snapshots(worker_id)[worker_id]
-    child = {**row, "worker_id": worker_id, "role": "sub", "status": row["state"],
+        raise KeyError(sub_id)
+    row = multi.sub_snapshots(sub_id)[sub_id]
+    child = {**row, "sub_id": sub_id, "agent_role": "sub", "status": row["state"],
              "client_id": host.agent.cfg.get_value("agent_run.client_id"),
              "task_id": host.agent.cfg.get_value("agent_run.task_id")}
     label_sub_agents([child])
-    return project_worker_status(child, host.snapshot())
+    return project_sub_status(child, host.snapshot())

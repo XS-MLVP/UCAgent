@@ -1,15 +1,16 @@
 
 # 使用 VCS 验证与查看结果
 
-开始前应已完成[前置依赖安装](../01_start/00_installation.md)，准备好待验证的 RTL、Spec 和模型后端配置。本文沿用已有工程，以 `Adder` 为 DUT 名称示例；Python 安装、工程准备和运行模式选择分别参考已有入门文档。所有 `/path/to/...` 均须替换为实际安装路径。
+本文用 `Adder` 演示 VCS 环境配置、Web Master 启动、VDB 覆盖率和 FSDB 查看。先完成[前置依赖安装](../01_start/00_installation.md)，准备 RTL、规格和模型后端。命令行任务选择 `--application toffee-ut:ut`，按[仿真器指南](15_simulators.md#选择和构建-dut)在构建配方中指定 `simulator: vcs`。
 
-## 1. 仿真器环境配置（VCS）
+## 仿真器环境配置（VCS）
 
-本节假定 VCS、Verdi 和许可证已按站点要求配置好，当前终端已激活 UCAgent Python 环境，并能找到 `picker`、`vcs` 和 `verdi`。
+本节假定 VCS、Verdi 和许可证已按站点要求配置好，当前终端已激活 UCAgent Python 环境，并能找到 `picker`、`vcs` 和 `verdi`。Picker 编译还需要 `VCS_HOME` 和 `VERDI_HOME` 指向实际安装目录。
 
 FSDB 分析使用 wavekit，并依赖 Verdi 的 NPI 库 `libNPI.so`。在启动 UCAgent 的同一 Bash 终端中，按实际安装路径配置：
 
 ```bash
+export VCS_HOME=/path/to/vcs/version
 export VERDI_HOME=/path/to/verdi/version
 export WAVEKIT_NPI_LIB="$VERDI_HOME/share/NPI/lib/linux64/libNPI.so"
 export LD_LIBRARY_PATH="$(dirname "$WAVEKIT_NPI_LIB")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -23,7 +24,7 @@ export GLIBC_TUNABLES=glibc.rtld.optional_static_tls=262144
 | `LD_LIBRARY_PATH` | 为 NPI 及其依赖提供动态库搜索路径，保留已有内容。 |
 | `GLIBC_TUNABLES` | 为 VCS 动态库预留静态 TLS 空间，须在启动 Master/UCAgent 前设置。 |
 
-以上是常见安装布局；路径不同时使用实际的 `libNPI.so`。已有环境能通过 `VERDI_HOME` 找到 NPI 时，不必重复设置显式路径。更多配置说明见[波形分析文档](../03_develop/10_waveform_analysis.md)。
+以上是常见的安装布局，路径不同时按实际的 `libNPI.so` 位置调整即可；如果已有环境已经能通过 `VERDI_HOME` 找到 NPI，也不必重复显式指定。更多配置说明见[波形分析文档](../03_develop/10_waveform_analysis.md)。
 
 用以下命令查看配置值：
 
@@ -45,11 +46,11 @@ GLIBC_TUNABLES=glibc.rtld.optional_static_tls=262144
 
 通过浏览器查看 Verdi 前，请按 [Xpra 图形应用](09_web_xpra.md) 完成服务端安装与配置。
 
-## 2. UCAgent 的配置与启动
+## 从 Web Master 启动 VCS
 
-### 关闭压缩工作区模式
+### 同机运行时使用共享工作区
 
-本文按 Master 与子 Agent 在同一台机器、同一用户下运行的方式操作。启动 Master 前，将以下配置合并到 `~/.ucagent/setting.yaml`，保留已有的 `launch` 配置：
+Master 与子 Agent 同机、同用户运行且需要在线查看时，将以下配置合并到 `~/.ucagent/setting.yaml`，保留已有的 `launch` 配置：
 
 ```yaml
 launch:
@@ -57,92 +58,61 @@ launch:
     use_zip_workspace: false
 ```
 
-关闭后，子 Agent 直接使用 Master 编译出的工作区，避免波形元数据复制到不同工作区路径后出现签名校验失败。
-
-### 从配置好的终端启动 Master
+子 Agent 会直接使用准备好的任务目录，录制、覆盖率数据库和签名查看元数据保留在实际运行路径。然后从已配置的终端启动：
 
 ```bash
 ucagent --as-master-persist --as-master
 ```
 
-在浏览器访问默认入口 `http://localhost:8800`。远程部署、认证和后端配置沿用 [Web Master 使用指南](07_web_master.md)。
+打开 `http://localhost:8800`。远程部署与认证配置见 [Web Master 使用指南](07_web_master.md)。注意，在另一个终端执行 `export` 不会影响已经启动的进程；需要更新环境变量时，请先妥善处理运行中的任务再重启服务。
 
-环境变量必须在启动前配置。另一个终端里的 `export` 不会改变已经运行的 Master 或 Agent 的环境；需要更新时，先安排好正在执行的任务，再从正确环境重启相关服务。
+### 为 ToffeeUT 任务选择 VCS
 
-### 在 Launch 页面启动任务
+在 [Launch](07_web_master.md) 选择 `toffee-ut:ut`，填写 DUT 名，标记 **Main RTL** 和 **Verification Needs**。展开 **Advanced task options**，将 **Workflow settings** 设置为 `{"runtime_options.ut_simulator":"vcs"}`，预览并提交任务。
 
-按 [Master 模式](../01_start/04_master_mode.md) 导入 RTL 和 Spec、标记 **Verification Needs** 并选择顶层模块。**编译 DUT 前，在 Picker Simulator 中选择 VCS**，再执行编译并启动任务。若 VCS 置灰，检查 Master 环境中的 `picker`、`vcs`，然后点击 **Refresh**。
+进入构建阶段后，`BuildToffeeDUT` 在任务环境中调用 Picker。请从该阶段的构建输出核对仿真器和录制设置。
 
-选择 VCS 后，点击页面的编译按钮即可，Launch 会自动生成并执行 Picker 命令，并自动设置 `--sim vcs`、DPI 访问（`--rw 0`）和 FSDB 输出。**以下仅为命令示例，无需手动编写、填写或执行：**
+## 查看进度和报告
 
-```bash
-picker export /path/to/Adder.v \
-  --sim vcs --rw 0 --sname Adder --tdir /path/to/workspace/ \
-  -c -w /path/to/workspace/Adder/Adder.fsdb
-```
+在 **Tasks** 页面可以查看任务状态和运行输出。Agent 注册后，从 **Dashboard** 打开对应 Agent 页面，即可查看阶段进度、产物和控制台输出。阶段检查通过说明该阶段门禁已经满足，具体 DUT 用例是否全部通过仍需以当前运行的 `cases.json` 和用例诊断为准。
 
-切换仿真器后需重新编译。其他启动设置见 [Web Master 使用指南](07_web_master.md)。
+![Agent 页面中的阶段、工作区文件和控制台](resource/vcs_task_progress.png)
 
-![Launch 页面：选择 VCS、编译 DUT、配置环境并启动任务](resource/vcs_launch.png)
+上图展示了页面的主要区域布局。单元测试结果默认存放在 `ut_project/results/` 下：在工作区文件区点击 **View** 可预览 Markdown，点击 **Open in browser** 可打开 HTML。完整的报告与日志路径说明见[当前运行证据](../04_case/toffee_ut/project.md#run-files)。按用例记录的问题默认位于 `ut_project/docs/bugs/`，可根据报告里的 run 和精确用例节点查找对应的波形录制。
 
-图 1：按图中标注选择 VCS、编译 DUT、配置任务环境变量，检查命令预览后点击 **Launch Task**。图中编译已成功，任务尚未启动。截图中的 `.tar.gz` 命令来自压缩工作区模式；按本文关闭该模式后，实际命令应使用本地工作区目录。
+## 查看 VDB 覆盖率
 
-## 3. 查看验证进度
+测试 fixture 使用 `DUTClass(*toffee_ut_sim_args(DUTClass, *sim_args))` 构造实例，在 reset 前调用 `toffee_register_dut(dut)`，并在结束时调用 `Finish()`，将各实例的 VDB 写入当前运行目录。测试完成后，如果需要合并多份数据库，运行器会自动调用 `urg`，再通过 DUT 包内的 `coverage/coverage` 工具查询累计指标和可定位到源码行的行覆盖缺口（分支和翻转未命中以累计计数汇总）。
 
-在 **Task** 页面查看任务状态和输出日志；Agent 注册后，从 **Dashboard** 进入对应 Agent 页面，查看当前阶段、阶段产物和日志。
+要在线浏览 VDB，可打开 `RunToffee` 返回的 `vendor-coverage.html`，点击其中的原生查看器链接在 Verdi 中打开。注意该链接使用报告里写入的绝对路径；即使归档回传保留了数据库，打开查看器的 CMD 服务仍需能访问该原始路径。
 
-阶段完成表示该阶段的检查通过，不能据此认定所有 DUT 测试都通过。阶段控制操作见 [Web Master 使用指南](07_web_master.md)。
+在任务过程中，可用 `CoverageInfo` 查询覆盖率指标和缺口；补充用例后可按精确节点定向复跑，最后再调用 `RunToffee()` 获取全量覆盖率，并结合本轮证据和排除说明逐项审阅。
 
-打开对应 Agent 页面后，左侧 **MISSION / TASKS** 展示阶段进度，右上方文件区展示工作区内的输出产物，右下方 **CONSOLE OUTPUT** 展示运行输出。可点击产物的 **View** 按钮查看内容，并结合控制台了解当前执行情况。
+## 查看 FSDB 波形
 
-![Agent 任务页面：阶段进度、输出产物和控制台输出](resource/vcs_task_progress.png)
+1. 从 CASE 报告或 `cases.json` 找到对应的 run 和精确用例节点。`cases.json` 中的 `waveforms[].path` 以及 `WaveInfo` 返回的 `waveform` 都是相对于测试工程的路径。在文件区从工作区根目录进入 `ut_project/`（或实际的 `--output` 目录），顺着路径找到 `.fsdb` 文件后点击 **Wave**。
+2. 默认查看器会在 Xpra 中启动服务端 Verdi；若页面弹出登录提示，使用当前 CMD 或 Master 的认证凭据登录。
+3. 查看波形时，结合真实时钟边沿和事务上下文对比输入、输出与预期结果。注意波形时间戳与测试日志中的周期数并不相同。
 
-图 2：正在运行的任务页面。左侧显示当前阶段及已完成阶段，右上方列出 `unity_test/` 下的产物，右下方显示实时控制台输出。
+请等测试写完波形再打开，并保留同一次构建生成的 `*.daidir/simv.kdb` 及相关源码：
 
-## 4. 阅读报告
+- Picker v3.1.1 会自动给 VCS 传入 `-kdb`；如果直接使用 VCS 构建或使用其他 Picker 版本，请检查实际编译命令并按需添加 `-kdb`。
+- 即使没有设计数据库，查看器也可以加载已关联的 Verilog/SystemVerilog 源码。如果工作区内存在多份匹配的数据库，可在 `cmd_api.waveform_viewers.fsdb.args` 的 `"--"` 参数前加入 `"--dbdir", "Adder/libDPIAdder.so.daidir"` 来指定正确的库目录。
 
-进入对应 Agent 的文件浏览区域，在**本次工作区**中查找：
+如果查看元数据中记录了窗口和游标位置，启动器会按 FSDB 的原生时间单位恢复视图。遇到时间单位或 Tcl 启动报错时，可在 Xpra 诊断中查看应用输出与退出码。
 
-| 位置 | 阅读内容 |
-| --- | --- |
-| `uc_test_report/` | 已运行测试生成的 HTML/JSON 报告，查看用例结果、失败日志及实际生成的覆盖率内容。 |
-| `unity_test/{DUT}_bug_analysis.md` | 默认流程生成的动态 Bug 分析，查看失败用例、根因和波形证据。 |
-| `unity_test/{DUT}_test_summary.md` | 默认流程生成的验证总结，了解验证范围、结果和遗留问题。 |
+![Verdi 在浏览器中显示 RTL 和 FSDB 波形](resource/vcs_waveform_result.png)
 
-在文件列表中找到实际生成的 HTML 报告，点击 **Open in browser** 图标打开；Markdown 产物可直接预览。报告可能位于子目录，按本次测试实际输出定位，不使用其他工作区或历史会话的报告代替。
-
-### 查看覆盖率
-
-在工作区打开 `uc_test_report/index.html` 查看用例结果，打开 `uc_test_report/toffee_report.json` 检查功能覆盖与失败阶段。行覆盖明细位于 `uc_test_report/line_dat/code_coverage.json`。
-
-UnitTest 通过 Picker DUT 包内的 `coverage/coverage` 按本次通过的用例查询 VCS 行覆盖。在 UCAgent 工作区浏览器打开报告，点击 Verdi 按钮可查看原始 VDB 中的其他指标。若没有行覆盖，先检查本次报告中的 `coverages.line.error`，确认 DUT 导出时启用了覆盖率且包含查询工具。
-
-VCS 的行覆盖门禁使用 Picker 返回的原生统计，支持模板自带的生成 wrapper 排除项。需要对源文件或行段应用自定义 `.ignore` 规则时，请使用 Verilator 工作区。
-
-### 查看波形
-
-1. 在 Bug 分析中点击测试用例旁的 **WAVEFORM-EVIDENCE**，定位对应证据记录，再点击记录中的波形查看链接。
-2. 等待波形查看页面启动 Verdi。默认 FSDB 查看器通过 Xpra 在浏览器中显示服务端 Verdi 窗口；遇到登录提示时使用当前 CMD/Master 的认证入口。
-3. 结合时钟边沿和事务上下文比对输入、输出及预期行为。测试日志的 cycle 数不一定等于波形时间刻度。
-
-等待相关测试进程完成波形写入后再查看。为查看编译后的设计，保留同一次构建生成的配套设计数据库，其中应包含 `simv.kdb`；不要混用其他构建的数据库与 FSDB。缺少或存在多个数据库时，按页面诊断和[波形查看配置说明](../03_develop/10_waveform_analysis.md)处理。
-
-已有波形查看配置由工具生成；不要手工修改 `.fsdb.json` 来改变链接、信号或时间，也不要只移动波形而丢失关联文件。任务已退出、网页不可用时，保留工作区，按原运行模式恢复查看服务。
-
-![Bug 分析中的波形证据入口](resource/vcs_waveform_evidence.png)
-
-图 5：在 Bug 分析文档中点击对应测试用例旁的 **WAVEFORM-EVIDENCE**，查看关联波形证据及波形查看链接。
-
-![浏览器中的 Verdi 源码与 FSDB 波形](resource/vcs_waveform_result.png)
-
-图 6：打开波形查看链接后，浏览器显示 Verdi 窗口，可结合上方 RTL 源码与下方输入输出波形分析测试结果。
+`.fsdb.json` 由查看工具生成并签名，请将它与录制文件及关联工件一起保留。如果搬移工作区导致原有元数据失效，可按[波形分析与查看器](../03_develop/10_waveform_analysis.md)的方法从原录制新建普通查看入口。任务退出后，需要从能够访问该工作区的 CMD 服务打开查看器。
 
 ## 常见问题
 
 | 现象 | 优先检查 |
 | --- | --- |
-| Launch 中 VCS 置灰 | Master 进程能否通过 PATH 找到 `picker`、`vcs`；新终端中的配置是否在服务启动前生效。 |
-| WaveInfo 无法分析 FSDB | 检查当前 Python 的 wavekit、NPI 库路径及其动态库依赖；环境修复后重启相关进程。 |
-| 能分析 FSDB，但浏览器打不开 Verdi | 图形服务环境与会话诊断见 [Xpra 图形应用](09_web_xpra.md)。 |
-| Verdi 提示设计数据库不匹配或不明确 | 确认同一次构建的数据库、FSDB 和关联源码，按诊断选择正确数据库或重新编译。 |
-| 找不到报告或波形 | 确认工作区及测试会话、测试是否已运行并结束，以及实际启用的报告和波形选项。 |
+| VCS 构建无法启动 | 核对工作流设置，检查任务环境的 `PATH` 中是否有 `picker` 和 `vcs`。 |
+| 编译或运行报许可证错误 | 核对站点许可证配置、服务连通性和原始错误。 |
+| 没有原生覆盖率 | 核对 `RunToffee` 的诊断和本轮日志，确认 Picker 构建启用 `-c`、生成了 `coverage/coverage`，且 fixture 调用了 `Finish()`；合并多份 VDB 还需 `urg`。 |
+| WaveInfo 无法读 FSDB | 检查当前 Python 的 wavekit、NPI 及动态库依赖；更新环境后重启。 |
+| 能读 FSDB，但浏览器打不开 Verdi | 检查 `verdi`、许可证和 [Xpra 会话诊断](09_web_xpra.md)。 |
+| 设计数据库不匹配或有多份 | 使用同一次构建的 FSDB、数据库和源码，按诊断选择数据库或重新编译。 |
+| 找不到报告或波形 | 确认当前工作区和运行 ID，测试是否完成、波形是否启用，以及归档或同步是否保留了运行目录。 |

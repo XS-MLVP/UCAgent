@@ -41,9 +41,9 @@ def get_plugin() -> Plugin:
             "Evidence-driven generation, review, validation, and XiangShan handoff of RISC-V ACT4 test assets."
         ),
         root=root,
+        config_sections=("act4_run",),
         tool_factories=(create_review_tools, create_resource_tools),
         runtime_hooks=(GenerationActivity,),
-        config_sections=("act4_run",),
         checkers=(
             ACT4AIReviewChecker,
             ACT4DesignReviewChecker,
@@ -68,6 +68,7 @@ def get_plugin() -> Plugin:
         workflows=(
             PluginWorkflow(
                 name="privileged-suite-generation",
+                manual_launch=False,
                 purpose="Generate and validate scenario-driven ACT4 assets for stateful, trap and privilege behavior.",
                 config_file=root / "workflows" / "privileged_suite_generation.yaml",
                 skill_paths=(root / "skills",),
@@ -76,6 +77,7 @@ def get_plugin() -> Plugin:
             ),
             PluginWorkflow(
                 name="xiangshan-v3-handoff",
+                launch_source_help="Select a resource configuration or local assets. Use external paths for Git checkouts. For an empty source, start via the CLI.",
                 purpose="Select and adapt ACT4 test sources and ELFs for a XiangShan V3 module.",
                 config_file=root / "workflows" / "xiangshan_v3_handoff.yaml",
                 guide_doc_paths=(root / "guide_doc",),
@@ -83,6 +85,7 @@ def get_plugin() -> Plugin:
             ),
             PluginWorkflow(
                 name="unprivileged-suite-generation",
+                manual_launch=False,
                 purpose="Generate and validate table-driven ACT4 instruction tests from an ISA test plan.",
                 config_file=root / "workflows" / "unprivileged_suite_generation.yaml",
                 skill_paths=(root / "skills",),
@@ -92,6 +95,6 @@ def get_plugin() -> Plugin:
                 template_context_factory=validate_input_paths,
             ),
         ),
-        requires_ucagent=">=2.0.0,<3.0.0",
+        requires_ucagent=">=2.6.0,<4.0.0",
         python_requirements=("PyYAML>=6,<7", "jsonschema>=4.18,<5", "markdown-it-py>=3,<5"),
     )

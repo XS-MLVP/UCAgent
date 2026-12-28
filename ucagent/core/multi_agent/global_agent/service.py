@@ -50,7 +50,7 @@ class GlobalAgentService:
         """Bind task mutations to their originating persistent request budget."""
         if self.runtime is None:
             raise RuntimeError("Agent session runtime is not ready")
-        if action in {"start_super", "continue_super", "pause_super", "cancel_super"}:
+        if action in {"start_super", "continue_super", "pause_super", "cancel_super", "message_super"}:
             delivery = self.delivery
             if delivery is None:
                 return {"accepted": False, "error_code": "NO_ACTIVE_USER_TURN",
@@ -67,7 +67,10 @@ class GlobalAgentService:
 
     def planning_context(self):
         """Present existing task facts before selecting or launching work."""
-        return ("Respond to the current user request. Inspect existing Master tasks and reuse compatible work before creating a new task. "
+        return ("Use ListAgents to identify Single and Super tasks by name and ID. Ask when a name is ambiguous. "
+                "Only control a Single on explicit request. It stays independent and cannot be converted to a Super. "
+                "Use task_name only when the user names a new Super. "
+                "Respond to the current user request. Inspect existing Master tasks and reuse compatible work before creating a new task. "
                 "Use PauseSuper for stop or pause; use CancelSuper only for an explicit end, cancel, terminate or process shutdown. Apply each verb to its own task. If pause is unavailable, report the state without ending or restarting the task. "
                 "Use ContinueSuper for requests to continue, restart, recover or retry an existing task. Their status and accepted results arrive automatically; distinguish pending continuation from running work. Do not poll or declare completion early.\n"
                 + json.dumps({"catalog": self.list_workflows(), "tasks": self.runtime.context_tasks(self.delivery["request_id"] if self.delivery else None) if self.runtime else {}}, ensure_ascii=False))

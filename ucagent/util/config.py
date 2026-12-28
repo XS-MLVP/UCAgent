@@ -14,6 +14,7 @@ from .functions import (
     dump_as_json,
     replace_bash_var,
     get_abs_path_cwd_ucagent,
+    validate_progress_file,
     load_json_file,
     save_json_file,
 )
@@ -59,6 +60,7 @@ FRAMEWORK_RUNTIME_CONFIG_KEYS = (
     "runtime_options",
     "plugin_python_paths",
     "plugin_options",
+    "progress_file",
     "launch_context",
 )
 
@@ -618,6 +620,9 @@ def build_runtime_config(
         "ucagent_python_path": ucagent_python_path,
         "runtime_options": runtime_options,
     }
+    progress_file = cfg.get_value("vmanager.progress_file")
+    if progress_file is not None:
+        result["progress_file"] = progress_file
     if plugin_import_roots:
         # plugin import roots feed skill-script PYTHONPATH resolution
         result["plugin_python_paths"] = plugin_import_roots
@@ -750,6 +755,8 @@ def validate_runtime_config(data: Any, snapshot_hooks: Optional[List[Any]] = Non
     runtime_options = data.get("runtime_options")
     if not isinstance(runtime_options, dict):
         raise ValueError("Resolved runtime config has no runtime_options mapping.")
+    if "progress_file" in data:
+        validate_progress_file(data["progress_file"])
     plugin_options = data.get("plugin_options")
     if plugin_options is not None:
         if not isinstance(plugin_options, dict):
@@ -863,14 +870,14 @@ def find_file_in_paths(filename, search_paths):
     return None
 
 
-def load_yaml_with_env_vars(file_path):
+def load_yaml_with_env_vars(file_path, *, environment=None):
     """Load YAML after environment-variable substitution.
 
     Supports negated boolean scalars like ``not true`` and ``-false``.
     """
     with open(file_path, 'r', encoding='utf-8') as file:
         content = file.read()
-        rendered_content = replace_bash_var(content, os.environ, yaml_quoted=True)
+        rendered_content = replace_bash_var(content, os.environ if environment is None else environment, yaml_quoted=True)
         return yaml.load(rendered_content, Loader=UCAgentConfigLoader)
 
 
@@ -967,9 +974,11 @@ def _merge_config_file(cfg, config_file, loaded_configs, renderer=None, loading_
                 renderer.has_references = True
             try:
                 include_config_file, include_root = renderer.locate(include_file, config_file, application_root, include=True)
-            except UnresolvedConfigTemplate:
+            except UnresolvedConfigTemplate as error:
                 if not (renderer.discover or renderer.preview):
                     raise
+                if renderer.preview:
+                    renderer.pending.append(str(error))
                 continue
             _merge_config_file(cfg, include_config_file, loaded_configs, renderer, loading_stack,
                                application_root=include_root)
@@ -1049,11 +1058,17 @@ def resolve_workflow_pointer_path(workflow_selector, lang):
     )
 
 
-def resolve_user_config_file(config_file, user_home, lang):
-    """Resolve user YAML from cwd, the user directory, or packaged launch presets."""
+def resolve_user_config_file(config_file, user_home, lang, *, cwd=None):
+    """Resolve user YAML from the execution directory, user directory, or packaged presets."""
     target_file = 'config.yaml' if config_file is None else os.fspath(config_file)
+    directory = Path(cwd or os.getcwd())
+    search = [str(directory)]
+    if config_file is None and (directory / ".ucagent/workspace.json").is_file():
+        from .workspace_identity import read_workspace_identity
+        if read_workspace_identity(directory).get("config_is_input"):
+            search.clear()
     return find_file_in_paths(target_file, [
-        os.getcwd(),
+        *search,
         os.path.join(user_home, '.ucagent'),
         os.path.join(os.path.dirname(__file__), f"../launcher/presets/{lang}"),
     ])
@@ -1064,13 +1079,14 @@ def get_config(
     cfg_override=None,
     workspace=None,
     workflow_config_file=None,
-    *, renderer=None, discovery=False,
+    *, renderer=None, discovery=False, config_cwd=None,
 ):
     """
     Get the configuration for the agent.
     :param config_file: Path to the explicit user configuration file.
     :param cfg_override: Final key/value overrides.
     :param workspace: Workspace whose local settings are loaded.
+    :param config_cwd: Child working directory when resolving a launch in another process.
     :param workflow_config_file: Optional plugin workflow baseline config.
     :return: Configuration dictionary.
 
@@ -1144,8 +1160,17 @@ def get_config(
             append_keys=WORKFLOW_APPEND_KEYS,
         )
 
-    # 5. load workspace config
+    # 5. A declared task inherits its management settings before its own overrides.
+    identity = None
     if workspace is not None:
+        root = Path(workspace).resolve()
+        if (root / ".ucagent/workspace.json").is_file():
+            from .workspace_identity import read_workspace_identity
+            identity = read_workspace_identity(root)
+            if identity["mode"] in {"single", "super"}:
+                inherited = root.parent / ".ucagent/setting.yaml"
+                if inherited.is_file():
+                    _merge_config_file(cfg, str(inherited), loaded_configs, renderer)
         cwd_setting_file = os.path.abspath(os.path.join(workspace, ".ucagent", "setting.yaml"))
         if os.path.isfile(cwd_setting_file):
             _merge_config_file(cfg, cwd_setting_file, loaded_configs, renderer)
@@ -1153,13 +1178,17 @@ def get_config(
             info(f"Workspace config file '{cwd_setting_file}' not found, ignore.")
 
     # 6. find user specified config file
-    user_config_file_path = resolve_user_config_file(config_file, user_home, lang)
+    user_config_file_path = resolve_user_config_file(config_file, user_home, lang, cwd=config_cwd)
     if config_file is not None:
         assert user_config_file_path is not None, f"Config file '{config_file}' not found in current directory or default config path."
     if user_config_file_path is None:
         info(f"Default user config file '{config_file}' not found, ignore.")
     else:
         user_config_file_path = os.path.abspath(user_config_file_path)
+        if identity and identity.get("has_source_selection") and Path(user_config_file_path).is_relative_to(root):
+            # A staged configuration must remain self-contained even if a fragment
+            # disappears between Master admission and the child's final render.
+            renderer.staged_root = root
         _merge_config_file(cfg, user_config_file_path, loaded_configs, renderer)
 
     # 7. set override values

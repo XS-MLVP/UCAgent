@@ -196,7 +196,7 @@ class ConsoleInput(Vertical):
     def _handle_history_up(self) -> None:
         """Handle up arrow for command history."""
         console = self.owner.query_one("#console")
-        if console.page_scroll(1):
+        if console.page_scroll(-1):
             return
         cmd = self.owner.key_handler.get_history_item(-1)
         if cmd is not None:
@@ -205,7 +205,7 @@ class ConsoleInput(Vertical):
     def _handle_history_down(self) -> None:
         """Handle down arrow for command history."""
         console = self.owner.query_one("#console")
-        if console.page_scroll(-1):
+        if console.page_scroll(1):
             return
         cmd = self.owner.key_handler.get_history_item(1)
         if cmd is not None:
@@ -217,7 +217,7 @@ class ConsoleInput(Vertical):
 
         prefix = ""
         if self._page_mode:
-            prefix += "<Up/Down: scroll, Esc: exit> "
+            prefix += "<Up/Down: scroll, PageDown to end: follow> "
 
         input_widget.placeholder = f"{prefix}{self.prompt}"
 

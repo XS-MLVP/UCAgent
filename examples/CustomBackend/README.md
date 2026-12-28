@@ -37,4 +37,4 @@ output:
 
 UCAgent 将文件渲染到私有会话目录，并经标准输入发送提示词。使用会话返回的 ID 构造续接命令。并行运行前，验证客户端按各会话的 MCP 配置启用正确的工具，并关闭会话范围外的原生工具。
 
-`--backend my_client` 选择当前 Agent 的后端。可以用 `multi.sub.roles.<role>.agent.backend.key_name` 为指定 Sub 角色设置后端。
+`--backend my_client` 选择当前 Agent 的后端。可以用 `multi.sub.profiles.<profile>.agent.backend.key_name` 为指定 Sub profile设置后端。

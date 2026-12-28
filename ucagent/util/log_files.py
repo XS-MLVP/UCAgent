@@ -11,23 +11,26 @@ LOG_BYTES = 10 * 1024 * 1024
 LOG_BACKUPS = 5
 
 
-def sub_log_path(base, worker_id, attempt):
-    """Keep a worker's exact identity in one safe component below its Super log root."""
-    if not isinstance(worker_id, str) or not worker_id or type(attempt) is not int or attempt < 1:
-        raise ValueError("A Sub log requires a worker ID and positive attempt")
+def sub_log_path(base, sub_id, attempt):
+    """Keep a sub's exact identity in one safe component below its Super log root."""
+    if not isinstance(sub_id, str) or not sub_id or type(attempt) is not int or attempt < 1:
+        raise ValueError("A Sub log requires a sub ID and positive attempt")
     base = Path(base).absolute()
-    target = base.parent / "sub" / ("worker-" + quote(worker_id, safe="")) / f"attempt-{attempt}" / base.name
+    target = base.parent / "sub" / ("sub-" + quote(sub_id, safe="")) / f"attempt-{attempt}" / base.name
     if not target.resolve().is_relative_to(base.parent.resolve()):
         raise ValueError("Sub log path escapes its Super log directory")
     return target
 
 
-def super_log_files(settings, task_id, client_id):
+def super_log_files(settings, workspace, client_id):
     """Derive one execution's files from trusted absolute launch paths."""
     if not settings:
         return {}
     import re
-    for value in (settings["run_id"], task_id, client_id):
+    root = Path(workspace)
+    if not root.is_absolute():
+        raise ValueError("Invalid workspace identity")
+    for value in (settings["run_id"], client_id):
         if not isinstance(value, str) or re.fullmatch(r"[A-Za-z0-9_-]+", value) is None:
             raise ValueError("Invalid log execution identity")
     result = {}
@@ -35,8 +38,8 @@ def super_log_files(settings, task_id, client_id):
         base = Path(settings[channel])
         if not base.is_absolute():
             raise ValueError("Launch log paths must be absolute")
-        target = base.parent / "agents" / settings["run_id"] / "super" / task_id / client_id / base.name
-        if not target.resolve().is_relative_to(base.parent.resolve()):
+        target = root / "log" / settings["run_id"] / client_id / base.name
+        if not target.resolve().is_relative_to(root.resolve()):
             raise ValueError("Super log path escapes its launch log directory")
         result[channel] = str(target)
     if Path(result["system"]).resolve() == Path(result["messages"]).resolve():
@@ -51,8 +54,7 @@ def log_source_exclusions(settings):
     paths = []
     for channel in ("system", "messages"):
         path = Path(settings[channel]).resolve()
-        paths.extend([path, *(Path(str(path) + f".{index}") for index in range(1, LOG_BACKUPS + 1)),
-                      path.parent / "agents"])
+        paths.extend([path, *(Path(str(path) + f".{index}") for index in range(1, LOG_BACKUPS + 1))])
     return paths
 
 
@@ -85,7 +87,7 @@ class AgentFileHandler(logging.Handler):
     """Route same-process Subs to separate handlers under the owning Super file."""
 
     def __init__(self, path, *, formatter=None):
-        """Open the parent's file before accepting any worker execution."""
+        """Open the parent's file before accepting any sub execution."""
         super().__init__()
         self.baseFilename = str(Path(path).resolve())
         self.setFormatter(formatter)
@@ -101,15 +103,15 @@ class AgentFileHandler(logging.Handler):
     def emit(self, record):
         """Use actor context, never display prefixes, to select a file under our lock."""
         actor = AGENT_ACTOR.get() or {}
-        key = ((actor["worker_id"], actor.get("worker_attempt", 1)) if actor.get("role") == "sub" else None)
+        key = ((actor["sub_id"], actor.get("sub_attempt", 1)) if actor.get("agent_role") == "sub" else None)
         if key not in self.targets:
             self.targets[key] = self._open(sub_log_path(self.baseFilename, *key))
         self.targets[key].handle(record)
 
-    def close_worker(self, worker_id, attempt):
-        """Release a completed worker without retaining one descriptor per past task."""
+    def close_sub(self, sub_id, attempt):
+        """Release a completed sub without retaining one descriptor per past task."""
         with self.lock:
-            handler = self.targets.pop((worker_id, attempt), None)
+            handler = self.targets.pop((sub_id, attempt), None)
             if handler is not None:
                 handler.close()
 

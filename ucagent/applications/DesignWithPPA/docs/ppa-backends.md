@@ -1,10 +1,10 @@
 
 # PPA 分析后端与 PDK 接入
 
-`AnalyzePPA` 将工作区输入、报告发布与具体分析工具分开。两个 workflow、直接调用
-`AnalyzePPA` 以及 `RunDesignConsistency` 都使用解析后的 `design_with_ppa.ppa` 配置。
-默认组合是 `yosys_opensta` 和 ASAP7 RVT/TT，执行布局布线前的面积、时序与
-独立性能 TC 波形驱动的功耗分析。当前内置一个分析后端；其他工具通过 Python 接口接入。
+两个工作流的 PPA 分析使用解析后的 `design_with_ppa.ppa` 配置。`unit-design-tdd` 的
+`AnalyzePPA` 工具和 `RunDesignConsistency` 也使用该配置。默认组合是 `yosys_opensta` 和
+ASAP7 RVT/TT，执行布局布线前的面积、时序与基于独立性能波形的功耗估算。当前内置一个分析
+后端；其他工具通过 Python 接口接入。该设置独立于 RTL 仿真和 `ucagent --backend`。
 
 ## 配置默认分析与其他 PDK
 
@@ -169,8 +169,9 @@ class ProjectBackend(PPABackend):
 后端代码和 wrapper 都属于可信的本地扩展，不在 Python 沙箱内运行。必须通过提供的
 runner 启动子进程；进程内长计算定期检查 deadline，耗时阶段提交 progress。
 后端自行检查所需命令和许可证；自定义后端不会触发默认 Yosys/OpenSTA 分析。
-插件通用依赖检查不要求这些默认 PPA 命令，默认后端在执行时诊断缺失命令。
-workflow 自身的构建依赖仍然适用，例如 `repo-module-tdd` 的模块接口提取使用 Yosys。
+`ucagent --validate-plugin` 检查描述、资源和 Python 依赖；`make check-deps` 仍检查默认工具链。
+通过 `ucagent` 直接启动使用自定义后端的工作流时，安装实际分析后端所需的命令和工作流的
+构建依赖即可。两个工作流均使用 Yosys 做综合检查或模块接口提取。
 
 ## 标准结果、证据与可比较性
 
@@ -230,6 +231,11 @@ OpenSTA 根据 Liberty 识别的寄存器/锁存器实例，不依赖工艺单�
 运行时快照导出 `ppa.backend`、`ppa.pdk.name`、`ppa.pdk.corner` 等标量，完整测量身份
 保存在报告及 workflow 记录里。`backend_options`、PDK 参数和工具日志不得包含密钥或 token。
 无需启用 Skills 即可配置和执行分析。
+
+直接调用 `AnalyzePPA` 时，默认报告路径为 `{OUT}/{top_module}_ppa_report.json`。
+`unit-design-tdd` 的工作流证据位于 `{OUT}/reports/ppa/`，最佳版本的最终报告为
+`{OUT}/{DUT}_final_ppa_report.json`；`repo-module-tdd` 的测量与候选报告位于
+`{OUT}/repo/reports/`。查看逐轮结论见 [PPA 优化日志](ppa-optimization-log.md)。
 
 ## 源码位置与验证
 

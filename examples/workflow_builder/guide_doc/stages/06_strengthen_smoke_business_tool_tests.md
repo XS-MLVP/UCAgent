@@ -1,3 +1,4 @@
+
 # Stage 06: strengthen_smoke_business_tool_tests
 
 ## 阶段目标
@@ -16,10 +17,10 @@
 1. 第1步：读取 {WFGEN_DIR}/smoke_tool_selection.yaml，并按其中路径读取实际 spec、工具和 direct runner 日志。
 2. 第2步：根据所选工具的真实职责创建第二个边界测试夹具，不得假定输入是 Verilog、图片或文本。
 3. 第3步：把第二个夹具路径追加到选择文件的 fixture_paths，并更新实际 tool_spec，新增 edge_case_test，expected.ok=true。
-4. 第4步：更新 spec 后必须调用 `WorkflowToolGenerator(existing_policy='create_only')`，确认生成器对源码报告 skipped，并把新增 `edge_case_test` 追加到冻结测试基线。若生成器报告既有测试 missing/changed，必须恢复原测试，不得更新基线迁就改写。然后读取当前实现并直接补充边界处理。只有生成状态能够证明文件仍是未修改骨架时才允许 `refresh_scaffold`，人工实现过的业务源码禁止 `force_replace`。
+4. 更新规格后，按 `guide_doc/tool_generation_guide.md` 的 `from_spec` 调用格式传入 `workflow_root`、当前 `spec_paths` 和 `existing_policy='create_only'`，确认已有源码为 skipped、新测试已登记。若报告既有测试 `missing` 或 `changed`，先恢复对应原测试，再补足边界处理。
 5. 第4.1步：`basic_test` 与 `edge_case_test` 的成功结果都必须包含符合 spec 的有意义业务数据。禁止降低 `expected.ok`、删除既有失败用例、放宽预期字段、把真实失败改成成功回退，或用默认空值冒充增强完成。
-6. 第5步：使用 Check 运行通用 generated tool checker，确认 basic_test 和 edge_case_test 两个测试都存在，并确认 make check_tool_specs、make check_tools、make test_tools、make check 全部通过。
-7. 第6步：读取 .workflow/logs/tool_direct_run.log，确认 basic_test 和 edge_case_test 均为 PASS。
+6. 先用 `WorkflowCommandRunner` 取得测试证据。读取 `{TEST_WORKFLOW_ROOT}/.workflow/logs/tool_direct_run.log`，确认 `basic_test` 和 `edge_case_test` 均为 PASS，随后追加规划并调用 `Check`。
+7. 核对 `workflow_generated_tool_strengthened_check` 的结果。
 8. 第7步：使用 SetCurrentStageJournal 记录增强测试、重新生成和验证结果。
 9. 第8步：使用 Complete 工具完成阶段。
 
@@ -27,22 +28,7 @@
 
 本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
 
-```yaml
-stage: strengthen_smoke_business_tool_tests
-status: passed
-artifacts:
-  - {WFGEN_DIR}/smoke_tool_selection.yaml
-  - {TEST_WORKFLOW_ROOT}/config.yaml
-  - {TEST_WORKFLOW_ROOT}/.workflow/tool_specs
-  - {TEST_WORKFLOW_ROOT}/.workflow/tool_tests/cases
-  - {TEST_WORKFLOW_ROOT}/tools
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
-
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+在既有 `smoke_tool_selection.yaml` 的 `fixture_paths` 中增加第二份夹具，在同一 spec 的 `tests` 中增加 `edge_case_test`。保持原测试名称、输入与期望；格式见 `guide_doc/stages/04_design_smoke_business_tool_spec.md` 和 `guide_doc/tool_generation_guide.md`。
 
 ## 常见示例
 

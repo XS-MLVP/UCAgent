@@ -19,7 +19,6 @@ from .evidence import (
     parse_ports,
     RELATED_SOURCES_KEY,
     read_json,
-    receipt,
     validate_evidence,
     source_state,
 )
@@ -34,9 +33,8 @@ SCRIPTS = Path(__file__).resolve().parent / "scripts"
 
 
 def check_cache(root: Path, rtl: Path, module: str, config: str) -> dict:
-    """Permit reuse only of cache bytes attested by a previous successful tool execution."""
+    """Reuse the cached RTL only for the recorded configuration and source state."""
     manifest = read_json(local_path(root, rtl.parent.parent / f"{module}.receipt.json"))
-    receipt(root, manifest)
     if (
         manifest.get("module"),
         manifest.get("config"),
@@ -80,7 +78,10 @@ def generate(
     rtl = local_path(root, result["rtl"])
     if result.get("cache_reused"):
         verified = check_cache(root, rtl, module, config)
-        for key in ("generation_status", "command", "generator_flags", "tool_versions"):
+        # Neither the cached record nor an edited exit log can upgrade a partial build.
+        if verified['generation_status'] != 'success' or result['generation_status'] != 'success':
+            result['generation_status'] = 'partial'
+        for key in ("command", "generator_flags", "tool_versions"):
             result[key] = verified[key]
     data = rtl.read_bytes()
     ports = parse_ports(data.decode("utf-8"), module)
@@ -88,31 +89,27 @@ def generate(
         raise ValueError(f"{rtl}: generation produced no ports")
     # Recheck after the compiler returns so newly arrived output is preserved.
     require_clean_output(root, output_dir)
-    manifest = receipt(
-        root,
-        {
-            "schema_version": 2,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "module": module,
-            "config": config,
-            "source_state": before,
-            "xiangshan_commit": before["commit"],
-            "generation_status": result["generation_status"],
-            "command": result["command"],
-            "generator_flags": result["generator_flags"],
-            "tool_versions": result["tool_versions"],
-            RELATED_SOURCES_KEY: [],
-            "rtl_source": f"{module}.sv",
-            "rtl_sha256": hashlib.sha256(data).hexdigest(),
-            "port_count": len(ports),
-            "port_counts": {
-                direction: sum(p["direction"] == direction for p in ports)
-                for direction in ("input", "output", "inout")
-            },
-            "ports_file": "ports.csv",
+    manifest = {
+        "schema_version": 2,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "module": module,
+        "config": config,
+        "source_state": before,
+        "xiangshan_commit": before["commit"],
+        "generation_status": result["generation_status"],
+        "command": result["command"],
+        "generator_flags": result["generator_flags"],
+        "tool_versions": result["tool_versions"],
+        RELATED_SOURCES_KEY: [],
+        "rtl_source": f"{module}.sv",
+        "rtl_sha256": hashlib.sha256(data).hexdigest(),
+        "port_count": len(ports),
+        "port_counts": {
+            direction: sum(p["direction"] == direction for p in ports)
+            for direction in ("input", "output", "inout")
         },
-        sign=True,
-    )
+        "ports_file": "ports.csv",
+    }
     folder.mkdir(parents=True, exist_ok=True)
     local_path(root, folder / f"{module}.sv").write_bytes(data)
     with local_path(root, folder / "ports.csv").open(
@@ -139,14 +136,13 @@ def record_related_sources(
     root: Path, module: str, config: str, related_modules: list[str],
     output_dir: str = "outputs",
 ) -> None:
-    """Record signed source evidence for related modules in the current manifest."""
+    """Record related module locations and file hashes in the current manifest."""
     manifest, _ = validate_evidence(root, module, config, output_dir)
     additions = collect_related_sources(root, module, related_modules)
     manifest[RELATED_SOURCES_KEY] = additions
-    signed = receipt(root, manifest, sign=True)
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     local_path(root, folder / "manifest.json").write_text(
-        json.dumps(signed, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     validate_evidence(root, module, config, output_dir)
     print(

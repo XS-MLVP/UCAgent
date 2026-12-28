@@ -14,24 +14,9 @@ import subprocess
 import tempfile
 from typing import Any
 from ucagent import Checker
-from unit_test.checkers.unit_test import (
-    BaseUnityChipCheckerTestCase,
-    UnityChipCheckerCoverageGroup,
-    UnityChipCheckerCoverageGroupBatchImplementation,
-    UnityChipCheckerDutApi,
-    UnityChipCheckerLabelStructure,
-    UnityChipCheckerTestCase,
-)
-from unit_test.checkers import (
-    UnityChipCheckerBatchTestsImplementation,
-    UnityChipCheckerLabelStructureRefine,
-    UnityChipCheckerMarkdownFileFormat,
-    UnityChipCheckerRefineTestCases,
-    UnityChipCheckerTestCaseWithLineCoverage,
-    UnityChipCheckerTestMustPass,
-    UnityChipCheckerTestTemplate,
-)
-from unit_test.checkers.toffee_report import check_line_coverage
+from design_with_ppa.checkers.test_contracts import SharedTestChecker
+from design_with_ppa.checkers.test_batches_base import LineCoverageTestChecker
+from design_with_ppa.checkers.report_data import check_line_coverage
 
 from ucagent.util.log import warning as log_warning
 from ..contracts import (
@@ -42,6 +27,7 @@ from ..contracts import (
     load_json,
     resolve_workspace_path,
     resolved_output,
+    sha256_file,
 )
 from ..python_dut import (
     _RTL_DUT_CLASS_ENV,
@@ -75,6 +61,7 @@ from .coverage_model import (
     _coverage_pipeline_status,
 )
 from .evidence import (
+    _load_final_toffee_report,
     _public_evidence_error,
     _redact_backend_output,
     _rtl_regression_failure_evidence,
@@ -90,10 +77,10 @@ from .test_quality import (
     _api_assertion_quality_violations,
 )
 from . import runtime  # qualified so tests patch one runtime module
-from unit_test.test_report import check_has_assert_in_tc, is_run_report_pass
+from design_with_ppa.checkers.test_outcomes import check_has_assert_in_tc, is_run_report_pass
 
 
-class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
+class RTLLineCoverageChecker(LineCoverageTestChecker):
     """Run the authored RTL line-coverage gate with the selected language backend."""
 
     def __init__(
@@ -189,7 +176,7 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
                     "1. Open the artifact path and location reported below.\n"
                     "2. Restore the file under the configured test directory, keep it "
                     "workspace-local, and fix the Python syntax/encoding error.\n"
-                    "3. Run the shared tests with RunTestCases (Python reference), "
+                    "3. Run the shared tests with RunDesignTests (Python reference), "
                     "then call Check to regenerate RTL coverage."
                 ),
                 artifact=self.test_dir,
@@ -723,34 +710,11 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
             pytest_ex_env = dict(kwargs.pop("pytest_ex_env", {}) or {})
             pytest_ex_env[_RTL_DUT_MODULE_ENV] = module_name
             pytest_ex_env[_RTL_DUT_CLASS_ENV] = class_name
-            # This gate runs through the core test runner, so select the RTL
-            # implementation here instead of exposing backend choice to the
-            # stage-running agent.
-            pytest_args = list(kwargs.pop("pytest_args", []) or [])
-            if not any(
-                argument == "--design-backend=rtl"
-                or argument == "--design-backend"
-                for argument in pytest_args
-            ):
-                pytest_args.append("--design-backend=rtl")
-            kwargs["pytest_args"] = pytest_args
-            if self.doc_bug_analysis is None:
-                # Design delivery has no Bug-analysis document.  Reuse the core
-                # test runner and assertion checks, but bypass the verification
-                # checker path whose contract intentionally accepts confirmed DUT
-                # failures and requires a dynamic Bug document.
-                passed, result = self._run_design_regression(
-                    timeout=timeout,
-                    pytest_ex_env=pytest_ex_env,
-                    **kwargs,
-                )
-            else:
-                passed, result = UnityChipCheckerTestCase.do_check(
-                    self,
-                    timeout=timeout,
-                    pytest_ex_env=pytest_ex_env,
-                    **kwargs,
-                )
+            passed, result = self._run_design_regression(
+                timeout=timeout,
+                pytest_ex_env=pytest_ex_env,
+                **kwargs,
+            )
         finally:
             test_dir = resolve_workspace_path(workspace, self.test_dir)
             _cleanup_transient_coverage_data(test_dir)
@@ -1319,14 +1283,40 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
         return True, coverage_result
 
 
+    def _pytest_ignore_expression(self):
+        """Exclude performance files by path, never by substring in a parameter ID."""
+        return None
+
     def _run_design_regression(self, timeout: int, **kwargs: Any):
         """Run shared RTL tests under the all-pass design-delivery contract."""
 
+        workspace = Path(self.workspace).resolve()
+        test_dir = resolve_workspace_path(workspace, self.test_dir, must_exist=True)
+        excluded = excluded_test_paths(workspace, self.extra_kwargs.get("exclude_test_globs", ()))
+        test_files = sorted(path for path in test_dir.glob(f"test_{_cfg_dut(self.cfg)}_*.py")
+                            if path.is_file() and not path.is_symlink() and path not in excluded)
+        # Function summaries collapse parameters. Collect independently of RTL
+        # selection so missing instances cannot masquerade as full coverage.
+        try:
+            if not test_files:
+                raise ValueError("No shared functional test files")
+            collected = runtime._run_pytest(workspace, test_dir, "python", timeout or self.timeout,
+                                            ["--collect-only"], test_files=test_files)
+            expected = runtime._parse_collected_final_nodes(collected.stdout, workspace, test_files)
+            if collected.returncode or not expected:
+                raise ValueError((collected.stderr or collected.stdout)[-1500:] or "No shared pytest nodes")
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            return False, diagnostic(
+                "rtl_design_collection_failed", "Cannot collect the complete shared functional suite.",
+                "Repair the reported test files or fixture, then rerun Check.",
+                artifact=self.test_dir, location=self.test_dir, observed=str(exc)[:1500],
+                expected="Nonempty shared Python-reference collection.")
+        kwargs["pytest_args"] = ["--design-backend=rtl", *(path.name for path in test_files)]
         # Request Toffee phase details so a failed node includes its concrete
         # exception in the checker diagnostic.  This does not execute workspace
         # Python in the checker process; the test runner serializes the report.
         kwargs.setdefault("return_test_details", True)
-        report, stdout, stderr = BaseUnityChipCheckerTestCase.do_check(
+        report, stdout, stderr = SharedTestChecker.do_check(
             self,
             timeout=timeout,
             **kwargs,
@@ -1390,7 +1380,7 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
                     "inputs and cycle/refresh sequence in both implementations.\n"
                     "3. Do not change expected values, skip the test, or create a Bug "
                     "record for a final-design failure.\n"
-                    "4. Re-run that exact node with Check stage_args.test_target, then "
+                    "4. Debug that exact node in rtl_shared_regression with Check stage_args.test_target, then "
                     "run the complete RTL regression with Check. Coverage analysis is "
                     "valid only after every shared test passes."
                 ),
@@ -1461,7 +1451,7 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
                 (
                     "1. Use observed.failed_cases (including the phase exception and "
                     "CKs) and observed.pytest.failed_nodes to select the first failure.\n"
-                    "2. Re-run only that node with Check stage_args.test_target and "
+                    "2. In rtl_shared_regression, re-run that node with Check stage_args.test_target and "
                     "compare the Python and RTL transaction trace: pin widths/signedness, "
                     "packing/decoding, reset, RefreshComb/Step ordering, latency, "
                     "handshake, rounding and saturation are common divergence points.\n"
@@ -1482,6 +1472,21 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
                 observed=evidence,
                 expected="All collected test cases have status PASSED.",
             )
+        try:
+            _, _, cases, _ = _load_final_toffee_report(workspace, test_files)
+            missing = sorted(expected - cases.keys())
+            extra = sorted(cases.keys() - expected)
+            nonpassing = sorted(node for node, status in cases.items() if status != "PASSED")
+            code = self.run_test.last_execution.get("pytest_returncode")
+            if missing or extra or nonpassing or code != 0:
+                raise ValueError(f"pytest={code}, missing={missing[:10]}, extra={extra[:10]}, "
+                                 f"nonpassing={nonpassing[:10]}")
+        except (OSError, ValueError) as exc:
+            return False, diagnostic(
+                "rtl_design_test_set_mismatch", "RTL results do not prove the full shared regression passed.",
+                "Restore all shared nodes and parameters, remove selection filters, then rerun Check.",
+                artifact="uc_test_report/toffee_report.json", location=self.test_dir,
+                observed=str(exc)[:1500], expected={"passing_nodes": len(expected), "pytest_returncode": 0})
         assertion_pass, assertion_message = check_has_assert_in_tc(
             self.workspace, report
         )
@@ -1498,7 +1503,7 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
                     "the specified output, state, exception, or protocol event.\n"
                     "2. Derive the expected value independently; do not use truthiness, "
                     "self-comparison, or a placeholder assertion.\n"
-                    "3. Run the Python reference suite with RunTestCases, then run the "
+                    "3. Run the Python reference suite with RunDesignTests, then run the "
                     "same test and the complete RTL suite with Check."
                 ),
                 artifact=self.test_dir,
@@ -1546,7 +1551,7 @@ class RTLLineCoverageChecker(UnityChipCheckerTestCaseWithLineCoverage):
             )
         result: dict[str, Any] = {
             "success": "All shared RTL tests passed under the design delivery contract.",
-            "test_case_count": len(tests),
+            "test_case_count": len(cases),
         }
         if self.ret_std_out:
             result["STDOUT"] = stdout
@@ -1567,6 +1572,9 @@ class RTLSourceEvidenceChecker(Checker):
         rtl_manifest_file: str,
         rtl_regression_file: str,
         exclude_test_globs: tuple[str, ...] = (),
+        rtl_architecture_file: str | None = None,
+        input_manifest_file: str | None = None,
+        contract_files: list[str] | None = None,
         **kwargs: Any,
     ) -> None:
         """Store public evidence paths without scanning the workspace."""
@@ -1580,6 +1588,9 @@ class RTLSourceEvidenceChecker(Checker):
         self.rtl_manifest_file = rtl_manifest_file
         self.rtl_regression_file = rtl_regression_file
         self.exclude_test_globs = tuple(exclude_test_globs)
+        self.rtl_architecture_file = rtl_architecture_file
+        self.input_manifest_file = input_manifest_file
+        self.contract_files = list(contract_files or [])
         self._validated = False
 
     def get_template_data(self) -> dict[str, str]:
@@ -1601,11 +1612,16 @@ class RTLSourceEvidenceChecker(Checker):
             _, library_rows = discover_rtl_libraries(
                 workspace, rtl_config, backend
             )
-            manifest = load_json(
-                resolve_workspace_path(
-                    workspace, self.rtl_manifest_file, must_exist=True
-                )
-            )
+            manifest_path = resolve_workspace_path(workspace, self.rtl_manifest_file, must_exist=True)
+            manifest = load_json(manifest_path)
+            if self.rtl_architecture_file:
+                architecture = load_fenced_yaml(
+                    resolve_workspace_path(workspace, self.rtl_architecture_file, must_exist=True), "architecture")
+                top = architecture.get("top_module")
+                if (not isinstance(top, str) or not _VERILOG_IDENTIFIER_RE.fullmatch(top)
+                        or manifest.get("top_module") != top
+                        or manifest.get("python_dut_import") != {"module": _cfg_dut(self.cfg), "class": f"DUT{top}"}):
+                    raise ValueError("architecture top_module differs from the RTL build receipt")
             builder = manifest.get("python_dut_builder")
             if (
                 manifest.get("schema_version") != "1.4"
@@ -1627,8 +1643,23 @@ class RTLSourceEvidenceChecker(Checker):
                     workspace, self.rtl_regression_file, must_exist=True
                 )
             )
-            if regression.get("backend") != "rtl" or regression.get("status") != "pass":
+            nodes = regression.get("test_nodes")
+            if (regression.get("schema_version") != "1.0" or regression.get("backend") != "rtl"
+                    or regression.get("status") != "pass" or regression.get("python_reference_regression") != "pass"
+                    or not isinstance(nodes, list) or not nodes
+                    or any(not isinstance(node, str) or "::" not in node for node in nodes)
+                    or nodes != sorted(set(nodes)) or type(regression.get("target_test_count")) is not int
+                    or regression.get("target_test_count") != len(nodes)
+                    or regression.get("rtl_manifest_sha256") != sha256_file(manifest_path)):
                 raise ValueError("the current RTL all-pass regression receipt is invalid")
+            identities = {
+                "design_inputs": _validated_input_identity(workspace, self.input_manifest_file)
+                if self.input_manifest_file else None,
+                "contracts": _contract_identity(workspace, self.contract_files) if self.contract_files else None,
+            }
+            for key, identity in identities.items():
+                if manifest.get(key) != identity or regression.get(key) != identity:
+                    raise ValueError(f"Current {key} differ from the RTL build or regression receipt")
             test_dir = resolve_workspace_path(workspace, self.test_dir, must_exist=True)
             excluded_paths = excluded_test_paths(workspace, self.exclude_test_globs)
             current_sources = sorted(

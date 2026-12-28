@@ -67,11 +67,11 @@ observation_contract:
           source_refs: [operation_i]
           description: Accepted public operation selector.
         - name: a
-          source: public_input
+          source: transaction_identity
           source_refs: [a_i]
           description: Accepted first operand.
         - name: b
-          source: public_input
+          source: transaction_identity
           source_refs: [b_i]
           description: Accepted second operand.
     - name: response_observed
@@ -81,6 +81,14 @@ observation_contract:
           source: transaction_identity
           source_refs: [operation_i]
           description: Operation retained from the accepted request.
+        - name: a
+          source: transaction_identity
+          source_refs: [a_i]
+          description: First operand retained from the accepted request.
+        - name: b
+          source: transaction_identity
+          source_refs: [b_i]
+          description: Second operand retained from the accepted request.
         - name: result
           source: public_output
           source_refs: [result_o]
@@ -93,7 +101,7 @@ observation_contract:
     - id: FG-ARITH/FC-ADD/CK-NORMAL
       observation: event
       event: response_observed
-      fields: [operation, result]
+      fields: [operation, a, b, result]
       predicate_intent: Match an add response whose result equals the specified sum.
     - id: FG-PROTOCOL/FC-RESET/CK-RESET-OUTPUT
       observation: pins
@@ -117,6 +125,9 @@ def add(self, a, b, max_cycles=4):
     self.b_i.value = b
     self.valid_i.value = 1
     self._dut.RefreshComb()
+    if not self.ready_o.value:
+        raise TimeoutError("request not accepted")
+    self._step()
     accepted_at = self.cycle
     transaction_id = self._record_transaction_accepted(
         accepted_at,
@@ -124,8 +135,9 @@ def add(self, a, b, max_cycles=4):
         a=a,
         b=b,
     )
-    self._step()
+    self.valid_i.value = 0
     self._dut.RefreshComb()
+    self._step()
     result = self.result_o.value
     self._record_response_observed(
         transaction_id,

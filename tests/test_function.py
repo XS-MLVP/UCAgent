@@ -10,6 +10,22 @@ from ucagent.util.functions import find_files_by_glob, find_files_by_regex, find
 import ucagent.util.functions as fc
 
 
+@pytest.mark.parametrize("seconds, full, abbreviated", [
+    (0, "00:00:00", "0s"),
+    (123, "00:02:03", "2m 03s"),
+    (3723, "01:02:03", "1h 02m 03s"),
+    (24 * 3600 - 1, "23:59:59", "23h 59m 59s"),
+    (24 * 3600, "1d 00m 00s", "1d 00m 00s"),
+    (25 * 3600 + 123, "1d 01h 02m 03s", "1d 01h 02m 03s"),
+    (48 * 3600 + 123, "2d 02m 03s", "2d 02m 03s"),
+    (49 * 3600 + 123, "2d 01h 02m 03s", "2d 01h 02m 03s"),
+])
+def test_fmt_time_deta_elapsed_days(seconds, full, abbreviated):
+    """Show complete days and omit zero hours in multi-day durations."""
+    assert fc.fmt_time_deta(seconds) == full
+    assert fc.fmt_time_deta(seconds, abbr=True) == abbreviated
+
+
 def test_find_files_by_glob():
     """Test the find_files_by_glob function."""
     # Define the directory and pattern
@@ -71,19 +87,19 @@ def test_find_files_by_pattern():
 
 
 def test_render_template_dir(tmp_path):
-    """Test the render_template_dir function."""
-    workspace = str(tmp_path)
-    template = os.path.abspath(
-        os.path.join(current_dir, "../ucagent/applications/UnitTest/src/unit_test/templates/unit_test")
-    )
+    """Expand filenames and content in the workspace copy of a template."""
+    template = tmp_path / "template"
+    (template / "docs").mkdir(parents=True)
+    (template / "docs/{{DUT}}_summary.md").write_text("Design {{DUT}}\n")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
     context = {"DUT": "alu"}
 
-    rendered_files = render_template_dir(workspace, template, context)
+    rendered_files = render_template_dir(str(workspace), str(template), context)
 
-    assert "unit_test/alu_bug_analysis.md" in rendered_files
-    assert "unit_test/alu_functions_and_checks.md" in rendered_files
-    assert "unit_test/tests/alu_api.py" in rendered_files
-    assert (tmp_path / "unit_test" / "alu_bug_analysis.md").is_file()
+    assert rendered_files == ["template/docs/alu_summary.md"]
+    assert (workspace / rendered_files[0]).read_text() == "Design alu\n"
+    assert (template / "docs/{{DUT}}_summary.md").read_text() == "Design {{DUT}}\n"
 
 
 def test_chmode_ro_by_pattern_keeps_write_dirs_carve_outs(tmp_path):
@@ -134,7 +150,7 @@ def test_render_template_target_preserves_non_template_files(tmp_path):
     assert rendered == ["generated/alu.txt"]
     assert (output / "alu.txt").read_text(encoding="utf-8") == "DUT=alu OUT=generated\n"
     assert preserved.read_text(encoding="utf-8") == "literal {{DUT}}\n"
-    assert not (tmp_path / "unit_test" / "{{DUT}}_bug_analysis.md").exists()
+    assert not (tmp_path / "{{DUT}}.txt").exists()
 
 
 def test_render_template_dir_excludes_installer_bytecode(tmp_path):

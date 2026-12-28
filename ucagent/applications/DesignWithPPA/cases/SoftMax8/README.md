@@ -24,11 +24,17 @@ lane `k` 是 `x_i` 的第 `k` 个 byte（lane 0 在最低 byte，小端），其
 
 ## 工作流运行
 
-在包含本案例目录的 workspace 中，使用 `SoftMax8` 作为 DUT 名称，并选择 `DesignWithPPA` 插件的 `unit-design-tdd` 工作流（或 `make run CASE=SoftMax8`）。默认至少尝试 5 个候选优化版本；可通过 `DESIGN_WITH_PPA_MIN_OPTIMIZATION_ITERATIONS` 设置最少轮数，通过 `DESIGN_WITH_PPA_MAX_OPTIMIZATION_ITERATIONS` 设置默认 1000 轮的安全上限，并通过 `DESIGN_WITH_PPA_NO_IMPROVEMENT_PATIENCE` 设置默认 3 次的连续无改善容忍次数。候选接受门禁默认只要求 performance 与 timing 两类指标不回退，即在不降低性能与频率/时序的前提下尽可能优化面积与功耗；可通过 `DESIGN_WITH_PPA_NO_REGRESSION_METRICS` 指定逗号分隔的类别子集（可选 performance、area、timing、power，设为全部四类即要求所有指标都不回退，设为空表示不设无回退保护，仅需至少一项指标改善即接受）。版本 0 是功能全通过的 base，后续 accepted/rejected 版本和相对 base 的改善曲线由工作流自动写入 `{OUT}`。
+选择 `design-with-ppa:unit-design-tdd` 工作流，以 `SoftMax8` 作为 DUT。按本案例的[性能和优化规范](spec/04_performance_and_optimization.md)，所有可比指标都不得回退，且至少一项须严格改善。从 DesignWithPPA 源码目录启动：
+
+```bash
+DESIGN_WITH_PPA_NO_REGRESSION_METRICS=performance,area,timing,power make run CASE=SoftMax8
+```
+
+默认至少尝试 5 个候选优化版本。可用 `DESIGN_WITH_PPA_MIN_OPTIMIZATION_ITERATIONS` 设置最少轮数、`DESIGN_WITH_PPA_MAX_OPTIMIZATION_ITERATIONS` 设置上限（默认 1000），并用 `DESIGN_WITH_PPA_NO_IMPROVEMENT_PATIENCE` 设置连续无改善容忍次数（默认 3）。版本 0 是功能全通过的 base，候选版本及相对 base 的改善曲线写入 `{OUT}`。
 
 工作流最后应至少交付：
 
-- 可综合的电路源码和完整功能回归通过的同套 Python/RTL 测试；
+- 可综合的电路源码，以及在 Python reference 和 RTL 上分别全部通过的同一套单元测试；
 - 向量/矩阵两种模式各自的 latency/throughput 性能 TC、独立波形和 sidecar；
 - 可追溯的性能合同、base/final PPA 和每个评估版本的优化账本；
 - `{OUT}/SoftMax8_performance_curve.json` 与 `{OUT}/SoftMax8_ppa_dashboard.html`，看板直接从 JSON 绘制两种模式的性能以及 area、timing、power 的版本变化。

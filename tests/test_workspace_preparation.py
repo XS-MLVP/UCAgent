@@ -38,24 +38,14 @@ def raw_dut(root, name="Adder"):
     return root
 
 
-def prepared_job(tmp_path, source, *, kind="UnitTest", options=None, cache=None):
-    """Exercise real preparation hooks with a deterministic external exporter substitute."""
-    selected = workflow(kind, "unittest" if kind == "UnitTest" else "formal")
-    job = PreparationJob(selected, source, tmp_path / "workspace", "Adder", options or {}, cache=cache)
+def prepared_job(tmp_path, source, *, kind="ToffeeUT"):
+    """Exercise real preparation hooks without running an external exporter."""
+    selected = workflow(kind, "ut" if kind == "ToffeeUT" else "formal")
+    job = PreparationJob(selected, source, tmp_path / "workspace", "Adder", {})
     calls = []
     def command(argv, **kwargs):
-        """Produce interface files only after asserting the actual export command contract."""
+        """Detect preparation attempting to compile or execute tests."""
         calls.append([str(x) for x in argv])
-        if argv[0] == "picker":
-            assert "--sim" in argv and "--sname" in argv
-            interface = job.context.workspace / "Adder"
-            interface.mkdir()
-            (interface / "example.py").write_text("print('validated')")
-            (interface / "generated.py").write_text("# interface")
-            (interface / "README.md").write_text("Generated simulator documentation")
-        else:
-            assert argv[0] == sys.executable
-            assert Path(argv[1]).is_file()
     job.context.run_command = command
     job.execute()
     assert job.error is None, job.error
@@ -94,44 +84,40 @@ def test_prepared_dut_catalog_and_extra_root(tmp_path):
     assert catalog.resolve("ALU", None)[1] == external
 
 
-def test_ut_prepares_reuses_and_invalidates_on_source_or_options(tmp_path):
-    """Bind simulator reuse to source content/options and validate reused output again."""
+def test_ut_preparation_preserves_source_inputs_without_simulation(tmp_path):
+    """ToffeeUT stages raw and previously prepared inputs before the build stage."""
     source = raw_dut(tmp_path / "source")
     (source / "custom.py").write_text("# supplied DUT helper")
     first, calls = prepared_job(tmp_path / "first", source)
-    assert calls[0][0] == "picker" and len(calls) == 2
-    assert (first.context.workspace / "Adder_Doc/spec.md").is_file()
-    reused, calls = prepared_job(tmp_path / "reuse", source, cache=first.context.workspace)
-    assert len(calls) == 1 and calls[0][0] == sys.executable
-    assert (reused.context.workspace / "Adder/generated.py").is_file()
-    _, calls = prepared_job(tmp_path / "prepared-source", first.context.workspace)
-    assert len(calls) == 1 and calls[0][0] == sys.executable
+    assert not calls
+    assert (first.context.workspace / "Adder/Doc/spec.md").is_file()
+    reused, calls = prepared_job(tmp_path / "prepared-source", first.context.workspace)
+    assert not calls and (reused.context.workspace / "Adder/custom.py").is_file()
     (source / "include/defs.vh").write_text("`define WIDTH 16")
-    _, calls = prepared_job(tmp_path / "changed", source, cache=first.context.workspace)
-    assert calls[0][0] == "picker"
-    _, calls = prepared_job(tmp_path / "options", source, cache=first.context.workspace, options={"simulator": "vcs"})
-    assert "vcs" in calls[0]
+    changed, calls = prepared_job(tmp_path / "changed", source)
+    assert not calls
+    assert (changed.context.workspace / "Adder/include/defs.vh").read_text() == "`define WIDTH 16"
 
 
 def test_formal_uses_original_rtl_without_ut_outputs(tmp_path):
     """Run Formal from a prepared UT workspace without importing its simulator/tests."""
     source = raw_dut(tmp_path / "source")
     ut, _ = prepared_job(tmp_path / "ut", source)
-    (ut.context.workspace / "unit_test").mkdir()
-    (ut.context.workspace / "unit_test/test_old.py").write_text("stale tests")
+    (ut.context.workspace / "ut_project").mkdir()
+    (ut.context.workspace / "ut_project/test_old.py").write_text("stale tests")
     formal, calls = prepared_job(tmp_path / "formal", ut.context.workspace, kind="Formal")
     assert not calls
     assert (formal.context.workspace / "Adder/Adder.v").read_text() == (source / "Adder.v").read_text()
     assert (formal.context.workspace / "Adder/Doc/spec.md").is_file()
     assert not list(formal.context.workspace.rglob("*.py"))
-    assert not (formal.context.workspace / "unit_test").exists()
+    assert not (formal.context.workspace / "ut_project").exists()
 
 
 @pytest.mark.parametrize("options", [{"simulator": "invalid"}, {"blackbox": "false"}, {"unknown": 1}])
 def test_preparation_options_are_strict(tmp_path, options):
-    """Reject invalid simulator, boolean and undeclared options before executing commands."""
+    """Reject undeclared copy-stage options before executing commands."""
     with pytest.raises(ValueError):
-        PreparationJob(workflow("UnitTest", "unittest"), tmp_path, tmp_path / "workspace", "Adder", options)
+        PreparationJob(workflow("ToffeeUT", "ut"), tmp_path, tmp_path / "workspace", "Adder", options)
 
 
 @pytest.mark.parametrize("mode", ["cancel", "timeout", "failure"])
@@ -181,23 +167,21 @@ def test_make_preparation_uses_hook_and_preserves_previous_assets(tmp_path):
 
 def test_invalid_preparation_registration(tmp_path):
     """Keep malformed hooks and schemas out of both plugin catalogs and launchers."""
+    from dataclasses import replace
+    from ucagent.core.plugins import validate_plugin
+    plugin = load_plugin("toffee-ut", check_dependencies=False).plugin
+    invalid = replace(plugin.workflows[0], in_place_for=("missing-workflow",))
+    with pytest.raises(PluginError, match="unknown in_place_for"):
+        validate_plugin(replace(plugin, workflows=(invalid, *plugin.workflows[1:])), check_dependencies=False)
     with pytest.raises(PluginError, match="callable"):
         PluginWorkflow(name="task", config_file=tmp_path / "task.yaml", prepare_workspace="shell string")
+    for categories in (["requirement"], ("unknown",), ("main_verilog", "main_verilog")):
+        with pytest.raises(PluginError, match="required_source_categories"):
+            replace(plugin.workflows[0], required_source_categories=categories)
+    with pytest.raises(PluginError, match="manual_launch"):
+        replace(plugin.workflows[0], manual_launch="false")
     with pytest.raises(PluginError, match="requires a hook"):
         PluginWorkflow(name="task", config_file=tmp_path / "task.yaml", preparation_schema=PreparationOptions)
-
-
-@pytest.mark.parametrize("options", [{"simulator": "vcs"}, {"blackbox": True}])
-def test_prepared_ut_retains_recorded_options_when_unspecified(tmp_path, options):
-    """Direct Make tasks preserve their exported simulator and blackbox interface."""
-    source = raw_dut(tmp_path / "source")
-    first, _ = prepared_job(tmp_path / "first", source, options=options)
-    second, calls = prepared_job(tmp_path / "second", first.context.workspace)
-    assert len(calls) == 1 and calls[0][0] == sys.executable
-    for key, value in options.items():
-        assert getattr(second.context.options, key) == value
-    if options.get("blackbox"):
-        assert not (second.context.workspace / "Adder_RTL/Adder.v").read_text()
 
 
 def test_dut_listing_is_bounded_and_does_not_guess_from_partial_search(tmp_path):
@@ -243,21 +227,24 @@ import sys
 
 args = sys.argv[1:]
 failure = os.environ["BATCH_TEST_FAILURE"]
-if args[0] == "prepare-workspace":
-    workspace = Path(args[args.index("--workspace") + 1])
+if "--prepare-only" in args:
+    dut = args[1]
+    root = Path(args[0])
+    workspace = root / f"task-{1 if dut == 'Adder' else 2}@{dut}@toffee-ut@ut"
     workspace.mkdir()
     (workspace / "prepared.json").write_text(json.dumps(args))
-    if workspace.name == "Mux" and failure == "prepare":
+    print(workspace)
+    if dut == "Mux" and failure == "prepare":
         sys.exit("Preparation failed")
 else:
     workspace = Path(args[0])
     (workspace / "launch.json").write_text(json.dumps(args[2:]))
-    if workspace.name == "Mux" and failure == "launch":
+    if "Mux" in workspace.name and failure == "launch":
         sys.exit("Launch failed")
     progress_file = args[args.index("--override") + 1].split("=", 1)[1]
     (workspace / ".ucagent").mkdir()
     (workspace / ".ucagent" / progress_file).write_text(json.dumps({
-        "all_completed": True, "is_agent_exit": workspace.name != "Mux"
+        "all_completed": True, "is_agent_exit": "Mux" not in workspace.name
     }))
 """)
     output = tmp_path / "new batches"
@@ -277,13 +264,14 @@ else:
     batches = list(output.iterdir())
     assert len(batches) == 2
     for batch in batches:
-        assert {path.name for path in batch.iterdir()} == {"Adder", "Mux"}
-        args = json.loads((batch / "Adder/launch.json").read_text())
+        assert {path.name for path in batch.iterdir()} == {
+            "task-1@Adder@toffee-ut@ut", "task-2@Mux@toffee-ut@ut"}
+        args = json.loads((batch / "task-1@Adder@toffee-ut@ut/launch.json").read_text())
         assert args[args.index("--backend") + 1] == backend
-        prepared = json.loads((batch / "Adder/prepared.json").read_text())
+        prepared = json.loads((batch / "task-1@Adder@toffee-ut@ut/prepared.json").read_text())
         assert prepared[prepared.index("--application") + 1] == "toffee-ut:ut"
         assert args[args.index("--application") + 1] == "toffee-ut:ut"
-        assert json.loads(prepared[prepared.index("--options") + 1]) == {}
+        assert json.loads(prepared[prepared.index("--prepare-options") + 1]) == {}
         assert "--exit-on-completion" in args and "--tui" not in args
         assert ("--loop" in args) == (target == "api_batch")
         if target == "mcp_batch":
@@ -334,17 +322,20 @@ def test_manifest_and_copy_include_dotfiles_but_exclude_runtime_state(tmp_path):
     """The shared generic policy hashes exactly the files copied into the workspace."""
     from ucagent.core.workspace.preparation import preparation_manifest
     source = raw_dut(tmp_path / "source")
-    for relative in [".include/defs.vh", ".constraints", ".ucagent/info.json", ".git/HEAD", "export_cache/blob"]:
+    retained = {".include/defs.vh", ".constraints", "export_cache/blob", "atd_cache/l2_cache/dep.sv"}
+    ignored = {".ucagent/info.json", ".git/HEAD", ".pytest_cache/tmp", ".mypy_cache/tmp",
+               ".ruff_cache/tmp", "__pycache__/entry", ".venv/bin/python", "temp.pyc"}
+    for relative in retained | ignored:
         path = source / relative
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(relative)
     manifest = preparation_manifest(source)
     job = PreparationJob(SimpleNamespace(), source, tmp_path / "prepared", "Adder", {}, source_manifest=manifest)
     job.execute()
     assert job.error is None
     assert set(manifest) == {p.relative_to(job.context.workspace).as_posix() for p in job.context.workspace.rglob("*") if p.is_file()}
-    assert {".include/defs.vh", ".constraints"} <= set(manifest)
-    assert not any(key.startswith((".ucagent", ".git", "export_cache")) for key in manifest)
+    assert retained <= set(manifest)
+    assert ignored.isdisjoint(manifest)
 
 
 @pytest.mark.parametrize("kind", ["directory", "escape"])
@@ -418,51 +409,52 @@ def make_preview(*arguments):
 
 
 @pytest.mark.parametrize("target", ["test_Adder", "test_multi_Adder", "test_with_master_Adder"])
-@pytest.mark.parametrize("application,options", [("toffee-ut:ut", {}),
-    ("unittest:unittest", {"simulator": "vcs", "blackbox": True})])
-def test_prepare_and_launch_select_same_application(target, application, options):
+@pytest.mark.parametrize("application", ["toffee-ut:ut", "formal:formal"])
+def test_prepare_and_launch_select_same_application(target, application):
     """Application overrides affect preparation and execution together, including multi mode."""
     preview = make_preview(target, "CMD=ucagent", f"APPLICATION={application}",
-                           f"PREPARE_OPTIONS={json.dumps(options)}", "CWD=/tmp/a workspace")
+                           "PREPARE_OPTIONS={}", "CWD=/tmp/a workspace", "WORKSPACE=/tmp/a workspace")
     lines = [shlex.split(line) for line in preview.splitlines()]
-    prepare = next(line for line in lines if "prepare-workspace" in line)
     launch = next(line for line in lines if line[0] == "ucagent")
-    assert prepare[prepare.index("--application") + 1] == application
-    assert json.loads(prepare[prepare.index("--options") + 1]) == options
     args = get_args(launch[1:])
     assert args.applications == [application] and args.dut == "Adder"
-    assert args.workspace == "/tmp/a workspace/"
+    assert args.workspace == "/tmp/a workspace"
+    assert args.source == "examples/Adder"
+    assert args.prepare_options == {}
+    assert (args.agent_mode == "multi") == (target == "test_multi_Adder")
 
 
 @pytest.mark.parametrize("target,variable,default", [
-    ("test_Adder", "CWD", "workspace/Adder"),
-    ("test_multi_Adder", "CWD", "workspace/Adder"),
-    ("test_with_master_Adder", "CWD", "workspace/Adder"),
-    ("formal_Adder", "FORMAL_CWD", "workspace/formal_Adder"),
-    ("formal_mcp_Adder", "FORMAL_CWD", "workspace/formal_Adder"),
+    ("test_Adder", "WORKSPACE", "workspace"),
+    ("test_multi_Adder", "WORKSPACE", "workspace"),
+    ("test_with_master_Adder", "WORKSPACE", "workspace"),
+    ("formal_Adder", "WORKSPACE", "workspace"),
+    ("formal_mcp_Adder", "WORKSPACE", "workspace"),
 ])
 @pytest.mark.parametrize("custom", [None, "/tmp/custom-workspace"])
 def test_make_preparation_and_launch_share_workspace(target, variable, default, custom):
     """Preparation and launch share the default workspace or the caller's explicit path."""
     overrides = [f"{variable}={custom}"] if custom else []
     lines = [shlex.split(line) for line in make_preview(target, "CMD=ucagent", *overrides).splitlines()]
-    prepare = next(line for line in lines if "prepare-workspace" in line)
-    launch = next(line for line in lines if line[0] == "ucagent")
     expected = Path(custom or default)
-    assert Path(prepare[prepare.index("--workspace") + 1]) == expected
-    assert Path(get_args(launch[1:]).workspace) == expected
+    launch = next(line for line in lines if line[0] == "ucagent")
+    args = get_args(launch[1:])
+    assert Path(args.workspace) == expected
+    assert args.source == ("examples/Formal/Adder" if target.startswith("formal_") else "examples/Adder")
+    assert (args.agent_mode == "multi") == (target == "test_multi_Adder")
 
 
 def test_continue_preserves_launch_settings_without_preparation():
     """Resume forwards custom configuration, output and backend without copying source inputs."""
-    preview = make_preview("continue_Adder", "PYTHON=/tmp/selected-python", "CFG=/tmp/custom config.yaml",
-                           "BACKEND=blank", "OUTPUT=verification", "LOOP=")
+    task_workspace = "workspace/task-1@Adder@toffee-ut@ut"
+    preview = make_preview("continue_Adder", f"CWD={task_workspace}", "PYTHON=/tmp/selected-python",
+                           "CFG=/tmp/custom config.yaml", "BACKEND=blank", "OUTPUT=verification", "LOOP=")
     assert "prepare-workspace" not in preview
-    command = shlex.split(preview.strip())
+    command = next(shlex.split(line) for line in preview.splitlines() if "ucagent" in line)
     assert command[:2] == ["/tmp/selected-python", "ucagent.py"]
     args = get_args(command[2:])
     assert args.dut == "Adder" and args.config == "/tmp/custom config.yaml"
-    assert Path(args.workspace) == Path("workspace/Adder")
+    assert Path(args.workspace).name == Path(task_workspace).name
     assert args.output == "verification" and args.backend == "blank"
     assert args.applications == ["toffee-ut:ut"] and not args.loop
 
@@ -470,8 +462,7 @@ def test_continue_preserves_launch_settings_without_preparation():
 def test_python_selection_applies_to_preparation_and_execution():
     """The configured interpreter is used on both sides of workspace preparation."""
     preview = make_preview("test_Adder", "PYTHON=/tmp/selected-python")
-    commands = [shlex.split(line) for line in preview.splitlines() if "ucagent" in line]
-    assert len(commands) == 2 and all(line[0] == "/tmp/selected-python" for line in commands)
+    assert preview.count("/tmp/selected-python") == 1
 
 
 def test_global_without_initial_task_and_formal_remain_distinct():
@@ -482,7 +473,7 @@ def test_global_without_initial_task_and_formal_remain_distinct():
     assert args.applications is None and args.dut is None
     assert Path(args.workspace) == ROOT / "workspace"
     formal = make_preview("formal_Adder", "CMD=ucagent")
-    assert formal.count("--application formal:formal") == 2
+    assert formal.count("--application formal:formal") == 1
 
 
 def test_make_init_stages_toffee_inputs_without_picker(tmp_path):
@@ -493,24 +484,30 @@ def test_make_init_stages_toffee_inputs_without_picker(tmp_path):
     (source / "README.md").write_text("Independent specification\n")
     workspace = tmp_path / "workspace"
     result = subprocess.run(["make", "init_Adder", f"PYTHON={sys.executable}",
-                             f"SRC={source.parent}", f"CWD={workspace}"], cwd=ROOT,
+                             f"SRC={source.parent}", f"WORKSPACE={workspace}"], cwd=ROOT,
                             text=True, capture_output=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (workspace / "Adder/Adder.v").read_text() == (source / "Adder.v").read_text()
-    assert (workspace / "Adder/README.md").is_file()
-    assert not (workspace / "ut_project/dut").exists()
+    task_workspace = Path(result.stdout.strip().splitlines()[-1])
+    assert task_workspace.parent == workspace
+    assert task_workspace.name == "task-1@Adder@toffee-ut@ut"
+    assert (task_workspace / "Adder/Adder.v").read_text() == (source / "Adder.v").read_text()
+    assert (task_workspace / "Adder/README.md").is_file()
+    assert not (task_workspace / "ut_project/dut").exists()
 
 
 def test_incremental_and_multirun_use_current_entrypoints():
     """Maintained examples select their intended workflow and expose required MCP file tools."""
-    for target in ('init', 'init_test'):
-        result = subprocess.run(['make', '-n', '-C', 'examples/IncrementTest', target, 'CMD=ucagent'],
-                                cwd=ROOT, text=True, capture_output=True, timeout=20)
-        assert result.returncode == 0, result.stderr
-        command = next(shlex.split(line) for line in result.stdout.splitlines() if line.startswith('ucagent '))
-        args = get_args(command[1:])
-        assert args.applications == ['unittest:incremental'] and args.config is None
-        assert args.mcp_server and not args.mcp_server_no_file_tools
+    result = subprocess.run(['make', '--no-print-directory', '-n', '-C', 'examples/IncrementTest', 'verify'],
+                            cwd=ROOT, text=True, capture_output=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    command = next(shlex.split(line) for line in result.stdout.replace('\\\n', '').splitlines()
+                   if '--application' in line)
+    script_index = next(index for index, token in enumerate(command) if token.endswith('/ucagent.py'))
+    launch_args = command[script_index + 1:]
+    launch_args[0] = '/tmp/task-1@Adder@toffee-ut@ut'
+    args = get_args(launch_args)
+    assert args.applications == ['toffee-ut:ut'] and args.config.endswith('/toffee_ut.yaml')
+    assert args.mcp_server and not args.mcp_server_no_file_tools
     multirun = (ROOT / 'examples/MultiRun/Makefile').read_text()
     import re
     guide = re.search(r"while \[ ! -f '(guide_doc/[^']+)'", multirun)[1]
@@ -519,7 +516,7 @@ def test_incremental_and_multirun_use_current_entrypoints():
 
 def test_relative_sources_search_roots_and_reject_ambiguity(tmp_path):
     """A user-named source resolves outside project storage while keeping path boundaries."""
-    from ucagent.util.project import declare_project
+    from ucagent.util.workspace_identity import write_workspace_identity
     project = tmp_path / 'workspace'
     project.mkdir()
     source = raw_dut(tmp_path / 'examples/Adder')
@@ -533,6 +530,56 @@ def test_relative_sources_search_roots_and_reject_ambiguity(tmp_path):
     assert catalog.source(str(source)) == source
     assert catalog.source(str(duplicate)) == duplicate
     other = tmp_path / 'workspace_B'
-    declare_project(other, 'multi')
-    raw_dut(other / 'output/task-000001/workspace')
+    write_workspace_identity(other, 'multi')
+    raw_dut(other / 'task-1')
     assert all(not Path(row['source_workspace']).is_relative_to(other) for row in catalog.list()['duts'])
+
+
+@pytest.mark.parametrize("rewrite", [False, True])
+def test_selected_file_must_reach_the_workspace_intact(tmp_path, rewrite):
+    """A hook that skips or alters selected inputs cannot publish a prepared task."""
+    from ucagent.core.workspace.preparation import preparation_manifest
+    from ucagent.runtime.task_workspaces import task_preparation
+    from ucagent.util.workspace_identity import read_workspace_identity
+
+    def stage(ctx):
+        """Exercise both an omitted and a corrupted main RTL file."""
+        if rewrite:
+            ctx.copy(ctx.source / "Adder.v", ctx.workspace / "Adder.v")
+            (ctx.workspace / "Adder.v").write_text("replaced")
+
+    source = raw_dut(tmp_path / "src")
+    path = tmp_path / "tasks/task-1@Adder@test@verify"
+    path.parent.mkdir()
+    selected = ["Adder.v"]
+    job = task_preparation(task_id="task-1", workspace=path, mode="single", workflow_ref="test:verify",
+        workflow=SimpleNamespace(prepare_workspace=stage), source=source, dut="Adder", selected_paths=selected,
+        source_manifest=preparation_manifest(source, selected_paths=selected), source_categories={"Adder.v": "main_verilog"})
+    job.execute()
+    assert isinstance(job.error, ValueError) and "not staged intact" in str(job.error)
+    assert read_workspace_identity(path)["prepared"] is False
+
+
+@pytest.mark.parametrize("nested", [None, ".ucagent/state", ".git/HEAD", "Adder/empty/.ucagent/state"])
+def test_toffee_rejects_empty_or_runtime_only_sources(tmp_path, nested):
+    """Managed metadata and empty directories do not constitute staged business files."""
+    source = tmp_path / "empty"
+    source.mkdir()
+    if nested:
+        (source / nested).parent.mkdir(parents=True)
+        (source / nested).write_text("ignored")
+    job = PreparationJob(workflow("ToffeeUT", "ut"), source, tmp_path / "workspace", "Adder", {})
+    job.execute()
+    assert isinstance(job.error, ValueError) and "No ToffeeUT inputs" in str(job.error)
+
+
+def test_mixed_prepared_and_raw_duts_share_a_source(tmp_path):
+    """A prepared DUT hides only its own duplicates and generated children."""
+    raw_dut(tmp_path / "Other_RTL", "Other")
+    (tmp_path / "Other.v").write_text("module Other; endmodule")
+    (tmp_path / "Raw.sv").write_text("module Raw; endmodule")
+    (tmp_path / "Other_RTL" / "Internal.sv").write_text("module Internal; endmodule")
+    catalog = DUTCatalog(tmp_path)
+    assert [(row["dut_name"], row["kind"]) for row in catalog.list()["duts"]] == [
+        ("Other", "prepared"), ("Raw", "source")]
+    assert catalog.resolve("Raw", None) == ("Raw", tmp_path)

@@ -41,11 +41,11 @@ metadata:
 
 | classification | 最低依据 |
 |---|---|
-| rtl | 合法输入下真实 DUT 断言失败，违反已确认 requirement，有独立 expected 与可重复观察 |
+| rtl | 合法输入下真实 DUT 的 call 阶段失败，违反已确认 requirement；`WaveInfo` 提供同一 run/nodeid 的原始波形取值，并结合独立 expected 解释首错 |
 | verification | 激励、环境、oracle 或 checker 错误有明确证据，并需修后成对复验 |
 | unconfirmed | 证据不足；给缺项和下一实验 |
 | out-of-domain | 当前层不负责，给承接层；不称系统已排除 |
-| ruled-out | 针对原假设有具体反证和适用范围，不泛化为没有其他缺陷 |
+| ruled-out | 针对原假设记录反证和适用范围；静态候选按 `guide_doc/ut_static_review.md` 关联 requirement、scenario、run 和原生 PASS 用例 nodeids |
 
 记录原假设、证明/反证、变更理由、修前/修后运行、注入层、持续检查位置和残余。
 按 `guide_doc/ut_results.md` 用 `UTProject(action="export_case", report=..., markdown=...)` 将每个失败 nodeid 发布到自己的 `docs/bugs/open/BUG-001-CASE-001-具体症状/report.md`。疑似同源只共用 BUG 号，不共用报告、波形或结论。修复方向写明能恢复哪个不变量、哪个相邻行为应保持、什么观察能否定建议；证据不足只列判别实验。定向复验不自动关闭。请求 seed 不证明 native argv 生效，收据完整不证明 oracle 独立。
@@ -55,8 +55,8 @@ metadata:
 另一位复核者能从结论找到原失败、合同和成对控制。错 run、缺日志、未选入反例不能支持
 相应声明；真实设计失败保留 FAIL，设施错误先修复。原生判定、证据缺口和交付范围分开。
 
-运行和计数用 RunToffee / UTProject，不在 Skill 重写。波形观察使用 WaveInfo，按
-guide_doc/ut_waveform.md 引用真实节点、信号、窗口及根因分析；缺少实际观察不能确认，
+跨例有共同线索时可按 `guide_doc/ut_results.md` 补充 RCA 假设、支持与冲突证据及判别实验。每份 CASE 仍须独立分析和复验。波形观察使用 WaveInfo，按
+guide_doc/ut_waveform.md 用覆盖前态和首错的窗口指定 `at_time`，提交 `observation_id` 和 `analysis`，让报告自动定位到所选信号和窗口。缺少实际观察不能确认，
 也不能把源工程历史波形当成本轮证据。
 
 源案例：`ucv4xs/docs/lessons/rtl-verification-soundness-20261026.md`（P11/P12）。

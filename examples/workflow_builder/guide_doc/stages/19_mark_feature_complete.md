@@ -1,3 +1,4 @@
+
 # Stage 19: mark_feature_complete
 
 ## 阶段目标
@@ -21,18 +22,7 @@
 
 本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
 
-```yaml
-stage: mark_feature_complete
-status: passed
-artifacts:
-  - {WFGEN_DIR}/requirements_manifest.yaml
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
-
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+按 `guide_doc/stages/00_extract_requirements_and_plan.md` 的清单结构更新 `{WFGEN_DIR}/requirements_manifest.yaml`：`smoke_ready` 保持 `true`，将 `feature_complete` 设为 `true`，`release_ready` 保持 `false`。在规划记录中引用组件与真实检查结果。
 
 ## 常见示例
 

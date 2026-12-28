@@ -12,7 +12,7 @@ typed YAML；`sources` 一项一份已盘点 RTL，`candidates` 可以为空数�
 须有唯一 ID、已盘点的源码路径、真实物理行号和可证伪假设。动态复核逐项填状态、
 当前执行依据或缺少什么及下一实验；缺原生运行或独立判据保持 `unconfirmed`。
 
-提交逐文件分析后调用 `Check`。如果它提示某些来源版本已变，刷新盘点并重审列出的文件，
+提交逐文件分析后在 `static_bug_analysis` 调用 `Check`。若在后续阶段发现 RTL 已变化，先用 `Status` 确认该阶段的索引，再用 `GoToStage` 返回；若任务未包含该阶段，请操作者调整范围后重启。刷新盘点并重审列出的文件，
 更新受影响的分析或候选，再调用 `Check(stage_args={"reviewed_sources":["inputs/queue.sv"]})`。
 只提交本次已重审的路径。
 
@@ -47,6 +47,23 @@ candidates:
 ````
 
 允许 `unconfirmed`、`ruled-out`、`out-of-domain` 和具有实际根因证据的 `rtl`。
+`ruled-out` 须填写已确认的 `requirement` 和能区分原假设的 `scenario`。该场景在验证规格中须为 `active` 且关联此要求。引用仍匹配当前输入的定向或全量 `run`，并列出该轮实际执行此场景的非自检原生 PASS 用例 `nodeids`。用 `evidence` 解释合法刺激、独立比较和实际观察如何推翻原假设；只写 PASS 或引用同一要求下的其他场景都不够。
+
+`guide_doc/ut_contracts.md` 中的 `Q-RESET` 仍为 `open`，上例复位候选应保留 `unconfirmed`。以下是另一条背压候选，使用同一合同中已确认的 `Q-ORDER` 和 `guide_doc/ut_environment.md` 中的用例。仅在取得相应反证后填写，路径、行号、运行和观察均以实际材料为准：
+
+```yaml
+id: S-ORDER-1
+source: inputs/queue.sv
+line: 38
+hypothesis: 连续接收两个不同条目后背压三周期，恢复出队时可能重复首项
+status: ruled-out
+requirement: Q-ORDER
+scenario: Q-BACKPRESSURE
+run: results/toy-backpressure
+nodeids: ["testbenches/queue/tests/test_response.py::test_order_after_backpressure"]
+evidence: 依次送入 0x12 和 0xA7，背压三周期后两次出队的身份和值与独立输入队列逐项一致，随后两个观察周期无额外响应，排除了该条件下的首项重复。
+```
+
 `out-of-domain` 须说明承接范围和独立依据；`rtl` 须在该候选中增加已确认的
 `requirement`、当前 `run`、失败 `nodeids`，以及 `guide_doc/ut_waveform.md` 定义的
 `waveform_evidence`。纯文本备注不生成用例或波形；证据未齐保留原始 FAIL 与未确认状态，

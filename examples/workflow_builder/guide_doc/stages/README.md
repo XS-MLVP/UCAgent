@@ -1,3 +1,4 @@
+
 # Workflow Builder 阶段指导索引
 
 本目录为主工作流 24 个阶段提供一对一的静态指导。文件名前两位数字对应
@@ -17,7 +18,34 @@ Stage 0，`01_design_workflow_build_config.md` 对应 Stage 1。每个阶段都�
 `wfgen/workflow_implementation_plan.md`。静态 FAQ 解释“以前通常哪里出错”，持续规划
 记录“本次运行实际做了什么”，二者不能混用。
 
-## 跨阶段历史问题
+## 阶段记录示例
+
+按下例组织 `WorkflowPlanAppender` 的 `stage_record`。该参数包含五个三级标题和至少 200 个有效字符，只记录本轮实际结果；`stage_name` 使用当前配置中的精确阶段名。先完成产物并取证，再追加、`Check`、`SetCurrentStageJournal`、`Complete`。
+
+```markdown
+
+### 阶段目标
+
+为已通过需求覆盖检查的文本分析工作流构建候选骨架，使后续验证能够使用真实示例运行输入检查，并能独立执行结果文件 Checker 的正反测试。
+
+### 决策与变更
+
+从 `wfgen/workflow_build.yaml` 构建 `workflow/`，保持 `input/guide.md` 与 `input/test_input/` 只读。复制示例时保留 `request.md` 原始字节。
+
+### 产物与验证证据
+
+`workflow/input/example/request.md` 与源文件逐字节一致。`make check_example` 返回零；`make test_checkers` 中 `ResultChecker.valid_result` 通过，`ResultChecker.missing_result` 按预期拒绝缺失文件。
+
+### 问题与处理
+
+首次核对发现示例 README 未列出 `request.md`。在构建配置中修正输入说明，重新构建后确认 README、实际文件和输入检查结果一致。
+
+### 后续约束
+
+后续配置按 `.workflow/workflow_spec.yaml` 中的同名阶段绑定 `ResultChecker`。工具测试从持久 fixture 取输入；临时报告不得改写示例源文件或替代实际测试结果。
+```
+
+## 跨阶段常见问题
 
 | 可观察现象 | 原始失败信息或证据 | 已确认根因 | 正确修改位置与回归 |
 |---|---|---|---|

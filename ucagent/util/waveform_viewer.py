@@ -226,6 +226,22 @@ def load_waveform_metadata(workspace: str | Path, meta: str) -> tuple[Path, Orde
     return validate_waveform_metadata(workspace, meta, payload)
 
 
+def serialize_waveform_metadata(workspace: str | Path, meta: str, payload: Mapping[str, Any]) -> bytes:
+    """Sign a snapshot for its final workspace path, even when staging the waveform alongside it.
+
+    The publisher must authorize and commit both files. Readers still verify the signature and
+    resolve every associated file at the final location before opening the view.
+    """
+    target, normalized = validate_waveform_metadata(workspace, meta, payload, must_exist=False)
+    if target.relative_to(Path(workspace).resolve()).as_posix() != meta:
+        raise WaveformViewerProtocolError("metadata link must use its resolved workspace-relative JSON path")
+    stored = dict(normalized, integrity_hmac=_metadata_signature(workspace, target, normalized, create=True))
+    serialized = (json.dumps(stored, ensure_ascii=False, indent=2) + chr(10)).encode('utf-8')
+    if len(serialized) > 1024 * 1024:
+        raise WaveformViewerProtocolError("waveform metadata exceeds 1 MiB")
+    return serialized
+
+
 def write_waveform_metadata(workspace: str | Path, meta: str, payload: Mapping[str, Any],
                             *, write_dirs: list[str] | None = None,
                             un_write_dirs: list[str] | None = None) -> None:
@@ -238,18 +254,12 @@ def write_waveform_metadata(workspace: str | Path, meta: str, payload: Mapping[s
             allowed, reason = is_file_writeable(policy_path, un_write_dirs, write_dirs)
             if not allowed:
                 raise PermissionError(reason)
-        # The browser resolves waveform_file beside the link, so aliases would change its target.
-        if target.relative_to(Path(workspace).resolve()).as_posix() != meta:
-            raise WaveformViewerProtocolError("metadata link must use its resolved workspace-relative JSON path")
-        stored = dict(normalized, integrity_hmac=_metadata_signature(workspace, target, normalized, create=True))
-        serialized = json.dumps(stored, ensure_ascii=False, indent=2) + chr(10)
-        if len(serialized.encode("utf-8")) > 1024 * 1024:
-            raise WaveformViewerProtocolError("waveform metadata exceeds 1 MiB")
-        if target.is_file() and target.read_bytes() == serialized.encode("utf-8"):
+        serialized = serialize_waveform_metadata(workspace, meta, normalized)
+        if target.is_file() and target.read_bytes() == serialized:
             return
         temporary = None
         try:
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=target.parent,
+            with tempfile.NamedTemporaryFile(mode="wb", dir=target.parent,
                                              prefix=f".{target.name}.", delete=False) as handle:
                 temporary = handle.name
                 handle.write(serialized)

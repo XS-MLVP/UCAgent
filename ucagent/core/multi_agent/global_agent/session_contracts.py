@@ -1,19 +1,30 @@
 """Strict contracts for long-lived Global sessions and on-demand Supers."""
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 from typing import Any
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from ucagent.core.workflow.contracts import canonical_file
 from ucagent.core.agent.settings import AgentSettings, LaunchSettings, agent_patch
 from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings
 
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,80}$"
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled"})
 PROTECTED_OVERRIDES = frozenset({
-    "applications", "workflow_config_file", "plugin", "plugin.selectors", "runtime_options", "runtime_options.agent_mode", "agent_run", "agent_run.role",
-    "runtime_options.workflow_handoff_enabled", "agent_run.task_id", "agent_run.client_id", "agent_run.workspace_id",
+    "applications", "workflow_config_file", "plugin", "plugin.selectors", "runtime_options", "runtime_options.agent_mode", "agent_run", "agent_run.agent_role",
+    "agent_run.task_id", "agent_run.client_id", "agent_run.workspace_id",
     "agent_run.result_path", "agent_run.session_dir",
 })
+
+def canonical_file(value, *, inputs_only=False):
+    """Return a canonical relative file path, excluding credentials and framework resources."""
+    path = PurePosixPath(value)
+    if (not value or "\\" in value or path.is_absolute() or path.as_posix() != value
+            or ".." in path.parts or not path.parts or any(p.startswith(".") for p in path.parts)
+            or path.parts[0] == "guide_doc" or (inputs_only and (len(path.parts) < 2 or path.parts[0] != "inputs"))):
+        raise ValueError("Use canonical relative data files; target files must be under inputs/")
+    return path
+
 
 class StrictContract(BaseModel):
     """Reject undeclared fields and coercion at the shared task boundary."""
@@ -41,9 +52,16 @@ class SuperRequest(StrictContract):
     dut_name: str | None = Field(default=None, min_length=1, pattern=r"^[A-Za-z_][A-Za-z0-9_$-]*$", description="Concrete DUT module name; required when the source contains multiple DUTs.")
     preparation: dict[str, Any] = Field(default_factory=dict, description="Workflow preparation options from ListWorkflows; omit to use defaults.")
     task_id: str | None = Field(default=None, pattern=ID_PATTERN, description="Explicit existing Master task to continue.")
+    task_name: str | None = Field(default=None, description="Only when explicitly named by the user. A new name creates independent work. Repeating the name selects that exact task.")
     workspace_id: str | None = Field(default=None, pattern=ID_PATTERN, description="Existing Web workspace to continue in place.")
     independent: bool = Field(default=False, description="Create a separate task only when the user explicitly requests independent work.")
     inputs: dict[str, AgentArtifactRef] = Field(default_factory=dict)
+
+    @field_validator("task_name")
+    @classmethod
+    def check_name(cls, value):
+        from ucagent.util.workspace_identity import validate_task_name
+        return validate_task_name(value) if value is not None else None
 
     @field_validator("inputs")
     @classmethod
@@ -99,8 +117,8 @@ class SuperProfile(StrictContract):
     def describe(self):
         """Expose safe profile limits without credentials or arbitrary overrides."""
         return {"backend": self.super.agent.backend.get("key_name"),
-                "max_subagents": (self.super.delegation.max_subagents
-                                  if "max_subagents" in self.super.delegation.model_fields_set else None),
+                "max_parallel_subs": (self.super.delegation.max_parallel_subs
+                                  if "max_parallel_subs" in self.super.delegation.model_fields_set else None),
                 "max_attempts": self.max_attempts, "preparation_timeout": self.preparation_timeout,
                 "resources": list(self.resources)}
 
@@ -112,10 +130,13 @@ class GlobalSettings(StrictContract):
     launch_profiles: dict[str, SuperProfile] = Field(min_length=1)
     resources: dict[str, int] = Field(default_factory=dict)
     workspace_roots: list[str] = Field(default_factory=list)
-    root: str | None = None
-    project_root: str | None = None
+    launch_root: str | None = None
     max_parallel_supers: int = Field(default=2, ge=1, le=32)
     max_runs_per_request: int = Field(default=12, ge=1, le=1000)
+
+    def execution_policy(self):
+        """Publish the same scheduling limits for Global and manual Super submissions."""
+        return self.model_dump(include={"max_parallel_supers", "max_runs_per_request", "resources"})
 
     @model_validator(mode="after")
     def validate_policy(self):
@@ -137,8 +158,11 @@ def load_global_settings(cfg):
     from ucagent.core.multi_agent.mode import agent_role
     if agent_role(cfg) != "global":
         return None
-    if cfg.get_value("runtime_options.workflow_handoff_enabled", False):
-        raise ValueError("Multi workflow chaining belongs to Global; disable workflow_handoff_enabled")
+    return global_policy(cfg)
+
+
+def global_policy(cfg):
+    """Validate policy and profile resources independently of the controller role."""
     import copy
     raw = cfg.get_value("multi.global.policy", {})
     raw = copy.deepcopy(raw.as_dict() if hasattr(raw, "as_dict") else raw)

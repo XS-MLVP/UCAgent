@@ -19,6 +19,8 @@
 
 ## Chisel Source Files
 
+The `MaskFlushReq` bundle is defined in [`../Sbuffer.scala`](../Sbuffer.scala). References to `MaskFlushReq.scala` are from the split sources used to produce this specification; the bundle is not a standalone RTL module in this example.
+
 File list:
 - `MaskFlushReq.scala:1-4`: Top-level MaskFlushReq Bundle definition. Single class with one field: wvec. Extends SbufferBundle for parameter inheritance.
 

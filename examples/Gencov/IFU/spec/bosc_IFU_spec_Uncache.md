@@ -36,7 +36,7 @@
 对涉及文件进行简要说明。
 
 文件列表：
-- `bosc_IFU/chisel/IfuUncacheUnit.scala` IfuUncacheUnit模块主文件
+- [`IfuUncacheUnit.scala`](../chisel/IfuUncacheUnit.scala) IfuUncacheUnit 模块主文件
   - `class IfuUncacheUnit` - Uncache处理单元主类
   - `class IfuUncacheIO` - Uncache处理单元接口
   - `class IfuUncacheReq` - 请求Bundle

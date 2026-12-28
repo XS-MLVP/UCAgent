@@ -705,7 +705,6 @@
       const SOURCES = Object.freeze({
         runtimeConfig: resource(".ucagent/runtime_config.json", null, "runtime"),
         iterationState: resource(".ucagent/design_with_ppa/state.json", null, "state"),
-        currentTestReport: resource(".ucagent/current_test_report.json"),
         currentPpa: outputResource("reports/ppa/current.json"),
         finalPpa: outputResource(`${DUT}_final_ppa_report.json`, "finalPpa"),
         curve: outputResource(`${DUT}_performance_curve.json`, "curve"),
@@ -1156,38 +1155,25 @@
         drawChart("improvement-chart", filtered, true);
         renderIterations(curve);
       };
-      const deriveToffeeReportPath = (payload) => {
-        const context = payload && typeof payload.context === "object" ? payload.context : {};
-        const resultPath = normalizePath(context.result_path);
-        if (!isSafeWorkspacePath(resultPath)) return "uc_test_report/index.html";
-        const parts = resultPath.split("/");
-        parts[parts.length - 1] = "index.html";
-        return parts.join("/");
-      };
-      const updateToffeeLink = (result) => {
-        const path = deriveToffeeReportPath(result && result.ok ? result.data : null);
-        const link = byId("toffee-report-link");
-        link.href = `${WORKSPACE_PREFIX}${path}`;
-        link.dataset.reportPath = path;
-      };
       const refreshDashboard = async () => {
         if (loading) return;
         loading = true; byId("refresh-button").disabled = true;
         try {
-          const [runtime, state, testReport, finalPpa, currentPpa, curve] = await Promise.all([
-            readJson(SOURCES.runtimeConfig), readJson(SOURCES.iterationState), readJson(SOURCES.currentTestReport), readJson(SOURCES.finalPpa), readJson(SOURCES.currentPpa), readJson(SOURCES.curve),
+          const [runtime, state, finalPpa, currentPpa, curve] = await Promise.all([
+            readJson(SOURCES.runtimeConfig), readJson(SOURCES.iterationState), readJson(SOURCES.finalPpa), readJson(SOURCES.currentPpa), readJson(SOURCES.curve),
           ]);
           renderProgress(state.ok ? state.data : null, runtime.ok ? runtime.data : null, curve.ok ? curve.data : null);
           const logRuntime = runtime.ok ? runtime.data : EMBEDDED_SNAPSHOT.runtime;
           byId("optimization-log-link").href = pluginOption(logRuntime, "design_with_ppa.repo.enabled") === true
             ? "repo/reports/optimization_log.html" : `${DUT}_optimization_log.html`;
           renderPpa(finalPpa.ok ? finalPpa : currentPpa, finalPpa.ok ? "Final PPA" : "Current PPA");
-          renderCurve(curve); updateToffeeLink(testReport);
+          renderCurve(curve);
           setText("last-updated", `Updated ${new Intl.DateTimeFormat("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date())}`);
         } finally { byId("refresh-button").disabled = false; loading = false; }
       };
       const initialize = () => {
         if (document.body.dataset.dashboardContract !== DASHBOARD_SCHEMA) return;
+        byId("toffee-report-link").href = resource("uc_test_report/index.html").href;
         byId("filter-accepted").checked = displayFilters.accepted;
         byId("filter-rejected").checked = displayFilters.rejected;
         byId("iteration-page-size-custom").value = String(iterationPageSize);

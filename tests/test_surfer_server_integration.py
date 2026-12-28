@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 repo_root = str(Path(__file__).resolve().parents[1])
 repo_package_root = os.path.join(repo_root, "ucagent")
 sys.path.insert(0, repo_root)
-sys.path.insert(0, os.path.join(repo_root, "ucagent", "applications", "UnitTest", "src"))
 loaded_ucagent = sys.modules.get("ucagent")
 loaded_ucagent_path = os.path.abspath(getattr(loaded_ucagent, "__file__", "") or "")
 if loaded_ucagent is not None and not loaded_ucagent_path.startswith(
@@ -28,7 +27,6 @@ from ucagent.interfaces.server.api_cmd import ControlApiServer
 from ucagent.runtime.control.controller import Controller
 from ucagent.util.config import Config
 from ucagent.util.waveform_viewer import build_waveform_metadata, load_waveform_metadata, write_waveform_metadata
-from unit_test.waveform import WaveInfo
 
 
 def _server(tmp_path: Path) -> ControlApiServer:
@@ -36,9 +34,6 @@ def _server(tmp_path: Path) -> ControlApiServer:
         agent=SimpleNamespace(
             workspace=str(tmp_path),
             cfg=Config({"cmd_api": {"xpra": {}, "waveform_viewers": {"fst": {"kind": "web", "url": "/surfer/"}, "vcd": {"kind": "web", "url": "/surfer/"}, "fsdb": {"kind": "xpra", "script": "verdi/launch_verdi.py", "args": ["--meta", "{wave_meta}"], "idle_timeout": -1}}}}),
-            tool_waveinfo=WaveInfo(
-                workspace=str(tmp_path), test_dir="unit_test/tests"
-            ),
         ),
         stdout=None,
     )
@@ -68,7 +63,10 @@ def test_surfer_adapter_and_readiness_command_are_served_before_wasm(tmp_path):
         for response in (page, adapter, fallback, worker, converter, readiness):
             assert response.headers["cross-origin-embedder-policy"] == "require-corp"
             assert response.headers["cross-origin-opener-policy"] == "same-origin"
-            assert response.headers["cache-control"] == "no-store"
+            assert response.headers["cache-control"] == "no-store", response.request.url
+            head = client.head(response.request.url)
+            assert head.status_code == 200 and head.content == b""
+            assert head.headers["cache-control"] == "no-store", response.request.url
         surfer_wasm = client.get("/surfer/surfer_bg.wasm")
         assert surfer_wasm.status_code == 200
         assert "cache-control" not in surfer_wasm.headers
@@ -104,8 +102,11 @@ def test_dashboard_uses_metadata_and_configured_formats(tmp_path):
         assert page.status_code == 200
         assert "/api/waveform/metadata" in page.text
         assert "/api/waveform/viewers" in page.text
-        assert "_decorateWaveformViewerLinks(el);" in page.text
-        assert 'anchor.target="_blank"' in page.text
+        assert "UCAgentFilePreview.renderMarkdown(" in page.text
+        renderer = TestClient(server._app).get("/static/share/file-preview.js")
+        assert renderer.status_code == 200
+        assert 'url.pathname === "/wave/"' in renderer.text
+        assert 'element.target = "_blank"' in renderer.text
         assert "encodePayload" not in page.text
     finally:
         server._running = True
@@ -158,9 +159,9 @@ def test_metadata_uses_selected_subworkspace(tmp_path):
     server = _server(tmp_path)
     try:
         client = TestClient(server._app)
-        response = client.get("/wave/", params={"meta":meta,"sub_worspace":"child"}, follow_redirects=False)
+        response = client.get("/wave/", params={"meta":meta,"sub_workspace":"child"}, follow_redirects=False)
         assert response.status_code == 303
-        assert "sub_worspace=child" in response.headers["location"]
+        assert "sub_workspace=child" in response.headers["location"]
         assert client.get("/api/waveform/metadata", params={"meta":meta}).status_code == 404
     finally:
         server._running = True

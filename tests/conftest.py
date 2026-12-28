@@ -2,24 +2,34 @@
 """Make the repository importable when pytest collects tests without an installed package.
 
 Bare ``pytest`` does not place the repository root on ``sys.path``, while test
-modules import ``ucagent`` (and the unittest plugin) directly. Apply the same
+modules import ``ucagent`` and ToffeeUT directly. Apply the same
 path setup the self-bootstrapping test files use so every collected module,
 including newly merged upstream tests, imports uniformly.
 """
 
+import os
 import sys
 from pathlib import Path
 
 _REPO_ROOT = str(Path(__file__).resolve().parents[1])
-_UNITTEST_SRC = str(Path(_REPO_ROOT) / "ucagent" / "applications" / "UnitTest" / "src")
+_TOFFEE_UT_SRC = str(Path(_REPO_ROOT) / "ucagent" / "applications" / "ToffeeUT" / "src")
 
-for _entry in (_REPO_ROOT, _UNITTEST_SRC):
+for _entry in (_REPO_ROOT, _TOFFEE_UT_SRC):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
 
 
 import pytest
 from unittest.mock import patch
+
+
+@pytest.fixture(autouse=True)
+def bypass_loopback_proxy(monkeypatch):
+    """Keep local test servers and their subprocesses on direct loopback connections."""
+    exclusions = os.environ.get("no_proxy") or os.environ.get("NO_PROXY", "")
+    hosts = ",".join(filter(None, (exclusions, "localhost", "127.0.0.1", "::1")))
+    monkeypatch.setenv("no_proxy", hosts)
+    monkeypatch.setenv("NO_PROXY", hosts)
 
 
 @pytest.fixture
@@ -54,13 +64,17 @@ def wait_for_pty_exit():
 def cli_runtime(tmp_path):
     """Isolate argument-plumbing tests; real CLI lifecycle lives in test_runtime_cli."""
     with patch("ucagent.runtime.host.RuntimeHost") as factory, patch("ucagent.interfaces.terminal.console.Console") as console, \
-         patch("ucagent.launcher.launch.configure_agent_sessions"):
+         patch("ucagent.launcher.launch.configure_agent_sessions"), \
+         patch("ucagent.runtime.executions.prepare_run", return_value=True), \
+         patch("ucagent.runtime.executions.publish_owner"):
 
         host = factory.return_value
         host.agent.workspace = str(tmp_path)
         host.agent_sessions = None
+        host.start.return_value = {"instance": "ready"}
         host.snapshot.return_value = {"instance": "closed"}
         host.wait.return_value = {"exit_code": 0}
+        host.services.start.return_value = {"ok": True}
         host.services.start_mcp.return_value = {"ok": True}
         host.services.status.return_value = {"state": "stopped"}
         host.registry.execute.return_value.data = {"ok": True}

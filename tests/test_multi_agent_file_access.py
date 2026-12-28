@@ -1,4 +1,4 @@
-"""File authorization across stage handoffs, split workers and CLI sandbox presentation."""
+"""File authorization across stage handoffs, split subs and CLI sandbox presentation."""
 
 import json
 import stat
@@ -19,26 +19,26 @@ def test_later_stage_can_read_and_update_previous_output(tmp_path, backend, scop
                        config_overrides={"common.agent.backend.key_name": backend})
     observed = []
 
-    def run(worker):
-        """Use production bound file tools in two distinct stage workers."""
-        artifact = worker.artifact_path(relative)
-        index = worker.stage_manager.stage_index
+    def run(sub):
+        """Use production bound file tools in two distinct stage subs."""
+        artifact = sub.artifact_path(relative)
+        index = sub.stage_manager.stage_index
         if index:
             assert artifact.read_text() == "first stage"
             assert artifact.stat().st_mode & stat.S_IWUSR
-            assert relative not in tool(worker, "CurrentTips")["file_access"]["un_write_dirs"]
-        tool(worker, "EditTextFile", path=relative, content="second stage" if index else "first stage")
-        if not worker.record.split:
-            tool(worker, "SetCurrentStageJournal", journal="Updated the assigned artifact.")
-        submit_ready(worker, summary="Updated the assigned artifact.")
-        observed.append(worker.session_id)
+            assert relative not in tool(sub, "CurrentTips")["file_access"]["un_write_dirs"]
+        tool(sub, "EditTextFile", path=relative, content="second stage" if index else "first stage")
+        if not sub.record.split:
+            tool(sub, "SetCurrentStageJournal", journal="Updated the assigned artifact.")
+        submit_ready(sub, summary="Updated the assigned artifact.")
+        observed.append(sub.session_id)
 
     agent.multi_agent.runner_factory = run
     try:
         for index in range(2):
             plan_id = f"stage-{index}"
             agent.multi_agent.submit({"plan_id": plan_id, "scope": scope, "tasks": [{
-                "id": "author", "instruction": "Revise the assigned artifact.",
+                "task_ref": "author", "instruction": "Revise the assigned artifact.",
                 "inputs": [relative] if index else [], "outputs": [relative]}]})
             result = finish(agent.multi_agent, plan_id)
             assert result["plans"][plan_id]["state"] == "completed", result
@@ -52,27 +52,27 @@ def test_later_stage_can_read_and_update_previous_output(tmp_path, backend, scop
 
 
 @pytest.mark.parametrize("backend", ["langchain", "codex"])
-def test_split_worker_can_create_only_its_output_parent_directories(tmp_path, backend):
+def test_split_sub_can_create_only_its_output_parent_directories(tmp_path, backend):
     """Nested output scaffolding is writable without granting sibling files or directories."""
     relative = "out/nested/deep/result.txt"
     agent = make_agent(tmp_path, stages=[stage("split", output_files=[relative])],
                        config_overrides={"common.agent.backend.key_name": backend})
 
-    def run(worker):
+    def run(sub):
         """Create required directories and prove task output fences still reject siblings."""
-        result = tool(worker, "CreateDirectory", path="out/nested/deep")
-        assert (Path(worker.workspace) / "out/nested/deep").is_dir(), result
+        result = tool(sub, "CreateDirectory", path="out/nested/deep")
+        assert (Path(sub.workspace) / "out/nested/deep").is_dir(), result
         with pytest.raises(PermissionError, match="outside this task"):
-            tool(worker, "CreateDirectory", path="out/unassigned")
+            tool(sub, "CreateDirectory", path="out/unassigned")
         with pytest.raises(PermissionError, match="outside this task"):
-            tool(worker, "EditTextFile", path="out/nested/deep/other.txt", content="denied")
-        tool(worker, "EditTextFile", path=relative, content="assigned evidence")
-        submit_ready(worker, summary="Created the assigned output.")
+            tool(sub, "EditTextFile", path="out/nested/deep/other.txt", content="denied")
+        tool(sub, "EditTextFile", path=relative, content="assigned evidence")
+        submit_ready(sub, summary="Created the assigned output.")
 
     agent.multi_agent.runner_factory = run
     try:
         agent.multi_agent.submit({"plan_id": "nested", "scope": "task", "tasks": [{
-            "id": "author", "instruction": "Create the nested output.", "outputs": [relative]}]})
+            "task_ref": "author", "instruction": "Create the nested output.", "outputs": [relative]}]})
         result = finish(agent.multi_agent, "nested")
         assert result["plans"]["nested"]["state"] == "completed", result
         assert (tmp_path / relative).read_text() == "assigned evidence"
@@ -91,20 +91,20 @@ def test_split_input_only_artifact_is_reported_and_enforced_as_read_only(tmp_pat
     (tmp_path / "out").mkdir(exist_ok=True)
     (tmp_path / source).write_text("reference evidence")
 
-    def run(worker):
+    def run(sub):
         """Observe the same effective write policy used by the actual file tools."""
         with pytest.raises(PermissionError, match="read-only input"):
-            tool(worker, "EditTextFile", path=source, content="must not replace source")
+            tool(sub, "EditTextFile", path=source, content="must not replace source")
         assert (tmp_path / source).read_text() == "reference evidence"
-        access = tool(worker, "CurrentTips")["file_access"]
+        access = tool(sub, "CurrentTips")["file_access"]
         assert source in access["un_write_dirs"]
-        tool(worker, "EditTextFile", path=output, content="derived evidence")
-        submit_ready(worker, summary="Derived output ready.")
+        tool(sub, "EditTextFile", path=output, content="derived evidence")
+        submit_ready(sub, summary="Derived output ready.")
 
     agent.multi_agent.runner_factory = run
     try:
         agent.multi_agent.submit({"plan_id": "read-only-input", "scope": "task", "tasks": [{
-            "id": "author", "instruction": "Use the reference.", "inputs": [source], "outputs": [output]}]})
+            "task_ref": "author", "instruction": "Use the reference.", "inputs": [source], "outputs": [output]}]})
         result = finish(agent.multi_agent, "read-only-input")
         assert result["plans"]["read-only-input"]["state"] == "completed", result
         assert agent.cfg.un_write_dirs == []
@@ -187,16 +187,16 @@ def test_in_place_output_still_requires_its_declared_input(tmp_path, declare_out
     agent = make_agent(tmp_path, stages=[stage("one", output_files=[relative])])
     started = []
 
-    def run(worker):
+    def run(sub):
         """Record an invalid execution that must be rejected before tools are exposed."""
-        started.append(worker.record.key)
-        tool(worker, "EditTextFile", path=relative, content="invented source")
-        submit_ready(worker, summary="Unexpected execution.")
+        started.append(sub.record.key)
+        tool(sub, "EditTextFile", path=relative, content="invented source")
+        submit_ready(sub, summary="Unexpected execution.")
 
     agent.multi_agent.runner_factory = run
     try:
         agent.multi_agent.submit({"plan_id": "missing", "tasks": [{
-            "id": "author", "instruction": "Revise the existing input.",
+            "task_ref": "author", "instruction": "Revise the existing input.",
             "inputs": [relative], "outputs": [relative] if declare_output else []}]})
         result = finish(agent.multi_agent, "missing")
         assert result["plans"]["missing"]["state"] == "failed", result
@@ -218,7 +218,7 @@ def test_declared_in_place_output_cannot_override_workflow_read_only_policy(tmp_
     try:
         with pytest.raises(PermissionError, match="no-write entry"):
             agent.multi_agent.submit({"plan_id": "protected", "scope": scope, "tasks": [{
-                "id": "author", "instruction": "Attempt to modify a protected file.",
+                "task_ref": "author", "instruction": "Attempt to modify a protected file.",
                 "inputs": [relative], "outputs": [relative]}]})
         assert path.read_text() == "protected source"
         assert not agent.multi_agent.records
@@ -242,40 +242,40 @@ def test_stage_handoff_can_update_inputs_without_listing_them_as_outputs(
                        config_overrides={"common.agent.backend.key_name": backend})
     observed = []
 
-    def run(worker):
+    def run(sub):
         """Create the API in one session and extend it in a later stage-owned session."""
-        observed.append(worker.session_id)
-        if worker.stage_manager.get_current_stage().name == "create_dut":
-            tool(worker, "EditTextFile", path=api, content="dut_ready = True\n")
-            tool(worker, "SetCurrentStageJournal", journal="Created DUT construction.")
+        observed.append(sub.session_id)
+        if sub.stage_manager.get_current_stage().name == "create_dut":
+            tool(sub, "EditTextFile", path=api, content="dut_ready = True\n")
+            tool(sub, "SetCurrentStageJournal", journal="Created DUT construction.")
         else:
-            assert api in worker.record.spec.inputs
-            assert api not in worker.record.spec.outputs
-            assert api not in tool(worker, "CurrentTips")["file_access"]["un_write_dirs"]
+            assert api in sub.record.spec.inputs
+            assert api not in sub.record.spec.outputs
+            assert api not in tool(sub, "CurrentTips")["file_access"]["un_write_dirs"]
             if declare_report:
-                tool(worker, "EditTextFile", path=report, content="Environment implementation review")
+                tool(sub, "EditTextFile", path=report, content="Environment implementation review")
             old = "dut_ready = True"
             for addition in ("bundle_ready = True", "env_ready = True"):
                 new = old + "\n" + addition
-                result = tool(worker, "ReplaceStringInFile", path=api,
+                result = tool(sub, "ReplaceStringInFile", path=api,
                               old_string=old, new_string=new)
                 assert addition in (tmp_path / api).read_text(), result
-                tool(worker, "SetCurrentStageJournal", journal="Implemented " + addition)
-                if worker.record.lease.steps:
-                    tips = tool(worker, "CurrentTips")
-                    result = tool(worker, "CompleteSubStage", step_token=tips["step_token"])
+                tool(sub, "SetCurrentStageJournal", journal="Implemented " + addition)
+                if sub.record.lease.steps:
+                    tips = tool(sub, "CurrentTips")
+                    result = tool(sub, "CompleteSubStage", step_token=tips["step_token"])
                     assert result["validation"]["complete"], result
                 old = new
-        submit_ready(worker, summary="Completed the assigned API implementation.")
+        submit_ready(sub, summary="Completed the assigned API implementation.")
 
     agent.multi_agent.runner_factory = run
     try:
         agent.multi_agent.submit({"plan_id": "create", "scope": "stage", "tasks": [{
-            "id": "author", "instruction": "Create the API.", "outputs": [api]}]})
+            "task_ref": "author", "instruction": "Create the API.", "outputs": [api]}]})
         result = finish(agent.multi_agent, "create")
         assert result["plans"]["create"]["state"] == "completed", result
         (tmp_path / api).chmod(0o640)
-        task = {"id": "author", "instruction": "Implement the Bundle and environment.", "inputs": [api]}
+        task = {"task_ref": "author", "instruction": "Implement the Bundle and environment.", "inputs": [api]}
         if declare_report:
             task["outputs"] = [report]
         agent.multi_agent.submit({"plan_id": "environment", "scope": scope, "tasks": [task]})
@@ -298,23 +298,23 @@ def test_workflow_read_only_input_stays_protected_without_explicit_outputs(tmp_p
     stages = [stage("root", stage=[stage("child", output_files=[output])])] if scope == "subtree" else None
     agent = make_agent(tmp_path, stages=stages, config_overrides={"un_write_dirs": [source]})
 
-    def run(worker):
+    def run(sub):
         """Reject a protected input and allow only a legitimate output."""
-        assert source in tool(worker, "CurrentTips")["file_access"]["un_write_dirs"]
+        assert source in tool(sub, "CurrentTips")["file_access"]["un_write_dirs"]
         with pytest.raises(PermissionError, match="read-only input|no-write entry"):
-            tool(worker, "EditTextFile", path=source, content="unauthorized change")
+            tool(sub, "EditTextFile", path=source, content="unauthorized change")
         assert (tmp_path / source).read_text() == "protected evidence"
-        tool(worker, "EditTextFile", path=output, content="valid output")
-        if not worker.record.split:
-            tool(worker, "SetCurrentStageJournal", journal="Preserved the protected input.")
-            if worker.record.lease.steps:
-                result = tool(worker, "CompleteSubStage", step_token=tool(worker, "CurrentTips")["step_token"])
+        tool(sub, "EditTextFile", path=output, content="valid output")
+        if not sub.record.split:
+            tool(sub, "SetCurrentStageJournal", journal="Preserved the protected input.")
+            if sub.record.lease.steps:
+                result = tool(sub, "CompleteSubStage", step_token=tool(sub, "CurrentTips")["step_token"])
                 assert result["validation"]["complete"], result
-        submit_ready(worker, summary="Wrote the authorized output.")
+        submit_ready(sub, summary="Wrote the authorized output.")
 
     agent.multi_agent.runner_factory = run
     try:
-        task = {"id": "author", "instruction": "Use the protected input.", "inputs": [source]}
+        task = {"task_ref": "author", "instruction": "Use the protected input.", "inputs": [source]}
         if scope == "task":
             task["outputs"] = [output]
         agent.multi_agent.submit({"plan_id": "protected-input", "scope": scope, "tasks": [task]})
@@ -335,19 +335,19 @@ def test_immutable_input_changes_still_fail_final_validation(tmp_path, scope):
     agent = make_agent(tmp_path, config_overrides={"un_write_dirs": [source] if scope == "stage" else []},
                        limits={"task_max_attempts": 1})
 
-    def run(worker):
+    def run(sub):
         """Simulate an external writer bypassing tools in this temporary test workspace."""
-        tool(worker, "EditTextFile", path=output, content="derived evidence")
+        tool(sub, "EditTextFile", path=output, content="derived evidence")
         path.chmod(0o600)
         path.write_text("changed by external writer")
-        if not worker.record.split:
-            tool(worker, "SetCurrentStageJournal", journal="Output ready for validation.")
-        submit_ready(worker, summary="Output ready for validation.")
+        if not sub.record.split:
+            tool(sub, "SetCurrentStageJournal", journal="Output ready for validation.")
+        submit_ready(sub, summary="Output ready for validation.")
 
     agent.multi_agent.runner_factory = run
     try:
         agent.multi_agent.submit({"plan_id": "input-change", "scope": scope, "tasks": [{
-            "id": "author", "instruction": "Preserve the source.", "inputs": [source], "outputs": [output]}]})
+            "task_ref": "author", "instruction": "Preserve the source.", "inputs": [source], "outputs": [output]}]})
         result = finish(agent.multi_agent, "input-change")
         assert result["plans"]["input-change"]["state"] == "failed", result
         assert "Input artifact changed" in result["tasks"][0]["error"]

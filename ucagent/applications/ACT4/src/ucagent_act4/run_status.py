@@ -11,6 +11,7 @@ import yaml
 from ucagent.util.functions import save_json_file
 
 from .finding_acceptance import finding_outcome
+from .run_config import bound_task
 from .xiangshan_bundle import safe_path, sha256
 
 
@@ -28,6 +29,7 @@ class GenerationActivity:
 def read_status(workspace: Path) -> dict:
     """Distinguish launcher liveness, official validation decisions and scoped evidence."""
     workspace = workspace.resolve(strict=True)
+    workspace = bound_task(workspace) or workspace
     runtime = safe_path(workspace, ".ucagent")
     config = yaml.safe_load(safe_path(runtime, "act4-run.yaml").read_bytes())["act4_run"]
     if Path(config["workspace"]).resolve() != workspace:
@@ -48,7 +50,7 @@ def read_status(workspace: Path) -> dict:
     stage = stages.get(str(index), {})
     event_path = safe_path(runtime, "last_validation.json")
     event = json.loads(event_path.read_bytes()) if event_path.is_file() else None
-    result = {"suite": config["suite"], "process": process, "all_completed": info.get("all_completed", False),
+    result = {"workspace": str(workspace), "suite": config["suite"], "process": process, "all_completed": info.get("all_completed", False),
               "completed": sum(item["is_completed"] for item in stages.values()), "total": len(stages),
               "stage": stage.get("task", {}).get("title"), "last_validation": event,
               "current_blocker": (event.get("diagnostic") if event and event.get("stage_index") == index and not event.get("passed") else None),

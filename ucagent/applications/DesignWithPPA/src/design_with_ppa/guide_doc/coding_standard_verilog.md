@@ -27,7 +27,7 @@
 - 仿真专用语法：`#delay`、`initial`、`final`、`force/release`、`fork/join`、`wait`、named event、`disable`、`real/realtime/time`、`specify`、UDP，以及 `$display`、`$monitor`、`$finish`、`$stop`、`$random`、文件 I/O 等系统任务；
 - 不确定性掩盖：`casex`、用 `casez` 吞掉未知控制位、功能逻辑中的 `===/!==`、无约束的 `x/z` 常量、内部三态总线和依赖 X optimism/pessimism 的行为；
 - 不可静态展开的循环、递归函数、运行时可变层级、跨层级引用，以及依赖初始化值而没有 architecture reset 合同的状态；
-- 在 Verilog 模式中使用常见但非本规范的 SystemVerilog 扩展，如 `$clog2`、`$bits`、`'0`、`unique case`、`inside` 和 variable part-select `base +: width`。
+- 在 Verilog 模式中使用超出默认子集的写法，如 `$clog2`、`$bits`、`'0`、`unique case`、`inside` 和变基址 indexed part-select `base +: width`。
 
 目标库、成熟 IP 或明确工具链要求使用上述扩展时，记录 `RTL-GUIDE-DEVIATION`，并用当前工作流实测，不要仅根据工具可能支持来推断正确性。
 
@@ -75,10 +75,9 @@ assign carry_o  = extended_sum[WIDTH];
 
 ## Signed 算术与比较
 
-- 不在 wire/reg/input/output 声明上使用 `signed` 关键字：yosys 生成的网表会保留
-  `wire signed` 声明，而 OpenSTA 3.1.0 的 Verilog reader 无法解析它，PPA 阶段会因此
-  失败。全部信号使用无符号声明，用二补码位模式承载负数——按位行为与 signed 声明
-  完全一致。
+- 优先用显式二补码位模式实现内部有符号运算。默认 PPA 工具链可能无法读取保留了
+  `wire signed` 的映射网表；端口的 signedness 必须遵守 Spec 与 architecture，必要时记录偏离，
+  用当前综合和 PPA 结果验证。相同位模式的 signed 与 unsigned 运算语义并不总相同。
 - 负数运算靠显式手工符号扩展：用 `{operand[MSB], operand}` 拼接复制符号位到统一
   宽度后再相加、相乘或比较；在无符号上下文中直接零扩展会破坏负数。
 - 比较与加减在同一个符号扩展宽度上按二补码进行；编码器、饱和与幅值比较按无符号
@@ -181,7 +180,7 @@ end
 
 - `valid/ready` 接口只有在同一周期二者同时为 1 时接受 transaction；stall 时 payload 和所有未完成 transaction 状态保持稳定。
 - valid-only 接口必须明确每周期是否都能接受；不能在没有 ready 的情况下静默丢弃输入。
-- 每一级流水线同时推进 data 和对应 valid/metadata。修改流水级数时同步修改 architecture、Python reference 的 cycle 状态和性能 TC。
+- 每一级流水线同时推进 data 和对应 valid/metadata。基线前核对约定的 latency；优化候选须在同一已确定的接口、时序约束和测试工作负载下验证。
 - 不在组合路径中形成跨模块 `ready` 环。需要切断时增加寄存器或 skid buffer，并重新测量 latency/throughput。
 
 ## CDC 与时钟

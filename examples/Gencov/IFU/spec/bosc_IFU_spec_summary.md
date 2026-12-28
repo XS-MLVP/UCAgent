@@ -3,8 +3,9 @@
 
 ## 检查概述
 
-本文档是对 `bosc_IFU_spec.md` 规格说明文档的全面检查摘要，基于对以下内容的分析：
-- 设计文档：`bosc_IFU/doc/AS-IFU-V3.md`
+本文档保留 2026-01-04 对 [`bosc_IFU_spec.md`](bosc_IFU_spec.md) 的历史检查记录。下文的评分和待确认项是当时的静态评估，没有经过对当前 Verilog 的仿真确认。相关资料：
+
+- 设计文档：[AS-IFU-V3.md](../doc/AS-IFU-V3.md)
 - RTL源代码：14个Scala源文件
 - 参考模板：`Guide_Doc/dut_spec_template.md`
 - 用户审核反馈：关键缺失内容补充

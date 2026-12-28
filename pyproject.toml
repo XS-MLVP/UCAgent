@@ -8,8 +8,11 @@ description = "UnityChip Verification Agent - AI-powered hardware verification t
 authors = [
     {name = "XS-MLVP", email = "unitychip@bosc.ac.cn"},
 ]
-license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE.md"]
+license = "Apache-2.0 AND MPL-2.0"
+license-files = [
+    "LICENSE", "NOTICE.md",
+    "ucagent/applications/ToffeeUT/src/toffee_ut/skills/ucv4xs-workflow/references/LICENSE-MPL-2.0.txt",
+]
 readme = "README.en.md"
 requires-python = ">=3.11"
 classifiers = [
@@ -28,7 +31,7 @@ dependencies = [
     "psutil>=7.1.0",
     "langfuse>=3.9.1",
     "gitpython>=3.1.43",
-    "uc-toffee[runner]>=2.4,<3",
+    "uc-toffee[runner]>=2.5.0,<3",
     "textual>=7.3.0",
     "Jinja2>=3.1.6",
     "fastapi>=0.135.0",
@@ -68,14 +71,7 @@ include = ["ucagent*"]
 # The bundled workflow-plugin projects under ucagent/applications/ carry their own
 # src layouts and must never be discovered as ucagent subpackages (their code
 # imports through the plugin manifest roots, not as ucagent.applications.<P>.src.*).
-exclude = [
-    "ucagent.applications.UnitTest*",
-    "ucagent.applications.Formal*",
-    "ucagent.applications.DesignWithPPA*",
-    "ucagent.applications.RTL2Spec*",
-    "ucagent.applications.ACT4*",
-    "ucagent.applications.ToffeeUT*",
-]
+exclude = ["ucagent.applications.*"]
 
 [tool.setuptools.package-data]
 ucagent = [
@@ -91,7 +87,7 @@ ucagent = [
     "interfaces/terminal/**/*.tcss",
     "scripts/**/*",
 ]
-# Built-in workflows bundled with the framework: ToffeeUT and UnitTest. The
+# ToffeeUT is bundled with the framework. The
 # project manifest and the full src tree (workflows, presets, templates,
 # skills, docs) ship as package data; tests do not. The other plugin projects
 # stay source-tree only and are distributed as their own packages. The key is quoted because the package name contains a
@@ -100,10 +96,7 @@ ucagent = [
 "ucagent.applications" = [
     "ToffeeUT/ucagent-plugin.toml",
     "ToffeeUT/src/**/*",
-    "UnitTest/ucagent-plugin.toml",
-    "UnitTest/src/**/*",
-    "UnitTest/src/unit_test/templates/unit_test/.pytest.ini",
 ]
 
 [tool.setuptools.exclude-package-data]
-"*" = ["**/__pycache__/*", "**/*.pyc", "**/*.pyo"]
+"*" = ["**/__pycache__/*", "**/*.pyc", "**/*.pyo", "**/*.egg-info/*"]

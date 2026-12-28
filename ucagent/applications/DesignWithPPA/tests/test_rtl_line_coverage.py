@@ -84,13 +84,6 @@ from design_with_ppa.rtl import (  # noqa: E402
     resolve_rtl_config,
     unregister_rtl_language,
 )
-from unit_test.checkers.unit_test import (  # noqa: E402
-    BaseUnityChipCheckerTestCase,
-    UnityChipCheckerTestCase,
-)
-from unit_test.checkers import (  # noqa: E402
-    UnityChipCheckerTestCaseWithLineCoverage,
-)
 
 
 
@@ -174,8 +167,8 @@ def test_rtl_line_coverage_refreshes_private_backend_before_core_gate(
         fake_runtime_validation,
     )
     monkeypatch.setattr(
-        UnityChipCheckerTestCase,
-        "do_check",
+        RTLLineCoverageChecker,
+        "_run_design_regression",
         fake_core_gate,
     )
     checker = RTLLineCoverageChecker(
@@ -183,7 +176,6 @@ def test_rtl_line_coverage_refreshes_private_backend_before_core_gate(
         rtl_manifest_file=".ucagent/design_with_ppa/rtl.json",
         cfg=_config(),
         doc_func_check="output/dut_functions_and_checks.md",
-        doc_bug_analysis="output/dut_bug_analysis.md",
         test_dir="output/tests",
         coverage_ignore="output/tests/dut.ignore",
         coverage_analysis="output/dut_line_coverage.md",
@@ -281,8 +273,8 @@ def test_rtl_line_coverage_forwards_call_time_timeout_to_private_build(
         lambda workspace, manifest: ("dut", "DUTdut"),
     )
     monkeypatch.setattr(
-        UnityChipCheckerTestCase,
-        "do_check",
+        RTLLineCoverageChecker,
+        "_run_design_regression",
         lambda checker, timeout=0, **kwargs: (
             True,
             {"message": "functional regression passed"},
@@ -293,7 +285,6 @@ def test_rtl_line_coverage_forwards_call_time_timeout_to_private_build(
         rtl_manifest_file=".ucagent/design_with_ppa/rtl.json",
         cfg=_config(),
         doc_func_check="output/dut_functions_and_checks.md",
-        doc_bug_analysis="output/dut_bug_analysis.md",
         test_dir="output/tests",
         coverage_ignore="output/tests/dut.ignore",
         coverage_analysis="output/dut_line_coverage.md",
@@ -346,7 +337,6 @@ def test_rtl_line_coverage_rejects_invalid_raw_ignore_before_build(
         rtl_manifest_file=".ucagent/design_with_ppa/rtl.json",
         cfg=_config(),
         doc_func_check="output/dut_functions_and_checks.md",
-        doc_bug_analysis="output/dut_bug_analysis.md",
         test_dir="output/tests",
         coverage_ignore="output/tests/dut.ignore",
         coverage_analysis="output/dut_line_coverage.md",
@@ -403,7 +393,6 @@ def test_rtl_line_coverage_accepts_canonical_raw_ignore_syntax(
         rtl_manifest_file=".ucagent/design_with_ppa/rtl.json",
         cfg=_config(),
         doc_func_check="output/dut_functions_and_checks.md",
-        doc_bug_analysis="output/dut_bug_analysis.md",
         test_dir="output/tests",
         coverage_ignore="output/tests/dut.ignore",
         coverage_analysis="output/dut_line_coverage.md",
@@ -475,7 +464,6 @@ def test_rtl_line_coverage_rejects_untraced_or_contradictory_proofs(
         rtl_manifest_file=".ucagent/design_with_ppa/rtl.json",
         cfg=_config(),
         doc_func_check="output/dut_functions_and_checks.md",
-        doc_bug_analysis="output/dut_bug_analysis.md",
         test_dir="output/tests",
         coverage_ignore="output/tests/dut.ignore",
         coverage_analysis="output/dut_line_coverage.md",
@@ -590,8 +578,8 @@ def test_rtl_line_coverage_filters_generated_files_and_applies_exact_ranges(
         lambda *_args: ("dut", "DUTdut"),
     )
     monkeypatch.setattr(
-        UnityChipCheckerTestCase,
-        "do_check",
+        RTLLineCoverageChecker,
+        "_run_design_regression",
         lambda *_args, **_kwargs: (True, {"message": "functional pass"}),
     )
     checker = RTLLineCoverageChecker(
@@ -599,7 +587,6 @@ def test_rtl_line_coverage_filters_generated_files_and_applies_exact_ranges(
         rtl_manifest_file=".ucagent/design_with_ppa/rtl.json",
         cfg=_config(),
         doc_func_check="output/dut_functions_and_checks.md",
-        doc_bug_analysis="output/dut_bug_analysis.md",
         test_dir="output/tests",
         coverage_ignore="output/tests/dut.ignore",
         coverage_analysis="output/dut_line_coverage.md",
@@ -653,7 +640,6 @@ def test_rtl_line_coverage_resolves_relative_test_paths(
         rtl_manifest_file=".ucagent/design_with_ppa/rtl.json",
         cfg=_config(),
         doc_func_check="output/dut_functions_and_checks.md",
-        doc_bug_analysis="output/dut_bug_analysis.md",
         test_dir="output/tests",
         coverage_ignore="output/tests/dut.ignore",
         coverage_analysis="output/dut_line_coverage.md",
@@ -720,8 +706,8 @@ def test_rtl_line_coverage_surfaces_toffee_generation_error(
         lambda *_args: ("dut", "DUTdut"),
     )
     monkeypatch.setattr(
-        UnityChipCheckerTestCase,
-        "do_check",
+        RTLLineCoverageChecker,
+        "_run_design_regression",
         lambda *_args, **_kwargs: (True, {"message": "functional pass"}),
     )
     checker = RTLLineCoverageChecker(
@@ -729,7 +715,6 @@ def test_rtl_line_coverage_surfaces_toffee_generation_error(
         rtl_manifest_file=".ucagent/design_with_ppa/rtl.json",
         cfg=_config(),
         doc_func_check="output/dut_functions_and_checks.md",
-        doc_bug_analysis="output/dut_bug_analysis.md",
         test_dir="output/tests",
         coverage_ignore="output/tests/dut.ignore",
         coverage_analysis="output/dut_line_coverage.md",

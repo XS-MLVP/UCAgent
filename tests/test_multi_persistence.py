@@ -43,15 +43,27 @@ def test_inbox_archive_preserves_pending_turns_ids_dedup_and_failures(tmp_path):
     assert len(json.loads(restored.path.read_text())) == 22
 
 
-def test_inbox_legacy_list_migrates_and_overflow_never_drops_pending(tmp_path, monkeypatch):
-    """Migration preserves old IDs, and backlog pressure rejects new work explicitly."""
-    legacy = [dict(id=f"message-{index:06d}", request_id="request", text="old", event_id=None,
-                   state="delivered", operation_id=None, deliveries=1) for index in range(1, 42)]
-    atomic_json(tmp_path / "inbox.json", legacy)
+@pytest.mark.parametrize("last", [None, 0])
+def test_inbox_rejects_missing_or_stale_sequence(tmp_path, last):
+    """An incomplete restore must never reuse message IDs or rewrite the inbox."""
     inbox = GlobalInbox(inbox_host(), tmp_path)
-    assert len(inbox.items) == 20
+    inbox.submit("pending")
+    original = inbox.path.read_bytes()
+    if last is None:
+        inbox.sequence_path.unlink()
+    else:
+        atomic_json(inbox.sequence_path, {"last": last})
+    with pytest.raises(ValueError, match="inbox_sequence.json"):
+        GlobalInbox(inbox_host(), tmp_path)
+    assert inbox.path.read_bytes() == original
+    assert inbox.sequence_path.exists() == (last is not None)
+
+
+def test_inbox_overflow_never_drops_pending(tmp_path, monkeypatch):
+    """Backlog pressure rejects new work explicitly."""
+    inbox = GlobalInbox(inbox_host(), tmp_path)
     monkeypatch.setattr(inbox, "MAX_PENDING", 1)
-    assert inbox.submit("pending")["id"] == "message-000042"
+    assert inbox.submit("pending")["id"] == "message-000001"
     with pytest.raises(ValueError, match="full"):
         inbox.submit("overflow")
     assert [item["text"] for item in inbox.items if item["state"] == "queued"] == ["pending"]
@@ -62,35 +74,77 @@ def test_master_commit_recovers_one_complete_generation(tmp_path, collection):
     """A failed indexed write rolls back every public record while retaining private input integrity."""
     import sqlite3
     store = TaskStore(tmp_path)
-    for name in ("agents", "workspaces", "tasks"):
-        getattr(store, name)["item"] = {"version": 1}
+    identity = {"task_id": "task-1", "workspace_id": "task-1", "agent_role": "super"}
+    store.agents["run"] = {"id": "run", "version": 1}
+    store.workspaces["task-1"] = {**identity, "version": 1}
+    store.tasks["task-1"] = {**identity, "client_id": "run", "version": 1}
+    keys = {"agents": "run", "workspaces": "task-1", "tasks": "task-1"}
     store.flush()
     store.db.connection.execute(f"CREATE TRIGGER fail_commit BEFORE UPDATE ON records WHEN new.collection='{collection}' BEGIN SELECT RAISE(ABORT,'injected'); END")
-    for name in ("agents", "workspaces", "tasks"):
-        getattr(store, name)["item"]["version"] = 2
+    for name, key in keys.items():
+        getattr(store, name)[key]["version"] = 2
     with pytest.raises(sqlite3.IntegrityError, match="injected"):
         store.flush()
     reopened = TaskStore(tmp_path)
-    assert [getattr(reopened, name)["item"]["version"] for name in ("agents", "workspaces", "tasks")] == [1, 1, 1]
+    assert [getattr(reopened, name)[key]["version"] for name, key in keys.items()] == [1, 1, 1]
     reopened.db.close()
     store.db.connection.execute("DROP TRIGGER fail_commit")
     store.flush()
     store.db.close()
     reopened = TaskStore(tmp_path)
-    assert [getattr(reopened, name)["item"]["version"] for name in ("agents", "workspaces", "tasks")] == [2, 2, 2]
+    assert [getattr(reopened, name)[key]["version"] for name, key in keys.items()] == [2, 2, 2]
     reopened.db.close()
 
 
-def test_corrupt_master_commit_is_preserved(tmp_path):
-    """An unfinished old commit requires recovery by its original writer before explicit import."""
-    from ucagent.runtime.task_store import import_json
-    atomic_json(tmp_path / "pending_commit.json", {"version": 1, "documents": {}})
-    with pytest.raises(ValueError, match="offline import"):
+@pytest.mark.parametrize("task_id,role", [("task-2", "super"), ("task-1", "global"), ("task-1", None)])
+def test_master_rejects_incompatible_workspace_without_rewriting_it(tmp_path, task_id, role):
+    """Reopening must preserve a mismatched task or unsupported workspace for inspection."""
+    from ucagent.util.record_store import RecordDatabase
+
+    store = TaskStore(tmp_path)
+    workspace = {"workspace_id": "task-1", "task_id": task_id}
+    if role is not None:
+        workspace["agent_role"] = role
+    store.workspaces["task-1"] = workspace
+    store.flush()
+    store.db.close()
+    with pytest.raises(ValueError, match="Incompatible workspace records"):
         TaskStore(tmp_path)
-    with pytest.raises(ValueError, match="pending commit"):
-        import_json(tmp_path)
-    assert (tmp_path / "pending_commit.json").exists()
+    database = RecordDatabase(tmp_path / "management.sqlite3")
+    try:
+        assert database.collection("workspaces")["task-1"] == workspace
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize("filename", [
+    "tasks.json", "agents.json", "workspaces.json", "pending_commit.json", "request_budgets.json",
+])
+def test_master_rejects_json_without_creating_empty_database(tmp_path, filename):
+    """Opening an incompatible management directory preserves every source file."""
+    path = tmp_path / filename
+    atomic_json(path, {"version": 1, "documents": {}})
+    original = path.read_bytes()
+    with pytest.raises(ValueError, match="new management root"):
+        TaskStore(tmp_path)
+    assert path.read_bytes() == original
     assert not (tmp_path / "management.sqlite3").exists()
+
+
+def test_master_rejects_waiting_tasks_without_a_persisted_position(tmp_path):
+    """Creation time must never replace missing queue ordering data."""
+    from ucagent.util.record_store import RecordDatabase
+    database = RecordDatabase(tmp_path / "management.sqlite3")
+    tasks = database.collection("tasks", index=lambda row: {"status": row["process_status"]})
+    tasks["task-1"] = {"task_id": "task-1", "created_at": 900, "process_status": "waiting"}
+    database.close()
+    with pytest.raises(ValueError, match="queue_seq"):
+        TaskStore(tmp_path)
+    database = RecordDatabase(tmp_path / "management.sqlite3")
+    try:
+        assert "queue_seq" not in database.collection("tasks")["task-1"]
+    finally:
+        database.close()
 
 
 def test_queue_reopen_reserves_positions_after_saved_future_sequence(monkeypatch):

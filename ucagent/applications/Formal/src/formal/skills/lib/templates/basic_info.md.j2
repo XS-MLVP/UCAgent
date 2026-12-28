@@ -59,9 +59,9 @@
 | 项目 | 分析结果 |
 |------|----------|
 | 主时钟信号 | {{ basic_info.clock_reset.clock_signal or "" }} |
-| 时钟数量 | {{ basic_info.clock_reset.clock_count or "" }} |
+| 时钟数量 | {{ basic_info.clock_reset.clock_count if basic_info.clock_reset.clock_count is not none else "" }} |
 | 时钟类型 | {{ basic_info.clock_reset.clock_type or "" }} |
-| 同步/异步 | {{ basic_info.clock_reset.cdc_note or "" }} |
+| 跨时钟域说明 | {{ basic_info.clock_reset.cdc_note or "" }} |
 
 ### 4.2 复位策略分析
 

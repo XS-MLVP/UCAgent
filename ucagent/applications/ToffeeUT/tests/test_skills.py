@@ -85,6 +85,7 @@ def test_each_method_and_reference_has_provenance_and_packaging_coverage():
         packaged.update(Path(path) for path in glob.glob(str(PACKAGE / pattern), recursive=True))
     assert assets <= packaged
     assert PACKAGE / "guide_doc/ut_methods.md" in packaged
+    assert PACKAGE / "guide_doc/ut_port_width_example.md" in packaged
     license_file = SKILLS / "ucv4xs-workflow/references/LICENSE-MPL-2.0.txt"
     assert str(license_file.relative_to(ROOT)) in metadata["project"]["license-files"]
     assert license_file.read_text().startswith("Mozilla Public License Version 2.0\n")

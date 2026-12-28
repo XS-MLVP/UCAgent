@@ -1,7 +1,7 @@
 
 # 专家审核包
 
-最终报告、补丁及证据检查通过后，Check 或 Complete 自动在 `{OUT}/{DUT}-expert-review.zip` 发布审核包，无需另行收集文件。只发送最终阶段完成时的包。包是可离线阅读的快照，不是可直接运行的仓库，也不改变验证范围。
+在 `generate_final_human_report`，`Check` 或 `Complete` 通过后自动发布 `{OUT}/{DUT}-expert-review.zip`。最终阶段完成后发送此包供离线审核；复跑原生命令仍使用固定版本的 ACT checkout。
 
 在 `validate_native_contribution` 阶段先准备拆分计划并执行验证。到最终报告阶段再调用 `ACT4DeliveryPreflight()` 检查缺项，普通 Check 生成草案后登记稳定摘要，最后 Complete。不要手写生成的草案或收据。`LINKS.md` 区分可离线打开的入口与仅在原工作区保留的原始证据。
 

@@ -1,9 +1,4 @@
-"""Incrementally update formal environment analysis.
-
-Parses avis.log and appends new analysis entries into .formal_records.yaml
-for the LLM to fill via update_analysis.py. Note: initial scaffolding is 
-now handled automatically by the Checker.
-"""
+"""Add missing analysis entries from the current completed proof."""
 
 import argparse
 import os
@@ -21,46 +16,23 @@ if _skill_root not in sys.path:
     sys.path.insert(0, _skill_root)
 
 from lib.formal_paths import FormalPaths
-from lib.formal_tools import (
-    parse_avis_log,
-    extract_property_code,
-    load_records,
-    save_records,
-    auto_scaffold_analysis_entries,
-)
-from ucagent.util.log import str_error, str_info
+from lib.formal_tools import get_file_hash, prepare_analysis, save_records
+from ucagent.util.log import str_info
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Update formal environment analysis")
     parser.add_argument("-mode", choices=["update"], default="update", help="Update mode (incremental)")
-    args = parser.parse_args()
-
-    paths = FormalPaths()
-    log_path = paths.log
-    checker_path = paths.checker
-
-    if not os.path.exists(log_path):
-        print(str_error(f"Error: log file not found at {log_path}"))
-        return
-
-    records = load_records(paths.records_yaml)
-    if not records:
-        print(str_error(f"Error: records file not found at {paths.records_yaml}"))
-        return
-
-    log_result = parse_avis_log(log_path)
-    
-    checker_content = ""
-    if os.path.exists(checker_path):
-        with open(checker_path, "r", encoding="utf-8", errors="ignore") as f:
-            checker_content = f.read()
-
-    if auto_scaffold_analysis_entries(records, log_result, checker_content):
-        save_records(paths.records_yaml, records)
-        print(str_info(f"✅ Analysis entries incrementally updated in {paths.records_yaml}"))
-    else:
-        print(str_info("ℹ️ No new abnormal properties found. Analysis is up-to-date."))
+    parser.parse_args()
+    try:
+        paths = FormalPaths()
+        before = get_file_hash(paths.records_yaml)
+        records, changed = prepare_analysis(paths)
+        if changed:
+            save_records(paths.records_yaml, records, expected_hash=before)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    print(str_info(f"Analysis entries updated in {paths.records_yaml}" if changed else "Analysis is up to date."))
 
 
 if __name__ == "__main__":

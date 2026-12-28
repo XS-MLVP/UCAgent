@@ -11,7 +11,7 @@ Create one shared Python API whose public functions begin with `api_MD5Core32_`.
 
 ### Backend-neutral environment
 
-`conftest.py` shall select `--design-backend=python|rtl`, defaulting to `python`. The `env` fixture creates the executable Python reference adapter or the generated RTL adapter. Test functions are written once and run unchanged for both backends.
+The template-managed `conftest.py` supplies the `env` fixture for both implementations. Write one unit-test suite that passes independently against the Python reference and the generated RTL. Use `RunDesignTests` to debug Python reference nodes and `Check`/`Complete` to validate RTL; the workflow selects the implementation.
 
 ## Directed and boundary behavior
 
@@ -27,7 +27,7 @@ Use deterministic random seeds for at least 32 random messages of varied length 
 
 ## Coverage contract
 
-Define toffee `CovGroup` points for each `byte_len_i` encoding, message length class (single-block, two-block, multi-block), each of the four round groups reaching at least once per block processed, reset, handshake acceptance, in-flight backpressure, and result-valid observation. Every point must be explicitly marked by at least one test; missing coverage blocks completion.
+Define DesignWithPPA `CovGroup` points for each `byte_len_i` encoding, message length class (single-block, two-block, multi-block), each of the four round groups reaching at least once per block processed, reset, handshake acceptance, in-flight backpressure, and result-valid observation. Every point must be explicitly marked by at least one test; missing coverage blocks completion.
 
 ### Common reference vectors
 

@@ -36,17 +36,17 @@
 对涉及文件进行简要说明。
 
 文件列表：
-- `bosc_IFU/chisel/PreDecode.scala` PreDecoder模块主文件
+- [`PreDecode.scala`](../chisel/PreDecode.scala) `PreDecode` 模块主文件
   - `class PreDecoder` - 预译码模块主类
   - `class PreDecodeIO` - 预译码模块接口
   - `class PreDecodeReq` - 请求Bundle
   - `class PreDecodeResp` - 响应Bundle
 
-- `bosc_IFU/chisel/RvcExpander.scala` RVC扩展子模块
+- [`RvcExpander.scala`](../chisel/RvcExpander.scala) RVC 扩展子模块
   - `class RvcExpander` - RVC指令扩展模块
   - 使用RocketChip的RVCDecoder进行解码
 
-- `bosc_IFU/chisel/Helpers.scala` 辅助工具
+- [`Helpers.scala`](../chisel/Helpers.scala) 辅助工具
   - `trait PreDecodeHelper` - 预译码辅助trait
   - `def isRVC(inst: UInt)` - 判断是否为RVC指令
   - `def getJalOffset(inst: UInt, isRvc: Bool)` - 获取jal指令偏移量
@@ -202,7 +202,7 @@ PreDecodeInfo是预译码信息的Bundle，包含以下字段：
 
 负责将RVC指令扩展为RVI指令。
 
-**具体请参考文档**：`bosc_IFU_spec_RvcExpander.md`（待创建）
+**参考实现**：[`RvcExpander.scala`](../chisel/RvcExpander.scala)（暂无独立规格文档）。
 
 **主要功能**：
 - 使用RocketChip的RVCDecoder进行解码

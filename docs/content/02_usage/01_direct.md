@@ -1,13 +1,11 @@
 
-# 直接使用
+# 通过 LangChain 直连模型
 
-项目目录和 single/multi/Web 的统一规则见[项目工作区](15_workspaces.md)。
+`--backend langchain` 让 UCAgent 直接调用模型服务的 API，并在当前进程中运行工作流工具。你需要模型名称、服务地址和访问凭据。使用 OpenCode 的读者请按[客户端配置](../01_start/00_installation.md#3-配置模型后端)连接模型。
 
-使用 `--backend langchain` 时，UCAgent 在一个终端内直接连接模型，并在进程内绑定验证工具。
+第 1 节适用于使用该后端的工作流。后面用 ToffeeUT 演示如何启动和控制一个任务。
 
-本文用 `toffee-ut:ut` 验证已选定的 DUT，默认输出到 `<workspace>/ut_project/`。
-
-## 1. 配置模型
+## 1. 配置模型 {#1-配置模型}
 
 推荐使用环境变量：
 
@@ -25,7 +23,7 @@ source ~/.ucagent_env  # 加载自己保存的模型配置；不会自动创建�
 
 不要把含真实凭据的文件提交到仓库。
 
-UCAgent 使用 OpenAI 兼容接口。LangChain 后端的 `OPENAI_API_MODE` 默认为 `auto`：首次模型工作前探测 Responses API，服务端明确不支持时才回退到 Chat Completions。需要固定协议时设置为 `responses` 或 `chat_completions`。`OPENAI_REASONING_EFFORT` 默认是 `xhigh`，值会原样传给服务端，请按模型支持的值填写。
+UCAgent 使用 OpenAI 兼容接口。LangChain 后端的 `OPENAI_API_MODE` 默认为 `auto`：首次调用模型前会先探测服务端是否支持 Responses API，只有明确不支持时才回退到 Chat Completions；需要固定协议时，可将其设为 `responses` 或 `chat_completions`。`OPENAI_REASONING_EFFORT` 默认为 `xhigh`，该值会原样传给服务端，请按当前模型支持的选项填写。
 
 需要语义检索或记忆工具时，再配置嵌入模型：
 
@@ -35,11 +33,7 @@ export EMBED_OPENAI_API_KEY="$OPENAI_API_KEY"
 export EMBED_OPENAI_API_BASE="$OPENAI_API_BASE"
 ```
 
-single 模式默认关闭嵌入工具；可通过 `single.launch.no_embed_tools` 配置，或在启动时显式传入以下参数开启：
-
-```bash
---no-embed-tools false
-```
+single 模式默认关闭嵌入工具。要启用，在启动命令后追加 `--no-embed-tools false`，或将 `single.launch.no_embed_tools` 设为 `false`。
 
 也可以把同样的键写入项目 `config.yaml`：
 
@@ -59,18 +53,18 @@ common:
       dims: 4096
 ```
 
-配置文件支持 `$(NAME: default)` 形式的环境变量占位。分层加载顺序、CLI 覆盖方式和其他模型提供商见[参数说明](./03_option.md)。
+配置文件支持 `$(NAME: default)` 形式的环境变量占位。分层加载顺序见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)；CLI 覆盖方式和其他模型提供商见[参数说明](./03_option.md)。
 
 ## 2. 准备工作区
 
-按[普通模式](../01_start/02_normal_mode.md)准备 RTL、规格和 `workspace/Adder/` 工作区。ToffeeUT 在工作流的构建阶段生成原生 DUT 包。
+按所选工作流的要求准备[任务工作区](15_workspaces.md)。运行[文档生成示例](../03_develop/08_mini_example.md)时，完成模型配置后可直接回到该示例。以下 ToffeeUT 示例按[单任务指南](../01_start/02_normal_mode.md)准备 RTL、规格和 `workspace/task-1@Adder@toffee-ut@ut/` 工作区。
 
 ## 3. 直接使用 CLI
 
 用 LangChain 后端启动已经准备好的工作区：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --agent-mode single \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
   --backend langchain --tui --loop
 ```
 
@@ -79,48 +73,38 @@ ucagent toffee-ut workspace/Adder Adder --agent-mode single \
 常用参数：
 
 - `--config <path>`：指定项目配置；不指定时使用分层默认配置。
-- `--output <name>`：修改工作区下的输出目录；ToffeeUT 默认使用 `ut_project`。
-- `--human` / `-hm`：启动人工可干预模式。
-- `--tui`：打开 TUI；不使用 TUI 时可用 `--web-console` 或 `--web-terminal`。
-- `--skip <index>`、`--unskip <index>`：按运行时阶段索引控制阶段；索引以 `status`/`hmcheck_list` 显示为准。
-- `--no-write <path ...>`：禁止写入工作区内已存在的文件或目录；通配符路径可用于不存在的目标。安全限制详见[参数说明](./03_option.md)。
+- `--output <name>`：修改工作区下的输出目录；本例默认使用 `ut_project`。
+- `--human` / `-hm`：打开普通交互 Console；阶段是否需要人工审核由阶段设置决定。
+- `--tui`：打开终端界面。浏览器入口见[界面与显示选项](./03_option.md#界面与显示)。
+- `--skip <index>`、`--unskip <index>`：按运行时索引跳过或恢复阶段；用 `task_status` 查看阶段索引。
+- `--no-write <path ...>`：保护工作区内的路径；相对路径以启动目录为基准。详见[参数说明](./03_option.md)。
 
 ## 4. TUI 中的常用动作
 
 ```text
-status
+task_status
 current_tips
-loop
 ```
 
-阶段失败时，先等待当前操作结束，阅读 Checker 返回的具体文件和下一步，修复后逐条调用并等待结果：
+需要人工处理阶段失败时，先暂停并等待当前操作结束。按 Checker 诊断修复问题后，再逐条执行以下命令并等待结果。`Check` 通过后记录阶段日志，再调用 `Complete`：
 
 ```text
 tool_invoke Check
+tool_invoke SetCurrentStageJournal {"journal":"已修复检查报告中的问题，并通过 Check","mode":"append"}
 tool_invoke Complete
 ```
 
-如果检查没有输出，先查看日志；若仍有活动模型/工具操作，用 `Ctrl+C` 或 [HTTP 操作取消](10_runtime_control.md)请求取消并等待结束。下列工具调用同样占用模型操作槽位，忙碌时会被拒绝：
-
-```text
-tool_invoke StdCheck {"lines":-1}
-tool_invoke KillCheck
-```
-
-完整命令参考见[人机协同验证](./02_assit.md)和[TUI](./04_tui.md)。
+如果检查没有输出，先查看日志；若仍有活动模型或工具操作，用 `Ctrl+C` 或 [HTTP 操作接口](10_runtime_control.md#4-http-查询和控制)请求取消并等待结束。参考文件、技能证据和人工审核等完成条件，以及检查诊断命令，见[人工介入与阶段审核](./02_assit.md)。
 
 ### 模型请求失败与重试
 
-LangChain 自动循环遇到不可重试的 HTTP 4xx 请求错误时，会立即停止本次循环，
-保留原始错误供检查。修正服务地址、模型/凭据或对话中的工具消息后，再输入 `loop`。
-HTTP 408、409、429、5xx 以及未分类的连接/运行错误仍按现有重试次数和间隔处理。
-若实际补齐了缺失的工具结果，可以再次尝试，让模型处理已记录的工具失败；
-后续仍被拒绝且没有新的恢复进展时停止。
-停止重试不清空对话，不推进阶段或绕过 Check、Complete 与人工授权。
+当 LangChain 自动循环遇到不可重试的 HTTP 4xx 错误时，会立即停止当前循环并保留原始错误方便排查。历史对话和当前阶段状态都会保留，阶段仍需按正常流程通过 `Check`、`Complete` 与人工审核后才会推进。修正服务地址、模型或凭据，或者修好对话中的工具消息后，再输入 `loop` 即可恢复。
+
+对于 HTTP 408、409、429、5xx 以及未分类的连接或运行错误，系统仍按配置的次数和间隔自动重试。如果手动补齐了缺失的工具调用结果，也可以再次发起请求让模型基于已记录的失败信息继续处理；若后续请求依然被拒绝且没有新的恢复进展，循环会再次停止。
 
 ## 5. 产物和下一步
 
-规格、用例和运行回执都在 `<workspace>/ut_project/` 下，详见[结果分析与流程总结](../01_start/06_summary.md)。
+输出目录由工作流决定。本例的 ToffeeUT 规格、用例和运行回执在 `<workspace>/ut_project/` 下，详见[核对结果与交付](../01_start/06_summary.md)。
 
 - 想让外部 Code Agent 参与：阅读 [MCP 接入](../01_start/03_mcp_mode.md)。
 - 想集中管理多个任务：阅读 [Master 模式](../01_start/04_master_mode.md)。

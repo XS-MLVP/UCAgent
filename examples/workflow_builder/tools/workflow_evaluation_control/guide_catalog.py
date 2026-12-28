@@ -125,7 +125,7 @@ FLOW-STAGE-001|任务描述不可执行|输入、工具、输出、检查和恢�
 FLOW-STAGE-002|阶段名称重复|所有stage name|状态追踪和报告绑定混乱|high
 FLOW-STAGE-003|阶段没有可验证输出|output_files和checker|无法判断本阶段是否完成|high
 FLOW-CHECK-001|关键输出未绑定Checker|主要业务产物和验收要求|错误产物可以直接进入下一阶段|high
-FLOW-MODE-001|主增量模式混淆|workflow.mode、Make目标和配置路径|运行错误流程或修改错误对象|critical
+FLOW-MODE-001|主增量模式混淆|runtime_options.workflow_mode、Make目标和配置路径|运行错误流程或修改错误对象|critical
 FLOW-WRITE-001|写目录过宽|write_dirs和un_write_dirs|Agent可修改输入、res或工作区外文件|critical
 FLOW-CONFIG-001|规范与生成配置漂移|workflow_spec和config/inc|计划的Checker、路径或阶段未落地|high
 FLOW-COMPLETE-001|完成声明没有需求证据|最终阶段、coverage和报告|遗漏核心需求却宣称交付完成|high

@@ -1,3 +1,4 @@
+
 # Stage 04: design_smoke_business_tool_spec
 
 ## 阶段目标
@@ -21,27 +22,22 @@
 4. 第4步：按选择文件中的实际路径创建至少一个稳定测试夹具和 tool_spec，不要先写工具代码。夹具必须位于 .workflow/tool_tests/cases/ 下；禁止创建根目录 examples/。
 5. 第5步：tool_spec 的 entry.file 必须是 tools/<name>.py，class_name 根据工具名生成合法 Python 类名，method 必须是 run；inputs、outputs 和 data_required_keys 必须来自该工具的真实职责。
 6. 第6步：tool_spec 必须包含 basic_test，expected.ok=true，并引用 fixture_paths 中的夹具；不得硬编码 PPT、RTL 或其他特定领域字段。
-7. 第7步：使用 Check 运行动态 spec checker，确认所选工具属于 manifest、选择文件路径安全、夹具存在且 make check_tool_specs 通过。
+7. 用 `WorkflowCommandRunner` 执行 `make check_tool_specs`，记录结果并追加本阶段规划，再调用 `Check` 核对选择、路径与夹具。
 8. 第8步：记录选择文件、实际工具名、spec 和夹具路径，然后 Complete。
 
 ## 关键文件的最小可通过版本
 
-本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
+`{WFGEN_DIR}/smoke_tool_selection.yaml` 示例（工具名和路径必须与实际需求、spec、夹具一致）：
 
 ```yaml
-stage: design_smoke_business_tool_spec
-status: passed
-artifacts:
-  - {WFGEN_DIR}/smoke_tool_selection.yaml
-  - {TEST_WORKFLOW_ROOT}/.workflow/tool_specs
-  - {TEST_WORKFLOW_ROOT}/.workflow/tool_tests/cases
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
+name: json_result_collector
+spec_path: .workflow/tool_specs/json_result_collector.yaml
+fixture_paths:
+  - .workflow/tool_tests/cases/json_result_collector/a.json
+  - .workflow/tool_tests/cases/json_result_collector/b.json
 ```
 
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+规格使用 `guide_doc/tool_generation_guide.md` 的「工具 Spec 格式」，`basic_test` 应引用上面实际创建的夹具。
 
 ## 常见示例
 

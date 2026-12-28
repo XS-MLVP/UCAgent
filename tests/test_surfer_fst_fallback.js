@@ -114,12 +114,12 @@ function browserLocation(source) {
 }
 
 const fstMetadata = {
-  resolvedPath: "unit_test/tests/data/toffee_tmp_20260818182306_136/master/test_array.fst",
+  resolvedPath: "output/waves/run-1/test_array.fst",
   etag: '"fst-v1"',
   lastModified: "Tue, 18 Aug 2026 10:23:06 GMT",
   size: 8,
 };
-const source = "https://example.test/task/t-1/cmd/workspace/waves/test.fst?sub_worspace=child";
+const source = "https://example.test/task/t-1/cmd/workspace/waves/test.fst?sub_workspace=child";
 
 void (async () => {
   assert.equal(api.servicePrefix("/task/t-1/cmd/surfer/"), "/task/t-1/cmd");
@@ -200,7 +200,7 @@ void (async () => {
 
   const changedMetadata = {
     ...fstMetadata,
-    resolvedPath: "unit_test/tests/data/toffee_tmp_20260818190000_001/master/test_array.fst",
+    resolvedPath: "output/waves/run-2/test_array.fst",
     etag: '"fst-v2"',
     lastModified: "Tue, 18 Aug 2026 11:00:00 GMT",
   };
@@ -244,7 +244,7 @@ void (async () => {
 
   const opaqueVcdMetadata = {
     ...fstMetadata,
-    resolvedPath: "unit_test/tests/data/toffee_tmp_20260818190000_001/master/test.vcd",
+    resolvedPath: "output/waves/run-2/test.vcd",
     etag: '"vcd-v1"',
   };
   const opaqueVcdFetchCalls = [];

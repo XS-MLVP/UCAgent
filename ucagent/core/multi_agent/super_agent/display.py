@@ -27,7 +27,7 @@ def control_result(action, content):
         # Queue snapshots repeat budgets, counters and history. Keep the outcome,
         # artifacts and every validation/error detail needed to understand it.
         visible = {"workflow": data.get("workflow_state"),
-                   "workers": f"{data.get('running', 0)}/{data.get('max_subagents', '?')}",
+                   "subs": f"{data.get('running', 0)}/{data.get('max_parallel_subs', '?')}",
                    "plans": {name: {key: value for key, value in plan.items()
                                     if key != "tasks" and value is not None}
                              for name, plan in data["plans"].items()},
@@ -52,8 +52,8 @@ def control_result(action, content):
 
 def planning_message(context):
     """Show the stage, user request and previous outcome without the planning envelope."""
-    parts = [context.get("phase_label") or "Workflow handoff"] if context.get("phase") == "handoff" else [control_result("tips", context)]
-    if context.get("workflow_complete") and context.get("phase") != "handoff":
+    parts = [control_result("tips", context)]
+    if context.get("workflow_complete"):
         parts.append("Workflow complete.")
     if context.get("user_instruction"):
         parts.append("User instruction:\n" + str(context["user_instruction"]))

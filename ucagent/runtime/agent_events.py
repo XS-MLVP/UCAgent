@@ -24,9 +24,18 @@ class GlobalInbox:
     def __init__(self, host, root, *, service=None):
         """Restore delivery state without replaying tool actions from interrupted turns."""
         self.host, self.events = host, host.events
+        self.events.identity.update(session_id=Path(root).name, agent_role="global")
         self.service = service
         self.path = Path(root) / "inbox.json"
+        self.sequence_path = self.path.with_name("inbox_sequence.json")
+        if not self.sequence_path.exists():
+            if self.path.exists() or self.path.with_name("inbox_history").exists():
+                raise ValueError("Missing inbox_sequence.json. Restore the complete inbox from a verified backup.")
+            atomic_json(self.sequence_path, {"last": 0})
+        self.sequence = json.loads(self.sequence_path.read_text())["last"]
         self.items = json.loads(self.path.read_text()) if self.path.exists() else []
+        if any(int(item["id"].split("-")[1]) > self.sequence for item in self.items):
+            raise ValueError("Invalid inbox_sequence.json. Restore the complete inbox from a verified backup.")
         for item in self.items:
             if item["state"] == "running":
                 item.update(state="interrupted", operation_id=None,
@@ -37,11 +46,6 @@ class GlobalInbox:
         self.events.on_activity = self.record_reply
         self.current_ids = {item["id"] for item in self.items if item["state"] == "queued"}
         self._failed = False
-        self.sequence_path = self.path.with_name("inbox_sequence.json")
-        saved = json.loads(self.sequence_path.read_text()) if self.sequence_path.exists() else {"last": 0}
-        self.sequence = max(saved["last"], max((int(item["id"].split("-")[1]) for item in self.items), default=0))
-        # Reserve IDs before archiving a legacy list, so a restart can never reuse an ID.
-        atomic_json(self.sequence_path, {"last": self.sequence})
         self._save()
 
     def _save(self):
@@ -68,7 +72,7 @@ class GlobalInbox:
         """Keep only this turn's last assistant message, joining stream fragments within a fixed budget."""
         from ucagent.core.multi_agent.global_agent.service import CURRENT_REQUEST
         request_id = CURRENT_REQUEST.get()
-        if (request_id is None or row.get("worker_id") or row.get("message_role") != "assistant"
+        if (request_id is None or row.get("sub_id") or row.get("message_role") != "assistant"
                 or row.get("kind") != "message"):
             return
         message_id = row.get("message_id")
@@ -162,6 +166,23 @@ class GlobalInbox:
             item.update(state="running", operation_id=operation["id"], deliveries=item["deliveries"] + 1)
             self.active = item
             self._save()
+
+    def state(self):
+        """Sample queue depth, current operation and latest outcome under one lock."""
+        with self.lock:
+            latest = self.items[-1] if self.items else None
+            return {"queued": sum(item["state"] == "queued" for item in self.items),
+                    "active_operation": self.active["operation_id"] if self.active else None,
+                    "latest": {"state": latest["state"], "error": copy.deepcopy(latest.get("error"))}
+                              if latest else None}
+
+    def cancel_turn(self, operation_id):
+        """Never transfer a delayed interrupt to the next turn."""
+        with self.lock:
+            if self.active is None or self.active["operation_id"] != operation_id:
+                return False
+            self.host.operations.cancel(operation_id)
+            return True
 
     def pending(self):
         """Report whether current or persisted deliveries still need model execution."""

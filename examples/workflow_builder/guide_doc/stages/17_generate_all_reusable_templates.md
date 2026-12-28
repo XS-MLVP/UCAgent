@@ -1,3 +1,4 @@
+
 # Stage 17: generate_all_reusable_templates
 
 ## 阶段目标
@@ -13,25 +14,20 @@
 ## 详细执行步骤
 
 1. 读取 requirements_manifest.required_templates 和原始需求。
-2. 为 requirements_manifest.required_templates 中列出的全部用户可复用模板路径生成文件；该列表为空时记录“需求未要求用户模板”并直接完成。禁止把 readme_basic、config_basic、guidedoc_operation 等 WorkflowBuilder 内部渲染标识符当成用户模板。
+2. 为 `requirements_manifest.required_templates` 中每个用户模板路径生成文件。列表为空时，在本阶段规划和 journal 记录“需求未要求用户模板”，然后 `Complete`。清单只写最终交付的文件路径。
 3. 模板使用需求规定的 DUT 占位符，内容必须可读且非空。模板只示范用户真正需要提供的原始输入，不得加入应由工作流生成的页数、逐项计划、分析结论、字体、配色、布局、资源绑定或其他派生字段；运行语法与结构检查后 Complete。
 
 ## 关键文件的最小可通过版本
 
 本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
 
-```yaml
-stage: generate_all_reusable_templates
-status: passed
-artifacts:
-  - {TEST_WORKFLOW_ROOT}/templates
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
+按实际用户输入格式交付模板。若业务要求资源清单模板，且输入契约允许空清单，`templates/resources.json` 可以是：
+
+```json
+{"resources": []}
 ```
 
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+若要求至少一项资源，则模板必须包含一个可用、可定位的实际示例条目。
 
 ## 常见示例
 

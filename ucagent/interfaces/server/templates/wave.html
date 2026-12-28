@@ -9,8 +9,8 @@ async function openWaveform() {
   try {
     const current = new URL(location.href);
     const endpoint = new URL('../api/xpra/sessions', current);
-    const sub = current.searchParams.get('sub_worspace') || current.searchParams.get('sub_workspace');
-    if (sub) endpoint.searchParams.set('sub_worspace', sub);
+    const sub = current.searchParams.get('sub_workspace');
+    if (sub) endpoint.searchParams.set('sub_workspace', sub);
     const response = await fetch(endpoint, {method:'POST', credentials:'same-origin',
       headers:{'Content-Type':'application/json'}, body:JSON.stringify({wave_meta:current.searchParams.get('meta')})});
     const data = await response.json();

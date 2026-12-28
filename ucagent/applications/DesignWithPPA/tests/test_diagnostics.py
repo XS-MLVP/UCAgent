@@ -63,12 +63,9 @@ from design_with_ppa.checkers import (  # noqa: E402
     _run_workflow_ppa,
     select_best_accepted_record,
 )
-from unit_test.checkers import (  # noqa: E402
-    UnityChipCheckerDutApi,
-    UnityChipCheckerLabelStructure,
-    UnityChipCheckerMarkdownFileFormat,
-    UnityChipCheckerTestMustPass,
-)
+from design_with_ppa.checkers.test_contracts import DutApiChecker, LabelStructureChecker
+from design_with_ppa.checkers.doc_contracts import MarkdownContractChecker
+from design_with_ppa.checkers.test_batches_base import AllPassTestChecker
 
 
 
@@ -114,13 +111,13 @@ def test_actionable_checker_failure_normalizes_and_bounds_inherited_results() ->
     ("base_checker", "checker", "expected_code", "artifact"),
     [
         (
-            UnityChipCheckerMarkdownFileFormat,
+            MarkdownContractChecker,
             DesignMarkdownFileFormatChecker(["output/design.md"]),
             "design_markdown_invalid",
             "output/design.md",
         ),
         (
-            UnityChipCheckerLabelStructure,
+            LabelStructureChecker,
             DesignLabelStructureChecker(
                 "output/functions.md", "CK", must_have_prefix=""
             ),
@@ -128,13 +125,13 @@ def test_actionable_checker_failure_normalizes_and_bounds_inherited_results() ->
             "output/functions.md",
         ),
         (
-            UnityChipCheckerDutApi,
+            DutApiChecker,
             DesignDutApiChecker("api_dut_", "output/tests/dut_api.py"),
             "design_public_api_invalid",
             "output/tests/dut_api.py",
         ),
         (
-            UnityChipCheckerTestMustPass,
+            AllPassTestChecker,
             DesignPythonAllPassChecker(
                 "output/tests/test_dut_*.py", "output/tests", "test_dut_"
             ),

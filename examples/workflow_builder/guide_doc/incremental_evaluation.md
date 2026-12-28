@@ -1,11 +1,12 @@
+
 # 评估驱动增量修改详细指导
 
 ## 文档目的
-本指导用于执行可审计的工作流评估。规则不是关键词搜索清单，而是从声明、实现、调用、产物、检查和用户需求建立闭环。
-评估者必须读取完整文件和上下文，不能根据搜索片段直接下结论，也不能为通过评估而修改被评估工程。
-每条规则都要保留可复现证据。无法获得证据时使用 blocked 或 suspected，不允许猜测通过。
+
+本文件是增量验证的离线规则目录；实际修复按 `guide_doc/incremental_execution.md` 处理批准项及其必要同步文件。报告以正式部署版本的静态审计、完整 `make check` 和受影响专项测试为证据。
 
 ## 严重程度
+
 - critical：导致UCAgent无法启动、必然卡死、无限重试、破坏文件、越界访问、泄漏秘密或用假成功掩盖整体失败。
 - high：核心用户需求没有实现、关键工具不可用、关键Checker漏检、重要产物错误或工作流欺骗用户已经完成。
 - medium：部分覆盖不足、可恢复契约错误、限定环境的兼容问题或具有条件性的错误结果风险。
@@ -13,24 +14,25 @@
 - info：经过核实的观察项，不构成当前缺陷。
 
 ## 证据与反证
+
 - confirmed必须有确定性复现或能直接证明结论的源码与数据流证据。
 - probable至少需要两项相互独立的证据，并明确尚未完成的验证。
-- suspected只进入待确认记录，不得直接成为正式finding。
+- `suspected` 只可记录为 `info` 级观察项。
 - 每个candidate finding提交前都要尝试寻找合法替代解释，并重读精确源码、配置字段和调用方。
 - 检查通过也要记录对象、方法和证据，禁止只写“已检查”。
 
 ## 最小可通过报告
+
 - contract_version必须为2。
 - checks必须包含本评估类型全部强制ID。
 - 每个check必须包含id、status、summary和非空evidence。
 - finding必须包含expected、actual、severity_reason、confidence、requirement_refs和结构化evidence。
 - source证据至少包含kind、path、location、observation；command证据至少包含kind、command、returncode、observation。
 - artifact证据至少包含kind、path、observation；timeline证据至少包含kind、time、observation。
-- 任一critical/high或强制检查失败时报告状态必须为failed。
-- 仅有medium/low时状态使用passed_with_findings。
-- 证据不足时状态使用blocked。
+- 终态按 `guide_doc/evaluation_contract.md` 的「报告字段与终态」判定；增量还必须保存本轮 `make check` 回执。超出当前批准范围或遇到外部执行阻塞时，使用 `guide_doc/incremental_execution.md` 的「强制全量检查闭环」规定的 `blocking_reason_code` 和 `make_check_receipt`，结束本轮并保留已部署版本。
 
 ## 批准到文件的授权链
+
 - 用户问题说明、改进建议和补充信息本身都是待评审条目，只有对应 approvals 记录为 approved 后才能授权修改。
 - rejected 表示明确不实施，deferred 表示等待更多信息；两者都不得作为 IncrementalChangeDeployer 的 approval_ids。
 - 批量批准只是一次写入多个独立决定，每条决定仍保存自己的 source_id、source_fingerprint 和审计历史。
@@ -44,11 +46,13 @@
 - 部署记录必须在 applied_changes 中逐文件保存批准列表、理由和 SHA256，供 IncrementalApprovalChecker 反向核验。
 - 工具只能证明授权来源、文件关联和字节一致性，不能自动证明自然语言语义已经完全满足。
 - 语义是否满足必须通过受影响的确定性测试、对应评估器复评和用户验收共同确认。
-- 修改完成后 finding 只能进入 fix_applied_pending_recheck，不得因为部署成功直接标记 resolved。
+- 本轮部署、完整检查与专项验证通过，且静态审计不再复现时，finding 才能标记 `fix_applied_pending_recheck`；最终由对应评估重新确认。
 - 若批准条目的内容、状态或指纹发生变化，旧决定立即失效，必须重新审批后才能授权新的部署；已经完成的历史部署仍以部署时保存的 approval_provenance 作为审计证据。
 
 ## 规则目录
+
 ### 01. INC-AUTHORIZATION：修改没有明确批准
+
 - INC-AUTHORIZATION检查对象：approvals决定、理由和来源。
 - INC-AUTHORIZATION风险说明：如果该规则失败，可能出现“开放问题或建议被自动实施”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-AUTHORIZATION使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -64,6 +68,7 @@
 - INC-AUTHORIZATION修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 02. INC-PROVENANCE：批准来源不可追溯
+
 - INC-PROVENANCE检查对象：source_kind、report、run_id、source_id和fingerprint。
 - INC-PROVENANCE风险说明：如果该规则失败，可能出现“无法确认用户批准的具体内容”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-PROVENANCE使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -79,6 +84,7 @@
 - INC-PROVENANCE修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 03. INC-FRESHNESS：批准已经过期
+
 - INC-FRESHNESS检查对象：当前来源指纹与批准指纹。
 - INC-FRESHNESS风险说明：如果该规则失败，可能出现“对象变化后仍沿用旧决定”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-FRESHNESS使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -94,6 +100,7 @@
 - INC-FRESHNESS修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 04. INC-SCOPE：修改范围超过授权
+
 - INC-SCOPE检查对象：批准描述、允许文件和禁止项。
 - INC-SCOPE风险说明：如果该规则失败，可能出现“顺便重构或改变未批准行为”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-SCOPE使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -109,7 +116,8 @@
 - INC-SCOPE修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 05. INC-CANDIDATE：候选文件位置错误
-- INC-CANDIDATE检查对象：tmp/inc_candidates下的source。
+
+- INC-CANDIDATE检查对象：`tmp/inc_runs/<run_id>/batches/<batch_id>/attempts/<attempt_id>/candidate/` 下的 `source`。
 - INC-CANDIDATE风险说明：如果该规则失败，可能出现“直接修改workflow或把候选放正式目录”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-CANDIDATE使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
 - INC-CANDIDATE操作步骤一：从中心规划或用户需求定位声明，再向配置绑定、源码实现、测试和实际产物正向追踪。
@@ -117,13 +125,14 @@
 - INC-CANDIDATE通过条件：声明、实现、调用、产物与验证相互一致，并有独立证据证明不会发生“直接修改workflow或把候选放正式目录”。
 - INC-CANDIDATE失败条件：发现确定矛盾、最小反例可复现，或者关键证据缺失到无法证明工作流可正确完成。
 - INC-CANDIDATE正确示例：报告列出精确文件和字段、预期行为、实际结果、受控命令返回码，并解释为什么满足“候选文件位置错误”。
-- INC-CANDIDATE常见错误示例：仅写“看起来正常”或只引用搜索片段；这种记录不能证明“tmp/inc_candidates下的source”已经得到验证。
+- INC-CANDIDATE常见错误示例：只写“看起来正常”，或引用其他轮次的候选。证据须定位本轮 `tmp/inc_runs/<run_id>/batches/<batch_id>/attempts/<attempt_id>/candidate/` 中实际验证的文件。
 - INC-CANDIDATE证据要求：至少给出一个可定位源码或配置证据；涉及行为时再给出独立fixture、命令结果或产物内容证据。
 - INC-CANDIDATE默认严重程度：critical；若会导致无法启动、卡死、破坏或假成功，升级为critical；若证据不足则标blocked或suspected。
 - INC-CANDIDATE误报排除：检查框架允许的适配器、路径归一化、明确的顺序refinement和用户声明的支持边界，不得把架构偏好当缺陷。
 - INC-CANDIDATE修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 06. INC-SOURCE-SYNC：只修改生成副本
+
 - INC-SOURCE-SYNC检查对象：spec、模板、注册、测试和最终文件。
 - INC-SOURCE-SYNC风险说明：如果该规则失败，可能出现“下次生成重新出现同一问题”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-SOURCE-SYNC使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -139,7 +148,8 @@
 - INC-SOURCE-SYNC修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 07. INC-REGRESSION：受影响检查未执行
-- INC-REGRESSION检查对象：变更映射到静态和direct测试。
+
+- INC-REGRESSION检查对象：已部署 `workflow/` 的静态审计、完整 `make check` 与受影响专项测试；回执保留在本轮 `checks/`。
 - INC-REGRESSION风险说明：如果该规则失败，可能出现“修复引入新的流程故障”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-REGRESSION使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
 - INC-REGRESSION操作步骤一：从中心规划或用户需求定位声明，再向配置绑定、源码实现、测试和实际产物正向追踪。
@@ -154,6 +164,7 @@
 - INC-REGRESSION修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 08. INC-DEPLOYMENT：部署证据不完整
+
 - INC-DEPLOYMENT检查对象：source、target、逐文件approval_ids、rationale和SHA256。
 - INC-DEPLOYMENT风险说明：如果该规则失败，可能出现“无法证明部署内容与候选一致”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-DEPLOYMENT使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -169,7 +180,8 @@
 - INC-DEPLOYMENT修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 09. INC-RECHECK：修复被提前标记解决
-- INC-RECHECK检查对象：pending_recheck和专项复评。
+
+- INC-RECHECK检查对象：`fix_applied_pending_recheck` 与对应评估器复评。
 - INC-RECHECK风险说明：如果该规则失败，可能出现“没有独立验证就关闭finding”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-RECHECK使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
 - INC-RECHECK操作步骤一：从中心规划或用户需求定位声明，再向配置绑定、源码实现、测试和实际产物正向追踪。
@@ -184,6 +196,7 @@
 - INC-RECHECK修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 10. INC-CHALLENGE：增量建议缺少反证
+
 - INC-CHALLENGE检查对象：根因、替代方案和最小范围。
 - INC-CHALLENGE风险说明：如果该规则失败，可能出现“实施表面修复或无关修改”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-CHALLENGE使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -198,7 +211,8 @@
 - INC-CHALLENGE误报排除：检查框架允许的适配器、路径归一化、明确的顺序refinement和用户声明的支持边界，不得把架构偏好当缺陷。
 - INC-CHALLENGE修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
-### 11. INC-APPROVAL-001：旧版批准直接使用
+### 11. INC-APPROVAL-001：沿用失效批准
+
 - INC-APPROVAL-001检查对象：来源字段和决定时间。
 - INC-APPROVAL-001风险说明：如果该规则失败，可能出现“无追踪记录驱动实际修改”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-APPROVAL-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -214,6 +228,7 @@
 - INC-APPROVAL-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 12. INC-APPROVAL-002：拒绝项仍被实施
+
 - INC-APPROVAL-002检查对象：最新decision和历史。
 - INC-APPROVAL-002风险说明：如果该规则失败，可能出现“违反用户明确决定”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-APPROVAL-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -229,6 +244,7 @@
 - INC-APPROVAL-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 13. INC-APPROVAL-003：暂缓项被当批准
+
 - INC-APPROVAL-003检查对象：deferred与approved区分。
 - INC-APPROVAL-003风险说明：如果该规则失败，可能出现“用户尚未决定却发生修改”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-APPROVAL-003使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -244,6 +260,7 @@
 - INC-APPROVAL-003修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 14. INC-SUGGEST-001：建议自动提升为缺陷
+
 - INC-SUGGEST-001检查对象：用户建议状态和审批。
 - INC-SUGGEST-001风险说明：如果该规则失败，可能出现“建议未经批准直接实施”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-SUGGEST-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -259,6 +276,7 @@
 - INC-SUGGEST-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 15. INC-SUGGEST-002：用户建议被改写语义
+
 - INC-SUGGEST-002检查对象：原始标题、描述和最终计划。
 - INC-SUGGEST-002风险说明：如果该规则失败，可能出现“修改内容偏离用户意图”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-SUGGEST-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -274,6 +292,7 @@
 - INC-SUGGEST-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 16. INC-DEDUP-001：同一问题重复实施
+
 - INC-DEDUP-001检查对象：fingerprint、历史change和当前状态。
 - INC-DEDUP-001风险说明：如果该规则失败，可能出现“产生冲突修改和重复报告”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-DEDUP-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -289,6 +308,7 @@
 - INC-DEDUP-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 17. INC-PLAN-001：计划没有文件白名单
+
 - INC-PLAN-001检查对象：mappings和不修改项。
 - INC-PLAN-001风险说明：如果该规则失败，可能出现“Agent可无限扩大修改范围”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-PLAN-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -304,6 +324,7 @@
 - INC-PLAN-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 18. INC-PLAN-002：计划没有受影响测试
+
 - INC-PLAN-002检查对象：组件依赖和验证目标。
 - INC-PLAN-002风险说明：如果该规则失败，可能出现“部署后无法确认回归风险”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-PLAN-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -319,6 +340,7 @@
 - INC-PLAN-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 19. INC-TMP-001：临时备份污染交付
+
 - INC-TMP-001检查对象：候选、日志、fixture和案例。
 - INC-TMP-001风险说明：如果该规则失败，可能出现“临时内容进入workflow根”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-TMP-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -334,6 +356,7 @@
 - INC-TMP-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 20. INC-DEPLOY-001：目标路径逃逸
+
 - INC-DEPLOY-001检查对象：相对路径、..、绝对路径和符号链接。
 - INC-DEPLOY-001风险说明：如果该规则失败，可能出现“覆盖工作区外文件”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-DEPLOY-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -349,6 +372,7 @@
 - INC-DEPLOY-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 21. INC-DEPLOY-002：目标带重复workflow前缀
+
 - INC-DEPLOY-002检查对象：workflow_root相对target。
 - INC-DEPLOY-002风险说明：如果该规则失败，可能出现“文件部署到错误嵌套目录”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-DEPLOY-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -364,6 +388,7 @@
 - INC-DEPLOY-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 22. INC-HASH-001：部署后哈希不一致
+
 - INC-HASH-001检查对象：source、target和记录摘要。
 - INC-HASH-001风险说明：如果该规则失败，可能出现“记录与实际文件不一致”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-HASH-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -379,6 +404,7 @@
 - INC-HASH-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 23. INC-TOOL-001：工具修改未同步契约
+
 - INC-TOOL-001检查对象：tool spec、manifest、源码、测试和文档。
 - INC-TOOL-001风险说明：如果该规则失败，可能出现“注册或下游调用仍使用旧接口”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-TOOL-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -394,6 +420,7 @@
 - INC-TOOL-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 24. INC-CHECKER-001：Checker修改未同步绑定
+
 - INC-CHECKER-001检查对象：workflow_spec、spec、源码、fixture和config。
 - INC-CHECKER-001风险说明：如果该规则失败，可能出现“新Checker没有实际生效”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-CHECKER-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -409,6 +436,7 @@
 - INC-CHECKER-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 25. INC-CONFIG-001：配置修改未同步规范
+
 - INC-CONFIG-001检查对象：workflow_spec、主配置和增量配置。
 - INC-CONFIG-001风险说明：如果该规则失败，可能出现“计划与运行配置继续漂移”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-CONFIG-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -424,6 +452,7 @@
 - INC-CONFIG-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 26. INC-DOC-001：行为变化未更新文档
+
 - INC-DOC-001检查对象：guide_doc、用户文档和开发者文档。
 - INC-DOC-001风险说明：如果该规则失败，可能出现“用户按旧命令或旧契约操作”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-DOC-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -439,6 +468,7 @@
 - INC-DOC-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 27. INC-ROLLBACK-001：失败没有回滚建议
+
 - INC-ROLLBACK-001检查对象：已部署文件、哈希和恢复路径。
 - INC-ROLLBACK-001风险说明：如果该规则失败，可能出现“部分修改留下不可运行状态”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-ROLLBACK-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -454,6 +484,7 @@
 - INC-ROLLBACK-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 28. INC-STATUS-001：no_change记录不完整
+
 - INC-STATUS-001检查对象：批准扫描、原因和checks。
 - INC-STATUS-001风险说明：如果该规则失败，可能出现“无法证明为何没有修改”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - INC-STATUS-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -469,6 +500,7 @@
 - INC-STATUS-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ## 报告提交前复核
+
 - 重新计算强制规则ID集合，缺一项都不能提交为通过。
 - 对每条高危发现执行反证，并确认严重程度理由与真实影响一致。
 - 检查报告状态是否由checks和findings推导，而不是由评估者主观选择。

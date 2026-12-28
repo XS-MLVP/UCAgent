@@ -22,7 +22,7 @@
 
 ## Chisel Source Files
 
-A single file defines the SbufferFlushBundle type.
+The `SbufferFlushBundle` type is defined in [`../Sbuffer.scala`](../Sbuffer.scala). References to `SbufferFlushBundle.scala` are from the split sources used to produce this specification. The enclosing Verilog DUT exposes `io_flush_valid` and `io_flush_empty`.
 
 File list:
 - `SbufferFlushBundle.scala:1-4`: Bundle definition — two Boolean wires: `valid` (Output) and `empty` (Input). Extends Chisel `Bundle` directly (not SbufferBundle), so it does not inherit HasSbufferConst parameters.

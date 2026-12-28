@@ -7,7 +7,7 @@
 
 ## 阶段产物
 
-依次完成源码快照、功能合同（FG/FC/CK）、模块合同、独立可执行参考与覆盖率统计、基线、pytest 用例与反标、优化候选、最终交付。每阶段使用 CurrentTips 获取路径，完成后 Check/Complete。需要再次执行时调用 `RunRepoValidation`；不直接运行 shell 或 Python。pytest 用例可用 `RunTestCases` 自行运行调试。重启后已存在的文档/代码基于其完善，不推倒重写。无需 Skill。
+依次完成源码快照、功能合同（FG/FC/CK）、模块合同、独立可执行参考与覆盖率统计、基线、单元测试与反标、优化候选、最终交付。每阶段使用 `CurrentTips` 获取路径，完成后调用 `Check` / `Complete`。通过 `RunRepoValidation` 测量或复验，通过 `RunDesignTests` 调试已有 pytest 用例。重启后在已有产物上继续完善。无需 Skill。
 
 `contract.yaml` 声明要求和测量边界，`verification/` 声明与接口无关的逻辑工作负载和期望，两者在基线后冻结。`functions_and_checks.md` 与 `tests/` 在 pytest 用例阶段完成时由 Check 一并封存；候选迭代期间修改它们会被拒绝。发现合同或参考错误时报告原因，并在新工作区修正后重新建立基线，不能为了匹配错误硬件修改期望。
 
@@ -42,36 +42,24 @@
 
 统一时序比较指标为 `ppa.timing.effective_period_ns`：组合模块使用关键路径延迟，时序模块使用最大工作频率的倒数；原始 STA 报告同时保留。周期级延迟和吞吐必须分别满足合同，不能仅用频率提升掩盖增加的事务周期。
 
-功耗活动从真实波形提取公开引脚：投影窗口由公开引脚（时钟除外）的首末真实翻转界定，复位段与空闲等待都被排除，再映射到固定的 `clock_period_ns`。原始 FST 波形与临时转换件在测量后即删除；其 SHA256 与时间映射证据保留在封签记录中。最后一个响应后最多允许一个收尾周期，不得添加空闲周期稀释平均功耗。
+功耗活动从真实波形提取公开引脚：投影窗口由公开引脚（时钟除外）的首末真实翻转界定，复位段与空闲等待都被排除，再映射到固定的 `clock_period_ns`。原始 FST 波形与临时转换件在测量后即删除；其 SHA256 与时间映射证据保留在测量记录中。最后一个响应后最多允许一个收尾周期，不得添加空闲周期稀释平均功耗。
 
 ## 功能合同、覆盖率与测试用例
 
 `functions_and_checks.md` 是模块全部功能需求的唯一 FG/FC/CK 标签化合同。分析任务 README、可选 spec 与源码快照中的目标模块，把每个可由公开引脚观测的功能、边界、复位、握手、时序和异常行为落成 FG（功能组）→ FC（功能）→ CK（检查点）层级；标签必须唯一、完整、不含非法字符。`contract.yaml` 的 requirements 键必须逐一使用全部 CK 叶子路径，Check 校验一一对应。
 
-```markdown
-
-# 功能合同
-
-## 字节旋转
-
-<FG-ROTATE>
-
-### 旋转行为
-
-<FC-BYTE-LANE>
-
-#### 旋转结果
-
-<CK-RESULT>
-
-按公开引脚观测：result 的 8 个字节 lane 是 data 按 amount 整体旋转的结果，255 回绕到 0，两个方向都必须成立。
-```
+完整的 FG/FC/CK 文档及其 `requirements`、`covers`、`COVERS` 绑定见 `guide_doc/repo_module.md` 的“完整产物示例”。
 
 工作负载每个场景的 `covers` 列出覆盖的 CK 路径；Check 执行参考自测后生成 `{OUT}/repo/coverage.json`，给出每个 CK 的场景数、事务数与总覆盖率——所有 CK 必须被至少一个场景覆盖。
 
-参考模型必须先于 pytest 用例完成并覆盖每个 CK 的可计算行为；基线测量之后编写 pytest 用例：`tests/conftest.py` 提供受管 `env` 夹具，自动加载最近一次实测构建的公开引脚 DUT（与 Check 相同的 PinEnvironment 纪律）。每个 `test_*.py` 声明模块级 `COVERS = ["FG-.../FC-.../CK-..."]` 反标其覆盖的检查点；期望值通过 conftest 的 `reference` 夹具从冻结参考 `evaluate(transactions)` 计算，不硬编码常量；用 `RunTestCases` 自行运行 `{OUT}/repo/tests` 调试，断言只用公开引脚。Check 校验反标完备（全部 CK 至少一个 TC）且 pytest 全部通过；候选阶段每轮新测量后与交付复验时都会重新运行全部 pytest 用例，失败即拒绝。
+参考模型必须先于单元测试完成并覆盖每个 CK 的可计算行为。基线测量后编写单元测试：
+`{OUT}/repo/tests/conftest.py` 提供受管 `env` fixture，加载最近实测构建的公开引脚 DUT；
+`reference` fixture 从冻结的 `evaluate(transactions)` 独立计算期望。每个 `test_*.py` 用模块级
+`COVERS = ["FG-.../FC-.../CK-..."]` 关联其覆盖的检查点，断言只依据公开引脚。
+例如 `RunDesignTests(targets=["test_increment.py::test_wrap"])` 会从 `{OUT}/repo/tests` 选择节点。
+`Check` 要求所有 CK 至少关联一个用例，每个标注文件都有实际执行的用例且全部通过；跳过用例不算通过。候选检查和交付复验使用对应版本的实测构建重跑。
 
-每次 PPA 测量都会刷新 `{OUT}/design_with_ppa_dashboard.html`（复用既有 HTML 报告），其中嵌入最新面积/时序/功耗结果。
+每次 PPA 测量刷新 `{OUT}/{DUT}_ppa_dashboard.html`，其中嵌入最新面积、时序与功耗结果。
 
 每轮先在 `candidate.yaml` 的 `hypothesis` 写清优化方向、具体结构变化与预期指标影响。
 自动日志 `{OUT}/repo/reports/optimization_log.html`（同名 `.md` 可阅读）从测量启动时更新，
@@ -89,7 +77,28 @@
 
 ## 完整产物示例
 
-以下为读取 `rtl/unit.v` 中组合加一模块的完整基线输入。该示例没有源码变更，因此不创建 `candidate/files`。根据实际任务替换内容，不把示例模块名或算法作为硬约束。
+以下为读取 `rtl/unit.v` 中组合加一模块的基线输入。该示例没有源码变更，因此不创建 `candidate/files`。根据实际任务替换内容和场景；以下每个 YAML 中的 CK 路径均与同一份功能文档对应。
+
+`{OUT}/repo/functions_and_checks.md`：
+
+```markdown
+
+# 字节自增功能合同
+
+## 字节运算
+
+<FG-BYTE>
+
+### 无符号自增
+
+<FC-INC>
+
+#### 自增与回绕
+
+<CK-RESULT>
+
+对每个被接受的字节，按顺序输出 `(a + 1) mod 256`，输入 255 对应输出 0。
+```
 
 `{OUT}/repo/contract.yaml`：
 
@@ -100,7 +109,7 @@ allowed_changes: [rtl/unit.v]
 dependencies: []
 caller_impact: Keep the caller's byte-level increment semantics; system build is outside this task.
 requirements:
-  increment: Increment every input byte modulo 256, including overflow.
+  FG-BYTE/FC-INC/CK-RESULT: Increment every input byte modulo 256, including overflow.
 result_fields:
   result: {width: 8, signed: false}
 clock_period_ns: 10.0
@@ -116,7 +125,7 @@ ordering: in_order
 seed: 1
 scenarios:
   - name: boundary
-    covers: [increment]
+    covers: [FG-BYTE/FC-INC/CK-RESULT]
     transactions:
       - {id: zero, inputs: {a: 0}, release_cycle: 0}
       - {id: overflow, inputs: {a: 255}, release_cycle: 1}
@@ -209,6 +218,24 @@ def test_overflow(env):
     env.tick()
 ```
 
+基线完成后编写 `{OUT}/repo/tests/test_increment.py`：
+
+```python
+"""Check byte increment against the frozen reference through public pins."""
+
+COVERS = ["FG-BYTE/FC-INC/CK-RESULT"]
+
+
+def test_wrap(env, reference):
+    """Verify the byte wraparound result."""
+
+    transaction = {"id": "overflow", "inputs": {"a": 255}}
+    expected = reference([transaction])["overflow"]["result"]
+    env.drive(a=255)
+    assert env.read("y") == expected
+    env.tick()
+```
+
 后续候选替换 `rtl/unit.v` 时使用新的 ID，并将源文件放入 `candidate/files/rtl/unit.v`：
 
 ```yaml
@@ -227,6 +254,6 @@ changes:
 同一基线的分析后端、工艺、corner、工艺文件和约束必须固定。测量条件变化时恢复原条件
 再重试；需要采用新条件时在新工作区重新建立基线，不用不同条件的数值变化证明优化收益。
 
-`RunRepoValidation(action="restore_best")` 恢复最佳完整版本，保留被替换草稿。`RunRepoValidation(action="deliver")` 复验最佳版本并在新副本中验证补丁应用及重新构建/单元测试。交付包含源码、标准化 RTL、变更清单、二进制兼容补丁、基线/最终接口和验证历史。没有有效改善时明确说明，不伪造优化结论。交付同时生成 `summary.md`：基线与交付指标、改善结论、接口版本和验证范围全部来自封签测量记录；向用户汇报时以该文件为准，不手写测量结论。
+`RunRepoValidation(action="restore_best")` 恢复最佳完整版本，保留被替换草稿。`RunRepoValidation(action="deliver")` 复验最佳版本并在新副本中验证补丁应用及重新构建/单元测试。交付包含源码、标准化 RTL、变更清单、二进制兼容补丁、基线/最终接口和验证历史。没有有效改善时明确说明，不伪造优化结论。交付同时生成 `summary.md`：基线与交付指标、改善结论、接口版本和验证范围全部来自测量记录；向用户汇报时以该文件为准，不手写测量结论。
 
 需要迁移脚本时设置 `migration_script=true`。脚本默认预览，手动应用需明确指定目标及 `--apply`，遇到基准或文件冲突立即拒绝。工作流从不应用到原始仓库。所有交付都明确标记 `verification_scope: unit_only` 与 `system_integration: not_run`。

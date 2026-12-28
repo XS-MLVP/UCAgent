@@ -19,12 +19,10 @@ const html = fs.readFileSync(
   path.join(__dirname, "..", "ucagent", "interfaces", "server", "templates", "agent.html"),
   "utf8",
 );
-const scriptMatch = html.match(/<script>\s*"use strict";([\s\S]*?)<\/script>/);
-assert(scriptMatch, "dashboard main script was not found");
-
-const script = scriptMatch[1];
-const helperStart = script.indexOf("function _collapseMarkdownYamlBlocks");
-const helperEnd = script.indexOf("function _renderViewMarkdown", helperStart);
+const staticDir = path.join(__dirname, "..", "ucagent", "interfaces", "server", "static", "share");
+const script = fs.readFileSync(path.join(staticDir, "file-preview.js"), "utf8");
+const helperStart = script.indexOf("function collapseMarkdownYamlBlocks");
+const helperEnd = script.indexOf("const markdownTags", helperStart);
 assert(helperStart >= 0 && helperEnd > helperStart, "YAML collapse helper was not found");
 assert.match(marked.parse("```yaml\nkey: value\n```"), /class="language-yaml"/);
 assert.match(marked.parse("```yml\nkey: value\n```"), /class="language-yml"/);
@@ -98,9 +96,9 @@ class FakeElement {
 }
 
 const document = {createElement: tagName => new FakeElement(tagName)};
-const {_collapseMarkdownYamlBlocks} = new Function(
+const {collapseMarkdownYamlBlocks} = new Function(
   "document",
-  `${script.slice(helperStart, helperEnd)}\nreturn {_collapseMarkdownYamlBlocks};`,
+  `${script.slice(helperStart, helperEnd)}\nreturn {collapseMarkdownYamlBlocks};`,
 )(document);
 
 const root = new FakeElement("div");
@@ -115,7 +113,7 @@ for (const code of blocks) {
   root.append(pre);
 }
 
-_collapseMarkdownYamlBlocks(root);
+collapseMarkdownYamlBlocks(root);
 
 for (const index of [0, 1]) {
   const details = root.children[index];
@@ -128,11 +126,12 @@ for (const index of [0, 1]) {
 }
 assert.equal(root.children[2].tagName, "PRE", "non-YAML blocks must remain unchanged");
 
-_collapseMarkdownYamlBlocks(root);
+collapseMarkdownYamlBlocks(root);
 assert.equal(root.children[0].children[1].tagName, "PRE", "reprocessing must not nest details");
 assert.equal(root.children[1].children[1].tagName, "PRE", "reprocessing must not nest details");
 
-assert.match(html, /_collapseMarkdownYamlBlocks\(el\);/);
-assert.match(html, /#view-md details\.md-yaml-block>summary/);
+assert.match(html, /UCAgentFilePreview\.renderMarkdown\(/);
+assert.match(script, /collapseMarkdownYamlBlocks\(article\);/);
+assert.match(fs.readFileSync(path.join(staticDir, "file-preview.css"), "utf8"), /\.file-markdown details\.md-yaml-block>summary/);
 
 console.log("Agent Markdown YAML collapse tests passed");

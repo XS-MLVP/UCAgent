@@ -15,15 +15,8 @@ class TaskQueue:
 
     @staticmethod
     def order(task):
-        """Use an explicit queue sequence, falling back to creation time for legacy records."""
-        for key in ("queue_seq", "created_at"):
-            try:
-                value = float(task.get(key) or 0)
-            except (TypeError, ValueError):
-                continue
-            if value > 0:
-                return value
-        return 0.0
+        """Read the persisted queue position assigned at admission."""
+        return task["queue_seq"]
 
     def waiting(self, tasks):
         """Return the current waiting records in deterministic dispatch order."""
@@ -57,7 +50,8 @@ class TaskQueue:
     @staticmethod
     def active_count(tasks):
         """Count reserved process slots until their actual executor has drained."""
-        return sum(task.get("process_status") in ACTIVE_TASK_STATUSES for task in tasks)
+        return sum(task.get("process_status") in ACTIVE_TASK_STATUSES and task.get("agent_role") != "global"
+                   for task in tasks)
 
     @staticmethod
     def capacity(tasks, request, *, exclude=None):
@@ -69,7 +63,7 @@ class TaskQueue:
         active = [row for row in tasks if row["task_id"] != exclude
                   and row.get("process_status") in ACTIVE_TASK_STATUSES]
         executing = [row for row in active if row.get("execution") not in {"paused", "waiting_human"}
-                     or not row.get("workers_drained", False)]
+                     or not row.get("subs_drained", False)]
         if sum(row.get("owner_session_id") == owner for row in executing) >= int(policy.get("max_parallel_supers", 1)):
             return False
         for resource in request.get("resources", []):

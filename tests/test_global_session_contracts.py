@@ -52,14 +52,14 @@ def test_enabled_and_disabled_settings():
         load_global_settings(Config({"runtime_options": {"agent_mode": "invalid"}}))
 
 
-def test_default_worker_names_are_scoped_and_deterministic():
+def test_default_task_references_are_scoped_and_deterministic():
     """Omitted Sub names are readable; explicit names and dependencies keep their meaning."""
     from ucagent.core.multi_agent.super_agent.contracts import TaskPlan
     plan = TaskPlan(plan_id="plan-01", tasks=[{"instruction": "One"}, {"instruction": "Two", "depends_on": ["sub-01"]}])
-    assert [task.id for task in plan.tasks] == ["sub-01", "sub-02"]
+    assert [task.task_ref for task in plan.tasks] == ["sub-01", "sub-02"]
     assert plan.tasks[1].depends_on == ["sub-01"]
     with pytest.raises(ValidationError, match="unique"):
-        TaskPlan(plan_id="plan-02", tasks=[{"instruction": "One"}, {"id": "sub-01", "instruction": "Two"}])
+        TaskPlan(plan_id="plan-02", tasks=[{"instruction": "One"}, {"task_ref": "sub-01", "instruction": "Two"}])
 
 
 @pytest.mark.parametrize("value", [False, ["a,b", "c"], {"path": "a'b,c"}, "line1\nline2", "x@@example.test"])
@@ -68,3 +68,11 @@ def test_shared_override_literals_roundtrip(value):
     from ucagent.interfaces.cli.arguments import get_override_dict
     parsed = get_override_dict(f"sample={value!r},next=True")
     assert parsed == {"sample": value, "next": True}
+
+
+@pytest.mark.parametrize("source", ["../outside", "/absolute", "out//file", ".ucagent/state", "guide_doc/a", "out/../a", "out\\file"])
+def test_accepted_input_references_reject_unsafe_source_paths(source):
+    """Only canonical business artifacts can be named as upstream inputs."""
+    with pytest.raises(ValidationError):
+        SuperRequest(workflow="try:prepare", instruction="Consume accepted evidence",
+                     inputs={"inputs/a.json": {"task_id": "task-1", "client_id": "client-1", "path": source}})

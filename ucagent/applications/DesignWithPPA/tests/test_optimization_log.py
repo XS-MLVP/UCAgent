@@ -17,7 +17,6 @@ from helpers import _config, _prepare_iteration_workspace, _write_candidate_repo
 from test_repo_module import repo_case  # noqa: F401  (shared isolated Git fixture)
 from design_with_ppa.contracts import atomic_json, atomic_text, atomic_yaml, sha256_file
 from design_with_ppa.optimization_log import changed_files, write_source_diff, write_unit_optimization_log
-from design_with_ppa.repo.evidence import unseal
 from design_with_ppa.repo.models import Candidate
 from design_with_ppa.ppa import AnalyzePPA
 from design_with_ppa.ppa.dashboard import refresh_dashboard_snapshot
@@ -192,7 +191,7 @@ def test_repo_log_preserves_failures_rejected_measurements_and_resume(measured_r
     assert "// shared carry" in (paths.edit / "reports/carry.diff").read_text()
     assert log.read_text() == text
     assert len(validated_records(paths)) == 2
-    assert all(unseal(paths, path)["decision"] in {"measured", "failed_unmeasured"}
+    assert all(json.loads(path.read_text())["decision"] in {"measured", "failed_unmeasured"}
                for path in (paths.state / "attempts").glob("*.json"))
 
 

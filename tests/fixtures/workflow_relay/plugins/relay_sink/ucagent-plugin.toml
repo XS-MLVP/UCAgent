@@ -1,4 +1,0 @@
-schema_version = 1
-name = "relay-sink"
-entry = "relay_sink.plugin:get_plugin"
-python_path = "src"

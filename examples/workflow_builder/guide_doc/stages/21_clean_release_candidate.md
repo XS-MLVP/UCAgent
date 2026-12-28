@@ -1,8 +1,9 @@
+
 # Stage 21: clean_release_candidate
 
 ## 阶段目标
 
-清理运行历史、缓存、日志和无效重复文件。本文件是维护者根据历史运行经验维护的静态指导，不由运行中的 Agent 修改。执行阶段时必须先读取本文件，再处理业务产物。
+在保留持久交付物和测试夹具的前提下，把已验证的候选整理成可打包的发布树。
 
 ## 前置输入与边界
 
@@ -13,27 +14,14 @@
 
 ## 详细执行步骤
 
-1. 在不删除最终源文件、spec、测试和交付模板的前提下，清理 .ucagent、__pycache__、.pytest_cache、.workflow/logs、output/ 下的运行产物以及错误重复的文档目录；运行 make clean 清空根级 tmp/ 中全部普通文件、隐藏文件和子目录，但保留空的 tmp/ 与 output/。检查根目录、wfgen、tools 和 .workflow/，任何 run_checks、临时 batch 或一次性中间文件都必须删除，迁移包只能保留空 tmp/ 目录。
-2. 确认最终工程不包含绝对路径、临时迁移部署目录、本次测试产生的运行日志和根目录 examples/；不得删除 .workflow/*_tests/cases 下作为测试输入的夹具日志。
-3. 重新运行静态 make check 和最终需求覆盖检查，确认清理没有破坏 input/output 运行契约与发布候选，然后 Complete。
-4. 发布树检查必须以 `.workflow/acceptance_rules.yaml` 为唯一公开文件来源；`.workflow/tool_tests/cases/` 下的 fixture 和其合法日志不得按文件名误删，根级 `tmp/`、`.workflow/logs/` 和 output 运行结果必须按共享清洁度规则区分处理。
+1. 先用 `WorkflowCommandRunner(workflow_root='{TEST_WORKFLOW_ROOT}', command='make check')` 取得检查结果，并核对 Stage 20 已通过的需求覆盖和 `release_ready`。
+2. 确认子工作流已停止，再用同一工具执行 `make clean`。核对并移除候选内仍存在的运行历史、缓存、临时部署、`.workflow/logs/` 日志、本机环境配置和业务输出。保留交付源码、spec、示例和测试夹具，含夹具内合法的日志。候选根级 `tmp/` 必须为空，保留 `output/` 及其中由验收规则明确要求的占位文件。
+3. 调用 `WorkflowArtifactInspector(workflow_root='{TEST_WORKFLOW_ROOT}', action='release_tree')`，按 `.workflow/acceptance_rules.yaml` 核对必需文件、必需目录和运行残留。如重新执行了会产生日志或输出的检查，重新清理，再做这项只读检查。
+4. 用清理前的检查结果和清理后的树检查结果追加本阶段规划，再调用 `Check`，记录 journal 后 `Complete`。
 
 ## 关键文件的最小可通过版本
 
-本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
-
-```yaml
-stage: clean_release_candidate
-status: passed
-artifacts:
-  - 本阶段无新增文件，需记录实际检查证据
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
-
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+按 `guide_doc/stages/README.md` 的「阶段记录示例」记录 `make check` 的退出码、覆盖检查证据，以及 `release_tree` 的 `missing_required_files`、`missing_required_directories`、`runtime_artifacts`。这三份列表均应为空。
 
 ## 常见示例
 
@@ -49,7 +37,7 @@ checks:
 |---|---|---|
 | Complete 提示 reference 未读取 | 只做了搜索或读取了替代路径 | 按配置逐项调用 ReadTextFile；目录先 PathList 后逐文件读取 |
 | Checker 连续失败 | 产物只满足文件存在，没有满足字段或证据契约 | 阅读完整 Checker 返回值和本阶段最小版本，修正生成逻辑后重跑；不得删除 Checker |
-| `make check` 通过后发布树又出现 logs、`.workflow/local/environment.yaml` 或 `output/tool_tests` | 测试本身会重新生成运行证据，清理顺序错误 | 固定采用“测试取证 → 需求覆盖取证 → `make clean` → 删除额外运行产物 → `WorkflowArtifactInspector(action='release_tree')`”顺序；测试 fixture 目录中的合法日志由共享清洁度策略保留 |
+| 发布树重新出现日志、`.workflow/local/environment.yaml` 或 `output/tool_tests/` | 清理后又执行了产生文件的检查 | 保留检查摘要，清理新增的运行产物，再用 `release_tree` 核对候选；保留测试夹具 |
 | release_tree 报必需文件缺失或固定 output 文件被当成运行产物 | 使用了手工清单，未以 acceptance 为准 | 必需公开路径只从 `.workflow/acceptance_rules.yaml` 读取；`output/README.md`、`.gitkeep`、`.keep` 只有被 acceptance 明确声明时才允许，其他 output 文件仍必须清理 |
 | 规划检查失败 | 覆盖了旧内容、阶段顺序错误或记录过短 | 保留原文件，使用 WorkflowPlanAppender 追加当前唯一阶段记录 |
 | 为了通过而修改候选结果 | 把工作流缺陷误当成一次性产物问题 | 修正生成规范、工具或 Checker，并保留失败证据；禁止代替工作流手工伪造结果 |

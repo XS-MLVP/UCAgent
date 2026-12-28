@@ -16,7 +16,7 @@
 |---|---|---|
 | design | requirements、behavior_groups、checkpoints | items 列表，按 id 更新完整记录 |
 | verification | scenarios | items 列表，按 id 更新完整记录 |
-| verification | behavior_matrix | items 列表，按 scenario + outcome 更新完整记录 |
+| verification | behavior_matrix | items 列表，按单元 id 更新完整记录，含 scenario、checkpoint、outcome 和 status |
 | line_map | sources | items 列表，按 path 更新该文件完整 lines 数组 |
 | static_review | sources、candidates | items 列表，分别按 path、id 更新完整记录 |
 | stage_evidence | reviews.env_spec_review、reviews.env_review、reviews.refine_tests、reviews.random、reviews.review | fields 对象，仅合入显式给出的 run/source/observation/next_action |
@@ -100,12 +100,12 @@ reviews:
 
 `kind="stage_evidence"` 时用 coverage 参数维护 `reviews.line_coverage`，不要通过 updates
 手写原生零点集合。先用 `UTProject(action="runs")` 和 `CoverageInfo` 核对当前有效完整运行。
-工具在本地读取所有真实零点，按物理行输出 line，按合法 source-line 组输出 branch/toggle，
-理由不同的同位置点保留精确 point；只返回数量和状态摘要，避免把几万条记录送回对话。
+工具读取当前可定位的零点，按物理行输出 line，按合法 source-line 组输出 branch/toggle，
+理由不同的同位置点保留精确 point。VCS 的累计未命中中仅可定位的 `line` 项有选择器；工具不会为不可定位的缺口合成选择器。预览返回数量和状态摘要。
 
 coverage 参数包括：
 
-- run：当前 full 的精确 `results/...` 路径。与当前全量不一致时拒绝写入。
+- run：填写 `UTProject(action="runs")` 的 `full_run` 所指、仍匹配当前输入和种子的全量 `results/...` 路径，不用 `comparison_run`。RTL、构建输入或配方改变时，先请操作者归档旧包，再按 `guide_doc/ut_project.md` 用 `BuildToffeeDUT` 重建。全量缺失或不再适用时，用 `RunToffee()` 取得全量；证据损坏或冲突按 `guide_doc/ut_results.md` 处理。换 run 后重新 `preview`，按下文的 `reset` 要求重建审阅。
 - source、observation、next_action：本次处置依据、真实核对范围和下一步。
 - gap_reason：可选。明确用于登记**尚待分析**的剩余零点，全部保持 gap；省略时这些点仍未审阅。
   填满清单不代表分析完成，更不代表覆盖通过。

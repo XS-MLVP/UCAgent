@@ -58,7 +58,7 @@ async def test_initial_layout_and_readable_status_match_original(console):
         assert app.query_one(ConsoleWidget).region.height == 25
         assert app.query_one(TaskPanel).region.width == 82
         panel = app.query_one(TaskPanel)
-        lines = [Text.from_ansi(line).plain for line in panel._format_task_lines()]
+        lines = panel.query_one("#task-list", Static).content.plain.splitlines()
         assert lines[0].startswith(" 0 *")
         assert "(0 fails" in lines[0]
         status = str(app.query_one("#status-summary", Static).render())
@@ -103,6 +103,27 @@ async def test_history_navigates_from_actual_submitted_commands(console):
         await pilot.press("down")
         assert entry.value == ""
         assert "LLM: test-model" in console.render_console_entries_since()
+
+
+@pytest.mark.asyncio
+async def test_paging_arrows_follow_their_direction_and_preserve_input(console):
+    """Scroll the console with real arrow keys while a draft has focus."""
+    app = VerifyApp(console)
+    async with app.run_test(size=(120, 42)) as pilot:
+        entry = app.query_one('#console-input', Input)
+        entry.value = 'unfinished command'
+        panel = app.query_one('#console')
+        panel.append_output(''.join(f'line {n}\n' for n in range(150)), sync_to_console=False)
+        await pilot.pause()
+        panel.page_scroll(-30, auto_enter=True)
+        await pilot.pause()
+        log = panel._output_log()
+        start = log.scroll_y
+        assert start > 0
+        await pilot.press('up')
+        assert log.scroll_y == start - 1
+        await pilot.press('down')
+        assert log.scroll_y == start and entry.value == 'unfinished command'
 
 
 @pytest.mark.asyncio

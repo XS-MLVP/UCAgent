@@ -27,15 +27,18 @@
   .btn-danger{border-color:#7f1d1d;color:#fca5a5;background:#3a1818}
   .btn:disabled{opacity:.5;cursor:not-allowed}
   main{max-width:1920px;margin:0 auto;padding:24px;display:grid;grid-template-columns:minmax(0,1.45fr) minmax(420px,.75fr);gap:20px;align-items:start}
-  .card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px}
+  .card{min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px}
   .card h2{margin:0 0 14px;font-size:16px}
   .grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
   label{display:block;font-size:12px;color:var(--text-dim);margin-bottom:6px}
-  input,select,textarea{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text)}
+  input:not([type=checkbox]),select,textarea{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text)}
   table{width:100%;border-collapse:collapse;table-layout:auto}
   th,td{padding:7px 8px;border-bottom:1px solid rgba(255,255,255,.05);text-align:left;vertical-align:top;white-space:nowrap}
-  th{font-size:11px;color:var(--text-dim);background:var(--surface2);position:sticky;top:0}
-  .table-wrap{max-height:70vh;overflow-y:auto;overflow-x:hidden;border:1px solid var(--border);border-radius:8px}
+  th{z-index:1;font-size:11px;color:var(--text-dim);background:var(--surface2);position:sticky;top:0}
+  th:last-child,td:last-child:not([colspan]){position:sticky;right:0;box-shadow:-1px 0 var(--border)}
+  th:last-child{z-index:2}
+  td:last-child:not([colspan]){background:var(--surface)}
+  .table-wrap{max-height:70vh;overflow:auto;border:1px solid var(--border);border-radius:8px}
   .badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;font-size:10px;border:1px solid transparent}
   .ok{background:rgba(34,197,94,.14);color:#86efac;border-color:rgba(34,197,94,.25)}
   .err{background:rgba(239,68,68,.14);color:#fca5a5;border-color:rgba(239,68,68,.25)}
@@ -88,7 +91,7 @@
   <div id="uc-shell-header-actions" class="actions" style="align-items:center">
     <a class="btn btn-primary" href="/launch/">Launch</a>
     <a class="btn" href="/">Master</a>
-    <label class="header-toggle" title="Display stop and delete controls">
+    <label class="header-toggle" title="Show Cancel, Stop and Delete controls">
       <input type="checkbox" id="show-delete-controls" style="accent-color:var(--accent)"> Show delete
     </label>
   </div>
@@ -102,7 +105,9 @@
           <label>Status</label>
           <select id="filter-status" title="Waiting tasks are listed separately in the Launch Queue above">
             <option value="">All</option>
+            <option value="preparing">preparing</option>
             <option value="pending">pending</option>
+            <option value="unknown">unknown</option>
             <option value="starting">starting</option>
             <option value="running">running</option>
             <option value="stopping">stopping</option>
@@ -167,7 +172,7 @@
               <th>Status</th>
               <th>DUT</th>
               <th>PID</th>
-              <th>Registered</th>
+              <th>Execution</th>
               <th>CMD</th>
               <th>Terminal</th>
               <th>Actions</th>
@@ -198,6 +203,7 @@
 <footer id="uc-shell-footer" class="uc-shell-footer"></footer>
 <script>
 let currentTaskId = '';
+let detailGeneration = 0;
 let allTasks = [];
 let totalTaskCount = 0;
 let maxTaskCount = 0;
@@ -205,7 +211,6 @@ let waitingQueue = [];
 let draggingTaskId = '';
 let showDeleteControls = false;
 let logAutoScroll = true;
-const pendingAutoDeleteTimers = new Map();
 const STORAGE_KEY = 'ucagent-task-page-state';
 const DELETE_CONTROLS_KEY = 'ucagent-task-show-delete-controls';
 const LOG_AUTO_SCROLL_KEY = 'ucagent-task-log-auto-scroll';
@@ -214,9 +219,11 @@ function esc(s){return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<
 
 function clearCurrentTaskSelection(message='Select a task from the list.') {
   currentTaskId = '';
-  if (window.location.hash) {
-    history.replaceState(null, '', window.location.pathname + window.location.search);
-  }
+  detailGeneration++;
+  const url = new URL(window.location.href);
+  url.searchParams.delete('task_id');
+  url.hash = '';
+  history.replaceState(null, '', url);
   document.querySelectorAll('#task-rows tr.task-row-highlight').forEach((row) => row.classList.remove('task-row-highlight'));
   document.getElementById('task-detail').textContent = message;
   setTaskLogs(message, true);
@@ -407,7 +414,7 @@ function serviceBadge(status) {
 }
 
 function isTaskActive(task) {
-  return ['starting', 'running'].includes(String(task?.process_status || '').toLowerCase());
+  return ['preparing', 'starting', 'running', 'stopping'].includes(String(task?.process_status || '').toLowerCase());
 }
 
 function isWaitingTask(task) {
@@ -418,10 +425,12 @@ function taskCleanupActions(task) {
   if (!showDeleteControls) return '';
   const taskId = String(task?.task_id || '');
   if (!taskId) return '';
+  if (task.process_status === 'stopping') return '';
   if (isTaskActive(task)) {
-    return `<button class="btn btn-danger" onclick="stopTask('${esc(taskId)}')">Stop</button>`;
+    return `<button class="btn btn-danger" onclick="stopTask('${esc(taskId)}','${esc(task.client_id)}')">Stop</button>`;
   }
-  return `<button class="btn btn-danger" onclick="deleteTask('${esc(taskId)}')">Delete</button>`;
+  if (!['stopped', 'failed'].includes(task.process_status)) return '';
+  return `<button class="btn btn-danger" onclick="deleteTask('${esc(taskId)}','${esc(task.client_id)}')">Delete</button>`;
 }
 
 function normalizeDutPart(value) {
@@ -447,7 +456,7 @@ function taskDutCell(task) {
 
 function getHashTaskId() {
   const hash = window.location.hash || '';
-  if (!hash.startsWith('#task-')) return '';
+  if (!hash.startsWith('#task-')) return new URLSearchParams(window.location.search).get('task_id') || '';
   try {
     return decodeURIComponent(hash.slice('#task-'.length));
   } catch {
@@ -461,14 +470,6 @@ function focusTaskRow(taskId) {
   const row = document.getElementById(`task-${encodeURIComponent(taskId)}`);
   if (!row) return;
   row.classList.add('task-row-highlight');
-  row.scrollIntoView({ block: 'center', behavior: 'smooth' });
-}
-
-function hasWebConsole(task) {
-  const runtime = task?.web_console;
-  if (runtime?.port || runtime?.url) return true;
-  const value = task?.cli_args_structured?.web_console;
-  return value !== undefined && value !== null && value !== false && value !== '';
 }
 
 function isLocalHost(host) {
@@ -502,43 +503,21 @@ function normalizeDirectUrl(url) {
   }
 }
 
-function directTerminalTarget(task) {
-  const terminalApi = task?.terminal_api;
-  if (terminalApi?.url) {
-    return { href: normalizeDirectUrl(terminalApi.url), label: 'Terminal', title: 'Open Web Terminal' };
-  }
-  if (terminalApi?.port) {
-    return { href: buildDirectUrl(terminalApi.host, terminalApi.port), label: 'Terminal', title: 'Open Web Terminal' };
-  }
-  const webConsole = task?.web_console;
-  if (webConsole?.url) {
-    return { href: normalizeDirectUrl(webConsole.url), label: 'Terminal', title: 'Open Web Console' };
-  }
-  if (webConsole?.port) {
-    return { href: buildDirectUrl(webConsole.host, webConsole.port), label: 'Terminal', title: 'Open Web Console' };
-  }
-  return null;
-}
-
 function terminalTarget(task) {
-  if (isWaitingTask(task)) {
-    // A waiting task has no child services yet; the launch request may still
-    // carry a web_console spec, which must not produce a clickable link.
-    return null;
-  }
-  if (isMasterTaskPage() && task?.terminal_api?.enabled) {
-    return { href: `/task/${encodeURIComponent(task.task_id)}/terminal/`, label: 'Terminal', title: 'Open Web Terminal' };
-  }
-  if (isMasterTaskPage() && hasWebConsole(task)) {
-    return { href: `/task/${encodeURIComponent(task.task_id)}/web-console/`, label: 'Terminal', title: 'Open Web Console' };
-  }
-  const direct = directTerminalTarget(task);
-  if (direct) return direct;
-  if (task?.terminal_api?.enabled) {
-    return { href: `/task/${encodeURIComponent(task.task_id)}/terminal/`, label: 'Terminal', title: 'Open Web Terminal' };
-  }
-  if (hasWebConsole(task)) {
-    return { href: `/task/${encodeURIComponent(task.task_id)}/web-console/`, label: 'Terminal', title: 'Open Web Console' };
+  if (task?.process_status !== 'running') return null;
+  const services = [
+    [task.terminal_api, 'terminal', 'Open Web Terminal'],
+    [task.web_console, 'web-console', 'Open Web Console'],
+  ];
+  for (const [service, path, title] of services) {
+    if (!service?.enabled || service.status !== 'running') continue;
+    const execution = task.client_id ? '/execution/' + encodeURIComponent(task.client_id) : '';
+    let href = '/task/' + encodeURIComponent(task.task_id) + execution + '/' + path + '/';
+    if (!isMasterTaskPage()) {
+      if (service.url) href = normalizeDirectUrl(service.url);
+      else if (service.port) href = buildDirectUrl(service.host, service.port);
+    }
+    return {href, label: 'Terminal', title};
   }
   return null;
 }
@@ -612,30 +591,24 @@ function renderTaskRows() {
     const dangerActions = taskCleanupActions(task);
     return `
       <tr id="task-${encodeURIComponent(task.task_id)}">
-        <td><button class="btn truncate task-cell" onclick="showTask('${esc(task.task_id)}')" title="${esc(task.task_id)}">${esc(task.task_id)}</button></td>
+        <td><button class="btn truncate task-cell" onclick="showTask('${esc(task.task_id)}')" title="${esc(task.display_name || task.task_id)}">${esc(task.display_name || task.task_id)}</button></td>
         <td class="muted" title="${esc(formatTimestamp(task.created_at))}"><span class="truncate created-cell">${esc(formatTimestamp(task.created_at))}</span></td>
         <td>${badge(task.process_status)}</td>
         <td title="${esc(dutCell.title)}">${dutCell.html}</td>
         <td title="${esc(task.pid || '—')}"><span class="truncate">${task.pid || '—'}</span></td>
-        <td title="${esc(task.registered_agent_id || 'no')}">${task.registered_to_master ? `<span class="badge ok truncate registered-cell">${esc(task.registered_agent_id || 'yes')}</span>` : '<span class="badge warn">no</span>'}</td>
+        <td title="${esc(task.client_id)}"><span class="truncate registered-cell">${esc(task.client_id)}</span></td>
         <td>${serviceBadge(task.cmd_api?.status)}</td>
         <td>${terminal ? `<a class="btn" href="${terminal.href}" target="_blank" title="${esc(terminal.title)}">${terminal.label}</a>` : '<button class="btn" disabled title="No web terminal available">Terminal</button>'}</td>
         <td>
           <div class="actions">
-            <a class="btn" href="/task/${encodeURIComponent(task.task_id)}/cmd/" target="_blank">CMD</a>
+            ${task.actions.connect ? `<a class="btn" href="${esc(task.actions.connect)}" target="_blank">CMD</a>` : ''}
             ${dangerActions}
           </div>
         </td>
       </tr>
     `;
   }).join('');
-  const hashTaskId = getHashTaskId();
-  if (hashTaskId) {
-    focusTaskRow(hashTaskId);
-    if (currentTaskId !== hashTaskId) showTask(hashTaskId);
-  } else if (currentTaskId) {
-    focusTaskRow(currentTaskId);
-  }
+  focusTaskRow(currentTaskId);
 }
 
 let taskCursor = '', nextTaskCursor = '', taskHasMore = false;
@@ -675,6 +648,7 @@ async function loadTasks() {
     renderTaskRows();
     refreshQueuePanel();
   } catch (err) {
+    if (generation !== taskLoadGeneration) return;
     document.getElementById('task-summary').textContent = 'Failed to load tasks.';
     document.getElementById('task-summary-detail').textContent = 'Task summary unavailable.';
     document.getElementById('task-filter-summary').textContent = 'Filters: unavailable';
@@ -685,7 +659,7 @@ async function loadTasks() {
 async function openTaskHistory(taskId, kind, after='', before='') {
   const target = window.open('', 'ucagent-task-history');
   if (!target) return;
-  const route = kind === 'workers' ? 'workers' : 'history';
+  const route = kind === 'subs' ? 'subs' : 'history';
   let data;
   try {
     data = await api(`/api/task/${encodeURIComponent(taskId)}/${route}?limit=50&after=${encodeURIComponent(after)}&before=${encodeURIComponent(before)}`);
@@ -693,15 +667,15 @@ async function openTaskHistory(taskId, kind, after='', before='') {
     const message = target.document.createElement('p'); message.textContent = error.message;
     target.document.body.append(message); return;
   }
-  const rows = data.workers || data.history || [];
+  const rows = data.subs || data.history || [];
   target.document.body.replaceChildren();
   const title = target.document.createElement('h2');
   title.textContent = `${taskId}: ${kind}`; target.document.body.append(title);
   for (const row of rows) {
     const link = target.document.createElement('a');
-    link.textContent = `${row.client_id} ${row.worker_id || ''} ${row.status || row.process_status || ''}`;
+    link.textContent = `${row.client_id} ${row.sub_id || ''} ${row.status || row.process_status || ''}`;
     link.href = `/task/history/?task=${encodeURIComponent(taskId)}&client=${encodeURIComponent(row.client_id)}`
-      + (row.worker_id ? `&worker=${encodeURIComponent(row.worker_id)}` : '');
+      + (row.sub_id ? `&sub=${encodeURIComponent(row.sub_id)}` : '');
     link.target = '_blank';
     const line = target.document.createElement('p'); line.append(link); target.document.body.append(line);
   }
@@ -717,41 +691,72 @@ async function openTaskHistory(taskId, kind, after='', before='') {
   }
 }
 
-async function showTask(taskId) {
-  currentTaskId = taskId;
-  window.location.hash = `task-${encodeURIComponent(taskId)}`;
-  focusTaskRow(taskId);
+async function showTask(taskId, updateUrl = true) {
+  const generation = ++detailGeneration;
+  if (currentTaskId !== taskId) {
+    currentTaskId = taskId;
+    if (updateUrl) {
+      const url = new URL(window.location.href);
+      url.searchParams.set('task_id', taskId);
+      url.hash = '';
+      history.pushState(null, '', url);
+    }
+    focusTaskRow(taskId);
+    document.getElementById('task-detail').textContent = 'Loading…';
+    setTaskLogs('', true);
+  }
+  let task;
   try {
-    const data = await api(`/api/task/${encodeURIComponent(taskId)}`);
-    const task = data.task;
+    const data = await api(`/api/task/${encodeURIComponent(taskId)}?include_logs=false`);
+    if (generation !== detailGeneration) return;
+    task = data.task;
     const terminal = terminalTarget(task);
     const detail = document.getElementById('task-detail');
     detail.innerHTML = `
       <div class="stack">
         <div class="detail-meta">
           <strong>Task ID</strong><div><code>${esc(task.task_id)}</code></div>
+          ${task.display_name ? `<strong>Task name</strong><div>${esc(task.display_name)}</div>` : ''}
           <strong>Status</strong><div>${badge(task.process_status)}</div>
           ${isWaitingTask(task) ? `<strong>Queue</strong><div>#${esc(task.queue_position || '—')} of the launch queue — starts automatically in submission order when a task slot frees up${maxTaskCount ? ` (max parallel: ${maxTaskCount})` : ''}</div>` : ''}
           <strong>Created</strong><div>${esc(formatTimestamp(task.created_at))}</div>
           <strong>Started</strong><div>${esc(formatTimestamp(task.started_at))}</div>
           <strong>Workspace</strong><div><code>${esc(task.workspace_dir)}</code></div>
           <strong>PID</strong><div>${task.pid || '—'}</div>
-          <strong>Registered Agent</strong><div>${esc(task.registered_agent_id || '—')}</div>
-          <strong>Picker</strong><div>${badge(task.picker_status || 'not_started')}</div>
-          <strong>CMD Proxy</strong><div>${isWaitingTask(task)
-            ? `<code>/task/${esc(task.task_id)}/cmd/</code> <span class="muted">(available after the task starts)</span>`
-            : `<a href="/task/${encodeURIComponent(task.task_id)}/cmd/" target="_blank">/task/${esc(task.task_id)}/cmd/</a>`}</div>
+          <strong>Execution</strong><div><code>${esc(task.client_id)}</code></div>
+          <strong>CMD Proxy</strong><div>${task.actions.connect
+            ? `<a href="${esc(task.actions.connect)}" target="_blank">Connect to execution</a>`
+            : '—'}</div>
           <strong>Terminal</strong><div>${terminal ? `<a href="${terminal.href}" target="_blank">${esc(terminal.title)}</a>` : (isWaitingTask(task) ? '<span class="muted">available after the task starts</span>' : '—')}</div>
         </div>
         <div>
+          ${task.actions.progress ? `<a class="btn" href="${esc(task.actions.progress)}" target="_blank">Saved progress</a>` : ''}
+          ${task.actions.history ? `<a class="btn" href="${esc(task.actions.history)}" target="_blank">View execution</a>` : ''}
+          ${task.actions.resume || task.actions.retry_preparation ? `<button class="btn btn-primary" onclick="resumeTask('${esc(task.task_id)}','${esc(task.client_id)}',${Boolean(task.actions.retry_preparation)},this)">${task.actions.retry_preparation ? 'Retry preparation' : 'Resume task'}</button>` : ''}
+          ${task.actions.blockers?.length ? `<p class="err">${esc(task.actions.blockers.join(' '))}</p>` : ''}
+          ${task.error ? `<p class="err">${esc(task.error)}</p>` : ''}
           <strong>History</strong>
           <div><button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','executions')">Executions</button>
-          <button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','workers')">Subs</button></div>
+          ${task.agent_role==='super'?`<button class="btn" onclick="openTaskHistory('${esc(task.task_id)}','subs')">Subs</button>`:''}</div>
           <strong>Command</strong>
           <pre class="detail-command">${esc((task.resolved_command || []).join(' '))}</pre>
         </div>
       </div>`;
-    const logs = await api(`/api/task/${encodeURIComponent(taskId)}/logs`);
+  } catch (err) {
+    if (generation !== detailGeneration) return;
+    if (err.status === 404) {
+      clearCurrentTaskSelection('Task record is no longer available.');
+      await loadTasks();
+      return;
+    }
+    document.getElementById('task-detail').innerHTML = `<div class="err">${esc(err.message)}</div>`;
+    setTaskLogs('', true);
+    return;
+  }
+
+  try {
+    const logs = await api(`/api/task/${encodeURIComponent(taskId)}/logs?client_id=${encodeURIComponent(task.client_id)}`);
+    if (generation !== detailGeneration) return;
     const stdout = logs.stdout || '';
     const stderr = logs.stderr || '';
     const preparation = logs.preparation || '';
@@ -760,13 +765,7 @@ async function showTask(taskId) {
       !(stdout || stderr || preparation)
     );
   } catch (err) {
-    if (err.status === 404) {
-      clearCurrentTaskSelection('Task record is no longer available.');
-      await loadTasks();
-      return;
-    }
-    document.getElementById('task-detail').innerHTML = `<div class="err">${esc(err.message)}</div>`;
-    setTaskLogs('', true);
+    if (generation === detailGeneration) setTaskLogs('Logs unavailable: ' + err.message, true);
   }
 }
 
@@ -789,7 +788,7 @@ function queueItemHtml(task, index) {
         ondragleave="this.classList.remove('drag-over')"
         ondrop="queueDrop('${esc(taskId)}', event)"
         ondragend="queueDragEnd()">
-      <span class="queue-pos" title="Position in the launch queue">#${index + 1}</span>
+      <span class="queue-pos" title="Position in the launch queue">#${esc(task.queue_position)}</span>
       <span class="queue-handle" title="Drag to change the start order">⠿</span>
       <div class="queue-main">
         <div class="queue-title">
@@ -800,7 +799,7 @@ function queueItemHtml(task, index) {
       <span class="queue-actions">
         <button class="btn" onclick="moveWaitingTask('${esc(taskId)}', -1)" ${first ? 'disabled' : ''} title="Start earlier">▲</button>
         <button class="btn" onclick="moveWaitingTask('${esc(taskId)}', 1)" ${last ? 'disabled' : ''} title="Start later">▼</button>
-        <button class="btn btn-danger" onclick="cancelWaitingTask('${esc(taskId)}')" title="Cancel this waiting task and delete its workspace directory">Cancel</button>
+        ${showDeleteControls ? `<button class="btn btn-danger" onclick="cancelWaitingTask('${esc(taskId)}','${esc(task.client_id)}')" title="Cancel this waiting task">Cancel</button>` : ''}
       </span>
     </li>`;
 }
@@ -886,11 +885,11 @@ function queueDragEnd() {
     .forEach((item) => item.classList.remove('dragging', 'drag-over'));
 }
 
-async function cancelWaitingTask(taskId) {
+async function cancelWaitingTask(taskId, clientId) {
   if (!requireDeleteControls()) return;
-  if (!confirm(`Cancel waiting task ${taskId}? The task record and its workspace directory will be deleted.`)) return;
+  if (!confirm(`Cancel waiting task ${taskId}? The task record will be removed.`)) return;
   try {
-    await api(`/api/task/${encodeURIComponent(taskId)}`, { method: 'DELETE' });
+    await api(`/api/task/${encodeURIComponent(taskId)}?expected_client_id=${encodeURIComponent(clientId)}`, { method: 'DELETE' });
     if (currentTaskId === taskId) {
       clearCurrentTaskSelection('Waiting task cancelled.');
     }
@@ -900,51 +899,50 @@ async function cancelWaitingTask(taskId) {
   }
 }
 
-async function stopTask(taskId) {
+/** Recover a finished execution or explicitly retry its failed preparation. */
+async function resumeTask(taskId, clientId, retryPreparation, button) {
+  button.disabled = true;
+  try {
+    const data = await api('/api/relaunch', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({task_id: taskId, expected_client_id: clientId, retry_preparation: retryPreparation}),
+    });
+    if (data.status === 'failed') throw new Error(data.task.error || 'Task recovery failed');
+    await loadTasks();
+    if (currentTaskId === taskId) await showTask(taskId);
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function stopTask(taskId, clientId) {
   if (!requireDeleteControls()) return;
-  if (!confirm(`Stop task ${taskId}? The task record will be deleted automatically after 3 seconds if the stop request succeeds.`)) return;
+  if (!confirm(`Stop task ${taskId}?`)) return;
   try {
     await api(`/api/task/${encodeURIComponent(taskId)}/stop`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({force: false})
+      body: JSON.stringify({force: false, expected_client_id: clientId})
     });
     await loadTasks();
     if (currentTaskId === taskId) await showTask(taskId);
-    scheduleAutoDeleteTask(taskId);
   } catch (err) {
     alert(err.message);
   }
 }
 
-function scheduleAutoDeleteTask(taskId) {
-  if (pendingAutoDeleteTimers.has(taskId)) {
-    clearTimeout(pendingAutoDeleteTimers.get(taskId));
-  }
-  const timer = setTimeout(() => {
-    pendingAutoDeleteTimers.delete(taskId);
-    deleteTask(taskId, { auto: true, skipControls: true, skipConfirm: true });
-  }, 3000);
-  pendingAutoDeleteTimers.set(taskId, timer);
-}
-
-async function deleteTask(taskId, options={}) {
-  if (!options.skipControls && !requireDeleteControls()) return;
-  if (!options.skipConfirm && !confirm(`Delete task record ${taskId}?`)) return;
+async function deleteTask(taskId, clientId) {
+  if (!requireDeleteControls()) return;
+  if (!confirm(`Delete task record ${taskId}?`)) return;
   try {
-    await api(`/api/task/${encodeURIComponent(taskId)}`, { method: 'DELETE' });
+    await api(`/api/task/${encodeURIComponent(taskId)}?expected_client_id=${encodeURIComponent(clientId)}`, { method: 'DELETE' });
     if (currentTaskId === taskId) {
       clearCurrentTaskSelection();
     }
     await loadTasks();
   } catch (err) {
-    if (options.auto && err.status === 404) {
-      if (currentTaskId === taskId) {
-        clearCurrentTaskSelection();
-      }
-      await loadTasks();
-      return;
-    }
     alert(err.message);
   }
 }
@@ -954,13 +952,10 @@ setInterval(() => {
   if (currentTaskId) showTask(currentTaskId);
 }, 5000);
 
-window.addEventListener('hashchange', () => {
-  const hashTaskId = getHashTaskId();
-  if (hashTaskId) {
-    currentTaskId = hashTaskId;
-    loadTasks();
-    showTask(hashTaskId);
-  }
+window.addEventListener('popstate', () => {
+  const taskId = getHashTaskId();
+  if (!taskId) return clearCurrentTaskSelection();
+  showTask(taskId, false);
 });
 
 document.getElementById('page-prev').addEventListener('click', () => {
@@ -977,6 +972,7 @@ document.getElementById('show-delete-controls').addEventListener('change', (even
     localStorage.setItem(DELETE_CONTROLS_KEY, showDeleteControls ? '1' : '0');
   } catch {}
   renderTaskRows();
+  refreshQueuePanel();
 });
 
 document.getElementById('log-auto-scroll').addEventListener('click', () => {

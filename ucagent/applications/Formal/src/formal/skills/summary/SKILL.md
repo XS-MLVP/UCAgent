@@ -9,23 +9,19 @@ Markdown 排版契约：本技能生成、维护或展示的任何 Markdown 中�
 
 本技能用于维护 `.formal_records.yaml` 中的 `summary` 字段。
 
-本阶段的唯一事实来源是 `.formal_records.yaml.summary`。
+核对本次 `tests/avis.log`、`tests/avis/fanin.rep` 和 `.formal_records.yaml` 中的规格及缺陷记录，按 `guide_doc/formal_summary.md` 填写结论。
 
 核心规则：
 1. 禁止直接编辑 `05_{DUT}_formal_summary.md`
-2. 只能通过 `RunSkillScript` 调用 `update_summary.py` 修改 YAML
-3. `05_{DUT}_formal_summary.md` 是派生产物，Checker 会结合 run_results、coverage、bugs 自动校验并重建
-
-执行说明：
-- 在本工作流中，请优先通过 `RunSkillScript` 调用技能脚本
-- 不要假设宿主 `python3` 环境具备所有依赖
+2. 用 `RunSkillScript` 调用 `update_summary.py`，或用文本工具修改 `{OUT}/.formal_records.yaml` 的 `summary` 子树
+3. `Check` 检查总结字段并渲染 `05_{DUT}_formal_summary.md`；请自行核对总结与运行结果、COI 报告和 `bugs` 一致
 
 常用命令：
 
-```bash
-python3 .ucagent/skills/ext/formal/summary/scripts/update_summary.py -action show
-python3 .ucagent/skills/ext/formal/summary/scripts/update_summary.py -action set -path acceptance_conclusion -value "当前存在高严重度 RTL bug，不建议验收"
-python3 .ucagent/skills/ext/formal/summary/scripts/update_summary.py -action append -path severe_bugs -value '{"bug_id":"BG-FORMAL-001","bug_type":"RTL_BUG","desc":"位宽错误","checker_link":"A_CK_ADD_RESULT"}'
+```python
+RunSkillScript(commands=[["ext/formal/summary", "update_summary.py", "-action show"]])
+RunSkillScript(commands=[["ext/formal/summary", "update_summary.py", "-action set -path acceptance_conclusion -value '当前存在高严重度 RTL Bug，不建议验收' "]])
+RunSkillScript(commands=[["ext/formal/summary", "update_summary.py", "-action append -path severe_bugs -value '{bug_id: BG-FORMAL-001, bug_type: RTL_BUG, desc: 位宽错误, checker_link: A_CK_SUM_WIDTH}'"]])
 ```
 
 字段清单：
@@ -57,13 +53,12 @@ summary:
 
 推荐填写顺序：
 
-1. 先根据 `run_results`、`coverage`、`bug_records` 写 `overall_result`。
+1. 先根据 `run_results`、`bugs` 和 `tests/avis/fanin.rep` 写 `overall_result`。
 2. 再总结 `core_function` 与 `completeness`，交代本次形式化覆盖了什么、还缺什么。
 3. 如存在高严重度问题，逐条写入 `severe_bugs[]`，并补齐 `checker_link`。
 4. 最后写 `acceptance_conclusion`，明确是否可验收。
 
 写入约束：
 
-- `summary` 只写人工判断和结论，不要手动填写统计数字；通过率、覆盖率、bug 数量由系统自动汇总。
-- `severe_bugs[]` 仅记录高严重度问题，普通提示或待确认项不要混入这里。
-- `checker_link` 应指向可定位的 checker 名称或断言标识，避免只写“见日志”。
+- `summary` 填写判断、局限与高严重度缺陷；属性数量、证明结果和 COI 数值由工作流从当前规格与工具报告中提取。证据缺失或过期时，先重新完成证明、分析和覆盖率检查。
+- `severe_bugs[]` 中每项 `HIGH` 缺陷各写一次，`bug_id` 和 `checker_link` 分别填写 `bugs` 中对应的 `id` 和 `property`。没有高严重度缺陷时填 `[]`。

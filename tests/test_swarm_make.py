@@ -59,8 +59,19 @@ def swarm_make(tmp_path):
             sys.exit(1)
         elif args[:2] == ["service", "create"]:
             print("test-service-id")
+        elif args[:2] == ["service", "rm"]:
+            sys.exit(config.get("remove_exit", 0))
         elif args[:2] == ["service", "ls"]:
+            if config.get("list_exit"):
+                sys.exit(config["list_exit"])
             fmt = args[args.index("--format") + 1]
+            if fmt == "{{.ID}} {{.Name}}":
+                print("old ucagent_master_old")
+                print("master ucagent_master")
+                print("child ucagent-task-1")
+                print("custom lab.master")
+                print("other labXmaster")
+                sys.exit(0)
             for service, replicas in (
                 ("ucagent_master_old", config.get("other_replicas", "0/1")),
                 ("ucagent_master", config.get("replicas", "1/1")),
@@ -183,3 +194,30 @@ def test_invalid_wait_budget_fails_before_deployment(swarm_make, seconds):
     assert result.returncode != 0
     assert "SWARM_MASTER_WAIT_SECONDS must be a positive integer" in result.stdout
     assert not any(call[:3] == ["docker", "service", "create"] for call in calls)
+
+
+@pytest.mark.parametrize("service,expected_id", [
+    ("ucagent_master", "master"), ("lab.master", "custom"), ("missing", None), ("ucagent", None),
+])
+def test_swarm_clean_only_removes_named_master(swarm_make, service, expected_id):
+    """An exact service name is required, even with similar names and unrelated tasks."""
+    result, calls = swarm_make("swarm_clean", SWARM_MASTER_SERVICE=service)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert calls[0][:3] == ["docker", "service", "ls"]
+    assert "--no-trunc" in calls[0]
+    assert calls[1:] == ([["docker", "service", "rm", expected_id]] if expected_id else [])
+
+
+@pytest.mark.parametrize("config", [{"list_exit": 1}, {"remove_exit": 1}])
+def test_swarm_clean_reports_docker_errors(swarm_make, config):
+    """A failed listing or removal must not be reported as successful cleanup."""
+    result, calls = swarm_make("swarm_clean", config=config)
+    assert result.returncode != 0
+    assert len(calls) == (1 if "list_exit" in config else 2)
+
+
+def test_swarm_clean_requires_service_name(swarm_make):
+    """An empty service name must stop before querying Docker."""
+    result, calls = swarm_make("swarm_clean", SWARM_MASTER_SERVICE="")
+    assert result.returncode != 0 and "SWARM_MASTER_SERVICE" in result.stderr
+    assert not calls

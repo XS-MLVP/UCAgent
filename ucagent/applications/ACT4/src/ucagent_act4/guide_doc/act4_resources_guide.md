@@ -10,9 +10,8 @@ checkout，最后才下载。不要自行重复 clone、复制整个规范库或
 下载失败看 `StdCheck` 和当前资源目录中的日志，补充可访问的固定版本输入后重试。
 
 使用 `ACT4Resources(action="status")` 获取各输入的位置和来源。
-`list` 列出目录，`read` 返回带起始行与总行数的文本，均只读；列表截断时进入更具体的子目录。
-独立 ISA 计划验收前只读 ISA、用户范围及依赖安装资料，不预览已有测试计划、coverage 或 testgen。
-生成流程会准备独立可写的 `riscv-arch-test`；审查及香山流程的执行和候选副本由后续 `Check` 准备。
+`list` 列出目录，`read` 返回带起始行与总行数的 UTF-8 文本；`limit` 为 1–200。列表截断时进入更具体的子目录，阅读截断时按 `start_line` 继续。
+生成工作流的 `ACT4Resources` 只读取 `manual`，独立 ISA 计划只用规范和用户范围。完成 `import_asset_sources` 后，从可写的 `riscv-arch-test/` 读取选定测试资产。香山可通过 `ACT4Resources` 读取任务配置中的 ACT、香山及本地输入。
 不向共享来源写测试、缓存、虚拟环境或日志。
 
 ## 2. 引用必要的原始文件
@@ -22,12 +21,12 @@ checkout，最后才下载。不要自行重复 clone、复制整个规范库或
 
 ```text
 ACT4Resources(action="status")
-ACT4Resources(action="list", resource="manual", path="src")
-ACT4Resources(action="read", resource="manual", path="src/sstc.adoc", start_line=1, limit=100)
-ACT4Resources(action="snapshot", resource="manual", path="src/sstc.adoc")
+ACT4Resources(action="list", resource="manual", path="src/priv")
+ACT4Resources(action="read", resource="manual", path="src/priv/sstc.adoc", start_line=1, limit=100)
+ACT4Resources(action="snapshot", resource="manual", path="src/priv/sstc.adoc")
 ```
 
-若最后一步返回 `out/intermediate/Sstc/resources/references/manual/src/sstc.adoc`，
+若最后一步返回 `act4_assets/intermediate/Sstc/resources/references/manual/src/priv/sstc.adoc`，
 在 ISA 计划的 `reference_files` 和 `reference_scope` 中使用这一确切路径，并选择实际阅读的行范围。
 继续遵循 `guide_doc/act4_extension_review_guide.md` 的完整 ISA 计划契约。
 保留文件与原始输入不一致时，不覆盖已引用证据，重新选择稳定来源并开始新一轮运行。
@@ -36,25 +35,12 @@ ACT4Resources(action="snapshot", resource="manual", path="src/sstc.adoc")
 
 ## 3. 交付与过程资料分离
 
-`{OUT}` 是本轮 `--output` 目录，根目录只放用户的主要结果：
+`{OUT}` 是本轮的工作区相对输出目录。按所选工作流查找结果：
 
-```text
-out/
-  final.md
-  changes.patch                  生成或审查流程
-  prs/PR-01/                     生成流程的问题补丁及提交说明；无改动时无分片
-  Vector-kunminghu-v3.tar.gz      香山交付流程
-  delivery/                      香山接收方的可独立使用目录
-  intermediate/
-    Vector/
-      resources/                 输入来源、下载日志、必要的原文快照
-      environment/               工具计划、探测及安装证据
-      handoff/                   配置、构建副本、执行日志及机器收据
-```
+| 工作流 | `{OUT}/` | `{OUT}/intermediate/{DUT}/` |
+| --- | --- | --- |
+| 生成 | `final.md`、`changes.patch`、`{DUT}-expert-review.zip`；有源码改动时另有 `prs/PR-01/` 等草案 | `resources/`、`environment/`、`inputs/`、`review/`、`review-results/`、`reports/`、各验证收据 |
+| 香山交付 | `final.md`、`{DUT}-kunminghu-v3.tar.gz`、`delivery/` | `resources/`、`environment/`、`handoff/`（配置、构建副本、执行日志及收据） |
 
-审查使用 `intermediate/{DUT}/review/` 保存计划、批次、基线、候选、实验、原生命令与前后证据。
-生成使用 `intermediate/{DUT}/` 保存草稿、契约、references、reports 和 experimental。
-`final.md` 中链接过程资料，不重复复制它们到根目录或交付包。
-审查的 `changes.patch` 相对于原始输入根目录；生成补丁只包含 manifest 声明的 contribution_set，
-不包含工具、构建产物或证据。补丁存在不等于原生 CI 或真实 DUT 通过，必须结合摘要中的限制阅读。
+生成补丁相对于本轮导入基线，只包含验收后的 ACT 贡献源码。`final.md` 链接过程资料，审核包携带可离线复核的关键收据；完整日志和覆盖数据库留在工作区。
 香山交付包只含接收方需要的源码、构建环境、二进制、索引与操作指南，不混入本轮日志和审查收据。

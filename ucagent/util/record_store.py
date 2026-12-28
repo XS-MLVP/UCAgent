@@ -183,7 +183,7 @@ class RecordDatabase:
             version = self.connection.execute('PRAGMA user_version').fetchone()[0]
             populated = self.connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1").fetchone()
             if (populated and version != 1) or version not in (0, 1):
-                raise ValueError("Unsupported record database version; use the explicit offline importer")
+                raise ValueError("Unsupported record database version. Preserve this directory and use a new one.")
             self.connection.execute('PRAGMA cache_size=-2048')
             self.connection.execute('PRAGMA journal_mode=WAL')
             self.connection.execute('PRAGMA synchronous=FULL')
@@ -372,7 +372,7 @@ class RecordCollection(MutableMapping):
                 count += int(value is not None) - int(bool(exists))
             return count
 
-    def keys_where(self, *, after='', before='', limit=None, **filters):
+    def keys_where(self, *, after='', before='', limit=None, key_length_order=False, **filters):
         """Merge indexed committed keys with pending mutations without an implicit commit."""
         allowed = {'status','owner','client','business','submission','source','workflow','dut','queue','evidence','workspace'}
         if filters.keys() - allowed:
@@ -381,17 +381,25 @@ class RecordCollection(MutableMapping):
             raise ValueError('Negative record query limit')
         if after and before:
             raise ValueError('Use either after or before, not both')
+        # Canonical numbered IDs have equal-width padding until their first overflow.
+        def order(key):
+            return (len(key), key) if key_length_order else (key,)
+        expression = 'length(key),key' if key_length_order else 'key'
+        comparison = '<' if before else '>'
+        placeholders = '(?,?)' if key_length_order else '?'
+        boundary = before or after
         with self.database.lock:
             dirty = set(self.dirty)
             pending = []
             for key, row in self.dirty.items():
-                if row is None or (key >= before if before else key <= after):
+                if row is None or (order(key) >= order(before) if before else order(key) <= order(after)):
                     continue
                 indexes = self.index(row)
                 if all(indexes.get(field) in value if isinstance(value, (list, tuple, set, frozenset))
                        else indexes.get(field) == value for field, value in filters.items()):
                     pending.append(key)
-        clauses, args = ['collection=?', 'key<?' if before else 'key>?'], [self.name, before or after]
+        clauses = ['collection=?', f'({expression}){comparison}{placeholders}']
+        args = [self.name, *order(boundary)]
         for field, value in filters.items():
             if isinstance(value, (list, tuple, set, frozenset)):
                 if not value:
@@ -408,14 +416,15 @@ class RecordCollection(MutableMapping):
                 with self.database.lock:
                     rows = self.database.connection.execute(
                         'SELECT key FROM records WHERE ' + ' AND '.join(clauses)
-                        + (' ORDER BY key DESC LIMIT 100' if before else ' ORDER BY key LIMIT 100'), parameters).fetchall()
+                        + ' ORDER BY ' + (expression.replace(',', ' DESC,') + ' DESC' if before else expression)
+                        + ' LIMIT 100', parameters).fetchall()
                 for (key,) in rows:
                     if key not in dirty:
                         yield key
                 if len(rows) < 100:
                     return
-                parameters[1] = rows[-1][0]
-        for number, key in enumerate(heapq.merge(sorted(pending, reverse=bool(before)), persisted(), reverse=bool(before))):
+                parameters[1:1 + len(order(boundary))] = order(rows[-1][0])
+        for number, key in enumerate(heapq.merge(sorted(pending, key=order, reverse=bool(before)), persisted(), key=order, reverse=bool(before))):
             if limit is not None and number >= limit:
                 break
             yield key

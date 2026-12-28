@@ -92,7 +92,7 @@ def test_blank_backend_config_uses_normal_backend_factory_without_model_integrat
         agent = VerifyAgent(
             workspace=str(tmp_path),
             dut_name="empty",
-            output="unit_test",
+            output="output",
             config_file="master.yaml",
             cfg_override=[
                 {"common.agent.backend.key_name": "blank"},

@@ -15,11 +15,11 @@ multi:
           agent:
             backend: {key_name: codex}
           delegation:
-            max_subagents: 2
+            max_parallel_subs: 2
           launch:
             no_embed_tools: true
   sub:
-    roles:
-      worker:
+    profiles:
+      default:
         agent:
           backend: {key_name: langchain}

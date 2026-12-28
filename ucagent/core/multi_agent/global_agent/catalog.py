@@ -1,12 +1,29 @@
 """Discover workflow declarations without activating business Agents or their tools."""
+from dataclasses import dataclass
 from pathlib import Path
 
 from ucagent.core.plugins import (
     LOCAL_PLUGIN_MANIFEST, configured_plugin_search_paths, installed_plugin_names,
     load_plugin, validate_plugin, validate_workflow_dependencies,
 )
-from ucagent.core.workflow.contracts import CatalogEntry, canonical_file
+from ucagent.core.multi_agent.global_agent.session_contracts import canonical_file
 from ucagent.util.log import warning
+
+
+@dataclass(frozen=True)
+class CatalogEntry:
+    """Describe an available workflow without instantiating its tools or resources."""
+
+    ref: str
+    owner: object
+    workflow: object
+    unavailable: str | None = None
+
+    def describe(self):
+        """Expose only task metadata and dependency diagnostics to Global."""
+        return {"workflow_ref": self.ref, "purpose": self.workflow.purpose,
+                "inputs": dict(self.workflow.inputs), "outputs": dict(self.workflow.outputs),
+                "unavailable": self.unavailable}
 
 
 class GlobalWorkflowCatalog:

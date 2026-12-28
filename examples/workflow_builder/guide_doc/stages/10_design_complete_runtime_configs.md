@@ -1,3 +1,4 @@
+
 # Stage 10: design_complete_runtime_configs
 
 ## 阶段目标
@@ -18,7 +19,7 @@
 2. 对每个业务输入区分“用户提供的原始输入”和“工作流生成的派生信息”。阶段 task 必须明确如何从原始输入提取、归纳、规划或设计派生结果；禁止假设用户已经提供最终结构、逐项方案、分析结果或设计配置。
 3. 生成 config.yaml、config/inc.yaml 和按需生成的 eval.yaml 时，每个阶段的 task 合计至少包含 100 个有效正文字符，并具体说明输入、操作顺序、调用工具、生成产物、Checker 检查内容和失败处理。禁止生成 config/default.yaml 或 config/empty.yaml。
 4. 如果输入包含可用资源清单，配置必须把它描述为候选资源而非强制使用清单；资源选择、处理方式和新增图形需求由业务阶段决定，除非原始需求明确规定。
-5. 创建 .workflow/config_specs/main.yaml 和 inc.yaml；main 使用 mode: default 并直接生成根级 config.yaml，inc 使用 mode: inc 并生成 config/inc.yaml。只有 manifest 明确要求独立评估时才创建 eval spec 和根级 eval.yaml。最终配置的阶段必须位于 YAML 根级 stage，禁止写成 workflow.stages。
+5. 创建 `.workflow/config_specs/main.yaml` 和 `.workflow/config_specs/inc.yaml`；main 为 `mode: default`、输出 `config.yaml`，inc 为 `mode: inc`、输出 `config/inc.yaml`。独立评估按需使用 `.workflow/config_specs/eval.yaml` 和根级 `eval.yaml`，并和需求清单保持一致。spec 使用根级 `stages`，最终配置使用根级 `stage`。
 6. 配置中的 UCAgent 变量必须使用单层花括号语法；目标名只能使用 {DUT}，输出根目录只能使用 {OUT}，禁止使用未定义的 {TARGET} 或双层花括号。阶段 task、reference_files、output_files 和 checker 参数中的路径必须统一写成 input/{DUT}/... 与 {OUT}/{DUT}/...；需要的附加路径变量通过 template_overwrite 声明。
 7. 子工作流配置中的所有路径都以生成后的 {TEST_WORKFLOW_ROOT} 自身为根。内部静态文件必须写成 .workflow/workflow_spec.yaml、guide_doc/... 或 config/...，严禁把 Builder 访问候选目录时使用的 {TEST_WORKFLOW_ROOT}/ 前缀复制进 config spec；尤其禁止 .//workflow/、./workflow/ 和 workflow/。 例如外层读取 {TEST_WORKFLOW_ROOT}/.workflow/workflow_spec.yaml，写入子工作流 reference_files 时必须转换为 .workflow/workflow_spec.yaml。
 8. 禁止把当前 WFB/MWF 的运行时值写入 CWF 配置 spec；不得出现 output/workflow_build、input/workflow_build 或 output/workflow_build。write_dirs 必须且只能是 ['{OUT}/{DUT}']，不得写成 [output]。
@@ -27,26 +28,14 @@
 11. 为每个待写入的 reference 建立来源表，至少记录“配置与阶段、原始路径、来源类别、声明位置或生产阶段、是否严格前序、结论”。固定交付类必须能在 manifest 的 required_guidedocs、required_user_docs、required_templates、required_configs 或 required_deliverables 中找到精确文件路径；用户输入类必须与 runtime_contract.required_input 中 type=file 的路径精确对应，type=directory 只证明目录存在，不能证明目录内某个文件存在；派生类必须与 `.workflow/workflow_spec.yaml` 中严格前序阶段的某个 output_files 完全一致。
 12. 完成来源表后按 main、inc、可选 eval 的顺序分批用 `ReadTextFile` 读取当前 spec 和 workflow_spec 中关联阶段交叉审查；每批结束立即记录来源结论，后续批次只读取此前摘要，不得重新全文读取已完成 spec。当前阶段或后续阶段才生成的文件属于前向引用；拼写相近、扩展名不同、只有 task 提到、只在示例中出现或“预计工具会创建”的文件均不构成存在性证据。无法证明的 reference 必须删除，或先把真实证据文件规划为前序 output。
 13. reference_files 只能列出可由 ReadTextFile 读取的文本、YAML、JSON 或源码文件；禁止放目录、图片、PPTX、PDF 等二进制路径。目录必须在 task 中使用 PathList，二进制产物必须用业务工具或 checker 验证。
-14. 业务阶段必须直接调用已注册工具完成产物和审查。禁止创建 output/*.py 或其他临时脚本绕过业务工具，禁止用 RunTestCases 代替业务阶段执行；需要复合审查时应扩展正式 inspector/checker 工具接口。
+14. 业务阶段必须直接调用已注册工具完成产物和审查。禁止创建 output/*.py 或其他临时脚本绕过业务工具；需要复合审查时应扩展正式 inspector/checker 工具接口。
 15. 记录主配置、增量配置和存在时的 eval 配置的阶段数量、差异和逐项引用来源审查结论，然后 Complete。
 
 ## 关键文件的最小可通过版本
 
 本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
 
-```yaml
-stage: design_complete_runtime_configs
-status: passed
-artifacts:
-  - {TEST_WORKFLOW_ROOT}/.workflow/config_specs/main.yaml
-  - {TEST_WORKFLOW_ROOT}/.workflow/config_specs/inc.yaml
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
-
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+按 `guide_doc/config_generation_guide.md` 的「完整 Config Spec 示例」编写各模式的 spec，保证每个已登记阶段的 task 与引用来源审查齐全。
 
 ## 常见示例
 

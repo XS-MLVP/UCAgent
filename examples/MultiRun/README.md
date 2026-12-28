@@ -1,47 +1,48 @@
 
 ## 多UCAgent并发执行
 
-很多场景下，为了提升验证效率，需要在一个节点上同时对多个DUT进行并发验证。因此需要UCAgent在一个节点上运行多个。
-
-
 ### API 方式
 
-在API模式下，不同workspace下的UCAgent是独立的，因此不同任务可以在多个终端同时运行。CLI 省略 workspace 时统一使用 `./workspace`，不要在多个终端重复省略路径来创建新项目。single/multi 和 Web Projects 的并行启动、日志和恢复规则见[多实例教程](../../docs/content/04_case/01_multirun.md)与[项目工作区](../../docs/content/02_usage/15_workspaces.md)。
+同一管理根下可以并行执行多个编号任务。需要独立的 Global 控制器时，给每个控制器指定不同的管理根。CLI 省略 workspace 时默认使用 `./workspace`。并行启动、日志和恢复规则见[多实例教程](../../docs/content/04_case/01_multirun.md)与[任务工作区](../../docs/content/02_usage/15_workspaces.md)。
 
-如果需要指定不同`API_KEY`可以通过环境变量进行传递，例如：
+从仓库根目录运行。先在各终端按[模型 API 配置](../../docs/content/02_usage/01_direct.md#1-配置模型)设置 `OPENAI_MODEL`、`OPENAI_API_BASE` 和 `OPENAI_API_KEY`，再分别启动两个任务：
 
 ```bash
 
 # 第一个命令行窗口
-OPENAI_API_KEY="<your_api_key>" ucagent workspace_A DUT_A --backend langchain
+ucagent toffee-ut workspace Adder --source examples/Adder --backend langchain --tui --loop
 
 # 第二个命令行窗口
-OPENAI_API_KEY="<your_api_key>" ucagent workspace_B DUT_B --backend langchain
+ucagent toffee-ut workspace Mux --source examples/Mux --backend langchain --tui --loop
 
 ```
-
 
 ### MCP 模式 + Code Agent
 
-可以基于 UCAgent 的MCP端口参数来实现多个UCAgent同时运行。具体流程如下：
+使用外部 Code Agent 时，令每个服务监听自己的端口。还可以使用内置命令行后端自动管理客户端，详见[多实例并发执行](../../docs/content/04_case/01_multirun.md)。
 
-- 获取一个随机可用端口`P`
-- 如果参数`--mcp-server-port P`启动 UCAgent
-- 通过`P`配置Code Agent的MCP连接（例如通过 env 传递给iFflow cli）
-
-
-示例并发见本目录下的 `Makefile` 文件，使用方法如下(请先配置IFLOW_env.bash中的KEY)：
+在仓库根目录分别执行：
 
 ```bash
-
-# 通过API方式直接并发
-make api_mul
-
-# 基于UCAgent-MCP + iflow 进行并发
-#  可以在多个终端下运行多次
-make mcp_mul
+# 终端 1
+make test_Adder WORKSPACE=workspace/multirun/adder BACKEND=blank LOOP= ARGS='--mcp-server-port -1'
+# 终端 2
+make test_Mux WORKSPACE=workspace/multirun/mux BACKEND=blank LOOP= ARGS='--mcp-server-port -1'
 ```
 
-## 运行Pytest时启用多核
+在每个任务的控制台输入 `mcp_server_status`。等 `state` 为 `ready` 后，将该任务的 `endpoint.url` 加上 `/mcp` 作为客户端地址，并把客户端工作目录设为对应的编号任务目录，例如 `workspace/multirun/adder/task-1@Adder@toffee-ut@ut/`。
 
-可通过参数`PYTEST_ADDOPTS="-n auto"`环境变量进行多核配置，具体可参考：[https://pytest-xdist.readthedocs.io/en/stable/](https://pytest-xdist.readthedocs.io/en/stable/)
+停止服务并备份结果后，在仓库根目录用任务 ID 清理对应任务，例如 `make clean_task-1 WORKSPACE=workspace/multirun/adder`。每个 `WORKSPACE` 管理根独立编号任务。
+
+```bash
+make clean_task-1 WORKSPACE=workspace/multirun/adder
+make clean_task-1 WORKSPACE=workspace/multirun/mux
+```
+
+本目录的 [Makefile](Makefile) 也提供 tmux/iFlow 示例。两个启动目标都保留已有工作区。`api_mul` 默认在 `examples/MultiRun/output/api/` 下创建两个编号任务，`MULTIRUN_ROOT` 可另选相对于仓库根目录的管理根。`mcp_mul` 按端口使用 `examples/MultiRun/output/Adder_<端口>/`，依赖 `~/.iflow/settings.json` 的原始 MCP 端口为 `5000`，通过 `npx` 启动 iFlow。
+
+停止示例并备份结果后，在仓库根目录执行 `make -C examples/MultiRun clean`，只删除 `examples/MultiRun/output/`。如果 `MULTIRUN_ROOT` 指向该目录以外的位置，请按上面的方式用 `WORKSPACE` 和任务编号单独清理。
+
+### 单个工作区内并行执行测试
+
+单元测试中，用 `--override runtime_options.ut_workers=2` 为 `RunToffee` 配置 2 个 pytest worker；Python 环境需要安装 [pytest-xdist](https://pytest-xdist.readthedocs.io/en/stable/)。

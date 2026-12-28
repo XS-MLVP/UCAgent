@@ -15,6 +15,7 @@ from ucagent.util.config import Config
 
 ROUTES = [f"/{owner}/missing/{service}/ws"
           for owner in ("task", "agent") for service in ("terminal", "web-console")]
+ROUTES += [f"/task/missing/execution/active/{service}/ws" for service in ("terminal", "web-console")]
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -76,7 +77,7 @@ def test_authenticated_proxy_uses_child_credentials_for_real_upstream(tmp_path, 
     try:
         assert server.start()[0]
         service = {"status": "running", "enabled": True, "password": "child-secret", "tcp_url": server.url()}
-        task = {"task_id": "missing", "terminal_api": service, "web_console": service}
+        task = {"task_id": "missing", "client_id": "active", "terminal_api": service, "web_console": service}
         monkeypatch.setattr(server, "_get_task", lambda identifier: task)
         monkeypatch.setattr(server, "_refresh_task_runtime_info_from_agent", lambda task: None)
         with server._agents_lock:
@@ -91,5 +92,38 @@ def test_authenticated_proxy_uses_child_credentials_for_real_upstream(tmp_path, 
                 assert socket.receive_bytes() == b"\x00\xff"
         assert len(observed) == 1
         assert base64.b64decode(observed[0].split(" ", 1)[1]).decode().partition(":")[2] == "child-secret"
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize("service", ["terminal", "web-console"])
+def test_terminal_links_pin_execution_for_http_and_websocket(tmp_path, monkeypatch, service):
+    """An old tab must never open the replacement execution's console or socket."""
+    from fastapi.responses import HTMLResponse
+    server = MasterApiServer(workspace=str(tmp_path), host="127.0.0.1", port=0, sock="",
+                             cfg=Config({"launch": {"file_browser_roots": []}}).freeze())
+
+    @server._app.get("/terminal-fixture/")
+    def fixture():
+        """Return terminal markup with the same root-relative resources as the child."""
+        return HTMLResponse("""<script src="/static/term.js"></script><script>connect('/ws')</script>""")
+
+    try:
+        assert server.start()[0]
+        endpoint = {"enabled": True, "status": "running", "tcp_url": server.url() + "/terminal-fixture"}
+        task = {"task_id": "task-1", "client_id": "active", "terminal_api": endpoint, "web_console": endpoint}
+        monkeypatch.setattr(server, "_refresh_task_runtime_info_from_agent", lambda task: None)
+        monkeypatch.setattr(server, "_get_task", lambda key: task)
+        prefix = f"/task/task-1/execution/active/{service}"
+        with TestClient(server._app) as client:
+            page = client.get(prefix + "/")
+            assert page.status_code == 200, page.text
+            assert prefix + "/static/term.js" in page.text and prefix + "/ws" in page.text
+            task["client_id"] = "new"
+            assert client.get(prefix + "/").status_code == 409
+            with pytest.raises(WebSocketDisconnect) as error:
+                with client.websocket_connect(prefix + "/ws"):
+                    pytest.fail("Connected to another execution")
+            assert error.value.code == 4409
     finally:
         server.stop()

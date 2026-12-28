@@ -15,7 +15,7 @@ from ucagent.core.tools.fileops import (
     ReplaceStringInFile,
 )
 from ucagent.util.file_policy import is_file_writeable
-from ucagent.util.config import Config, save_runtime_config
+from ucagent.util.config import Config, load_runtime_config, save_runtime_config
 from ucagent import VerifyAgent
 
 
@@ -65,20 +65,20 @@ def test_file_mutations_cannot_change_runtime_state(tmp_path, tool_class, argume
 def test_runtime_files_remain_readable_and_framework_writable(tmp_path):
     """Agent read access remains available while trusted snapshot writes still work."""
     cfg = Config({
-        "runtime_options": {"need_ref_model": False, "mock_components_enabled": False},
-        "tools": {"RunTestCases": {"test_dir": "output/tests"}},
+        "runtime_options": {"agent_mode": "single", "required_mcp_tools": []},
     })
     cfg._temp_cfg = {"DUT": "Demo", "OUT": "output"}
     save_runtime_config(str(tmp_path), cfg)
     snapshot = tmp_path / ".ucagent" / "runtime_config.json"
     original = snapshot.read_bytes()
+    assert load_runtime_config(str(tmp_path))["runtime_options"]["agent_mode"] == "single"
 
     result = EditTextFile(str(tmp_path)).invoke({
         "path": ".ucagent/runtime_config.json", "content": "{}",
     })
     assert "read-only" in result
     assert snapshot.read_bytes() == original
-    assert "need_ref_model" in ReadTextFile(str(tmp_path)).invoke({
+    assert "agent_mode" in ReadTextFile(str(tmp_path)).invoke({
         "path": ".ucagent/runtime_config.json",
     })
     CopyFile(str(tmp_path)).invoke({
@@ -86,9 +86,12 @@ def test_runtime_files_remain_readable_and_framework_writable(tmp_path):
     })
     assert (tmp_path / "snapshot-copy.json").read_bytes() == original
 
-    cfg.set_value("runtime_options.need_ref_model", True)
+    cfg.set_value("runtime_options.agent_mode", "multi")
     save_runtime_config(str(tmp_path), cfg)
     assert snapshot.read_bytes() != original
+    assert load_runtime_config(str(tmp_path))["runtime_options"] == {
+        "agent_mode": "multi", "required_mcp_tools": [],
+    }
 
 
 @pytest.mark.parametrize("use_skill", [False, True])

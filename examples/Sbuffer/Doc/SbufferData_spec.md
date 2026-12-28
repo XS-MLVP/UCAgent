@@ -23,6 +23,8 @@
 
 ## Chisel Source Files
 
+The `SbufferData` module is defined in [`../Sbuffer.scala`](../Sbuffer.scala). References to `SbufferData.scala` are from the split sources used to produce this specification. See [`../SbufferData.v`](../SbufferData.v) for the elaborated module's actual ports and parameters.
+
 File list:
 - `SbufferData.scala:1-93`: Top-level SbufferData module — data Reg array, mask RegInit array, 2-cycle write pipeline (GatedValidRegNext), 2-cycle mask flush pipeline, dataOut/maskOut combinational outputs.
 
@@ -37,10 +39,10 @@ File list:
   | reset | input | Reset | N/A | Active-high synchronous reset. |
   | writeReq | input (Flipped ValidIO Vec) | Vec(EnsbufferWidth, ValidIO(DataWriteReq)) | valid=0 | Write data and mask commands from enqueue pipeline. Each port carries wvec, mask, data, vwordOffset, and wline. No ready backpressure. Source: `SbufferData.scala:4`. |
   | maskFlushReq | input (Flipped ValidIO Vec) | Vec(NumDcacheWriteResp, ValidIO(MaskFlushReq)) | valid=0 | Mask flush commands from DCache response path. Each port carries wvec only. No ready backpressure. Source: `SbufferData.scala:6`. |
-  | dataOut | output | Vec(StoreBufferSize, Vec(CacheLineVWords, Vec(VDataBytes, UInt(8.W)))) | All zeros (after reset) | Read-only combinational data array, indexed by [entry][virtual word offset][byte]. Source: `SbufferData.scala:7, 91`. |
+  | dataOut | output | Vec(StoreBufferSize, Vec(CacheLineVWords, Vec(VDataBytes, UInt(8.W)))) | All zeros required after reset | Read-only combinational data array, indexed by [entry][virtual word offset][byte]. See the reset discrepancy below. Source: `SbufferData.scala:7, 91`. |
   | maskOut | output | Vec(StoreBufferSize, Vec(CacheLineVWords, Vec(VDataBytes, Bool()))) | All false (after reset) | Read-only combinational mask array, indexed by [entry][virtual word offset][byte]. Source: `SbufferData.scala:8, 92`. |
 
-- **Clock and Reset Requirements**: Single clock domain (shared with Sbuffer parent). Active-high synchronous reset. After reset assertion: all `dataOut` entries read 0x00, all `maskOut` entries read false. Source: `SbufferData.scala:13-19`.
+- **Clock and Reset Requirements**: Single clock domain (shared with Sbuffer parent). After active-high synchronous reset, the existing checks expect all `dataOut` bytes to read `0x00` and all `maskOut` bits to read false. The checked-in implementation needs review against this expectation.
 - **External Dependencies**: SbufferData depends on `HasSbufferConst` trait for parameter-derived constants (StoreBufferSize, EnsbufferWidth, CacheLineVWords, VDataBytes, NumDcacheWriteResp). No other submodule instantiations. The parent Sbuffer guarantees: wvec is always one-hot, no concurrent writes to the same entry on multiple writeReq ports, and no simultaneous writeReq and maskFlushReq targeting the same entry in the same cycle.
 
 ## Functional Description
@@ -111,7 +113,7 @@ The testbench samples `dataOut` and `maskOut` combinational outputs to verify st
 
 <FC-DATA-WRITE>
 
-When a write command fires on a writeReq port, the byte-level data at the specified entry, virtual word offset, and byte position is updated. The stored data persists until overwritten by a subsequent write to the same position or until reset.
+When a write command fires on a writeReq port, the byte-level data at the specified entry, virtual word offset, and byte position is updated. The specified data persists until overwritten by a subsequent write to the same position or until reset.
 
 **Check points:**
 - <CK-WRITE-SINGLE-BYTE> writeReq(0).valid=true, wvec selects entry 0, vwordOffset=0, mask byte 0 set, data byte 0=0xAB: after 2 cycles, dataOut(0)(0)(0) reads 0xAB and maskOut(0)(0)(0) reads true.
@@ -179,19 +181,16 @@ When a mask flush command fires, all mask bits for the target entry are cleared 
 
 | Register Name/Address | Access Attribute | Bit Field | Default | Description | Read/Write Side Effects |
 | ------------- | -------- | ---- | ------ | ---- | ---------- |
-| data | internal (Reg) | Vec(StoreBufferSize, Vec(CacheLineVWords, Vec(VDataBytes, UInt(8.W)))) | All zeros (uninitialized, reset sets to 0) | Byte-level storage array for write data per entry per virtual word offset. Source: `SbufferData.scala:11`. | Written on `write_byte` condition (pipeline stage s2). Read combinational via dataOut. |
+| data | internal (Reg) | Vec(StoreBufferSize, Vec(CacheLineVWords, Vec(VDataBytes, UInt(8.W)))) | No reset value | Byte-level storage array for write data per entry per virtual word offset. Source: `SbufferData.scala:11`. | Written on `write_byte` condition (pipeline stage s2). Read combinational via dataOut. |
 | mask | internal (RegInit) | Vec(StoreBufferSize, Vec(CacheLineVWords, Vec(VDataBytes, Bool()))) | All false | Per-byte dirty mask array per entry per virtual word offset. Source: `SbufferData.scala:13-19`. | Set to true on write (pipeline stage s2). Cleared to false on mask flush (pipeline stage s2). Read combinational via maskOut. |
 
 - **Register Map Base Address**: No direct bus interface. Internal register file only.
-- **Configuration Flow**: All storage resets to zero/false. No runtime configuration registers. All behavior is determined by the data and mask array state driven by writeReq and maskFlushReq commands.
+- **Configuration Flow**: There are no runtime configuration registers; `writeReq` and `maskFlushReq` drive updates. The reset expectations are listed below.
 
 ### Reset and Error Handling
 
-- **Reset Behavior**: After active-high synchronous reset assertion:
-  - All `mask` register entries are reset to false at all virtual word offsets and all byte positions (via RegInit). Source: `SbufferData.scala:13-19`.
-  - The `data` register is a plain Reg (not RegInit) and resets to all zeros (Chisel Reg semantics). Source: `SbufferData.scala:11`.
-  - `dataOut` combinational outputs read 0x00 for all entries, offsets, and bytes.
-  - `maskOut` combinational outputs read false for all entries, offsets, and bytes.
+- **Expected reset behavior**: After active-high synchronous reset, `dataOut` should read `0x00` and `maskOut` should read false at every entry, offset, and byte.
+- **Observed implementation**: [`Sbuffer.scala`](../Sbuffer.scala) initializes `mask` with `RegInit` but declares `data` as a plain `Reg`. [`SbufferData.v`](../SbufferData.v) drives `dataOut` directly from that storage, so reset clearing the mask does not establish that the payload is zero. Check `dataOut` separately and report any mismatch against the expected reset value.
 - **Error Reporting**: None. SbufferData has no error detection, assertion, or reporting interface.
 - **Self-Recovery Strategy**: None. SbufferData has no self-recovery mechanism. Correctness relies on the parent Sbuffer to manage entry lifecycle and ensure protocol constraints (one-hot wvec, no concurrent write/flush to same entry).
 
@@ -220,7 +219,7 @@ When a mask flush command fires, all mask bits for the target entry are cleared 
   - Partial byte mask: write with sparse mask (e.g., only bytes 0, 7, 15), verify only those bytes updated.
   - wline write followed by partial write to same entry: verify wline data persists at unwritten offsets.
   - Back-to-back writes to same entry same offset in consecutive cycles: verify second write overwrites first.
-  - Reset in the middle of a write pipeline: verify pipeline state clears and data/mask reset.
+  - Reset in the middle of a write pipeline: verify the pipeline clears and both data and masks meet the reset expectations above.
 - **Constraints and Assumptions**:
   - wvec must always be one-hot. Testbench must not inject non-one-hot wvec.
   - writeReq and maskFlushReq must not target the same entry in the same cycle. Testbench must honor the Sbuffer protocol constraint.
@@ -231,5 +230,5 @@ When a mask flush command fires, all mask bits for the target entry are cleared 
   - **Write Driver**: Drive `writeReq(i).valid` and `writeReq(i).bits` with legal one-hot wvec, VLEN-width data, VLEN/8-width mask, vwordOffset, and wline flag. Sweep all entry indices, virtual word offsets, byte positions, and mask patterns.
   - **Mask Flush Driver**: Drive `maskFlushReq(i).valid` and `maskFlushReq(i).bits.wvec` with legal one-hot wvec. Verify mask clearing across all entry indices.
   - **Data/Mask Monitor**: Sample `dataOut` and `maskOut` each cycle. Cross-check against expected state from reference model.
-  - **Reference Model**: Maintain a software model of the register file: entry-level byte matrix, mask matrix. On writeReq fire: update data and mask at specified entry, offset, byte positions (per pipeline latency). On maskFlushReq fire: clear mask for target entry (per pipeline latency). On reset: clear all.
+  - **Reference Model**: Maintain entry-level byte and mask matrices. On writeReq fire, update data and mask at the specified entry, offset, and byte positions after the write latency. On maskFlushReq fire, clear the target entry's mask after the flush latency. On reset, expect all bytes and masks to clear as specified above.
   - **Pipeline Tracker**: Track in-flight writes in a 2-deep queue to predict when dataOut/maskOut will update after each writeReq or maskFlushReq command.

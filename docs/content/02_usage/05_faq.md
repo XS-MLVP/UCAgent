@@ -5,66 +5,60 @@
 
 ### 如何切换模型？
 
-可用环境变量临时切换：
+先看启动命令中的 `--backend`。切换方式取决于谁在连接模型：
 
-```bash
-export OPENAI_MODEL="<model_name>"
-export OPENAI_API_KEY="<api_key>"
-export OPENAI_API_BASE="https://<provider>/v1"
-```
-
-也可以在项目 `config.yaml` 中修改 `common.agent.openai.model_name` 等字段，或用 `--config <path>` 指定另一份配置。配置优先级见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)；模型环境变量见[参数说明](./03_option.md)。
+- **OpenCode（快速开始）**：在 OpenCode 中用 `/models` 选择模型并确认能收到回复。要为下一次启动明确指定模型，在启动终端按[命令行后端设置](../01_start/03_mcp_mode.md#32-使用命令行后端)传入完整的模型 ID。
+- **LangChain 直连**：按[模型 API 配置](01_direct.md#1-配置模型)设置 `OPENAI_MODEL`、`OPENAI_API_BASE` 和 `OPENAI_API_KEY`，或用 `--config <path>` 指定项目配置。
+- **手动连接的 MCP 客户端**：在启动该客户端的环境里选模型。
 
 ### `--no-embed-tools` 应该怎么用？
 
-当前 CLI 默认已经禁用嵌入/检索工具。裸写 `--no-embed-tools` 或传 `true` 都是禁用；需要开启时使用：
-
-```bash
---no-embed-tools false
-```
-
-嵌入工具不是普通文件工具或测试工具的前置条件。
+普通文件操作不需要嵌入模型。single 模式默认关闭嵌入和检索工具，单写 `--no-embed-tools` 或传 `true` 也会关闭它们。需要语义检索时，先[配置嵌入模型](01_direct.md#1-配置模型)，再在启动命令后追加 `--no-embed-tools false`。
 
 ## 运行和恢复
 
 ### 如何同时运行多个独立项目？
 
-更换 workspace，例如 `make multi MULTI_BACKEND=opencode MULTI_WORKSPACE=workspace_B`。省略时默认为 `./workspace`；multi 在对话中指定已有源码即可，无需手动复制。只改 `multi.global.policy.root` 不会创建独立项目。Web **Projects** 同样支持 single 和 multi；single 不会多包一层 `task-*`。完整说明见[项目工作区](15_workspaces.md)。
+给每个项目指定独立的[工作区](15_workspaces.md)。例如，第一个 Global 已使用 `./workspace` 时，在另一个终端执行 `ucagent workspace_B --agent-mode multi --backend opencode --tui`。两个项目可以分别暂停和恢复。其他方式见[多实例并发执行](../04_case/01_multirun.md)。
 
-### 为什么启动提示 active controller 或项目身份冲突？
+### 为什么启动提示 active controller 或工作区身份冲突？
 
-同一项目不能同时运行两个 single/Global 控制进程。先停止原 CLI/Web 执行后续跑，或换新 workspace。重新打开时保持原模式和 single DUT；不要删除锁文件或修改项目身份文件来绕过错误。
+同一管理根下可以有一个 Global 和多个并行任务。一个任务目录只允许一个执行进程。任务运行中可直接连接，续跑前先停止原执行，并保持原模式和 DUT。请保留锁文件和身份文件。
 
 ### UCAgent 中途退出，如何恢复？
 
-先确认旧的 UCAgent 和外部 Code Agent 都已退出，再用相同 workspace、DUT 和配置重新启动。输入 `status` 确认阶段后，再输入 `loop` 或让外部 Agent 继续。除非明确要重新开始，不要删除 `.ucagent/` 或输出产物。
+先确认是界面关闭还是任务进程已退出。仍在运行的任务可从原入口查看，避免重复启动。
 
-### 如何运行长时间验证？
+- **Global**：从原管理根重新启动 Global，输入 `/agents` 找到任务，再用 `/continue task-1` 继续（换成自己的编号）。若任务在等人工审核或追加额度，先[处理暂停原因](11_multi_agent.md#分类处理暂停与恢复)。
+- **single**：确认旧进程和外部客户端已停止，沿用原工作区、目标名、工作流、配置、`--backend` 和 `--output`。如果想先检查进度再续跑，请使用 `--tui` 或 `--human` 并去掉 `--loop`；进入后输入 `task_status` 核对恢复的阶段，再输入 `loop` 或让外部客户端继续。详见[恢复原则](02_assit.md#8-恢复原则)。
 
-使用已经配置好的命令行后端，按[Global Agent](13_global_agent.md)启动、记录日志并继续任务；需要远程管理时使用 [Web Master](07_web_master.md)。关闭浏览器页面不会停止托管任务，但退出 Global 的 `/quit` 会回收子进程。接入自有客户端时，可参考[自定义 CLI 后端示例](https://github.com/XS-MLVP/UCAgent/blob/main/examples/CustomBackend/README.md)，确认其会话续接与 MCP 配置。
+### 长时间运行的任务，关闭界面后还会继续吗？
+
+关闭 [Web Master](07_web_master.md) 的浏览器标签页不会停止托管任务。在 Global 输入 `/quit` 则取决于谁启动了管理服务：连接已有 Master 时只退出当前视图；由 Global 创建 Master 时，会结束它管理的执行并保存进度。详见 [Global 退出规则](13_global_agent.md#从另一终端查看)。
 
 ### Check 失败怎么办？
 
-先读取 Checker 返回的 `artifact`、`location`、`observed`、`expected` 和 `next_action`。必要时使用：
+在 Global 中打开对应任务，查看失败阶段和诊断，按[多 Agent 恢复流程](11_multi_agent.md#分类处理暂停与恢复)处理。以下命令用于 **single 控制台**。
+
+先查看 `failure_summary` 中的 `error_code`、`next_action` 和文件位置。没有结构化摘要时直接读原始检查结果。需要完整结果时重新检查：
 
 ```text
-tool_invoke StdCheck {"lines":-1}
-tool_invoke KillCheck
+tool_invoke Check {"stage_args":{"full_output":true}}
 ```
 
-这些 `tool_invoke` 调用也占用模型操作槽位；若当前操作仍在运行并返回 `busy`，应先通过 `Ctrl+C` 或 [HTTP 接口](10_runtime_control.md)取消对应操作并等待结束。修复后重新运行测试、`Check` 和 `Complete`。测试基础设施失败应先修复到 Pass；可复现且断言正确的 DUT 失败才记录为 Bug。
+若返回 `busy`，先等待当前操作结束；需要取消时用 `Ctrl+C` 或 [HTTP 操作接口](10_runtime_control.md#4-http-查询和控制)。修复后重新运行受影响的步骤，执行 `Check`，记录阶段日志，再调用 `Complete`。需要人工审核时见[人工介入与阶段审核](02_assit.md)。
 
 ### 为什么启动时找不到 `config.yaml`？
 
-`config.yaml` 是项目配置文件，不是 pip 安装必然提供的文件。可以：
+pip 安装包不一定附带项目 `config.yaml`。未传 `--config` 时，UCAgent 会在启动目录及默认搜索路径中查找 `config.yaml`，找不到时会自动回退到其他配置层；只有显式指定的文件不存在时才会报错。你可以通过以下方式提供配置：
 
-- 创建 `<workspace>/config.yaml`，并显式传 `--config <workspace>/config.yaml`；也可把项目设置写入 `<workspace>/.ucagent/setting.yaml`；
+- 创建 `<workspace>/config.yaml`，并显式传 `--config <workspace>/config.yaml`；
 - 使用源码仓库中的配置和 Makefile；
-- 不传 `--config`，使用分层默认配置。
+- 把自动加载的工作区设置写入 `<workspace>/.ucagent/setting.yaml`。
 
 ### `--no-write` 为什么不生效？
 
-目标必须位于 workspace 内。普通文件或目录需要已经存在；通配符路径可以匹配尚未创建的目标。该选项限制 UCAgent 工具写入，不会阻止你在外部 shell 中手动修改文件。
+UCAgent 相对启动目录解析 `--no-write`，目标必须位于工作区内。普通文件或目录必须已存在；若要保护命中模式的将来路径，请给 glob 加引号，让 UCAgent 处理。启动时，该选项既限制工具写入，也对匹配的现有文件应用文件系统只读保护；实例正常关闭时恢复原权限。
 
 ## 工具和术语
 
@@ -78,20 +72,19 @@ tool_invoke KillCheck
 
 先用 `ReadTextFile` 获取当前内容；需要并发保护时同时传 `include_sha256=true`，再把返回的哈希作为编辑工具的 `expected_sha256`。
 
-### 如何区分 CK、TC 和 Bug？
+### ToffeeUT 报告里的 CK、TC 和 Bug 有什么区别？
 
-CK 表示功能检测点，TC 表示测试用例。动态 Bug 条目应同时关联准确的 FG/FC/CK 和失败 TC；测试基础设施失败不应记录为 DUT Bug。
+CK 是要检查的行为，TC 是用来检查它的测试用例。用例失败时，要先排除测试环境或判据错误，再对照需求和本轮证据判断是否存在设计缺陷。详见[核对 ToffeeUT 结果与交付](../01_start/06_summary.md)。
 
 ### MCP 连接失败怎么排查？
 
-若尚未调用模型或任务已经停止，先按[运行排障](14_troubleshooting.md)区分配置预检、后端执行和业务验收失败，不要直接归因为网络中断。
+如果还没有发起模型调用或任务已经停止，请先按[运行排障](14_troubleshooting.md)排查配置预检、后端执行与业务验收问题，避免直接归因为网络中断。
 
 手动连接客户端时，检查以下设置。
 
-1. MCP 已成功启动；UnitTest 使用 `--mcp-server`，不能使用 `--mcp-server-no-file-tools`。必需工具校验见 [MCP 接入](../01_start/03_mcp_mode.md)；
-2. 客户端地址是 `http://<host>:<port>/mcp`；
-3. 客户端端口和 `--mcp-server-port` 一致；
-4. 远程场景的 `--mcp-server-host`、防火墙和权限允许连接。
+1. 用 `mcp_server_status` 确认服务就绪。需要文件工具的工作流（例如 `toffee-ut:ut`）使用 `--mcp-server`；配置要求见 [MCP 接入](../01_start/03_mcp_mode.md)。
+2. 客户端连接 `http://<host>:<port>/mcp`，其中端口取服务实际监听值。使用 `--mcp-server-port -1` 或默认端口被占用时，实际端口可能与启动示例不同。
+3. 远程连接时确认监听地址（`--mcp-server-host`）、防火墙和访问权限。
 
 内置命令行后端自动使用私有 MCP 端点。若端点或客户端配置校验失败，查看该会话的后端错误。
 

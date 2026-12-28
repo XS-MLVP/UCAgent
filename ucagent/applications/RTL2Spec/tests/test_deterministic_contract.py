@@ -1,4 +1,4 @@
-"""Exercise objective artifact gates and permissive boundaries with real signed inputs."""
+"""Exercise objective artifact gates and permissive boundaries with captured inputs."""
 
 import json
 import re
@@ -122,7 +122,7 @@ def test_machine_fields_reject_invalid_values(current, table, column, value, rul
     ('duplicate_logical','INTERFACE_DUPLICATE'), ('report_claim','SIGNOFF_EVIDENCE'),
     ('report_mismatch','REPORT_STATUS'),
 ])
-def test_structural_defects_cannot_be_signed(current, mutation, rule):
+def test_structural_defects_block_acceptance(current, mutation, rule):
     """A freshly prepared semantic review cannot launder deterministic document defects."""
     design, report = artifact_paths(current, 'Sbuffer')
     text = design.read_text()

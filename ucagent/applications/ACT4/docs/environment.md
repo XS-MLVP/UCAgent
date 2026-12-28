@@ -16,16 +16,15 @@ UCAgent、ACT4 插件和模型连接需要在启动前可用，工作流不会�
 checkout → 下载缺项。导入旧 checkout 时只复制提交内容和匹配的子模块，不复制 `.venv`、
 构建树或未提交修改；旧输出保持原样。缓存按仓库 URL 与所选 ref 区分，并记录实际 HEAD 和
 子模块提交。默认 ACT ref 是 `act4`，香山 ref 是 `kunminghu-v3`，规范默认采用首次取得的 HEAD。
-后续不会自动 pull；这保证复现性，不代表跟踪上游最新。需要另一版本时可用
-生成流程用 `upstream.act4_ref/manual_ref`，香山用 `ACT4_ACT_REF`、`ACT4_MANUAL_REF`、`ACT4_XIANGSHAN_REF` 选取分支、标签或完整提交 SHA，
+后续不会自动 pull。需要另一版本时，生成流程用 `upstream.act4_ref`、`upstream.manual_ref`，
+香山用 `ACT4_ACT_REF`、`ACT4_MANUAL_REF`、`ACT4_XIANGSHAN_REF` 选取分支、标签或完整提交 SHA，
 也可显式提供固定提交的输入。下载 SHA 时先检出并核对该提交，再初始化 ACT 子模块，不把 SHA 当分支名。
 
 共享源码只读，准备时有互斥锁，未完成的下载不发布为可复用资源。输入被改动、ACT 必需子模块不完整、
 准备收据被修改时会报错，不自动 reset 或替用户删除文件。
 ISA manual 和香山源码仅供读取，不为文档构建或完整 RTL 仿真自动下载全部可选子模块；
 保留原有已初始化子模块及缺项记录。若所选范围确实依赖缺少的源码，需提供包含它的固定版本输入，不能编造其内容。
-生成需要可写 Git checkout，因此从共享源创建独立副本；review 和香山只在需要冻结证据、
-执行原生命令或修复时建立副本。普通文件优先使用 reflink，文件系统不支持时退化为独立复制，
+两个生成流程在独立 ISA 计划验收后，才导入所选资产并创建可写的 ACT Git 副本。基线审查和香山交付按需另建冻结或执行副本。普通文件优先使用 reflink，文件系统不支持时退化为独立复制，
 不使用会互相污染的可写硬链接。必要的规范引用只保留选中的文件。
 
 `ACT4Resources` 提供受限的只读浏览和 ISA 文件快照，不扩大 UCAgent 通用文件工具的工作区权限。
@@ -46,20 +45,19 @@ ISA manual 和香山源码仅供读取，不为文档构建或完整 RTL 仿真�
 全局 pip 或无范围的包管理器升级替换现有环境。
 
 项目自己的 Python 依赖仍按锁文件同步到工作副本的虚拟环境，并复用包下载缓存。
-尤其 review 不共享指向其他源码的 editable 环境，也不写入原始输入；这类副本环境不是重复安装
-全套公共工具。需要额外原生库或工具时，首阶段计划可增加工具条目并指定相应安装前缀。
+审查使用副本自己的虚拟环境，避免 editable 安装指向其他源码，也不写入原始输入。需要额外原生库或工具时，在 `prepare_environment` 的计划中增加工具条目。
 
 ## 执行、证据与失败处理
 
 环境阶段首先实测 Python、Bash、Git、Curl、Make、uv、编译器、模型、lint 和商业仿真器的可发现性。
-AI 根据实际依赖补充安装计划，`Check` 执行计划并保存退出码、版本输出和安装日志。
+AI 根据实际依赖补充安装计划，`Check(stage_args={"action":"prepare"})` 执行计划并保存退出码、版本输出和安装日志。
 成功退出但版本不符仍不算准备完成。共享安装有进程锁；另一个任务正在安装时记录重试动作。
 
 `version` 是探测输出的字面子串，`expected_output` 才是正则。诊断会区分命令不可执行与
 版本/输出匹配失败，避免将已经安装的工具误当成缺失而重复安装。安装配方与独立工作副本中的
 锁文件依赖同步是不同步骤，Bundler/UDB/CTP 等必须分别以实际探测和原生执行结果确认。
 
-产物位于 `<OUT>/intermediate/<模块>/environment/`：`host.json` 是初次探测，`plan.yaml` 是安装计划，
+产物位于 `<OUT>/intermediate/<Suite 或模块>/environment/`：`host.json` 是初次探测，`plan.yaml` 是安装计划，
 `receipt.json` 和日志是实测证据，`summary.md` 是摘要，`activate.sh` 用于后续 shell 命令。
 review 和香山原生命令自动使用准备好的 PATH；生成流程及外部代理执行 shell 时先运行：
 
@@ -76,13 +74,12 @@ source act4_assets/intermediate/Sstc/environment/activate.sh
 最终报告应引用环境摘要，写明影响及用户能提供的帮助。安装耗时可通过 `StdCheck` 查看，
 `KillCheck` 会终止当前安装进程组，保留日志。中断后可重试，兼容的完整安装会被复用。
 
-生成流程从 PATH 或用户自有的 `~/.local/share/ucagent/act4/tools/verilator-*/bin` 复用同目录同版本的 `verilator` 和 `verilator_coverage`。工具必须接受 ACT4 原生编译和分层报告参数，`--version` 单独成功不够。两者通过后会优先进入本轮环境，原有系统安装不变。`act4-status` 在 `configs` 下按配置区分 `native_coverage` 实测、失败和工具限制；`reported_sail_coverage` 仅为文档声明。
+两个生成流程要求 `native_smoke` 指定一个现有小 suite 和 Sail 配置。它在导入基线的副本验证非空 ELF 的编译、模型执行以及覆盖读回，结果只说明工具环境的能力。覆盖使用 PATH 或 `~/.local/share/ucagent/act4/tools/verilator-*/bin` 中同目录同版本的 `verilator` 和 `verilator_coverage`，还要实测原生编译与分层报告参数；香山交付不要求此项。
 
 Questa/VCS/Xcelium 仅探测，不自动安装、不作为普通流程的必需依赖。review 还会执行最小
 covergroup 编译/仿真探测许可证与功能；这不等于 ACT 原生 coverage 验证通过。
 香山 emu 由用户提供，不由环境阶段自动构建整个 RTL 项目。
 
-审查流程的环境阶段只读安装资料，不接触已有 CTP、coverage、testgen 或测试内容；
-独立 ISA 计划冻结后才分析现有测试，避免环境准备打破独立设计顺序。
+独立 ISA 计划只使用用户范围和规范原文。生成流程在计划验收、来源导入之后准备环境，按固定版本的依赖说明和 CI 安装资料检查工具；已有资产的语义审查在 `review_audit` 进行。
 
 安装计划完整格式见 [环境运行指南](../src/ucagent_act4/guide_doc/act4_environment_guide.md)。

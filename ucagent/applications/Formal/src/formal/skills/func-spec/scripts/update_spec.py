@@ -289,12 +289,11 @@ def main():
     parser.add_argument("-value", default="", help="Value (for set_param)")
     args = parser.parse_args()
 
-    paths = FormalPaths()
-    if paths.dut == "N/A":
-        print(str_error("Cannot determine DUT. Set DUT env var or ensure .formal_records.yaml exists."))
-        return
-
-    records = load_records(paths.records_yaml)
+    try:
+        paths = FormalPaths()
+        records = load_records(paths.records_yaml)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
     if not records:
         records = FormalRecords(dut=paths.dut, spec=FormalSpec())
     

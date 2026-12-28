@@ -22,16 +22,20 @@
 
 ## 覆盖率文件生命周期
 
-`Check` 会先运行完整的 RTL 共享测试，再读取本次生成的
-`{OUT}/uc_test_report/line_dat/code_coverage.json` 和 `merged.info`。fixture 必须在第一次
-reset/Step 之前调用 adapter 的覆盖率配置，让每个测试使用独立的 `.dat` 路径。测试收尾时按
-以下顺序执行：
+`Check` 从 `{OUT}/tests/test_{DUT}_*.py` 中排除 `test_{DUT}_performance*.py` 和
+`test_{DUT}_ppa*.py`，独立收集 Python reference 的完整节点集，再用受管 pytest 运行 RTL。
+每个参数化实例必须逐一对应且全部通过；`rtl_design_test_set_mismatch` 时先恢复缺失用例、
+统一两端参数并移除筛选，再调用 Check。只使用本次生成的
+`uc_test_report/toffee_report.json`、`uc_test_report/line_dat/code_coverage.json` 和
+`uc_test_report/line_dat/merged.info`。这三条路径相对于工作区根目录。模板提供的只读 fixture
+在第一次 reset/Step 前绑定每个节点的独立 `.dat`，收尾顺序如下：
 
 ```text
 FlushWaveform()                 # 仅性能测试需要
 set_func_coverage(request, groups)
 adapter.finish()                # 关闭 RTL runtime，写完 .dat
-set_line_coverage(request, path, ignore=None)
+normalize_line_coverage_source_paths(coverage_path)
+set_line_coverage(request, coverage_path, ignore=None)
 ```
 
 `set_line_coverage()` 注册已经写完的文件，并保留原始行计数供门禁审查。行覆盖报告只统计通过的测试。若 RTL 测试断言失败，阶段必须先修复
@@ -56,11 +60,11 @@ set_line_coverage(request, path, ignore=None)
    必须发生在第一次 `reset()`/`Step()` 之前，否则前面的时钟和事务没有被插桩。
 3. DUT transaction/reset 优先通过 `api_{DUT}_*`，以保持 Python reference 与 RTL 的外部
    语义一致。coverage predicate 不得 import 或访问底层 DUT、调用私有事件/transaction 方法、
-   读取 active transaction 表或篡改事件证据。先用 `RunTestCases` 确认 Python reference 通过，
+   读取 active transaction 表或篡改事件证据。先用 `RunDesignTests` 确认 Python reference 通过，
    再让 Check 用同一节点验证 RTL。
 4. fixture teardown 必须依次完成：性能 TC 先 `FlushWaveform()`，然后
-   `set_func_coverage(request, groups)` 保存 FG/FC/CK 命中，调用 `adapter.finish()`（或
-   `Finish()`）关闭 RTL runtime 并写完 `.dat`，最后调用
+   `set_func_coverage(request, groups)` 保存 FG/FC/CK 命中，调用 `adapter.finish()` 关闭
+   RTL runtime 并写完 `.dat`，归一化计数文件中的源码路径，最后调用
    `set_line_coverage(request, coverage_path, ignore=None)` 注册已经完成的 `.dat`。不能在
    `finish()` 前注册行覆盖，也不能在 `finish()` 后再次调用原生 DUT 的 coverage/waveform API。
 5. 本次回归汇总所有 TC 的结果并写出 `uc_test_report/toffee_report.json`。行覆盖转换产生
@@ -92,15 +96,14 @@ set_line_coverage(request, path, ignore=None)
 Check 返回的诊断包含 `error_code`、`error`、`observed`、`expected` 和 `next_action`。
 先按 `error_code` 处理第一项失败，不要把所有失败同时改动：
 
-- `rtl_design_test_failed`：Python executable spec 已通过，但 RTL 对相同共享 TC 的行为不一致。
-  先查看 `observed.failed_cases` 中第一个节点的 phase、exception 和 CK，再用
-  `Check stage_args.test_target` 定点复现；检查 pin 宽度/signedness、打包解码、
+- `rtl_design_test_failed`：先查看 `observed.failed_cases` 中第一个节点的 phase、exception 和 CK。
+  到 `rtl_shared_regression` 按 `guide_doc/rtl_backend.md` 的“RTL 调试方法”定向复验；检查 pin 宽度/signedness、打包解码、
   `RefreshComb`/`Step` 顺序、reset、握手、latency、舍入和饱和。保持 Spec、测试期望和断言不变，
   修复 RTL 或被证据指向的 adapter 后重新运行完整回归。
 - `rtl_line_coverage_generation_failed`：功能回归通过，但缺少可用的
   `code_coverage.json`/`merged.info`，或报告记录了转换错误。阅读 `observed.artifact_state`
   和 `toffee_report.json:coverages.line.error`，修复 fixture 的覆盖率绑定、dat 文件收尾或
-  raw ignore 语法，然后重新运行完整 RTL TC；不要复制旧报告或手写机器 JSON。
+   raw ignore 语法，然后重新运行完整 RTL TC；只读 `conftest.py` 有问题时交由模板维护方修复。
 - `rtl_line_coverage_below_threshold`：当前 authored-source 覆盖率低于门禁。先把
   `observed.uncovered` 的未覆盖行分成三类，再按类选择提升手段（可混合使用）：
 
@@ -188,14 +191,14 @@ uncovered”，先从 `.ignore` 和分析 Markdown 同时删除诊断列出的�
 
 ## 结论
 
-全部可达且有功能意义的源码行已由 Python/RTL 共用测试验证；上述模式与原始 ignore 文件逐项一致。
+共享单元测试已在 RTL 上全部通过，当前 RTL 行覆盖率达标；上述模式与原始 ignore 文件逐项一致。
 ```
 
 ## 执行顺序
 
 1. 先调用 Check 生成真实覆盖报告，定位未覆盖文件和行。
 2. 对照 Spec、architecture 和分支条件，优先补充定向、边界、reset、序列或随机测试。
-3. 用 `RunTestCases` 验证修改后的同套测试在 Python backend 通过。
+3. 用 `RunDesignTests` 验证修改后的同套测试在 Python backend 通过。
 4. 确认每个正常 API 调用都以独立精确期望值作 `==` 比较，再调用 Check 验证 RTL backend 与行覆盖。
 5. 仅对证明合法的精确范围同步更新原始 `.ignore` 和带 `proof/evidence` 的分析 Markdown。
 6. 覆盖率、完整功能回归和排除分析都通过后调用 Complete。

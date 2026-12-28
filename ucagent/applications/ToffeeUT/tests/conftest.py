@@ -1,5 +1,6 @@
 """Temporary, pure-Python contract fixtures; these tests make no hardware PASS claim."""
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,10 +9,16 @@ import sys
 import pytest
 import yaml
 
-from toffee_ut.project import inspect_inputs, scaffold
-from toffee_ut.paths import digest, write_json
-from toffee_ut.sources import capture_source_documents, record_source_documents
-from toffee_ut.runner import runtime_info
+from toffee_ut.workspace.project_setup import inspect_inputs, scaffold
+from toffee_ut.workspace.paths import digest, file_revision, write_json
+from toffee_ut.workspace.spec_sources import capture_source_documents, record_source_documents
+from toffee_ut.simulation.pytest_runner import runtime_info
+
+
+@pytest.fixture(scope='session')
+def coverage_stress():
+    """Use production-scale coverage inputs on demand with the same assertions as the small fixtures."""
+    return os.environ.get('TOFFEE_UT_STRESS') == '1'
 
 
 def write_contract(path, data):
@@ -27,8 +34,10 @@ def contract_writer():
 
 
 @pytest.fixture
-def project(tmp_path):
+def project(tmp_path, monkeypatch):
     """Create source/contract files without a native DUT or any compilation."""
+    # The signing directory must be private and outside the test workspace.
+    monkeypatch.setattr('ucagent.util.waveform_viewer._METADATA_KEY_DIRECTORY', tmp_path.parent / 'viewer-keys')
     inputs = tmp_path / "inputs"
     inputs.mkdir()
     (inputs / "interface.md").write_text("\n# Independent test fixture contract\n\nIdentity is preserved.\n")
@@ -44,11 +53,18 @@ def project(tmp_path):
         '"""Pure adapter test, not hardware evidence."""\nimport pytest\n'
         '@pytest.mark.scenario("S1")\ndef test_value():\n    actual = int("1")\n    assert actual == 1\n')
     write_contract(root / "docs/spec/design/Block.md", {
-        "kind": "design", "dut": "Block", "requirements": [{"id": "R1", "statement": "Identity is preserved",
+        "kind": "design", "dut": "Block",
+        "behavior_groups": [{"id": "G1", "behavior": "Identity", "source": "inputs/interface.md",
+                             "responsibility": "Block", "requirements": ["R1"]}],
+        "checkpoints": [{"id": "C1", "requirement": "R1", "stimulus": "Send one input",
+                         "observation": "Response", "comparison": "Compare with input"}],
+        "requirements": [{"id": "R1", "statement": "Identity is preserved",
         "precondition": "Legal input", "observation": "Returned value", "timing": "On response",
         "source": "inputs/interface.md", "basis": "confirmed"}]})
     write_contract(root / "docs/spec/verification/Block.md", {
-        "kind": "verification", "dut": "Block", "scenarios": [{"id": "S1", "requirement": "R1",
+        "kind": "verification", "dut": "Block",
+        "behavior_matrix": [{"id": "M1", "scenario": "S1", "checkpoint": "C1", "outcome": "identity", "status": "planned"}],
+        "scenarios": [{"id": "S1", "requirement": "R1",
         "stimulus": "Offer one legal input", "expected": "Same value", "oracle": "Independent fixture contract",
         "completion": "Compare the returned value", "status": "active"}]})
     record_source_documents(tmp_path, "Block", "ut_project", capture_source_documents(
@@ -58,24 +74,25 @@ def project(tmp_path):
 
 @pytest.fixture
 def checked_evidence(project, monkeypatch):
-    """Inject typed audit input, not a runnable or signed claim of real native execution."""
+    """Inject typed audit input, not a runnable claim of real native execution."""
     from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
     root = project / "ut_project"
     write_json(root / "results/input_inventory.json", inspect_inputs(
         project, "Block", documents=[], rtl_dirs=["inputs/Block.sv"], mode="derive"))
+    scaffold(project, "Block")
     write_contract(root / "docs/reviews/Block-static-review.md", {
         "kind": "static_review", "dut": "Block",
         "sources": [{"path": "inputs/Block.sv",
                      "review": "One-line inventory fixture has no actual simulator logic"}], "candidates": []})
-    from toffee_ut.layout import project_layout
-    from toffee_ut.source_review import source_review
+    from toffee_ut.workspace.layout import project_layout
+    from toffee_ut.workspace.source_review import source_review
 
     review = source_review(project, project_layout(project, "Block", "ut_project"), "Block", "static", record=True)
     assert set(review["completed"]) == set(review["paths"]), review
     source = root / "dut/Block/__init__.py"
     source.parent.mkdir(parents=True)
     source.write_text('"""Audit input fixture, not a native simulator."""\n')
-    definition = CoverGroupDef("checks", (CoverPointDef("result", {"matched": Bin.values(1)}),))
+    definition = CoverGroupDef("checks", (CoverPointDef("result", {"matched": Bin.values(1)}, description="[C1]"),))
     group = definition.instantiate("unit-audit-only", capture=False)
     group.sample({"result": 1})
     coverage = root / "results/unit-audit-only/functional-coverage.json"
@@ -83,44 +100,60 @@ def checked_evidence(project, monkeypatch):
     node = "testbenches/block/tests/test_contract.py::test_value"
     phases = {phase: {"outcome": "passed", "duration": 0.01, "wasxfail": None}
                for phase in ("setup", "call", "teardown")}
+    phases['call']['comparisons'] = {'M1': 'PASS'}
     native = root / "results/unit-audit-only/native/coverage.dat"
     native.parent.mkdir(parents=True, exist_ok=True)
     native.write_bytes(b"# SystemC::Coverage-3\nC '\x01f\x02inputs/Block.sv\x01l\x021\x01page\x02v_line' 1\n")
     data = {"record": {"dut": "Block", "run": "results/unit-audit-only", "full_selection": True,
-                        "seed": 17, "runtime": runtime_info(), "signature": "unit-audit-input-not-a-real-receipt", "line_coverage_required": False,
+                        "seed": 17, "runtime": runtime_info(), "schema_version": 3, "line_coverage_required": False,
                         "files": {}},
             "cases": {"cases": {node: {"phases": phases, "scenarios": ["S1"], "selftest": False,
                                        "native_duts": [{"class": "DUTBlock", "source": str(source)}], "status": "PASS"}}},
-             "manifest": {"artifacts": [{"kind": "native", "path": str(native), "sha256": digest(native),
+             "manifest": {"functional_groups": 1, "artifacts": [{"kind": "native", "path": str(native), "sha256": digest(native),
                                          "build": {"name": "DUTBlock", "build_id": "unit-only", "files": {str(source): "unit-only"}}},
                                          {"kind": "functional", "path": str(coverage), "sha256": digest(coverage)}]}}
-    monkeypatch.setattr("toffee_ut.audit.current_run", lambda *args, **kwargs: data)
-    monkeypatch.setattr("toffee_ut.stage_audit.current_case_runs", lambda *_, **kwargs: [(data, data["cases"]["cases"])])
-    monkeypatch.setattr("toffee_ut.checkers.current_case_runs", lambda *_, **kwargs: [(data, data["cases"]["cases"])])
+    monkeypatch.setattr("toffee_ut.verification_report.summary.current_run", lambda *args, **kwargs: data)
+    monkeypatch.setattr("toffee_ut.checkers.rules.execution.current_case_runs", lambda *_, **kwargs: [(data, data["cases"]["cases"])])
     return data
 
 
 @pytest.fixture
+def publish_full(project):
+    """Publish synthetic per-run files through the same DUT index as managed executions."""
+    from toffee_ut.simulation.run_state import edit_run_state, finish_run
+
+    def publish(record):
+        """Bind an existing fixture's full selection to its run ID."""
+        dut, run = record['dut'], record['run']
+        with edit_run_state(project, 'ut_project', dut) as state:
+            state['sequence'] += 1
+            record['order'] = state['sequence']
+            state['latest'] = {'run': run, 'order': record['order'], 'status': 'running'}
+        finish_run(project, 'ut_project', dut, run, record['order'], record['seed'], {}, full=True, receipt=record)
+
+    return publish
+
+
+@pytest.fixture
 def audit_case_writer(project):
-    """Sign a typed audit fixture without claiming that any synthetic DUT was compiled or run."""
-    from toffee_ut.case_history import origin_path, original_receipt
-    from toffee_ut.runner import _signature
+    """Publish a typed audit fixture without claiming that a synthetic DUT actually ran."""
+    from toffee_ut.failure_review.publication_records import origin_path, original_receipt
 
     root = project / 'ut_project'
     prose = (root / 'docs/bugs/issue_template.md').read_text().split('\n## 机器关联', 1)[0]
 
     def write_case(path, issue):
-        from toffee_ut.audit import current_run
+        """Attach a minimal reader report and log to this fixture's run."""
+        from toffee_ut.verification_report.summary import current_run
 
         assert path.name == 'report.md'
-        _signature(project, {}, create=True)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(prose)
         log = path.with_name('original.log')
         log.write_text('Synthetic audit diagnostic\n')
         files = {p.name: digest(p) for p in (path, log)}
         record = {**current_run(project, 'ut_project')['record'], 'run': issue['run']}
-        receipt = original_receipt(project, 'ut_project', 'Block', path, record, issue, files, 'fixture-only')
+        receipt = original_receipt('ut_project', 'Block', path, record, issue, files, 'fixture-only')
         write_json(origin_path(root, path), receipt)
         return path
 
@@ -167,7 +200,7 @@ b0011 #
             vcd.unlink()
         case = checked_evidence["cases"]["cases"][node]
         case.setdefault("waveforms", []).append({"path": relative, "native_dut": case["native_duts"][0]})
-        checked_evidence["record"].setdefault("waveforms", {})[relative] = digest(path)
+        checked_evidence["record"].setdefault("waveforms", {})[relative] = list(file_revision(path))
         return {"nodeid": node, "waveform": relative, "at_time": 5,
                 "signal_groups": {"inputs": ["TOP.request"], "outputs": ["TOP.response"], "clocks": ["TOP.clk"]},
                 "values": {"TOP.clk": "1", "TOP.request": "1", "TOP.response": "10xz"},

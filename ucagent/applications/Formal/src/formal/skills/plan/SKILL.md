@@ -13,19 +13,15 @@ Markdown 排版契约：本技能生成、维护或展示的任何 Markdown 中�
 
 核心规则：
 1. 禁止直接编辑 `01_{DUT}_verification_needs_and_plan.md`
-2. 只能通过 `RunSkillScript` 调用 `update_plan.py` 修改 YAML
+2. 用 `RunSkillScript` 调用 `update_plan.py`，或用文本工具修改 `{OUT}/.formal_records.yaml` 的 `planning` 子树
 3. `01_{DUT}_verification_needs_and_plan.md` 是派生产物，Checker 通过后系统会自动重建
-
-执行说明：
-- 在本工作流中，请优先通过 `RunSkillScript` 调用技能脚本
-- 不要假设宿主 `python3` 环境具备所有依赖
 
 常用命令：
 
-```bash
-python3 .ucagent/skills/ext/formal/plan/scripts/update_plan.py -action show
-python3 .ucagent/skills/ext/formal/plan/scripts/update_plan.py -action set -path project_overview -value "这是一个..."
-python3 .ucagent/skills/ext/formal/plan/scripts/update_plan.py -action append -path assumptions -value "\"输入 valid 仅在握手期间有效\""
+```python
+RunSkillScript(commands=[["ext/formal/plan", "update_plan.py", "-action show"]])
+RunSkillScript(commands=[["ext/formal/plan", "update_plan.py", "-action set -path project_overview -value '这是一个组合加法器。'"]])
+RunSkillScript(commands=[["ext/formal/plan", "update_plan.py", "-action append -path assumptions -value '采样时输入为已知值。'"]])
 ```
 
 字段清单：
@@ -80,4 +76,4 @@ planning:
 - `parameters` 与 `interfaces` 必须写成对象数组，不要写自由文本段落。
 - `verification_scope.included` 与 `verification_scope.excluded` 必须分别列出，不能混写。
 - `risks[]` 的每一项都必须同时包含 `risk` 和 `mitigation`。
-- 如果某项暂时未知，保留空字符串或空数组，不要自造额外键名。
+- 完成前填写 `project_overview`、`verification_scope.included`、`strategy`、`deliverables` 和 `risks`；尚不明确的环境前提应记录为风险或待确认项，不当作已知假设。

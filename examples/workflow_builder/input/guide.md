@@ -1,6 +1,7 @@
+
 # workflow 生成需求
 
-请根据这里的需求生成一个 UCAgent 工作流。实际使用时，直接替换本文件内容即可。
+请根据这里的需求生成一个 UCAgent 工作流。实际使用时，替换本文件的业务需求，并在同级 `test_input/` 中提供与需求匹配的示例输入。
 
 ## 目标
 
@@ -8,12 +9,12 @@
 
 ## 输入约定
 
-- 输入文件位于工作流运行目录的 `input/`。
-- 本构建工作流的需求入口固定为 `../input/guide.md`。
+- Builder 读取外层工作区的 `input/guide.md` 和 `input/test_input/`。
+- 生成的工作流从自身的 `input/<TARGET>/` 读取业务输入；从 `test_input/` 复制的示例位于 `input/example/`。
 
 ## 输出约定
 
-- 生成工作流写入 `output/workflow/`，也可以通过 `make OUT=<目录>` 覆盖输出根目录。
+- Builder 将候选写入外层工作区的 `workflow/`；候选运行后的业务结果写入其自身的 `output/<TARGET>/`。
 - 生成工作流必须包含 `README.md`、`docs/01快速启动.md`、完整用户文档、
   `requirements.txt`、`config.yaml`、`Makefile` 和必要的 `guide_doc/`。
 

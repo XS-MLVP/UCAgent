@@ -1,1 +1,1 @@
-"""Role-scoped delegation, stage orchestration and bounded worker execution."""
+"""Sub profile-scoped delegation, stage orchestration and bounded sub execution."""

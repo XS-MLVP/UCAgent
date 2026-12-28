@@ -13,7 +13,7 @@ any agent runtime that can execute local shell commands.
 
 1. Resolve paths relative to this `SKILL.md`.
 2. Prefer `scripts/ucagent_client.py`.
-4. Run the helper as `python3 <helper> ...`.
+3. Run the helper as `python3 <helper> ...`.
 
 Do not print password values. It is fine to report whether a password is set.
 
@@ -26,10 +26,7 @@ Do not print password values. It is fine to report whether a password is set.
 - Supported targets: `http://host:port`, `https://host:port`, `host:port`,
   `unix:///path/to.sock`, and `/absolute/path/to.sock`.
 - Default state file: `.agents/ucagent-client.json` in the current workspace.
-- Legacy state files `.uclient/ucagent-client.json` and `.uclient/ucagent.json` are
-  still read for compatibility.
 - Override state with `UCAGENT_CLIENT_STATE=/path/to/state.json`.
-  `UCAGENT_UCLIENT_STATE` is accepted only as a legacy override.
 
 ## Command Mapping
 
@@ -37,7 +34,7 @@ Map user intent to helper subcommands:
 
 - Connect/save target: `python3 <helper> init [url] [--passwd <key>]`
 - Run one runtime command: `python3 <helper> cmd <cmd> [args...]`
-- Run multiple commands: `python3 <helper> batch <cmd> [<cmd> ...]`
+- Run multiple commands: `python3 <helper> batch 'status' 'help status'` (quote each command that contains spaces)
 - Show status: `python3 <helper> status`
 - Show help: `python3 <helper> help [cmd]`
 - List runtime commands: `python3 <helper> cmds [prefix]`

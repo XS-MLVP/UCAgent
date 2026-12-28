@@ -12,7 +12,7 @@ make run-repo CASE=my_module CASE_SOURCE_ROOT=/path/to/tasks \
   SOURCE_PATH=/path/to/source-git REPO_WORKSPACE=/path/to/independent-workspace
 ```
 
-等价的工作流选择器是 `--application design-with-ppa:repo-module-tdd`。现有的 `make run`、`make run-chisel` 和 `unit-design-tdd` 工作流保持不变。工作区必须位于源仓库之外；两个目录互相不得包含。
+直接运行 `ucagent` 时使用 `--application design-with-ppa:repo-module-tdd`，并把任务 case 放在工作区的同名 DUT 子目录。工作区与源 Git 仓库必须完全分离，互不包含。
 
 维护的 `repo_byte_increment` 案例需要一个包含 `rtl/unit.v`（模块 `Unit`，无符号 8 位 `a`/`y`，`y = (a + 1) mod 256`）的源 Git 仓库。一条命令生成配套演示源仓库后即可完整跑通：
 
@@ -42,17 +42,21 @@ commit 导入会记录被排除的本地修改并固定子模块版本。缺失�
 
 对于大型仓库，用 `source_paths` 选择目标目录和所需的依赖文件。只有选中的子模块需要本地对象；缺失的选中内容会连同其路径一起报错。被排除的子模块 pin 保留在源码和交付清单中。选择是显式的，不从构建失败推断。新增模块要包含其父目录，要修改的每个文件都必须包含在选择内。匹配不到任何源文件的选择会失败。更改选择需要新工作区和重新建立基线。
 
-源仓库只用于只读导入。构建使用可信的项目命令和本地工具链在独立副本中运行。这是文件系统隔离，不是针对恶意脚本的沙箱。Git、Picker、Yosys、OpenSTA 以及 recipe 使用的任何模块生成器/转换器必须已安装。
+源仓库只用于只读导入。构建使用可信的项目命令和本地工具链在独立副本中运行。这是文件系统隔离，不是针对恶意脚本的沙箱。构建需要 Git、Yosys、Picker/Verilator 和 recipe 指定的模块生成器或转换器；默认 PPA 后端另需 OpenSTA。
 
 ## 单元工作流
 
-八个阶段依次完成源码导入、FG/FC/CK 功能合同、模块合同、独立参考模型验证与按 CK 的功能覆盖率统计、基线测量、带 COVERS 反标的 pytest 用例（`RunTestCases` 可自行运行调试）、候选探索和交付重建。`design/repo/` 下生成的任务文件遵循[运行时指南](../src/design_with_ppa/guide_doc/repo_module.md)中的完整示例；重启后已存在的文档/代码基于其完善。每次 PPA 测量自动刷新 `{OUT}/design_with_ppa_dashboard.html`（复用既有 HTML 报告）。
+八个阶段依次完成源码导入、FG/FC/CK 功能合同、模块合同、独立参考模型验证与按 CK 的功能覆盖率统计、基线测量、带 `COVERS` 反标的单元测试、候选探索和交付重建。任务产物在 `{OUT}/repo/`（`make run-repo` 默认使用 `design`），示例见 [运行时指南](../src/design_with_ppa/guide_doc/repo_module.md)。使用 `RunDesignTests` 调试已有 pytest 节点，使用 `Check` / `Complete` 取得阶段结果。每次 PPA 测量刷新 `{OUT}/{DUT}_ppa_dashboard.html`。
 
 原生项目 recipe 只导出选定的模块及其依赖。它们声明有序的 RTL 文件、include 路径、宏定义、生成器版本命令和超时。Yosys 检查实际 elaborate 出的公开引脚，然后由现有的受管 Picker 后端构建隔离的 Python DUT。综合前端不支持的 SystemVerilog 特性需要在 recipe 中包含显式转换步骤。参考模型和测试适配器使用独立进程运行；适配器只能驱动/读取已声明的引脚，结果值从硬件输出采样。
 
 接口演进保持逻辑语义和工作负载不变，而引脚名、位宽、握手和延迟可以在任务约束内演进。必需的硬件适配属于被测单元边界内。调用方影响被记录下来供后续手工集成。每个被测版本完整保留全部源码修改、接口文档、适配器、协议测试、参考/工作负载输入和构建说明。
 
-原始基线测量后不可变。修改冻结的任务、参考或工作负载需要新工作区和重新建立基线。PPA 迭代复用 `unit-design-tdd` 的键名和默认值：`min_optimization_iterations`/`max_optimization_iterations`/`no_improvement_patience` 约束候选轮数，`no_regression_metrics` 和 `score_weights` 驱动接受判定和最佳版本选择，`ppa.max_timing_paths`/`ppa.max_power_instances` 设定每次测量的详情深度。这些键全部导出到运行时快照。后端、PDK 和工艺文件的配置及冻结规则见 [PPA 后端与 PDK 接入](ppa-backends.md)。不宣称任何完整系统验证。
+原始基线测量后不可变。修改冻结的任务、参考或工作负载需要新工作区和重新建立基线。
+`min_optimization_iterations`、`max_optimization_iterations`、`no_improvement_patience` 约束候选轮数；
+候选必须满足硬目标，`no_regression_metrics` 指定受保护的指标类别，`score_weights` 用于诊断分数。
+`ppa.max_timing_paths` 与 `ppa.max_power_instances` 设定测量详情深度。后端、PDK 和工艺文件的冻结规则见
+[PPA 后端与 PDK 接入](ppa-backends.md)。
 
 优化过程自动写入 `{OUT}/repo/reports/optimization_log.html` 和同名 Markdown；PPA 看板与
 交付总结提供入口。每轮优化方向、实际改动、源码 diff、实测结果和失败/拒绝记录的说明见
@@ -60,7 +64,7 @@ commit 导入会记录被排除的本地修改并固定子模块版本。缺失�
 
 ## 交付
 
-`RunRepoValidation(action="deliver", migration_script=true)` 创建包含原始和最终接口合同、文件哈希、测试、PPA 和完整候选历史的源码/RTL/补丁交付包。自动生成的 `summary.md` 报告基线与交付版本的主指标对比、接口版本和如实的改善结论，只由封签测量记录生成。交付包在新副本中应用并重建。没有改善时，报告会如实说明。
+`RunRepoValidation(action="deliver", migration_script=true)` 在 `{OUT}/repo/delivery/` 创建源码、标准化 RTL 和补丁交付包，包含基线和最终接口、文件哈希、工作负载与协议测试、PPA 和候选历史。交付前会在新副本中应用补丁并重建。`summary.md` 从测量记录生成，报告基线和交付版本的主指标、接口版本及改善结论；没有改善时如实记录。
 
 可选的独立脚本 `apply.py --target /path/to/target` 预览变更。实际应用需要 `--apply`，在存在 Git 元数据时校验 base commit，并拒绝冲突的文件内容或可执行位。工作流从不自动把交付包应用到 `SOURCE_PATH`。
 

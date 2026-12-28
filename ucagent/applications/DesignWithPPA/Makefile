@@ -14,7 +14,7 @@ REPO_WORKSPACE ?= $(WORKSPACE_ROOT)/workspace_$(CASE)_repo
 DEMO_REPO_SOURCE ?= $(WORKSPACE_ROOT)/repo_demo_source
 CASE_LIBRARY_PATHS ?= $(if $(wildcard $(CASE_SOURCE_ROOT)/$(CASE)/lib),["$(CASE)/lib"],[])
 OUTPUT ?= design
-DASHBOARD_WORKSPACE ?= $(VERILOG_WORKSPACE)
+DASHBOARD_WORKSPACE ?=
 PLUGIN ?= $(CURDIR)
 BACKEND ?= opencode
 PORT ?= 8000
@@ -47,7 +47,7 @@ help:
 	@echo "  make prepare-repo-demo-source  Create the demo Git source for CASE=repo_byte_increment"
 	@echo "  make chisel-toolchain  Check JDK 17+ and Mill 0.4.2"
 	@echo "  make package    Build the plugin sdist and wheel"
-	@echo "  make dashboard  Serve WORKSPACE for the generated HTML dashboard"
+	@echo "  make dashboard  Serve the selected task dashboard (DASHBOARD_WORKSPACE=...)"
 	@echo "  make clean      Remove the plugin's declared generated directories and file types"
 	@echo ""
 	@echo "Verilog workspace: $(abspath $(VERILOG_WORKSPACE))"
@@ -182,20 +182,18 @@ package:
 	fi
 
 dashboard:
-	@echo "Serving $(abspath $(DASHBOARD_WORKSPACE)) at http://127.0.0.1:$(PORT)/$(OUTPUT)/$(CASE)_ppa_dashboard.html"
-	$(PYTHON) -m http.server "$(PORT)" --directory "$(DASHBOARD_WORKSPACE)"
+	@workspace="$(DASHBOARD_WORKSPACE)"; \
+	if test -z "$$workspace"; then \
+		set -- "$(VERILOG_WORKSPACE)"/task-*@$(CASE)@design-with-ppa@unit-design-tdd*; \
+		if test "$$#" -ne 1 || ! test -d "$$1"; then \
+			echo "Choose one numbered task with DASHBOARD_WORKSPACE=<task directory>." >&2; exit 1; \
+		fi; \
+		workspace="$$1"; \
+	fi; \
+	page="$(OUTPUT)/$(CASE)_ppa_dashboard.html"; \
+	test -f "$$workspace/$$page" || { echo "Dashboard not found: $$workspace/$$page" >&2; exit 1; }; \
+	echo "Serving $$workspace at http://127.0.0.1:$(PORT)/$$page"; \
+	$(PYTHON) -m http.server "$(PORT)" --directory "$$workspace"
 
 clean:
-	@test -f "$(CURDIR)/ucagent-plugin.toml" || { echo "Refusing to clean outside the DesignWithPPA plugin root." >&2; exit 1; }
-	@for clean_target in "$(CURDIR)/output" "$(CURDIR)/dist" "$(CURDIR)/build" \
-		"$(CURDIR)/.pytest_cache" "$(CURDIR)/.mypy_cache" "$(CURDIR)/.ruff_cache" "$(CURDIR)/htmlcov"; do \
-		if test -e "$$clean_target"; then chmod -R u+w "$$clean_target"; fi; \
-	done
-	rm -rf -- "$(CURDIR)/output" "$(CURDIR)/dist" "$(CURDIR)/build" \
-		"$(CURDIR)/.pytest_cache" "$(CURDIR)/.mypy_cache" \
-		"$(CURDIR)/.ruff_cache" "$(CURDIR)/htmlcov"
-	find "$(CURDIR)" -type d \( -name '__pycache__' -o -name '*.egg-info' \) -prune -exec chmod -R u+w {} \;
-	find "$(CURDIR)" -type d \( -name '__pycache__' -o -name '*.egg-info' \) -prune -exec rm -rf -- {} +
-	find "$(CURDIR)" -type f \( -name '*.pyc' -o -name '*.pyo' -o -name '.coverage' -o -name '.coverage.*' \) -exec chmod u+w {} \;
-	find "$(CURDIR)" -type f \( -name '*.pyc' -o -name '*.pyo' -o -name '.coverage' -o -name '.coverage.*' \) -delete
-	rm -rf log
+	@PYTHONPATH="$(REPO_ROOT):$${PYTHONPATH}" $(PYTHON) -B -m ucagent.util.workspace_cleanup plugin '$(lastword $(MAKEFILE_LIST))'

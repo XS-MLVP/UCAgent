@@ -44,7 +44,7 @@ class Console:
                 return None
             if line.startswith("/"):
                 line = line[1:]
-            elif line.split(maxsplit=1)[0] not in {"q", "quit", "exit", "shutdown", "tui", "clear", "help"}:
+            elif line.split(maxsplit=1)[0] not in {"q", "quit", "exit", "shutdown", "stop_tasks", "tui", "clear", "help"}:
                 return CommandResult("message", sessions.submit_input(line))
         name, *tail = line.strip().split(maxsplit=1) or [""]
         if name in {"tui", "clear"}:

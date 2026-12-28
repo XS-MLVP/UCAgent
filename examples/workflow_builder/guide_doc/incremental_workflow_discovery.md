@@ -1,3 +1,4 @@
+
 # 增量修复前的工作流初步认知
 
 ## 目的
@@ -14,9 +15,9 @@ Checker 的职责、用户输入输出、环境入口和用户专业知识。它
 
 先调用 `IncrementalContextInventory` 生成最小架构基线，然后完整读取以下具体文件（存在时）：
 
-1. `workflow/config.yaml`、`workflow/config/inc.yaml`、中心 `workflow_spec.yaml` 和验收规则。
-2. `workflow/README.md`，以及 `docs/README.md`、`02输入输出.md`、`03步骤及检查.md`。
-3. `docs/04开发者文档-tools.md`、`docs/05开发者文档-checkers.md`，只用于建立组件地图。
+1. `workflow/config.yaml`、`workflow/config/inc.yaml`、`workflow/.workflow/workflow_spec.yaml` 和 `workflow/.workflow/acceptance_rules.yaml`。
+2. `workflow/README.md`、`workflow/docs/README.md`、`workflow/docs/02输入输出.md`、`workflow/docs/03步骤及检查.md`。
+3. `workflow/docs/04开发者文档-tools.md`、`workflow/docs/05开发者文档-checkers.md`，只用于建立组件地图。
 4. `workflow/Makefile`、`workflow/setup.py`、`workflow/ucagent_setup.sh`、`workflow/requirements.txt`。
 5. `res/common.json`（和存在时的 `res/index.json`），以及当前 `eval/approvals.json`、
    `eval/applied_changes.json`。
@@ -66,13 +67,11 @@ IncrementalContextInventory(
 ```
 
 `run_dir` 必须从 `tmp/inc_runs/current.json` 读取并替换成真实路径。`action=initialize` 只枚举核心文件、计算 SHA256 并写入本轮目录。它不会分析文件内容，
-也不会修改 `workflow/`、`eval/` 或 `res/`。禁止用 `RunTestCases` 执行临时哈希脚本。
+也不会修改 `workflow/`、`eval/` 或 `res/`。
 
 读取结束后必须用 `action=update` 提交四项总览和 `file_updates`。每条 file update 包含
-初始化清单中已有的 path，以及 purpose、contract、synchronizes_with。工具拒绝未知
-路径、重复路径、过短分析和初始化后已经改变 SHA256 的文件，并使用同目录临时文件和
-`os.replace` 原子写入报告。可以一次提交全部文件，也可以分批提交；分批时不得重新
-initialize，否则会清除前一批分析。
+初始化清单中已有的 `path`，至少十字符的 `purpose` 和 `contract`，以及 `synchronizes_with`
+路径列表。文件内容改变时，重新初始化并复核当前文件；若只是分批提交分析，沿用当前报告。
 
 ```text
 IncrementalContextInventory(
@@ -93,13 +92,13 @@ IncrementalContextInventory(
 )
 ```
 
-最后调用 `action=validate`。只有返回 `valid=true` 才能结束认知阶段。禁止用
+最后用同一 `output_path` 调用 `action='validate'`。只有返回 `valid=true` 才能结束认知阶段。禁止用
 `EditTextFile`、`ReplaceStringInFile` 或其他普通文件工具直接编辑报告 JSON；这会绕过
 路径、哈希和结构校验，并可能产生非法控制字符。
 
 ## 报告格式
 
-报告沿用以下结构：
+工具写出的报告结构如下；`files` 应包含初始化返回的全部文件。填写每条分析和四项总览，保留工具计算的 `sha256`：
 
 ```json
 {
@@ -133,8 +132,8 @@ IncrementalContextInventory(
 UCAgent 会对固定核心文件登记 `ReadTextFile` 回执。调用 `Check` 或 `Complete` 时，未读取的
 基线文件会被列出并阻止阶段通过。递归目录、通配路径和“全部生产文档”不属于本阶段回执范围。
 
-这个机制只覆盖上述核心范围，不再追踪每个工具源码和测试 fixture。大文件可按合理分段
-读取，但必须读到文件末尾；搜索结果不能代替对核心配置和文档的阅读。
+逐项阅读 `inc.yaml` 当前阶段的 `reference_files`，并解析工具清单中额外存在的 `workflow/Makefile`
+和 `res/index.json`。大文件分段读到末尾，搜索结果不能代替读取。
 
 ## 通过条件
 

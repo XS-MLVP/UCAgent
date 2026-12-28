@@ -13,20 +13,16 @@ Markdown 排版契约：本技能生成、维护或展示的任何 Markdown 中�
 
 核心规则：
 1. 禁止直接编辑 `02_{DUT}_basic_info.md`
-2. 只能通过 `RunSkillScript` 调用 `update_basic_info.py` 修改 YAML
+2. 用 `RunSkillScript` 调用 `update_basic_info.py`，或用文本工具修改 `{OUT}/.formal_records.yaml` 的 `basic_info` 子树
 3. `02_{DUT}_basic_info.md` 是派生产物，Checker 通过后系统会自动重建
 4. 必须在本阶段明确填写 DUT 实际时钟/复位定义；不要把时钟、复位信号留到 Stage 5 再猜测或补写
 
-执行说明：
-- 在本工作流中，请优先通过 `RunSkillScript` 调用技能脚本
-- 不要假设宿主 `python3` 环境具备所有依赖
-
 常用命令：
 
-```bash
-python3 .ucagent/skills/ext/formal/basic-info/scripts/update_basic_info.py -action show
-python3 .ucagent/skills/ext/formal/basic-info/scripts/update_basic_info.py -action set -path module_type -value "加法器"
-python3 .ucagent/skills/ext/formal/basic-info/scripts/update_basic_info.py -action append -path ports.inputs -value '{"name":"clk","width":1,"signal_type":"clock","desc":"主时钟"}'
+```python
+RunSkillScript(commands=[["ext/formal/basic-info", "update_basic_info.py", "-action show"]])
+RunSkillScript(commands=[["ext/formal/basic-info", "update_basic_info.py", "-action set -path module_type -value '计数器'"]])
+RunSkillScript(commands=[["ext/formal/basic-info", "update_basic_info.py", "-action append -path ports.inputs -value '{name: clk, width: 1, signal_type: clock, desc: 主时钟}'"]])
 ```
 
 字段清单：
@@ -40,11 +36,11 @@ python3 .ucagent/skills/ext/formal/basic-info/scripts/update_basic_info.py -acti
 - `core_functions[]`：核心功能点
 - `correctness_requirements[]`：正确性要求
 - `clock_reset.clock_signal`：主时钟信号名；无时钟设计填空字符串
-- `clock_reset.clock_count`：时钟个数
+- `clock_reset.clock_count`：时钟个数；组合逻辑填 `0`
 - `clock_reset.clock_type`：单时钟、多时钟等
 - `clock_reset.cdc_note`：跨时钟说明
 - `clock_reset.reset_signal`：复位信号名；无复位设计填空字符串
-- `clock_reset.reset_type`：同步/异步
+- `clock_reset.reset_type`：同步/异步及高/低有效，无复位时填空字符串
 - `clock_reset.reset_init_state`：初始复位行为说明
 - `architecture.ascii_diagram`：ASCII 结构图
 - `architecture.datapath`：数据通路说明
@@ -72,7 +68,7 @@ basic_info:
   correctness_requirements: []
   clock_reset:
     clock_signal: ""
-    clock_count: ""
+    clock_count: 0
     clock_type: ""
     cdc_note: ""
     reset_signal: ""

@@ -17,7 +17,7 @@ backpressure、非法输入和 CDC 合同，并能通过当前工作流的综合
 - 组合逻辑必须对所有路径完整赋值，不产生意外 latch，也不依赖未初始化状态。
 - 时序状态只在 architecture 声明的 clock/reset 事件更新；reset 极性、同步语义和默认值必须一致。
 - 位宽、signedness、截断、扩展、舍入、饱和和溢出策略必须显式，不能依赖语言的隐式推断。
-- transaction 接受、ready/valid、backpressure 和输出有效周期必须与 Python reference 一致。
+- Python reference 与 RTL 的 transaction、ready/valid、backpressure 和有效输出均须满足同一合同。固定周期必须一致；合同仅规定上界时，两种实现各自满足上界。
 - 不在可综合源码中放置 delay、force/release、文件 I/O、仿真终止任务或测试激励。
 - 外部库实例使用稳定模块名、显式参数和显式端口；库内容只读。
 
@@ -49,10 +49,10 @@ sources: all files match the CurrentTips source glob
 libraries: only declared read-only library directories are referenced
 ports: every architecture port has exact direction, width, and signedness
 clock_reset: edges, polarity, synchrony, and reset values match architecture
-transactions: acceptance, latency, backpressure, and valid timing match the Python reference
+transactions: both implementations meet the same acceptance, latency, backpressure, and valid timing contract
 numeric_behavior: extension, truncation, rounding, saturation, and overflow are explicit
 synthesis: no latch, delay, force/release, file I/O, or simulation-only task
-tests: the shared Python tests pass through Check/Complete in RTL mode
+tests: the shared unit tests pass independently against the Python reference and RTL
 deviations: every intentional coding-standard deviation has one local rationale comment
 ```
 

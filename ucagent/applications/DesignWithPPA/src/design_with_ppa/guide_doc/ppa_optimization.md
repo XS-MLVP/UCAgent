@@ -30,8 +30,8 @@ Check/Complete 生成的报告、曲线和性能数据。
 变化写成优化收益。
 
 工作流使用固定 `relative=1e-6`、`absolute=1e-12` 容差。frequency/throughput 越大越好，
-delay/latency/area/power 越小越好。候选必须满足全部硬目标，所有可比主指标相对上一
-accepted 版本均不退化，并且至少一项严格改善。功能或性能测试失败时先修复当前语言源码；
+delay/latency/area/power 越小越好。候选必须满足比较条件、全部硬目标和下文的接受门禁。
+功能或性能测试失败时先按诊断修复；
 这类失败不是 PPA 平台期，不消耗连续无改善次数。未满足 Spec 硬性能目标的完整候选也必须
 继续修正，不能用它证明没有优化空间。`Check` 返回 accepted/rejected、相对上一 accepted、
 base 和当前 best 的逐项指标变化及下一步，之后再次调用
@@ -57,18 +57,17 @@ accepted 的版本确定，rejected candidate 永远不能成为交付版本。
 `hard_performance_target_failed` 拒绝。best 版本在同一组保护类别上按 Pareto
 支配关系从全部完整 accepted 版本中确定。
 
-最终曲线还提供一个单一的 `ppa.selection_score`，用于在通过上述门禁的 accepted 版本中
-排序并标识 best。base 的 score 固定为 `1.0`，越大越好，计算式为
+最终曲线还提供一个单一的 `ppa.selection_score`，用于对 accepted 版本作诊断性排名。
+实际交付以保护类别上的 Pareto 选择为准。base 的 score 固定为 `1.0`，越大越好，计算式为
 `timing_efficiency^w_t * area_efficiency^w_a * power_efficiency^w_p`：时序主指标为
 frequency 时取 `current/base`，为 critical delay 时取 `base/current`；面积和功耗都取
 `base/current`。指数由 `design_with_ppa.score_weights` 配置（`timing`、`area`、`power`
 三个键，默认各 `1.0`；设为 `0` 表示把该维度移出 score）。自定义功能性性能指标
-（latency/throughput）不设权重：性能维度只由 frequency/critical delay 体现，它与自定义
-性能指标呈确定的线性关系，加权即重复计权。frequency 与 critical delay 是等价时序指标，
+（latency/throughput）不进入该 score，仍单独参与硬目标与接受判定。frequency 与 critical delay 是等价时序指标，
 只能选其中一个，不能重复计权。若面积、功耗或
 时序值不是正有限数，score 必须标为 unavailable，不能伪造一个数值。rejected 版本可以显示
 诊断 score，便于观察 tradeoff，但不具备 best 选择资格；功能、硬目标、可比性和接受
-门禁不能被高 score 抵消。score 相同的 eligible 版本选择编号最新者。
+门禁不能被高 score 抵消。诊断排名同分时按编号取最新版本。
 
 ## 完整候选假设示例
 

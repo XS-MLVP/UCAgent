@@ -1,64 +1,43 @@
 
-# Result Analysis and Process Summary
+# Check the ToffeeUT delivery report
 
-After verification is complete, review the stage status, test reports, and generated files simultaneously. A stage displaying as completed only indicates that the stage's Checker has passed; whether the DUT contains defects must still be determined by combining test assertions, failure logs, and Bug evidence.
+After full verification, open `docs/Report.md` to find out what ran, which tests failed and which requirements remain unverified. If you have the simulation report `coverage.html` open, follow the [four Adder tests](adder_lab.md) to read its charts.
 
-## Workspace Structure
+## 1. Locate the delivery {#workspace-structure}
 
-The normal-mode example uses `workspace/Adder/` as its workspace:
+**For a task submitted through Global**, start with the [accepted snapshot for that execution](first_verification.md#read-delivery). Ask in the Global conversation, substituting your own task ID:
 
-```text
-workspace/Adder/
-├── Adder/                   # RTL and independent requirements
-├── guide_doc/               # Runtime guidance
-├── ut_project/
-│   ├── docs/                # Specifications, issues, and delivery reports
-│   ├── dut/Adder/           # Compiled native DUT package
-│   ├── tests/               # Test cases
-│   └── results/             # Build and test evidence
-└── .ucagent/                # Configuration snapshots, history, and runtime state
-```
+> Check the accepted report for task-1. What ran, which tests did not pass, and which requirements are still unverified? Include the execution ID, run ID and report path.
 
-Here `workspace/Adder/` is an explicitly selected single project, not an extra wrapper added by UCAgent. In multi, inspect each Super’s `output/task-*/workspace/` inside its project. Web Projects uses the same layout; see [Project Workspaces](../02_usage/15_workspaces.md).
+**For a direct launch**, open `ut_project/docs/Report.md` in the [task workspace](../04_case/toffee_ut/project.md#workspace). The same directory holds the machine-readable `delivery-summary.json`. If you [selected specific stages](../04_case/toffee_ut/ut.md#scope), make sure delivery was in scope before relying on a report that could be from an earlier task.
 
-## Key Artifacts
+## 2. Check what ran {#key-artifacts}
 
-- `guide_doc/`: Runtime reference documents and format examples. It guides the Agent in writing artifacts; it is not a test result and should not be used as verification evidence.
-- `ut_project/docs/spec/`: Design evidence, verification scope, scenarios, and checkpoints.
-- `ut_project/results/`: Build logs, actual test runs, and signed receipts. Each run's `cases.json` records per-case outcomes. Use the receipt to identify the coverage and waveforms that were collected.
-- `ut_project/docs/README.md` and `ut_project/docs/delivery-summary.json`: The overview and machine-readable summary generated at delivery.
-- `.ucagent/runtime_config.json`: Resolved non-sensitive runtime configuration, read by Skill and other runtime scripts; do not write API Keys into it.
+The generated Markdown report is in Chinese. Use the field names in `delivery-summary.json` to look up the same evidence.
 
-See the [ToffeeUT user guide (Chinese)](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md) for workflow selection, artifact layout, and evidence locations.
+1. Follow the run link near the top of the report or read the `run` field in the JSON summary. It identifies one simulation, such as `results/<run-id>`. One task can have many runs. Check [the records for the referenced run](../04_case/toffee_ut/project.md#run-files).
+2. Check `full_selection` in the JSON summary. `true` means the run selected all registered tests. It says nothing about whether every test passed or every requirement was verified.
+3. In the report's FG / FC / CK table, trace a functional group (FG) to a feature requirement (FC) and checkpoint (CK). The ratio counts how many planned checks were compared, including failed comparisons, with each check counted once. Review the checkpoint result and the evidence gaps listed below the table.
+4. Find the exact pytest node ID, including any parameters in brackets, in the per-case details near the end of the report. Use its case reference (such as C1) to find the corresponding issue report (CASE) in the issue table above.
 
-## Recommended Review Order
+For example, suppose the plan calls for separate checks of the sum and the carry. Comparing the sum ten times still gives **1 / 2** until you check the carry. Once both have been compared, progress reads **2 / 2**. Check the checkpoint result to see whether they passed.
 
-1. Check `status` to confirm whether there are any incomplete or skipped stages.
-2. Open `receipt.json` and `cases.json` in the current run directory to confirm the test selection and distinguish infrastructure failures from reproducible DUT failures.
-3. For each failed case, return to the test code, RTL, and specification to check inputs, assertions, logs, and necessary waveform evidence.
-4. Review the delivery summary and the failed cases recorded under `ut_project/docs/bugs/open/`.
-5. After fixing, re-run the relevant tests and invoke `Check`; use `GoToStage` to return to a reached stage when backfilling is needed.
+If a test fails during the call phase but no individual comparison failed, start with `checkpoints_for_review` in `delivery-summary.json`. For example, if it lists `C1`, get the full node ID from `checkpoints.C1.unmapped_failures`. Check `phases.call.comparisons` in the same run's `cases.json` and read the failure log. The flag means the test shares a scenario with `C1`. It does not establish that a comparison for `C1` failed.
 
-## Preparing Your Own Task
+## 3. Read the delivery status {#read-the-delivery-status}
 
-Prepare at least:
+The report starts with the delivery status and run information. The `status`, `run` and `full_selection` fields in `delivery-summary.json` record the same values.
 
-```text
-<workspace>/
-└── <DUT>/
-    ├── <top>.v or .sv
-    └── README.md
-```
+| Delivery status | Meaning and next step |
+| --- | --- |
+| `FAIL` | At least one test node has status `FAIL`, `ERROR`, `XPASS` or `INCOMPLETE`. Find it in `failing_nodes` and [investigate the first mismatch](../04_case/toffee_ut/failures.md). |
+| `INCOMPLETE` | No such failing nodes, but gaps remain. Examples include unconfirmed requirements, missing scenarios, unmet coverage goals or `UNCERTAIN`, `SKIP` or `XFAIL` results. Review the evidence gaps listed after the verification progress table. |
+| `PASS` | The tests and evidence in scope meet the delivery criteria. The conclusion applies only to the current inputs, specification and verification scope. |
 
-The `<DUT>` directory can also contain auxiliary RTL, include files, reference models, and other requirement documents. Prepare the workspace as shown in [Normal Mode](02_normal_mode.md), then start it with `ucagent toffee-ut`. To submit a task from a conversation, see [Global Agent](../02_usage/13_global_agent.md).
+**Report status and workflow acceptance are separate.** An `INCOMPLETE` test node blocks the run receipt, while `ERROR`, `XPASS`, failed self-tests, and unresolved verification-environment failures block final delivery. By contrast, an accepted delivery can still contain a real DUT `FAIL`—in that case, [choose a review path](../04_case/toffee_ut/failures.md#next).
 
-## Verification Quality and Delivery
+## 4. Check coverage targets and delivery scope {#verification-quality-and-delivery}
 
-1. **Clarify the specification first.** Build the DUT `README.md` from independent specifications and verification requirements, covering interfaces, timing, boundaries, and acceptance criteria. A Code Agent can help organize it, but review it manually; current RTL behavior is not automatically the intended behavior.
-2. **Choose verification methods.** Determine whether reference models, Mock components, and UT/Formal workflows are appropriate. See the [workflow guide](05_architecture.md) for inputs and tools.
-3. **Close the loop on failures.** Run ToffeeUT and investigate each failure. Repair test infrastructure, retain evidence for reproducible DUT defects, and run regressions after fixes. Check specifications and assertions for suspected false positives; do not change expectations merely to obtain Pass.
-4. **Add independent verification.** Use Formal to cross-check suitable properties. Finding no further Bugs does not prove that no defects remain.
-5. **Check coverage targets.** Review functional and RTL code coverage, uncovered cases, and exclusions. If your project requires more than 99% code coverage, define the metric and substantiate it with actual reports. This is not a universal acceptance threshold or a substitute for functional correctness.
-6. **Package delivery evidence.** Include specification versions, scope, reproduction commands, report locations, known defects, and unverified areas so recipients can rerun the work.
-
-For stronger stage review, enable [LLM review](../02_usage/06_llm_check.md) and [human review](../02_usage/02_assit.md). Stage completion runs Checkers first, then enabled LLM Pass review, followed by required human confirmation. LLM suggestions after failures help repairs and do not replace rechecking.
+- **Functional coverage:** Compare `coverage`, `goal` and `covered` for each group in `functional_coverage.groups` in `delivery-summary.json`. For individual points, open the JSON file at `coverage_reports.functional` returned by a full `RunToffee()`. The path is relative to the project root.
+- **Native code coverage:** With line coverage review enabled, inspect `targets` in `CoverageInfo()` and review gaps and exclusions against the [configured thresholds](../04_case/toffee_ut/options.md).
+- **Handoff:** Include the specification revision, verified and unverified scope, reproduction commands, report locations and known defects. For reruns, supply the matching project and run records as well.

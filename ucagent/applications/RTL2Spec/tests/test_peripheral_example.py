@@ -61,7 +61,7 @@ def test_register_map_uses_captured_xiangshan_top(tmp_path, peripheral_example):
     ports = parse_ports(captured.read_text(), module)
     for replacement, rule in [('ByteCounter.sv:18', None), ('ByteCounter.sv:19', 'REGISTER_OFFSET'),
                               ('ByteCounter.preprocessed.sv:18', 'REGISTER_EVIDENCE')]:
-        issues = validate_contract(tmp_path, module, {'related_sources': []}, ports,
+        issues = validate_contract(tmp_path, module, {'schema_version': 2, 'related_sources': []}, ports,
                                    document.replace('ByteCounter.sv:18`', replacement + '`'), '', output_dir)
         if rule is None:
             assert not issues, issues

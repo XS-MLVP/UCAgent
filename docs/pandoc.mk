@@ -2,27 +2,30 @@
 # Pandoc PDF build config
 # =============================
 
-DOC := ucagent-doc
+DOC := ucagent
 VERSION := $(shell git describe --always --dirty --tags 2>/dev/null || git rev-parse --short HEAD)
 
-# Auto-generate SRCS by sorting filenames (by basename) with numeric prefixes
-SRCS := $(shell find docs/content -type f -name "*.md" ! -name "*.en.md" -print | sort)
+# Each guide is one top-level MkDocs section. Read its files in navigation
+# order without requiring MkDocs or Python in the Pandoc container.
+guide_sources = $(shell awk -v guide='$(1)' '/^nav:/ {nav=1; next} \
+  nav && /^[^[:space:]#]/ {exit} \
+  nav && /^  - / {selected=($$0 == "  - " guide ":")} \
+  selected && $$NF ~ /^content\/.*\.md$$/ {print "docs/" $$NF}' mkdocs.yml)
+USER_SRCS := $(call guide_sources,用户手册)
+DEVELOPER_SRCS := $(call guide_sources,开发者手册)
 
-# Auto-generate resource paths from directories containing images
-RESOURCE_DIRS := $(shell find docs/content -type f \( -name "*.png" -o -name "*.jpg" -o -name "*.jpeg" -o -name "*.svg" \) -exec dirname {} \; | sort -u | tr '\n' ':' | sed 's/:$$//')
-RESOURCE_PATH := .:docs:docs/content:$(RESOURCE_DIRS)
+# Rebuild the PDF when screenshots change as well as when text changes.
+IMAGES := $(shell find docs/content -type f \( -name "*.png" -o -name "*.jpg" -o -name "*.jpeg" -o -name "*.svg" \))
 
 # -------- Pandoc general parameters --------
 PANDOC_FLAGS += --from=markdown+table_captions+grid_tables+header_attributes+pipe_tables
-PANDOC_FLAGS += --table-of-contents --toc-depth=3
-PANDOC_FLAGS += --number-sections
-PANDOC_FLAGS += --metadata=title:"UCAgent 开发者手册"
+PANDOC_FLAGS += --table-of-contents --toc-depth=2
+PANDOC_FLAGS += --metadata-file=mkdocs.yml
 PANDOC_FLAGS += --metadata=subtitle:"$(VERSION)"
-# Search paths for images/resources after content relocation
-PANDOC_FLAGS += --resource-path=$(RESOURCE_PATH)
 PANDOC_FLAGS += --highlight-style=tango
 PANDOC_FLAGS += --filter pandoc-crossref
 PANDOC_FLAGS += --lua-filter=docs/pandoc/convert_md_links.lua
+PANDOC_FLAGS += --lua-filter=docs/pandoc/handbook.lua
 PANDOC_FLAGS += --lua-filter=docs/pandoc/auto_colwidth.lua
 PANDOC_FLAGS += --lua-filter=docs/pandoc/strip_emoji_for_latex.lua
 
@@ -32,8 +35,11 @@ PANDOC_FLAGS += --lua-filter=docs/pandoc/strip_emoji_for_latex.lua
 PDF_ENGINE ?= xelatex
 PANDOC_LATEX_FLAGS += --pdf-engine=$(PDF_ENGINE)
 PANDOC_LATEX_FLAGS += -V documentclass=ctexart
+PANDOC_LATEX_FLAGS += -V classoption=fontset=none
 PANDOC_LATEX_FLAGS += -V geometry:margin=2.2cm
 PANDOC_LATEX_FLAGS += -V mainfont="Noto Serif CJK SC"
+PANDOC_LATEX_FLAGS += -V CJKmainfont="Noto Serif CJK SC"
+PANDOC_LATEX_FLAGS += -V CJKsansfont="Noto Sans CJK SC"
 PANDOC_LATEX_FLAGS += -V colorlinks=true
 PANDOC_LATEX_FLAGS += -V linkcolor=blue
 PANDOC_LATEX_FLAGS += -V urlcolor=cyan
@@ -48,5 +54,8 @@ PANDOC_LATEX_FLAGS += -V fig-pos=H
 # -------- Twoside print (optional) --------
 ifneq ($(TWOSIDE),)
 	PANDOC_LATEX_FLAGS += -V twoside
-	DOC := $(DOC)-twoside
+	PDF_SUFFIX := -twoside
 endif
+
+USER_PDF := $(DOC)-user-guide$(PDF_SUFFIX).pdf
+DEVELOPER_PDF := $(DOC)-developer-guide$(PDF_SUFFIX).pdf

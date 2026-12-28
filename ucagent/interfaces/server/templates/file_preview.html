@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en" class="workspace-view-page">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{ name }}</title>
+<link rel="icon" type="image/svg+xml" href="/static/share/ucagent-favicon.svg">
+<script src="{{ theme_script }}"></script>
+<script>window.UCAgentShell.initTheme();</script>
+<link rel="stylesheet" href="/static/highlight-atom-one-dark.min.css">
+{% for url in stylesheets %}<link rel="stylesheet" href="{{ url }}">
+{% endfor %}
+<script src="/static/highlight.min.js" defer></script>
+<script src="/static/marked.min.js" defer></script>
+<script src="/static/share/file-preview.js" defer></script>
+</head>
+<body class="file-preview-page">
+<header>
+  <h1>{{ path }}</h1>
+  <div id="workspace-view-actions">
+    <a id="file-preview-raw" href="{{ raw_url }}">Open raw file</a>
+  </div>
+</header>
+<script>window.UCAgentShell.mountThemeToggle('#workspace-view-actions');</script>
+<main id="file-preview" data-path="{{ path }}" data-kind="{{ kind }}" data-extension="{{ extension }}" data-sub-root="{{ sub_root }}">
+  <p>Loading preview…</p>
+</main>
+</body>
+</html>

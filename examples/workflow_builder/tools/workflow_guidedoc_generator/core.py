@@ -24,7 +24,7 @@ class GuideDocGenerationError(RuntimeError):
 USER_DOCUMENT_RULES = {
     "docs/README.md": ("文档地图", "快速入口"),
     "docs/01快速启动.md": ("make configure", "make check", "make run"),
-    "docs/02输入输出.md": ("input/<TARGET>/", "output/<TARGET>/", "metadata/", "checksums.sha256"),
+    "docs/02输入输出.md": ("input/<TARGET>/", "output/<TARGET>/"),
     "docs/03步骤及检查.md": ("阶段", "Checker", "检查"),
     "docs/04开发者文档-tools.md": ("源码", "关键代码分析", "测试"),
     "docs/05开发者文档-checkers.md": ("源码", "关键代码分析", "测试"),
@@ -182,8 +182,19 @@ def validate_guidedoc_specs(workflow_root: str | Path, spec_paths: list[str]) ->
 
 
 def generate_guidedocs(workflow_root: str | Path, spec_paths: list[str], update_config: bool = True) -> list[Path]:
+    """Verify registrations before writing documents, then register only generated GuideDoc paths."""
     root = Path(workflow_root).resolve()
     specs = validate_guidedoc_specs(root, spec_paths)
+    register = update_config and any(spec.get("document_type", "guide_doc") == "guide_doc" for spec in specs)
+    if register:
+        config_path = root / "config.yaml"
+        config = _load(config_path)
+        options = config.get("runtime_options")
+        docs = options.get("guide_docs") if isinstance(options, dict) else None
+        if not isinstance(docs, list) or any(not isinstance(path, str) or not path.strip() for path in docs):
+            raise GuideDocGenerationError(
+                "GUIDEDOC-GEN-CONFIG-001: config.yaml runtime_options.guide_docs must be a list of nonempty paths"
+            )
     outputs: list[Path] = []
     for spec_text, spec in zip(spec_paths, specs):
         output_rel = spec["output"]
@@ -191,6 +202,7 @@ def generate_guidedocs(workflow_root: str | Path, spec_paths: list[str], update_
         spec_rel = spec_path.relative_to(root).as_posix()
         spec_sha256 = hashlib.sha256(spec_path.read_bytes()).hexdigest()
         lines = [
+            "",
             f"# {spec['title']}",
             "",
             f"<!-- GENERATED-FROM: {spec_rel} -->",
@@ -202,24 +214,10 @@ def generate_guidedocs(workflow_root: str | Path, spec_paths: list[str], update_
         output = _safe(root, output_rel)
         _write_text(root, output, "\n".join(lines).rstrip() + "\n")
         outputs.append(output)
-    guide_outputs = [
-        output
-        for spec, output in zip(specs, outputs)
-        if spec.get("document_type", "guide_doc") == "guide_doc"
-    ]
-    if update_config and guide_outputs:
-        config_path = root / "config.yaml"
-        config = _load(config_path)
-        docs = config.setdefault("guide_docs", [])
-        if isinstance(docs, dict):
-            docs = docs.setdefault("GeneratedGuideDocs", [])
-        if not isinstance(docs, list):
-            raise GuideDocGenerationError(
-                "GUIDEDOC-GEN-CONFIG-001: config.yaml guide_docs or guide_docs.GeneratedGuideDocs must be a list"
-            )
-        for output in guide_outputs:
+        if register and spec.get("document_type", "guide_doc") == "guide_doc":
             rel = output.relative_to(root).as_posix()
             if rel not in docs:
                 docs.append(rel)
+    if register:
         _write_text(root, config_path, yaml.safe_dump(config, allow_unicode=True, sort_keys=False, indent=2))
     return outputs

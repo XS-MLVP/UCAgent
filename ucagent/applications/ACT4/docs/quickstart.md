@@ -77,7 +77,7 @@ act4-status output/act4-first
 
 ## 查看结果
 
-`all_completed: true` 表示工作流阶段完成，不代表所有测试通过或所有场景都已覆盖。在 `output/act4-first/act4_assets/` 下：
+`all_completed: true` 表示工作流阶段完成，不代表所有测试通过或所有场景都已覆盖。打开 `act4-status` 返回的 `workspace` 下的 `act4_assets/`，例如 `output/act4-first/task-1@Zicfiss@act4@privileged-suite-generation/act4_assets/`：
 
 - 自己核对：打开 `final.md`，先看结论和限制，再看资产清单和 **PR index**。无需改动时可以没有 PR。
 - 交给同事：发送 `Zicfiss-expert-review.zip`。按[专家审核步骤](generation.md#专家如何审核)核对单份补丁的验证证据。

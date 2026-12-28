@@ -1,7 +1,7 @@
 
 # ACT4 生成验收指南
 
-按当前阶段 reference_files 阅读验收要求；Check 用于发现具体问题，Complete 用于推进阶段。
+按当前阶段的 `reference_files` 阅读验收要求。`Check` 用来定位问题、执行该阶段明确提供的操作或推进审查批次；验收完成后用 `Complete` 进入下一阶段。
 完整资产示例和共同操作见 `guide_doc/act4_generation_guide.md`。
 
 ## 共同验收
@@ -14,7 +14,7 @@
 | 缺项补全 | 从规范规划并实现缺失资产、免费模型/适配器及环境，验证真实结果 | [Generation completion](act4_generation_completion_checker.md) |
 | 九类资产 | 按范围复用、生成、修复或报告；变更归属、类别验证、依赖补丁和最终 checklist | [Asset checklist](act4_asset_checklist_checker.md) |
 | 原生资产 | 计划、规则/参数、CTP、coverage 与必要生成源码 | [Native assets](act4_native_assets_checker.md) |
-| 原生运行 | 贡献集隔离重生成、hooks、CTP、编译与运行 | [Native validation](act4_native_validation_checker.md) |
+| 原生运行 | 贡献集隔离重生成、hooks、CTP、编译、运行及所选 Sail 配置的覆盖率证据 | [Native validation](act4_native_validation_checker.md) |
 | 文件清单 | 贡献集合、基线、文件分类和保护边界 | [File manifest](act4_file_manifest_checker.md) |
 | 最终报告 | 可导航索引、真实结果和贡献补丁 | [Final report](act4_final_report_checker.md) |
 

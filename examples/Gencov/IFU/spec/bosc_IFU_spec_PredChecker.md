@@ -37,13 +37,13 @@
 对涉及文件进行简要说明。
 
 文件列表：
-- `bosc_IFU/chisel/PredChecker.scala` PredChecker模块主文件
+- [`PredChecker.scala`](../chisel/PredChecker.scala) PredChecker 模块主文件
   - `class PredChecker` - 预译码检查模块主类
   - `class PredCheckerIO` - 预译码检查模块接口
   - `class PredCheckerReq` - 请求Bundle
   - `class PredCheckerResp` - 响应Bundle（包含S1Out和S2Out）
 
-- `bosc_IFU/chisel/Bundles.scala` 相关数据结构定义
+- [`Bundles.scala`](../chisel/Bundles.scala) 相关数据结构定义
   - `PreDecodeFaultType` - 预译码错误类型枚举
   - `PredCheckRedirect` - 预译码检查重定向信息
 

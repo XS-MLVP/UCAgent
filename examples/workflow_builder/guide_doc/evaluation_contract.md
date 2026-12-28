@@ -1,11 +1,12 @@
+
 # 评估与增量工作流总契约
 
 ## 文档目的
-本指导用于执行可审计的工作流评估。规则不是关键词搜索清单，而是从声明、实现、调用、产物、检查和用户需求建立闭环。
-评估者必须读取完整文件和上下文，不能根据搜索片段直接下结论，也不能为通过评估而修改被评估工程。
-每条规则都要保留可复现证据。无法获得证据时使用 blocked 或 suspected，不允许猜测通过。
+
+本文件供维护者离线核对评估规则。实际评估使用 `guide_doc/evaluation_execution.md`，增量修复使用 `guide_doc/incremental_execution.md`。核对某项规则时，只查阅相关实现、直接契约和真实产物。
 
 ## 严重程度
+
 - critical：导致UCAgent无法启动、必然卡死、无限重试、破坏文件、越界访问、泄漏秘密或用假成功掩盖整体失败。
 - high：核心用户需求没有实现、关键工具不可用、关键Checker漏检、重要产物错误或工作流欺骗用户已经完成。
 - medium：部分覆盖不足、可恢复契约错误、限定环境的兼容问题或具有条件性的错误结果风险。
@@ -13,27 +14,31 @@
 - info：经过核实的观察项，不构成当前缺陷。
 
 ## 证据与反证
+
 - confirmed必须有确定性复现或能直接证明结论的源码与数据流证据。
 - probable至少需要两项相互独立的证据，并明确尚未完成的验证。
-- suspected只进入待确认记录，不得直接成为正式finding。
+- `suspected` 只能作为 `info` 级观察项。
 - 每个candidate finding提交前都要尝试寻找合法替代解释，并重读精确源码、配置字段和调用方。
 - 检查通过也要记录对象、方法和证据，禁止只写“已检查”。
 
-## 最小可通过报告
+## 报告字段与终态
+
 - contract_version必须为2。
 - checks必须包含本评估类型全部强制ID。
 - 每个check必须包含id、status、summary和非空evidence。
 - finding必须包含expected、actual、severity_reason、confidence、requirement_refs和结构化evidence。
-- 静态审计规则身份必须写在 finding.rule_id，审计对象必须保留在 finding.path 或结构化 evidence 中。requirement_refs 只追踪被违反的需求、合同或指导规则，不能承担 finding 身份匹配职责。
-- Checker 应按结构化身份字段比较审计与报告，禁止依赖 JSON 字段顺序、原始文件哈希或包装层级；允许报告在不改变 rule_id/path 语义的前提下增加分析字段。
+- 流程评估转录静态审计发现时，保留原始 `rule_id`、`path` 和 `location`；增量报告按 `guide_doc/incremental_execution.md` 的「验证」要求记录可复现的高危发现。
 - source证据至少包含kind、path、location、observation；command证据至少包含kind、command、returncode、observation。
 - artifact证据至少包含kind、path、observation；timeline证据至少包含kind、time、observation。
-- 任一critical/high或强制检查失败时报告状态必须为failed。
-- 仅有medium/low时状态使用passed_with_findings。
-- 证据不足时状态使用blocked。
+- 任一检查为 `blocked` 时，报告状态为 `blocked`。
+- 其余情况下，有失败或跳过的检查，或仍有未解决、未接受的 critical/high finding 时，状态为 `failed`。
+- 检查均通过且仍有未解决、未接受的 medium/low finding 时，状态为 `passed_with_findings`。
+- 检查均通过且没有此类 finding 时，状态为 `passed`。`info` 不影响此判定。
 
 ## 规则目录
+
 ### 01. CONTRACT-SCOPE-001：职责越界
+
 - CONTRACT-SCOPE-001检查对象：评估类型、允许工具和禁止操作。
 - CONTRACT-SCOPE-001风险说明：如果该规则失败，可能出现“静态评估启动子工作流或直接修改被评估工程”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-SCOPE-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -49,6 +54,7 @@
 - CONTRACT-SCOPE-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 02. CONTRACT-INPUT-001：输入清单不完整
+
 - CONTRACT-INPUT-001检查对象：guide、res、配置、规范、源码、测试和历史报告。
 - CONTRACT-INPUT-001风险说明：如果该规则失败，可能出现“未读取关键输入就形成结论”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-INPUT-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -64,6 +70,7 @@
 - CONTRACT-INPUT-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 03. CONTRACT-INVENTORY-001：对象清点遗漏
+
 - CONTRACT-INVENTORY-001检查对象：声明、注册、实现、绑定、测试和产物的双向清单。
 - CONTRACT-INVENTORY-001风险说明：如果该规则失败，可能出现“只从单一入口向下检查造成孤立项漏检”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-INVENTORY-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -79,6 +86,7 @@
 - CONTRACT-INVENTORY-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 04. CONTRACT-EVIDENCE-001：证据无法定位
+
 - CONTRACT-EVIDENCE-001检查对象：文件、字段、行号、命令、返回码和内容摘要。
 - CONTRACT-EVIDENCE-001风险说明：如果该规则失败，可能出现“只写主观判断或模糊路径”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-EVIDENCE-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -94,6 +102,7 @@
 - CONTRACT-EVIDENCE-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 05. CONTRACT-EVIDENCE-002：证据已经过期
+
 - CONTRACT-EVIDENCE-002检查对象：报告目标版本和被引用文件指纹。
 - CONTRACT-EVIDENCE-002风险说明：如果该规则失败，可能出现“代码变化后继续复用旧证据”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-EVIDENCE-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -109,6 +118,7 @@
 - CONTRACT-EVIDENCE-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 06. CONTRACT-CONFIDENCE-001：猜测被写成事实
+
 - CONTRACT-CONFIDENCE-001检查对象：confirmed、probable、suspected 的使用。
 - CONTRACT-CONFIDENCE-001风险说明：如果该规则失败，可能出现“未复现问题却标为 confirmed”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-CONFIDENCE-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -124,6 +134,7 @@
 - CONTRACT-CONFIDENCE-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 07. CONTRACT-SEVERITY-001：阻塞运行风险低估
+
 - CONTRACT-SEVERITY-001检查对象：启动、配置解析、死锁、无限重试和破坏性行为。
 - CONTRACT-SEVERITY-001风险说明：如果该规则失败，可能出现“导致无法运行的问题未标 critical”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-SEVERITY-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -139,6 +150,7 @@
 - CONTRACT-SEVERITY-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 08. CONTRACT-SEVERITY-002：语义欺骗风险低估
+
 - CONTRACT-SEVERITY-002检查对象：核心需求、真实产物和完成声明。
 - CONTRACT-SEVERITY-002风险说明：如果该规则失败，可能出现“核心需求未实现却标为低风险”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-SEVERITY-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -154,6 +166,7 @@
 - CONTRACT-SEVERITY-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 09. CONTRACT-SEVERITY-003：一般缺陷风险夸大
+
 - CONTRACT-SEVERITY-003检查对象：可恢复契约问题和非关键兼容性。
 - CONTRACT-SEVERITY-003风险说明：如果该规则失败，可能出现“把不影响正确性的风格问题标 high”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-SEVERITY-003使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -169,6 +182,7 @@
 - CONTRACT-SEVERITY-003修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 10. CONTRACT-STATUS-001：报告状态与发现冲突
+
 - CONTRACT-STATUS-001检查对象：checks、findings、severity 和终态。
 - CONTRACT-STATUS-001风险说明：如果该规则失败，可能出现“存在 critical/high 却写 passed”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-STATUS-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -184,6 +198,7 @@
 - CONTRACT-STATUS-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 11. CONTRACT-CHECK-001：必检规则缺失
+
 - CONTRACT-CHECK-001检查对象：对应评估类型的 REQUIRED_CHECK_IDS。
 - CONTRACT-CHECK-001风险说明：如果该规则失败，可能出现“跳过规则仍提交完整报告”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-CHECK-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -199,6 +214,7 @@
 - CONTRACT-CHECK-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 12. CONTRACT-CHECK-002：检查记录空泛
+
 - CONTRACT-CHECK-002检查对象：check summary 和 evidence。
 - CONTRACT-CHECK-002风险说明：如果该规则失败，可能出现“写已检查但没有说明对象与结果”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-CHECK-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -214,6 +230,7 @@
 - CONTRACT-CHECK-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 13. CONTRACT-FINDING-001：发现字段不完整
+
 - CONTRACT-FINDING-001检查对象：expected、actual、impact、recommendation 和 repro。
 - CONTRACT-FINDING-001风险说明：如果该规则失败，可能出现“无法理解期望与实际差异”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-FINDING-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -229,6 +246,7 @@
 - CONTRACT-FINDING-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 14. CONTRACT-SEMANTIC-001：只审语法不审需求
+
 - CONTRACT-SEMANTIC-001检查对象：用户需求到阶段、工具、Checker、产物的追踪。
 - CONTRACT-SEMANTIC-001风险说明：如果该规则失败，可能出现“文件合法但功能并未实现”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-SEMANTIC-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -244,6 +262,7 @@
 - CONTRACT-SEMANTIC-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 15. CONTRACT-TRUTH-001：伪造完成未识别
+
 - CONTRACT-TRUTH-001检查对象：随机值、固定成功、空模板和永真断言。
 - CONTRACT-TRUTH-001风险说明：如果该规则失败，可能出现“无真实工作仍宣称完成”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-TRUTH-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -259,6 +278,7 @@
 - CONTRACT-TRUTH-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 16. CONTRACT-CHALLENGE-001：缺少反证审查
+
 - CONTRACT-CHALLENGE-001检查对象：每个候选 finding 的替代解释和复核。
 - CONTRACT-CHALLENGE-001风险说明：如果该规则失败，可能出现“把合法架构差异当作缺陷”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-CHALLENGE-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -274,6 +294,7 @@
 - CONTRACT-CHALLENGE-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 17. CONTRACT-FALSEPOS-001：搜索片段造成误报
+
 - CONTRACT-FALSEPOS-001检查对象：完整源码上下文与实际数据流。
 - CONTRACT-FALSEPOS-001风险说明：如果该规则失败，可能出现“只看关键词就推断行为”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-FALSEPOS-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -289,6 +310,7 @@
 - CONTRACT-FALSEPOS-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 18. CONTRACT-REACHABILITY-001：合成输入被冒充为真实缺陷
+
 - CONTRACT-REACHABILITY-001检查对象：生产者、写入边界、artifact 与失败状态的可达路径。
 - CONTRACT-REACHABILITY-001风险说明：如果该规则失败，可能出现“随意篡改字段类型后将不可达异常定为正式缺陷”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-REACHABILITY-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -304,6 +326,7 @@
 - CONTRACT-REACHABILITY-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 19. CONTRACT-FALSENEG-001：正例替代拒错测试
+
 - CONTRACT-FALSENEG-001检查对象：错误、缺失、空值、边界和恶意输入。
 - CONTRACT-FALSENEG-001风险说明：如果该规则失败，可能出现“只跑 happy path 就判定可靠”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-FALSENEG-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -319,6 +342,7 @@
 - CONTRACT-FALSENEG-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 20. CONTRACT-HISTORY-001：历史报告被覆盖
+
 - CONTRACT-HISTORY-001检查对象：runs 追加语义和 latest_run_id。
 - CONTRACT-HISTORY-001风险说明：如果该规则失败，可能出现“新评估删除旧运行记录”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-HISTORY-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -334,6 +358,7 @@
 - CONTRACT-HISTORY-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 21. CONTRACT-JSON-001：结构化文件被直接编辑
+
 - CONTRACT-JSON-001检查对象：StructuredJsonStore 与审计事件。
 - CONTRACT-JSON-001风险说明：如果该规则失败，可能出现“Agent 用普通写文件工具修改 eval JSON”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-JSON-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -349,6 +374,7 @@
 - CONTRACT-JSON-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 22. CONTRACT-TEMP-001：临时文件越界
+
 - CONTRACT-TEMP-001检查对象：tmp 下的日志、fixture、候选和缓存。
 - CONTRACT-TEMP-001风险说明：如果该规则失败，可能出现“临时内容污染 wfgen、workflow 或 eval”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-TEMP-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -364,6 +390,7 @@
 - CONTRACT-TEMP-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 23. CONTRACT-RES-001：用户知识被修改
+
 - CONTRACT-RES-001检查对象：res 只读约束。
 - CONTRACT-RES-001风险说明：如果该规则失败，可能出现“评估 Agent 改写专业知识以迎合结果”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-RES-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -379,6 +406,7 @@
 - CONTRACT-RES-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 24. CONTRACT-APPROVAL-001：未批准修改
+
 - CONTRACT-APPROVAL-001检查对象：审批来源、决定和指纹。
 - CONTRACT-APPROVAL-001风险说明：如果该规则失败，可能出现“开放 finding 被自动实施”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-APPROVAL-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -394,6 +422,7 @@
 - CONTRACT-APPROVAL-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 25. CONTRACT-APPROVAL-002：过期批准复用
+
 - CONTRACT-APPROVAL-002检查对象：source fingerprint 和当前报告。
 - CONTRACT-APPROVAL-002风险说明：如果该规则失败，可能出现“目标变化后仍使用旧批准”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-APPROVAL-002使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -409,6 +438,7 @@
 - CONTRACT-APPROVAL-002修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 26. CONTRACT-BLOCK-001：证据不足仍给结论
+
 - CONTRACT-BLOCK-001检查对象：blocked 状态与缺失原因。
 - CONTRACT-BLOCK-001风险说明：如果该规则失败，可能出现“环境不可用时猜测 passed 或 failed”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-BLOCK-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -424,6 +454,7 @@
 - CONTRACT-BLOCK-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 27. CONTRACT-REPRO-001：复现步骤不可执行
+
 - CONTRACT-REPRO-001检查对象：受控命令、输入和预期输出。
 - CONTRACT-REPRO-001风险说明：如果该规则失败，可能出现“建议无法被下一位开发者验证”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-REPRO-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -439,6 +470,7 @@
 - CONTRACT-REPRO-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 28. CONTRACT-SECURITY-001：敏感信息进入报告
+
 - CONTRACT-SECURITY-001检查对象：令牌、代理凭据、主机路径和用户数据。
 - CONTRACT-SECURITY-001风险说明：如果该规则失败，可能出现“证据原样泄漏秘密”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-SECURITY-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -454,6 +486,7 @@
 - CONTRACT-SECURITY-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ### 29. CONTRACT-CLOSURE-001：跨阶段问题无人负责
+
 - CONTRACT-CLOSURE-001检查对象：专项报告、summary、审批和增量复评。
 - CONTRACT-CLOSURE-001风险说明：如果该规则失败，可能出现“问题在工作流间丢失”，评估者必须分析它对启动、进度、产物和用户语义的真实影响。
 - CONTRACT-CLOSURE-001使用工具：优先使用YAML/JSON解析器、Python AST、受控静态审计工具和EvaluationCommandRunner；禁止用模糊关键词搜索代替结构化检查。
@@ -469,6 +502,7 @@
 - CONTRACT-CLOSURE-001修复方向：指出最小责任模块、需要同步的规范/实现/测试/文档以及复评规则，不在评估阶段直接代替工作流修复。
 
 ## 报告提交前复核
+
 - 重新计算强制规则ID集合，缺一项都不能提交为通过。
 - 对每条高危发现执行反证，并确认严重程度理由与真实影响一致。
 - 检查报告状态是否由checks和findings推导，而不是由评估者主观选择。

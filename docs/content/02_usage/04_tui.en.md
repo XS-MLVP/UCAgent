@@ -1,62 +1,75 @@
 
-# TUI
+# Terminal user interface (TUI)
 
-## TUI (Interface and Operations)
+Use the terminal UI to monitor progress, read model and tool messages and enter commands. Pass `--tui` at launch or enter `tui` in the ordinary Console.
 
-UCAgent includes a built-in terminal user interface (TUI) based on Textual, designed for local interactive observation of task progress, message streams, and console output, as well as for directly entering commands (such as starting loops, querying state, invoking tools, and controlling services).
+## Identify your screen
 
-The sections below describe the single-Agent and Super/Sub execution UI. The Global home screen in multi mode has a conversation and an Agent tree with separate Super/Sub pages; see [Global Agent](13_global_agent.md) for navigation and attaching another terminal.
+- **Agents tree:** You are in the multi-agent interface. Talk to [Global](13_global_agent.md) or select an existing task to inspect progress.
+- **Mission and Console:** You are viewing execution details. If you came from the Agents tree, press `Esc` to return to Global. The single-mode view below shows how to inspect stages, run commands and control execution.
 
-### Interface Components
+From a second terminal, run `ucagent attach workspace/task-1@Adder@toffee-ut@ut` for an existing single project or `ucagent attach workspace` for Global. The attached window has its own draft, history and scroll position. Escape returns from a detail page. Ctrl-Q detaches from Global. Closing an attached window leaves the owner running. See [Global Agent](13_global_agent.md) for direct Super and Sub selection.
 
-The TUI interface components are illustrated in the figure below.
+## Interface Components
 
-![tui interface components](./tui-part.png)
+**Mission** on the left shows the current stage. **Message** on the right displays model and tool messages. **Console** at the bottom accepts commands and displays their output. The screenshot shows a manual input check before starting automatic verification with the OpenCode backend.
+
+![Single-task TUI showing the inventory stage in Mission and Adder RTL and specification paths in Console](../01_start/single-adder.png)
+
+To reproduce this view, [prepare a single workspace](../01_start/02_normal_mode.md#22-prepare-the-unit-testing-workspace) and run `ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single --backend opencode --tui` in a terminal in the project directory. Enter `tool_invoke UTProject {"action":"inspect"}` at the bottom. Check for `Adder/Adder.v` and `Adder/README.md` in the output, then enter `loop` to start model-driven verification. For a task already started in Global, open it from the **Agents** tree instead of starting another process.
 
 - Mission Panel (Left)
 
-  - Phase List: Displays the phases of the current task (index, title, phase skills (when skills are enabled), failure count, duration). Color meanings:
-    - Green: Completed phases
-    - Red: Current active phase
-    - Yellow: Skipped phases (displayed as "skipped")
-  - Changed Files: Recently modified files (including modification time and relative time, e.g., "3m ago"). More recent files are displayed in green.
+  - Stage list: Displays the index, title, stage skills (when enabled), failure count, and duration. Color meanings:
+    - Green: Unskipped stages before the current index; use `task_status` to check actual completion.
+    - Red: Current stage.
+    - Yellow: Skipped stages, marked `skipped`.
+  - Changed Files: Recently modified files in the output directory. More recent files are displayed in green.
   - Tools Call: Tool invocation status and counts. Busy tools are highlighted in yellow (e.g., SqThink(2)).
-  - Daemon Commands: List of commands running in the background (with start time and elapsed duration).
+  - Daemon Commands: Background operations in this session, with their start times and elapsed durations.
+  - Status: Agent statistics such as model, runtime, and context.
 
-- Status Panel (Top Right)
+- Message Panel (Right)
 
-  - Displays a summary of API and agent status, as well as current panel size parameters (useful for reference when adjusting the layout).
-
-- Messages Panel (Top Right Center)
-
-  - Real-time message stream with model replies, reasoning text or summaries published by the backend, tool output, and system prompts. CLI reasoning text starts with `[Thinking]`.
-  - Supports focus and scroll control. The panel title stays `Message`, including after history eviction. Queue overflow and long-line truncation retain their in-text notices.
+  - Live message stream with model replies, reasoning summaries exposed by the backend, tool calls, and system prompts. Reasoning text exposed by CLI backends starts with `[Thinking]`.
+  - Cyan `PROGRESS` means the current batch passed and the next one is ready. Red `FAIL` indicates an unmet check. Green `PASS` indicates a successful check.
+  - Supports focus and scroll control. The panel title stays `Message` even after older entries are trimmed; queue overflow and long-line truncation keep an inline omission notice.
 
 - Console (Bottom)
-  - Output: Area for command and system output, supporting paginated viewing. Its title stays `Console` after history eviction.
-  - Input: Command input line (default prompt "(UnityChip) "). Provides history, completion, and busy status indicators.
+  - Output: Area for command and system output, supporting paginated viewing. Its title stays `Console` after older entries are trimmed.
+  - Input: Command line (default prompt `(UnityChip)`) with history and completion. A spinner and command names show active foreground work.
+  - The status bar below the Console summarizes runtime, model, backend, speed, and idle time.
 
-The standalone TUI refreshes stage times every second. Super/Sub pages also advance an active stage clock from the latest snapshot while waiting for remote updates, and stop estimating when disconnected. Finished durations remain fixed. Stage-list polling does not read artifact history.
+ToffeeUT stage titles show the latest verified counts. For example, `[场景: 86 | 矩阵: 156]` means 86 scenarios and 156 matrix cells. During test implementation, `[场景: 43/86 | 本批: 3/10]` means 43 of 86 active scenarios have execution and required comparison evidence, including 3 of the 10 in the current batch. Verified failures count toward progress. See the full run’s PASS and FAIL counts for outcomes. Batch progress initializes on stage entry and updates on `Check` and `Complete`.
 
-Messages are processed every 0.1 seconds in slices of at most 8,192 characters and 128 newlines; pending text continues on later ticks. Messages retains at most 1,000 completed logical lines and 65,536 characters; each line, including the unfinished line, has a 4,096-character tail limit. Each Console category retains at most 1,000 replay segments and 65,536 characters, with up to 1,000 rendered lines; a direct append displays at most its final 8,192 characters and 128 lines. Pending display queues retain at most 262,144 characters and 4,000 chunks. Queue overflow keeps recent text and shows an in-text omission notice.
+The standalone TUI refreshes stage durations every second. Super/Sub pages advance an active stage timer from the latest snapshot while waiting for remote updates and stop estimating once disconnected. Completed stage durations stay fixed, and polling the stage list does not read artifact history.
 
-CLI task inputs use the same concise display previews as LangChain; the complete task context still goes to the model. JSON written by the user or read from a file remains literal task content.
+To keep the UI responsive, messages and console output are rendered in slices with bounded buffers:
 
-These limits apply to display and replay. They do not truncate model context, Check/Complete evidence, or original operation results. Heavy output may appear in batches, and scrolling history is finite. Automatic notifications for operation results exceeding 64 KiB show a retrieval hint; `GET /api/operations/{operation_id}` returns the complete result. A complete disk copy of ordinary display text depends on runtime log archival; the UI does not promise to retain all output. See [troubleshooting](14_troubleshooting.en.md#responsiveness-and-memory) for test log locations.
+- **Refresh cadence**: Messages render every 0.1 seconds in slices of up to 8,192 characters and 128 newlines; remaining text continues on subsequent ticks.
+- **Message buffer**: Keeps up to 1,000 completed lines and 65,536 characters; each line (including an unfinished line) keeps up to its last 4,096 characters.
+- **Console buffer**: Replay keeps up to 1,000 segments and 65,536 characters, with up to 1,000 rendered lines; a single direct append displays up to its final 8,192 characters and 128 lines.
+- **Pending queue**: Buffers up to 262,144 characters and 4,000 chunks; on overflow, it keeps recent text and inserts an omission notice.
 
-### Operations and Shortcuts
+CLI task inputs use the same concise display previews as LangChain while still sending the full context to the model. JSON entered by the user or read from a file is shown verbatim.
+
+These bounds apply only to UI rendering and scrollback—model context, Check/Complete evidence, and raw operation results remain intact. For results larger than 64 KiB, notifications include a retrieval hint; if the CMD API is enabled on that instance, fetch the full payload from `GET /api/operations/{operation_id}`. (`--tui` alone does not start HTTP; see [Runtime Control](10_runtime_control.md) to enable it.)
+
+Large outputs arrive in batches and scrollback is finite. Whether earlier output can be recovered from disk depends on runtime log archival; see [troubleshooting](14_troubleshooting.md#responsiveness-and-memory) for test log locations.
+
+## Operations and Shortcuts
 
 **Global Operations**
 
-- Enter: execute a registered command. `quit/exit/q` or Ctrl+Q only leaves TUI; tasks and services keep running. Use `shutdown` to close the instance.
+- Enter: execute a registered command. In the **single TUI**, `quit/exit/q` or Ctrl+Q returns to Console while tasks and services keep running. Use `shutdown` to close the instance.
+- On the **Global home screen**, Ctrl+Q returns to Console and `/quit` exits the Global process (bare `q`, `quit`, and `exit` are sent as chat messages). On a **Super/Sub detail screen**, both Esc and `/quit` return to the parent screen.
 - Ctrl+C: request cancellation of this session's foreground operation. Idle Ctrl+C leaves the UI open.
 - Esc:
-  - If browsing Messages history, exits manual scrolling and returns to the end;
-  - If Output is in paginated view, exits pagination;
-  - If the help panel is open, closes the help panel;
-  - Otherwise, clears the input line and focuses on the bottom input box.
-- Tab: Command completion; press Tab again to cycle through candidates.
-- Shift+Left: Clears the input line.
+  - Closes the help panel if it is open.
+  - Returns to the latest message when the Message panel has focus.
+  - In a single task, clears the draft when the input line has focus, even while paging.
+- Tab: Focus the input or complete the command. Press repeatedly to browse candidates. Shift+Tab moves to the previous focusable widget.
+- Shift+Left / Shift+Right: Select text when the input line has focus. With output focus, Shift+Right clears the display but does not delete log files.
 
 **Panel Resizing**
 
@@ -67,12 +80,11 @@ These limits apply to display and replay. They do not truncate model context, Ch
 **Console Operations**
 
 - Up / Down:
-  - If Output is in paginated mode, used for page navigation;
+  - If Output is in paginated mode, scrolls the output;
   - Otherwise, used for command history navigation (places historical commands into the input line, which can be edited and executed with Enter).
 - PageUp / PageDown: Pages through the Console Output.
-- Shift+Right: Clears the Console Output.
 
-Pagination Mode Note: When Output enters paginated viewing, a prompt "PageUp/PageDown: scroll, Esc: exit" appears at the bottom. Esc exits pagination and returns to the input state.
+Press PageDown to the end to resume following the latest output and keep your draft. See [Global Agent](13_global_agent.md) for Esc behavior on Super/Sub pages.
 
 **Messages Panel Operations**
 
@@ -84,59 +96,50 @@ Pagination Mode Note: When Output enters paginated viewing, a prompt "PageUp/Pag
 - Ctrl+T: Opens the theme selector dialog. Press Enter to confirm the selected theme, or Esc to cancel and restore the original theme.
 - F1: Shows/hides the shortcut key help panel.
 
-In TUI, `q/quit/exit` and Ctrl+Q detach the view and return to Console while all tasks and services keep running. Enter `tui` to reattach the same session. Use `shutdown` to close the instance. In ordinary Console, `q/quit/exit` still closes the instance. Empty Enter does nothing in TUI; Ctrl+C cancels the latest active foreground task and leaves an idle view open.
+After leaving TUI, enter `tui` in the same Console to reopen the view. In ordinary Console, `q`, `quit`, and `exit` close the instance. Pressing Enter on an empty TUI input does not repeat the previous command.
 
-### Commands and Usage
+## Commands and Usage
 
-- Regular Commands: Type directly and press Enter, e.g., loop, tui, help, etc. (handled by the shared command registry).
+- Commands: Type a command such as `loop`, `task_status`, `current_tips`, or `help`, then press Enter.
 - History Commands: Use Up / Down to select a historical command, then press Enter to execute.
-- Clear Screen: Type clear and press Enter to clear only the Output (does not affect message records).
-- Background commands: append `&` to mark work as background for this session; completion appears in Output. This does not increase model concurrency, and Ctrl+C targets active foreground work only.
-- Run a system command explicitly with `shell <command>`. Unknown commands are rejected; Python expression execution is unavailable.
+- Clear output: Enter `clear` to clear Console Output while keeping the Message panel and log files.
+- Background commands: Append `&` to run work in the background for this session; completion notices appear in Output. This does not increase model concurrency, and Ctrl+C still targets active foreground work only.
+- System commands: Run shell commands explicitly with `shell <command>`. Unknown commands fail with an error; Python expression evaluation is not supported.
 - Active operations appear above the command input. `list_demo_cmds` lists configured example commands.
 
 See [Runtime Control](10_runtime_control.md) for JSON arguments, service controls, operation queries, and instance shutdown.
 
-#### Message Configuration (messages_config)
+### Message Configuration (messages_config)
 
-- Purpose: View or adjust the message compression strategy during runtime. The token limit and message count limit are two independent trigger conditions; exceeding either one triggers compression.
-- Commands:
-  - messages_config to view the current configuration
-  - messages_config <key> <value> to set a configuration item
-- Configurable Items:
-  - max_tokens: The estimated context token limit that triggers compression; set to `0` to disable this condition
-  - max_keep_msgs: The context message count limit that triggers compression; set to `0` to disable this condition
-  - max_summary_tokens: The output token limit for the summary model, must be greater than `0`
-  - tail_keep_msgs: The number of most recent messages to keep as-is after each compression
-- Examples:
-  - messages_config
-  - messages_config max_keep_msgs 200
-  - messages_config max_tokens 131072
+With LangChain, use `messages_config` to view settings and `messages_config <key> <value>` to adjust compression for the current instance. LangChain compresses history when either enabled threshold is exceeded.
+
+- `max_tokens`: Estimated context token limit; `0` disables this trigger.
+- `max_keep_msgs`: Context message-count limit; `0` disables this trigger.
+- `max_summary_tokens`: Maximum output tokens per summary; must be positive.
+- `tail_keep_msgs`: Number of recent messages kept unchanged after compression. It cannot exceed `max_keep_msgs` when that limit is enabled.
+
+```text
+messages_config
+messages_config max_keep_msgs 200
+messages_config max_tokens 131072
+```
 
 `status` displays the message compression status using only three compact fields: `ProviderTokens` displays server-side cumulative tokens as `input/output/total`, `Context` displays estimated tokens and message count as `current value/threshold`, and `Compression` displays the reason for the most recent compression and the size before and after. If the server does not return usage, `ProviderTokens` displays `unavailable`; use `messages_config` to view detailed configuration.
 
-Other Notes
-
-- Auto-completion: Supports completion for command names and some parameters; if there are too many candidates, they are displayed in batches, and Tab can be pressed multiple times to view remaining items.
-- Busy Indicator: During command execution, the input box title rotates to display (wait.), (wait..), (wait...), indicating processing is in progress.
-- Auto-scrolling: Both the Messages panel and Console output area support smart auto-scrolling. By default, it automatically follows the latest content; using the mouse wheel or keyboard paging enters manual scrolling mode, keeping the current position unchanged; when manually scrolling to the end, it automatically resumes following mode. You can also press Esc to directly exit manual scrolling.
-- Error Tolerance: If certain UI operations encounter exceptions (e.g., the terminal does not support certain control sequences), the TUI will attempt to fall back to a safe state and continue running.
+Messages and Console Output follow the latest content by default. After scrolling manually, scroll to the end to resume following. Check the focus before pressing Esc: it clears drafts when the input line has focus.
 
 ## Using with Web Master
 
-TUI and Web are not mutually exclusive; it is recommended to combine them based on the scenario:
+TUI and Web complement each other well depending on your workflow:
 
-1. TUI is suitable for local quick debugging and fine-grained command input.
-2. Web Master is suitable for cluster observation, hosted task operations, and remote collaboration.
+1. Use the TUI for fast local debugging and fine-grained command control.
+2. Use Web Master for multi-task monitoring, managed execution, and remote collaboration.
 
-Collaboration Recommendations:
+Recommended workflow:
 
-1. Use the Launch page to complete file preparation and compilation startup.
-2. Use the Task page to track startup and logs.
+1. Prepare inputs on the Launch page and start the selected workflow.
+2. Use the **Tasks** page to track startup and logs.
 3. Enter the Agent page to execute phase batch control and result review.
-4. When local immediate fixes are needed, switch back to TUI or the local terminal.
+4. If the task already has a local Console or TUI, you can continue there. `--web-terminal` can run alongside a local terminal; use each task's own URL to distinguish browser sessions.
 
-Notes:
-
-1. When web-terminal is enabled, it can run in parallel with the local terminal.
-2. For multi-terminal session scenarios, it is recommended to distinguish tasks using different URLs or tabs.
+See the [Web Master Guide](07_web_master.md) for the controls available to managed tasks.

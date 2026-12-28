@@ -9,6 +9,7 @@ import pytest
 
 from test_console_runtime import console
 from test_runtime_host import make_host
+from test_runtime_services import wait_until
 from test_tui_parity import observe
 from ucagent.interfaces.terminal.console import Console
 from ucagent.runtime.control.controller import ControlError
@@ -91,6 +92,11 @@ def test_sessions_do_not_replace_global_executors_or_interrupt_targets(console):
     Console(host, session=other, output_stream=io.StringIO())
     second = other.execute_line("sleep 30").data
     assert host.registry.executors == executors
+    wait_until(
+        lambda: all(host.operations.get(op["id"])["state"] == "running" for op in (first, second)),
+        description="Both sessions running before interrupting the active control",
+        diagnostics=lambda: [host.operations.get(op["id"])["state"] for op in (first, second)],
+    )
     host.interrupt()
     assert host.operations.wait(first["id"], 2)["state"] == "cancelled"
     assert host.operations.get(second["id"])["state"] == "running"
@@ -103,11 +109,19 @@ def test_sessions_do_not_replace_global_executors_or_interrupt_targets(console):
 
 def test_headless_runtime_keeps_messages_and_tasks_without_console(tmp_path):
     """A host can execute and buffer MCP messages before any local session or view exists."""
+    entered = threading.Event()
+
+    def background(context):
+        """Signal actual execution before the first session attaches."""
+        entered.set()
+        context.wait(30)
+
     host, runtime = make_host(tmp_path, mode="service")
     host.start()
     try:
         runtime.agent._mcps_logger.info("before-any-view")
-        operation = host.operations.submit("background", lambda context: context.wait(30))
+        operation = host.operations.submit("background", background)
+        assert entered.wait(2), host.operations.get(operation["id"])
         session = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
         assert "before-any-view" in session.drain_output()
         assert "before-any-view" not in session.drain_messages()

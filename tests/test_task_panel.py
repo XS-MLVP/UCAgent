@@ -23,17 +23,14 @@ class _TaskApp(App):
         """Supply only the APIs consumed by the task panel."""
         super().__init__()
         self.daemon_cmds = {}
-        self.frontend = SimpleNamespace()
-        self.frontend.controller = Mock()
-        self.frontend.controller.mission_info.return_value = {
-            "mission_name": "Test",
-            "current_index": 0,
-            "stages": [{"index": 0, "title": "step", "fail_count": 0}],
-        }
-        self.frontend.controller.tool_list.return_value = []
-        self.frontend.controller.status.return_value = {}
-        self.frontend.controller.changed_files = scan
-        self.frontend.agent = SimpleNamespace(cfg=SimpleNamespace(get_value=lambda *_args: False))
+        self.host = SimpleNamespace(views=SimpleNamespace(changed_files=scan))
+        self.panel = {"mission": {"mission_name": "Test", "current_index": 0,
+                      "stages": [{"index": 0, "title": "step", "fail_count": 0}]},
+                      "tools": [], "statistics": {}, "use_skills": False, "backend": "test"}
+
+    def on_mount(self):
+        """Deliver the first shared snapshot after the panel mounts."""
+        self.query_one(TaskPanel).update_snapshot(self.panel)
 
     def compose(self) -> ComposeResult:
         """Expose an input to check event processing during a slow scan."""
@@ -70,7 +67,7 @@ async def test_slow_scan_keeps_input_responsive_and_does_not_overlap(remove_pane
             panel = app.query_one(TaskPanel)
             worker = panel._changed_files_worker
             for _ in range(3):
-                panel.update_content()
+                panel.update_snapshot(app.panel)
             app.query_one(Input).focus()
             await pilot.press("x")
             assert app.query_one(Input).value == "x"
@@ -111,11 +108,11 @@ async def test_failed_scan_preserves_display_and_can_retry():
         previous = display.content
         assert "previous.md" in str(previous)
 
-        panel.update_content()
+        panel.update_snapshot(app.panel)
         with pytest.raises(WorkerFailed):
             await asyncio.wait_for(panel._changed_files_worker.wait(), 2)
         assert display.content == previous
 
-        panel.update_content()
+        panel.update_snapshot(app.panel)
         await asyncio.wait_for(panel._changed_files_worker.wait(), 2)
         assert "current.md" in str(display.content)

@@ -9,15 +9,14 @@ An AI agent for automated UT verification, powered by large language models.
 
 ## Introduction
 
-UCAgent is an automated hardware verification agent focused on unit testing chip designs. It generates tests from RTL and design specifications, executes verification tasks, and produces reports. Stage checks help keep documents, code, and execution results consistent.
+UCAgent focuses on unit testing for chip designs. Given RTL and a specification, it writes tests, runs simulations, and puts together a delivery report, using stage checks along the way to keep the docs, code, and test results aligned.
 
-**Key features:**
+Highlights:
 
-- Automated chip verification workflows
-- Functional coverage and code coverage analysis
-- Consistency checks across documents, code, and reports
-- Collaboration with Code Agents such as OpenCode and Claude Code over MCP
-- A terminal interface (TUI), multi-agent collaboration, and Web task management
+- Automated hardware verification workflows with functional and code coverage analysis
+- Stage-by-stage checks across specs, test code, and reports
+- MCP integration with external coding agents such as OpenCode and Claude Code
+- Terminal UI (TUI), multi-agent collaboration, and a Web dashboard for managing tasks
 
 > [!TIP]
 > Slides, code, and the environment for the RISC-V Summit Europe 2026 UCAgent workshop are in [tutorial-records](https://github.com/XS-MLVP/tutorial-records).
@@ -27,7 +26,7 @@ UCAgent is an automated hardware verification agent focused on unit testing chip
 - Linux / macOS, Python 3.11+, and Git
 - At least 4GB RAM suggested; actual requirements depend on the DUT size
 - OpenCode for the examples below, installed with authentication and a model configured. See [MCP integration](https://ucagent.open-verify.cc/en/content/01_start/03_mcp_mode/) for other Code Agents.
-- Required tool: Picker([https://github.com/XS-MLVP/picker](https://github.com/XS-MLVP/picker))
+- Building Adder requires Picker, Verilator (including `verilator_coverage`), CMake, Make, a C++ compiler, and Python development headers. After activating the virtual environment below, run `python -m pip install uc-picker` in it and check the toolchain using the [installation guide](https://ucagent.open-verify.cc/en/content/01_start/00_installation/).
 
 Run these commands in Bash (run `bash` first if using another shell), with `python3` version 3.11 or newer. Set up the Code Agent and required tools above before starting verification.
 
@@ -40,7 +39,7 @@ export UC_ENV_CMD_BACKEND_EX_ARGS="-m opencode/deepseek-v4.1-flash-free"  # Use 
 
 Set this before launching UCAgent, and repeat it in a new terminal.
 
-**Choose either pip or source installation below.** Use pip to verify your own DUT with a release; use source installation for repository examples or source edits.
+**Pick either pip or a source install below.** Use pip if you want a released build for your own DUT; install from source if you plan to run the repository examples or edit the code.
 
 ## Install and use with pip
 
@@ -83,10 +82,10 @@ In the Global conversation, enter:
 Launching from `my-project/` above automatically creates the `workspace/` project directory. The first task's verification results are in:
 
 ```text
-my-project/workspace/output/task-000001/workspace/ut_project/
+my-project/workspace/task-1@Adder@toffee-ut@ut/ut_project/
 ```
 
-Inside it, `docs/` holds specifications and reports, `tests/` holds tests, and `results/` holds run records and coverage. Replace `task-000001` with the actual task ID.
+Inside it, `docs/` holds specifications and reports, `tests/` holds tests, and `results/` holds run records and coverage. Use the Super name shown in the Agent tree to locate its directory.
 
 ## Install and use from source
 
@@ -101,11 +100,11 @@ python -m pip install --upgrade pip  # Update pip in the active virtual environm
 python -m pip install .  # Install UCAgent and dependencies from this source and register the ucagent command
 ```
 
-Run all Make commands below from the repository root. In each new terminal, enter the repository and activate `.venv`. Make targets run the local source; after editing it, rerun `python -m pip install .` to update the installed `ucagent` command.
+Run all Make commands below from the repository root, and remember to activate `.venv` in each new terminal. Make targets run directly against your local checkout; if you edit the source and want the `ucagent` CLI command updated too, rerun `python -m pip install .`.
 
 ### 2. Start verification
 
-The commands below verify the bundled 64-bit **Adder**. Its RTL is in [examples/Adder/Adder.v](examples/Adder/Adder.v), with interfaces and verification requirements in [examples/Adder/README.md](examples/Adder/README.md). Both entry points use this example.
+Both commands below verify the bundled 64-bit **Adder** in [examples/Adder/Adder.v](examples/Adder/Adder.v). Its [requirements](examples/Adder/README.md) are in Chinese and request Chinese verification artifacts. For a self-contained example with English requirements, use the [Adder tutorial](https://ucagent.open-verify.cc/en/content/01_start/02_normal_mode/).
 
 ```bash
 make multi  # Open the Global conversation and wait for a verification request
@@ -115,15 +114,15 @@ In the Global conversation, enter:
 
 > Perform ToffeeUT verification on examples/Adder.
 
-`make multi` creates `workspace/` under the repository root. The first task's results are in `workspace/output/task-000001/workspace/ut_project/`; use the actual task ID. While it runs, click the corresponding task (Super) in the Agent tree on the right of the Global terminal interface to view its stage progress, messages, and logs.
+`make multi` creates `workspace/` under the repository root. The first Adder task's results are in `workspace/task-1@Adder@toffee-ut@ut/ut_project/`. While it runs, click the corresponding task (Super) in the Agent tree on the right of the Global terminal interface to view its stage progress, messages, and logs.
 
-Alternatively, start single-task verification of the bundled Adder directly:
+You can also run the bundled Adder directly in single-task mode:
 
 ```bash
-make test_Adder  # Prepare workspace/Adder and start single-task Adder verification
+make test_Adder  # Prepare and run a numbered Adder Single task
 ```
 
-Both entry points use OpenCode by default. `make test_Adder` prepares the workspace and starts verification automatically. The example intentionally contains a bit-width defect to demonstrate bug detection. See `make help` for more Make options.
+Both entry points use OpenCode by default. `make test_Adder` creates a new task and copies the inputs on every run. To resume, pass the full task path with `CWD`, for example `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--tui --loop'`. Adder has an intentional bit-width defect: check the individual results and CASE reports to distinguish a DUT failure from an installation, build, or simulator setup problem. See `make help` for more Make options.
 
 ## Workflow selection
 
@@ -134,32 +133,31 @@ The package bundles these common workflows:
 | Workflow | Purpose |
 | --- | --- |
 | `toffee-ut:ut` | Full UT verification for a new DUT |
-| `unittest:unittest` | UnitTest's testing, coverage, and bug analysis pipeline |
-| `unittest:incremental` | Extend verification in an existing UnitTest test workspace |
-| `unittest:vibe` | Lightweight coding or investigation tasks |
 
-The current source defaults new single tasks to `toffee-ut:ut`, unless user configuration overrides it; consult the installed release's help when using pip. Global chooses a workflow from your request; the requests above explicitly select ToffeeUT.
+New single-task runs in the source tree default to `toffee-ut:ut` unless overridden in your config (for pip releases, check `--help`). Global picks a workflow from your prompt—the example prompt above asks for ToffeeUT explicitly.
 
-Pip users can list applications with `ucagent --list-apps` and select a workflow for a single task with `--application application-ID:workflow-name`. Single-task source Make targets use `APPLICATION`, for example:
+With pip, run `ucagent --list-apps` to see what is installed and select one via `--application application-ID:workflow-name`. With source Make targets, pass `APPLICATION`:
 
 ```bash
 make test_Adder APPLICATION=toffee-ut:ut  # Run Adder with the ToffeeUT workflow selected explicitly
 ```
 
-Extensions such as Formal, RTL2Spec, DesignWithPPA, and ACT4 are provided in the source repository, not in the framework wheel. See the [workflow guide](https://ucagent.open-verify.cc/en/content/01_start/05_architecture/) for other workflows and their input requirements.
+Extensions such as Formal, RTL2Spec, DesignWithPPA, and ACT4 are provided in the source repository, not in the framework wheel. See [Choose an application](https://ucagent.open-verify.cc/en/content/04_case/applications/) for other workflows and their input requirements.
+
+To diagnose build or simulation problems, run the repository's [regression script](https://github.com/XS-MLVP/UCAgent/blob/main/examples/ToffeeUT/README.md) with prewritten tests. See the [simulator guide](https://ucagent.open-verify.cc/en/content/02_usage/15_simulators/) for setup and report locations.
 
 ## Inspect results and continue tasks
 
-The paths below apply to the ToffeeUT examples with default directories and are relative to the directory where you launch UCAgent. Other workflows or custom workspace and output settings may use different paths:
+When using ToffeeUT with its default layout, results are written relative to the directory where you launched UCAgent (adjust accordingly if you pick another workflow or custom paths):
 
-- **Global tasks:** Results are in `workspace/output/task-*/workspace/ut_project/`.
-- **`make test_Adder`:** Results are in `workspace/Adder/ut_project/`.
+- **Global tasks:** Results are in `workspace/task-*/ut_project/`.
+- **`make test_Adder`:** Results are in `workspace/task-N@Adder@toffee-ut@ut/ut_project/`.
 
 Within that directory, `docs/` holds specifications and delivery reports, `tests/` holds tests, and `results/` holds execution records and coverage. See [Results analysis](https://ucagent.open-verify.cc/en/content/01_start/06_summary/).
 
-In Global, enter “Continue task task-000001” with the actual task ID to resume a paused task. In a single-task console, use `status` for progress and `loop` to continue.
+In Global, enter “Continue task task-1” with the actual task ID to resume a paused task. In a single-task console, use `task_status` for progress and `loop` to continue.
 
-Reusing a workspace resumes its project. To create another project, pip users can run `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`; source users can run `make multi MULTI_WORKSPACE=workspace_B`.
+Reusing a workspace resumes its project. To create another project, pip users can run `ucagent workspace_B --agent-mode multi --backend opencode --tui --log`; source users can run `make multi WORKSPACE=workspace_B`.
 
 ## TUI layout and basic controls
 
@@ -180,17 +178,16 @@ Stage colors: the default text color means pending, 🔴 red marks the current s
 - `Ctrl+Left/Right`: Resize the left and right panels; you can also drag the divider.
 - `Ctrl+Up/Down`: Resize the Console in execution views.
 - `Tab`: Complete Console commands; `Up/Down`: Browse command history.
-- `PageUp / PageDown`: Page through Console output. `Esc`: Leave paging or close help; in Super/Sub views, return to the previous view.
-- `Shift+Left/Right`: Clear the input line / Console output, respectively.
+- `PageUp / PageDown`: Browse Console output. Page down to the end to resume following it. In single-task mode, `Esc` closes help first; with the input focused and help closed, it clears the draft.
 - `F1` / `Ctrl+T`: Show shortcuts / choose a theme in execution views.
-- `Ctrl+C`: Cancel the current foreground operation; keep the interface open when idle.
+- `Ctrl+C`: Cancel the active request on Global home, request foreground cancellation in a single task, or request a pause on a Super page. From a Sub, return to its parent Super first.
 - `Ctrl+Q`: Return from Global home or a single-task TUI to Console while tasks keep running; in Super/Sub views, go back.
 
 ### Common interactive commands
 
 In the **Global conversation**, describe tasks directly, or enter `/agents` for Agent status and `/help` for commands. `/quit` exits Global and stops its child processes.
 
-In a **single-task or Super Console**, use `status` for progress, `tool_list` to list tools, `loop` to continue, and `help` for commands. In a single-task TUI, `q` returns to the ordinary Console, and `tui` reopens the interface. Use `shutdown` to stop the entire single-task instance.
+In a **single-task or Super Console**, use `task_status` for stage progress, `status` for run statistics, `tool_list` to list tools, `loop` to continue, and `help` for commands. In a single-task TUI, `q` returns to the ordinary Console, and `tui` reopens the interface. Use `shutdown` to stop the entire single-task instance.
 
 See the [TUI guide](https://ucagent.open-verify.cc/en/content/02_usage/04_tui/) and [Global Agent guide](https://ucagent.open-verify.cc/en/content/02_usage/13_global_agent/) for more controls.
 
@@ -205,22 +202,22 @@ ucagent --as-master-persist --as-master  # Start Web management with persistent 
 From the source repository, run:
 
 ```bash
-make as_master_persist  # Start the same Web management service from source
+make as_master  # Start the same Web management service from source
 ```
 
 Visit `http://localhost:8800` to open the dashboard.
 
 ### Basic operations
 
-1. Open **Projects** and enter the project workspace. For a new project, select `multi`, set Backend to `opencode`, and click **Create / open project**. For an existing CLI project, enter its workspace path and use **Read existing project**.
-2. Click **Start / resume**, then **Open console** to enter Global and describe your verification task.
+1. Open **Launch**, choose an application workflow and select **Single** or **Multi**.
+2. Select the inputs, review the DUT, backend and command preview, then click **Launch Task**. CLI tasks in the same workspace appear in the task list automatically.
 3. Use **Task** to inspect execution status, preparation logs, and runtime logs. Use the stop action to interrupt a task when needed.
 4. In the dashboard's Agent list, click **Open** to open the Agent control page and inspect stages and artifacts. Click **Web Terminal** for an online terminal. If the button is unavailable, run `terminal_api_start` in that Agent's command input to enable the terminal service.
-5. On your next visit, open the same workspace in **Projects** and click **Start / resume** to continue the project.
+5. Restart Master with the same workspace. In **Task**, open the task details to inspect history or select **Resume task** when available.
 
 ### Upload files and review results
 
-- **Launch:** Create a workspace, upload RTL and specifications, parse modules, compile, and preview the launch command in the browser.
+- **Launch** lets you select or upload RTL and requirements, choose a workflow, preview the command and submit a task.
 - **Agent:** Inspect stage artifacts and file diffs. Configure human review (HM), skipping (Skip), and LLM checks (LFail/LPass), individually or in bulk.
 
 See the [Web Master guide](https://ucagent.open-verify.cc/en/content/02_usage/07_web_master/) for container deployment, connecting existing Agents, and complete instructions.
@@ -247,10 +244,12 @@ See the [FAQ](https://ucagent.open-verify.cc/en/content/02_usage/05_faq/) for mo
 
 ## More help
 
+- [Discover UCAgent](https://ucagent.open-verify.cc/en/content/01_start/05_architecture/)
+- [User Guide](https://ucagent.open-verify.cc/en/content/user/)
+- [Developer Guide](https://ucagent.open-verify.cc/en/content/03_develop/00_index/)
 - [Global Agent quickstart](https://ucagent.open-verify.cc/en/content/02_usage/13_global_agent/)
 - [TUI guide](https://ucagent.open-verify.cc/en/content/02_usage/04_tui/)
 - [CLI options](https://ucagent.open-verify.cc/en/content/02_usage/03_option/)
-- [Development](https://ucagent.open-verify.cc/en/content/03_develop/01_quick_start/)
 - [GitHub Issues](https://github.com/XS-MLVP/UCAgent/issues)
 
 ## Contributing

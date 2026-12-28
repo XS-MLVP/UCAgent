@@ -52,7 +52,7 @@ workspace: output/review-Zicfiss
 act4-run run.yaml
 ```
 
-在另一个终端用 `act4-status output/act4-I` 查看需求一的进度；需求二改用 `act4-status output/review-Zicfiss`。工作流结束后打开对应工作区的 `act4_assets/final.md`，核对实际改动和验证限制。出现中断时按[续跑说明](review.md#7-续跑与重新审查)处理。
+在另一个终端用 `act4-status output/act4-I` 查看需求一的进度；需求二改用 `act4-status output/review-Zicfiss`。YAML 的 `workspace` 是运行根目录，首次预览用 `<task-directory>` 占位，正式启动才分配编号。工作流结束后，在 `act4-status` 返回的 `workspace` 下打开 `act4_assets/final.md`，核对实际改动和验证限制。出现中断时按[续跑说明](review.md#7-续跑与重新审查)处理。
 
 ## 3. 工作流与产物
 
@@ -69,7 +69,7 @@ act4-run run.yaml
 | `prepare_to_contribute` → `validate_native_contribution` | 按问题拆分 PR。从同一导入基线分别验证整组和每份 PR，检查源码、原生生成、参数/CTP 和所选配置的编译运行。 |
 | `generate_final_human_report` | 核对报告、补丁和收据，在同一阶段发布专家审核包。 |
 
-以下路径均相对工作区，`<OUT>` 是配置中的 `output`（默认 `act4_assets`），`<Suite>` 是套件名。审核包只收录其中一部分文件。
+以下路径均相对启动时显示的编号任务目录（`configuration.workspace`），`<OUT>` 是配置中的 `output`（默认 `act4_assets`），`<Suite>` 是套件名。审核包只收录其中一部分文件。
 
 | 路径 | 内容 |
 | --- | --- |
@@ -77,7 +77,7 @@ act4-run run.yaml
 | `<OUT>/intermediate/<Suite>/inputs/` | 原生计划、规范、规则 JSON 和固定来源收据 |
 | `<OUT>/intermediate/<Suite>/completion_plan.yaml` | 用户范围到原生入口、各类缺项的实施与验证计划 |
 | `<OUT>/intermediate/<Suite>/completion-validation/` | 补全任务的实际命令结果、日志和可复核收据 |
-| `<OUT>/intermediate/<Suite>/capabilities/` | 新模型、激励/观察适配器、独立框架增强及其回归；不混入 suite 补丁 |
+| `capabilities/<name>/` | 工作区内供本轮实现的模型、激励/观察适配器或独立框架增强；其独立验证证据由补全计划引用，补丁不混入 ACT suite 补丁 |
 | `<OUT>/final.md` | 人工复核入口、结论、复现命令及限制 |
 | `<OUT>/changes.patch` | 相对本轮输入基线的 ACT 贡献差异，包含纳入贡献集的新增、修改和删除。复用原文件且无需改动时可为空。 |
 | `<OUT>/<Suite>-expert-review.zip` | 可离线阅读的审核包，含报告、补丁、改后源码和关键收据。原始日志和覆盖数据库保留在工作区。 |
@@ -88,13 +88,13 @@ act4-run run.yaml
 | `<OUT>/intermediate/<Suite>/reports/` | 设计审查、验证状态、基线和文件清单等。初始化的 `design_review.md` 骨架不代表已经审查。 |
 | `<OUT>/intermediate/<Suite>/experimental/` | 与正式生成链隔离的实验资产 |
 | `riscv-arch-test/coverpoints/{priv,unpriv,norm,param}/` | 正式 coverage/init 和 normative mapping |
-| `asset_contract.yaml` 的 `extension_sources` 所列原生路径 | 正式 generator、模板等；允许已有、共享、子目录实现及独立新配置 |
-| `riscv-arch-test/tests/` | 场景型生成汇编位于 `priv/<Suite>/`。表驱动路线按目标生成到 `rv32i/`、`rv64i/` 或对应的 `rv32e/`、`rv64e/`。 |
+| `<OUT>/intermediate/<Suite>/asset_contract.yaml` 中的 `extension_sources` 所列原生路径 | 正式 generator、模板等；允许已有、共享、子目录实现及独立新配置 |
+| `riscv-arch-test/tests/` | 场景型生成汇编位于 `priv/<原生 suite>/`。表驱动路线按目标生成到 `rv32i/`、`rv64i/` 或对应的 `rv32e/`、`rv64e/`。 |
 | `riscv-arch-test/work_itgen_<Suite>/` | 特权流程的独立构建目录。未跟踪的 ELF、签名和日志保留作证据，不进入源码审查或 PR；已受 Git 跟踪的文件仍参与审查。请勿将贡献源码放在此目录。 |
 
 ### 专家如何审核
 
-以需求二为例，发送 `output/review-Zicfiss/act4_assets/Zicfiss-expert-review.zip`。解压后可运行 `sha256sum -c SHA256SUMS` 核对文件完整性。打开 `final.md`，先读结论、资产清单和限制，再到 **PR index** 按标题选一份草案。无需先审或应用其他编号的补丁。
+以需求二为例，发送编号任务目录下的 `act4_assets/Zicfiss-expert-review.zip`。解压后可运行 `sha256sum -c SHA256SUMS` 核对文件完整性。打开 `final.md`，先读结论、资产清单和限制，再到 **PR index** 按标题选一份草案。无需先审或应用其他编号的补丁。
 
 | 审查步骤 | 打开索引中的链接 | 要确认的问题 |
 | --- | --- | --- |

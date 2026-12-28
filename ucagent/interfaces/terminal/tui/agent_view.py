@@ -1,276 +1,123 @@
-"""TUI task adapters using the shared Master/CMD contracts and immutable history."""
-import json
-from pathlib import Path
-import shlex
-import time
-from ucagent.runtime.task_contracts import TaskUnavailable
-from ucagent.runtime.agent_view import label_sub_agents, project_task_status
-from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+"""Page-local navigation and interaction state for managed Agent screens."""
+from uuid import uuid4
+
+from ucagent.runtime.views.contracts import Stream
+from ucagent.runtime.views.tasks import TaskViews
 
 
-class SuperAgentView:
-    """Read and control one stable Master task through the public API."""
+class AgentView:
+    """Keep generation cursors isolated between actor pages and channels."""
 
-    def __init__(self, provider, task_id, *, snapshot=None):
-        """Accept the live Global runtime or a disk-discovered Master provider."""
-        self.provider, self.task_id = provider, task_id
-        self.client = provider.client
+    def __init__(self, views: TaskViews, task_id):
+        """Attach to the current session's query and control owners."""
+        self.views = views
+        self.task_id = task_id
+        self.session_id = uuid4().hex
         self.generations = {}
-        self.worker_cursor = ""
-        self.worker_next = ""
-        self.workers_more = False
-        self.worker_before = ""
-        self.worker_first = ""
-        self.workers_previous = False
-        self._history_page = None
-        self._history_at = 0.0
-        self._history_key = None
         self.last_snapshot = None
-        if snapshot is not None:
-            self._project_snapshot(snapshot)
 
-    def _project_snapshot(self, row):
-        """Bind detached presentation data to its exact execution and connectivity."""
-        previous = self.last_snapshot or {}
-        if previous.get("client_id") == row.get("client_id"):
-            for key in ("mission", "statistics", "backend", "tools", "changed_files", "use_skills"):
-                if key not in row and key in previous:
-                    row[key] = previous[key]
-        connected = (row.get("process_status") not in {"stopped", "failed"}
-                     and row.get("cmd_api", {}).get("status") == "running" and not row.get("connection_error"))
-        self.last_snapshot = {**row, "connected": connected, "readonly": not connected,
-                              "stream_id": f"{self.task_id}/{row['client_id']}"}
-        return self.last_snapshot
+    def events_since(self, cursor=None, *, view="combined"):
+        """Never commit a generation after the screen has switched execution."""
+        row = self.last_snapshot or self.initial_snapshot()
+        stream = Stream(self.task_id, row["client_id"], row.get("sub_id", ""), row.get("sub_attempt"))
+        key = (stream, view)
+        page = self.views.events(stream, row, view=view, after=cursor, generation=self.generations.get(key))
+        if self.last_snapshot["stream_id"] == stream.id and "generation" in page:
+            self.generations[key] = page["generation"]
+            while len(self.generations) > 64:
+                self.generations.pop(next(iter(self.generations)))
+        return page
+
+
+class SuperAgentView(AgentView):
+    """Retain one screen's child page, cache and explicit command actions."""
+
+    def __init__(self, views: TaskViews, task_id, *, snapshot=None):
+        """Seed first paint from the already selected Global tree row."""
+        super().__init__(views, task_id)
+        self.sub_cursor = ""
+        self.sub_before = ""
+        self.history = None
+        if snapshot is not None:
+            self.last_snapshot = views.initial_snapshot(task_id, snapshot)
 
     def initial_snapshot(self):
-        """Show Master-owned saved facts without waiting for the worker's live status query."""
+        """Read saved presentation without waiting for live telemetry."""
         if self.last_snapshot is None:
-            self._project_snapshot(self.provider.agent_status(self.task_id, live=False))
+            self.last_snapshot = self.views.initial_snapshot(self.task_id)
         return self.last_snapshot
 
     def snapshot(self):
-        """Keep process state, execution outcome and connectivity distinct."""
-        try:
-            row = self.provider.agent_status(self.task_id)
-        except (TaskUnavailable, ValueError) as error:
-            if self.last_snapshot is None:
-                raise
-            self.last_snapshot = {**self.last_snapshot, "connected": False, "readonly": True,
-                                  "connection_error": str(error)}
-            return self.last_snapshot
-        key = (row["client_id"], self.worker_cursor, self.worker_before, row.get("process_status"),
-               row.get("revision") if row.get("final") else None, bool(row.get("final")),
-               bool(row.get("history_complete")))
-        try:
-            if (self._history_page is None or key != self._history_key
-                    or ((not row.get("history_complete") or row.get("cmd_api", {}).get("status") == "running") and time.monotonic() - self._history_at >= 5)):
-                history = self.client.request("GET", f"/api/task/{self.task_id}/workers",
-                                              params={"after": self.worker_cursor, "before": self.worker_before, "limit": 50})
-                self._history_page, self._history_key = history, key
-                self._history_at = time.monotonic()
-            history = self._history_page
-        except (TaskUnavailable, ValueError) as error:
-            row["workers_error"] = str(error)
-            history = self._history_page if key == self._history_key else None
-            history = history or {"workers": [], "cursor": self.worker_cursor, "has_more": False}
-        self.worker_next, self.workers_more = history["cursor"], history["has_more"]
-        self.worker_first = history.get("first", "")
-        self.workers_previous = history.get("has_previous", False)
-        live = row.get("children", [])
-        if history.get("has_more") or history.get("has_previous"):
-            page_keys = {(child["client_id"], child["worker_id"]) for child in history["workers"]}
-            live = [child for child in live if (child.get("client_id", row["client_id"]), child["worker_id"]) in page_keys]
-        keys = {(child.get("client_id", row["client_id"]), child["worker_id"]) for child in live}
-        archived = [{**child, "historical": True, "readonly": True, "connected": False}
-                    for child in history["workers"] if (child["client_id"], child["worker_id"]) not in keys]
-        row["children"] = label_sub_agents(live + archived)
-        row["workers_has_more"] = self.workers_more
-        row["workers_has_previous"] = self.workers_previous
-        return self._project_snapshot(row)
+        """Discard a completed request when navigation has already changed its page."""
+        after, before = self.sub_cursor, self.sub_before
+        row, history = self.views.super_snapshot(self.task_id, previous=self.last_snapshot,
+                                                after=after, before=before, cache=self.history)
+        if (after, before) == (self.sub_cursor, self.sub_before):
+            self.last_snapshot, self.history = row, history
+        return self.last_snapshot
 
-    def next_workers(self, *, first=False, previous=False):
-        """Navigate history without adding rendered rows to earlier pages."""
+    def next_subs(self, *, first=False, previous=False):
+        """Navigate history without accumulating earlier pages."""
+        page = self.history.data if self.history else {}
         if first:
-            self.worker_cursor = self.worker_before = ""
-        elif previous and self.workers_previous:
-            self.worker_cursor, self.worker_before = "", self.worker_first
-        elif not previous and self.workers_more:
-            self.worker_cursor, self.worker_before = self.worker_next, ""
-        self._history_at = 0.0
-        self._history_page = None
-
-    def worker_snapshot(self, worker_id, client_id):
-        """Refresh only the selected Sub through the standard task transport."""
-        return self._project_snapshot(self.client.worker_status(self.task_id, worker_id, client_id))
-
-    def events_since(self, cursor=None, *, view="combined", worker_id="", worker_attempt=None, client_id=None):
-        """Read this actor's recent tail first, then incrementally follow its exact execution."""
-        row = self.last_snapshot if self.last_snapshot is not None else self.initial_snapshot()
-        client_id = client_id or row["client_id"]
-        params = {"view": view, "after": cursor if cursor is not None else 0, "worker_id": worker_id}
-        if cursor is None:
-            params["recent"] = True
-        if worker_attempt is not None:
-            params["worker_attempt"] = worker_attempt
-        key = (client_id, view, worker_id, worker_attempt)
-        if client_id == row["client_id"]:
-            if row.get("connection_error"):
-                raise TaskUnavailable(row["connection_error"])
-            if row.get("cmd_api", {}).get("status") == "running":
-                if self.generations.get(key):
-                    params["generation"] = self.generations[key]
-                page = self.client.cmd(self.task_id, "events", params=params)
-                if "data" in page and isinstance(page["data"], dict):
-                    page = page["data"]
-                if (page.get("client_id", client_id) == client_id
-                        and all(event.get("client_id", client_id) == client_id for event in page.get("data", []))):
-                    self.generations[key] = page.get("generation")
-                    while len(self.generations) > 64:
-                        self.generations.pop(next(iter(self.generations)))
-                    return page
-                # A relaunch can switch the proxy between status and events. Read the
-                # original execution's availability without consuming the new run.
-        params.pop("generation", None)
-        return self.client.request("GET", f"/api/task/{self.task_id}/events",
-                                   params={**params, "client_id": client_id})
-
-    def logs(self, *, worker_id="", worker_attempt=1, client_id=None):
-        """Load bounded text tails for this exact execution after its live stream ends."""
-        row = self.last_snapshot or self.initial_snapshot()
-        params = {"client_id": client_id or row["client_id"], "worker_id": worker_id,
-                  "worker_attempt": worker_attempt}
-        channels = ("messages", "system") if worker_id else ("messages", "system", "preparation")
-        return {channel: self.client.request("GET", f"/api/task/{self.task_id}/logs",
-                    params={**params, "channel": channel}) for channel in channels}
+            self.sub_cursor = self.sub_before = ""
+        elif previous and page.get("has_previous"):
+            self.sub_cursor, self.sub_before = "", page["first"]
+        elif not previous and page.get("has_more"):
+            self.sub_cursor, self.sub_before = page["cursor"], ""
+        self.history = None
 
     def submit_input(self, text, *, command=False):
-        """Execute operator commands or enqueue planning-boundary guidance."""
-        return self.client.command(self.task_id, text if command else "workflow_message " + shlex.quote(text))
+        """Send either an explicit command or operator guidance."""
+        row = self.last_snapshot or self.initial_snapshot()
+        if row.get("readonly"):
+            raise ValueError("This execution is read-only")
+        return self.views.send(row, text, command=command, session_id=self.session_id)
 
-    def recover(self, request):
-        """Use the existing recovery command and operation result contract."""
-        return self.client.command(self.task_id, "workflow_recover " + shlex.quote(json.dumps(request)))
-
-    def review(self, issue_id, index, expected_revision, message):
-        """Preserve revision-checked human review, then explicitly resume the matching issue."""
-        result = self.client.cmd(self.task_id, "stages/review", method="POST", body={
-            "index": index, "expected_revision": expected_revision, "message": message, "approved": True})
-        self.recover({"issue_id": issue_id, "action": "resume", "message": message})
-        return result
+    def recover(self, snapshot, request):
+        """Submit only for the execution observed when the operator opened the form."""
+        if snapshot["stream_id"] != self.last_snapshot["stream_id"]:
+            raise ValueError("Execution changed. Reopen the task.")
+        return self.views.recover(snapshot, request)
 
     def cancel_operation(self):
-        """Pause through the common runtime control endpoint."""
-        row = self.last_snapshot or self.initial_snapshot()
-        return self.client.pause_task(self.task_id, expected_client_id=row["client_id"])
+        """Pause only the execution displayed by this page."""
+        return self.views.pause(self.last_snapshot or self.initial_snapshot())
 
 
-class SubAgentView:
-    """Select a worker within its owning Master task, preserving parent-only controls."""
+class SubAgentView(AgentView):
+    """Pin the page to an execution while following its current Sub attempt."""
 
-    def __init__(self, parent, worker_id, *, client_id=None):
-        """Pin a worker to its execution while allowing retries within that execution."""
-        self.parent, self.worker_id = parent, worker_id
-        self.task_id = parent.task_id
+    def __init__(self, parent, sub_id, *, client_id=None):
+        """Share the parent's query owner, never its event position."""
+        super().__init__(parent.views, parent.task_id)
+        self.parent, self.sub_id = parent, sub_id
         self.client_id = client_id
-        self.worker_attempt = 1
-        self.last_snapshot = None
-        if getattr(parent, "last_snapshot", None) is not None:
-            child = next((row for row in parent.last_snapshot.get("children", [])
-                          if row["worker_id"] == worker_id and (client_id is None or row.get("client_id") == client_id)), None)
-            if child is not None and not child.get("historical"):
-                self._project_snapshot(parent.last_snapshot)
 
     def initial_snapshot(self):
-        """Project the worker from the fast saved parent snapshot."""
+        """Use the saved tree selection or fetch only the pinned archive."""
         if self.last_snapshot is None:
             self.snapshot(live=False)
         return self.last_snapshot
 
     def snapshot(self, *, live=True):
-        """Project the pinned worker using live or saved parent state."""
-        if (self.last_snapshot and self.last_snapshot.get("historical")
-                and self.last_snapshot.get("final") and not self.last_snapshot.get("partial")):
-            return self.last_snapshot
-        if live:
-            if self.client_id is None:
-                self.client_id = self.parent.initial_snapshot()["client_id"]
-            parent = self.parent.worker_snapshot(self.worker_id, self.client_id)
-        else:
-            parent = self.parent.initial_snapshot()
-        client_id = self.client_id or parent["client_id"]
-        child = next((row for row in parent.get("children", []) if row["worker_id"] == self.worker_id
-                      and row.get("client_id", parent["client_id"]) == client_id and not row.get("historical")), None)
-        if child is None:
-            archived = next((row for row in parent.get("children", []) if row["worker_id"] == self.worker_id
-                             and row.get("client_id") == client_id and row.get("historical")
-                             and "mission" in row), None)
-            child = archived if archived is not None else self.parent.client.request("GET",
-                f"/api/task/{self.task_id}/worker/{client_id}/{self.worker_id}")["worker"]
-            parent = {**parent, "children": [child]}
-        return self._project_snapshot(parent)
-
-    def _project_snapshot(self, parent):
-        """Keep a pinned historical worker separate from the parent's replacement execution."""
-        child = next((row for row in reversed(parent.get("children", []))
-                      if row["worker_id"] == self.worker_id and (self.client_id is None
-                          or row.get("client_id", parent.get("client_id")) == self.client_id)), None)
-        if child is None:
-            raise TaskUnavailable("Sub execution is unavailable; refresh the parent task")
-        self.client_id = child.get("client_id", parent.get("client_id"))
-        historical = child.get("historical", False) or self.client_id != parent.get("client_id")
-        self.worker_attempt = child.get("attempt", 1)
-        previous = self.last_snapshot or {}
-        if previous.get("client_id") == self.client_id and previous.get("attempt") == self.worker_attempt:
-            child = {**{key: previous[key] for key in ("mission", "statistics", "backend", "tools", "changed_files", "use_skills")
-                        if key in previous}, **child}
-        self.last_snapshot = {**child, "role": "sub", "task_id": self.task_id, "worker_id": self.worker_id,
-                "children": [], "workflow": parent.get("workflow", ""),
-                "historical": historical, "readonly": historical or parent["readonly"],
-                "connected": not historical and parent["connected"],
-                "parent_recovery": {} if historical else parent.get("recovery", {}),
-                "stream_id": f"{self.task_id}/{self.client_id}/{self.worker_id}/{self.worker_attempt}"}
-        if not historical and parent.get("connection_error"):
-            self.last_snapshot["connection_error"] = parent["connection_error"]
+        """Refresh this actor without a full live Super read."""
+        parent = self.parent.initial_snapshot()
+        if self.client_id is None:
+            self.client_id = parent["client_id"]
+        self.last_snapshot = self.views.sub_snapshot(parent, self.sub_id, self.client_id,
+                                                     live=live, previous=self.last_snapshot)
         return self.last_snapshot
 
-    def events_since(self, cursor=None, *, view="combined"):
-        """Filter at the event owner before pagination so unrelated workers never delay this page."""
-        snapshot = self.last_snapshot if self.last_snapshot is not None else self.initial_snapshot()
-        attempt = snapshot.get("attempt", 1)
-        page = self.parent.events_since(cursor, view=view, worker_id=self.worker_id,
-                                       worker_attempt=attempt, client_id=self.client_id)
-        return {**page, "data": [row for row in page.get("data", [])
-                if row.get("worker_id") == self.worker_id and row.get("worker_attempt", 1) == attempt]}
-
-    def logs(self):
-        """Select this Sub's saved attempt without borrowing its parent's output."""
-        return self.parent.logs(worker_id=self.worker_id, worker_attempt=self.worker_attempt,
-                                client_id=self.client_id)
-
     def submit_input(self, text, *, command=False):
-        """Route guidance through the Super without creating a second worker input owner."""
-        snapshot = self.snapshot()
+        """Route guidance through the Super without creating a second sub input owner."""
+        snapshot = self.last_snapshot or self.snapshot()
         if snapshot["readonly"]:
             raise ValueError("This Sub execution is read-only; open the current Super page")
         if command:
             raise ValueError("Run control commands from the parent Super page")
-        return self.parent.submit_input(f"Regarding Sub {self.worker_id}: {text}")
+        return self.views.send(snapshot, text, command=False, session_id=self.session_id)
 
     def cancel_operation(self):
         """Keep cancellation at the parent workflow boundary."""
         raise ValueError("Cancel or pause work from the parent Super page")
-
-
-class DiskRunProvider:
-    """Discover the same Master from a persistent Global session directory."""
-
-    def __init__(self, directory):
-        """Read management identity without duplicating saved task facts."""
-        state = json.loads((Path(directory) / "session.json").read_text())
-        self.client = MasterTaskClient.discover(state["workspace_dir"])
-        if self.client is None:
-            raise ValueError("Master is offline; reopen this project's Global or Web manager")
-
-    def agent_status(self, task_id, *, live=True):
-        """Use saved Master facts for first paint, then refresh live task telemetry."""
-        return self.client.status(task_id) if live else project_task_status(self.client.task(task_id))

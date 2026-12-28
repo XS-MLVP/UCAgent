@@ -1,71 +1,77 @@
 
-# Human-in-the-Loop Verification
+# Human Intervention and Stage Review
 
-UCAgent allows pausing during stage execution, testing, or Checker failure, enabling manual repair of files or the environment before allowing the Agent to continue. Normal mode and MCP mode use the same set of Console commands; Master mode places common operations on the Web page.
+When a task stalls, pause it, supply missing information or repair the environment, then let the agent continue. To require human approval before a stage can finish, [enable human review](#4-forced-human-review) in advance.
+
+The commands below are for **Console or TUI in single mode**. For tasks submitted through Global, [handle pauses and reviews](11_multi_agent.md#issue-categories-pausing-and-recovery) in the corresponding Super.
 
 ## 1. When to Intervene
 
 Situations suitable for human intervention include:
 
-- Specifications, feature points, or test plans require human confirmation;
-- Test environment, dependencies, or simulator configuration need modification;
+- Requirements are ambiguous or the owner needs to confirm scope;
+- An input file, dependency or tool configuration is missing;
 - Checker failure information is clear, but the model has not fixed the issue;
 - The check process times out, requiring log inspection and termination before retrying.
 
-A test failure itself does not equal a DUT defect. First, confirm that the fixture, reference model, API, reset/timing, and assertions are correct, then decide whether to record a Bug.
-
 ## 2. Pausing and Checking Status
 
-In local Console/TUI, press `Ctrl+C` to request cancellation of this interaction session's latest active foreground operation; it does not close the interface or instance. A Code Agent launched by UCAgent's command-line backend is cancelled through that operation; a manually launched client uses its own pause controls. Wait for active work to end before changing stage state or invoking another tool; see [Runtime Control](10_runtime_control.md). Queries remain available during execution:
+In a local Console or TUI, press `Ctrl+C` to cancel the active foreground operation in the current session without closing the interface or instance. Code Agents launched by UCAgent's CLI backend are cancelled the same way; manually launched clients use their own pause controls.
+
+Wait for the active operation to finish before changing stage state or invoking another tool (see [Runtime Control](10_runtime_control.md)). Read-only queries remain available throughout execution:
 
 ```text
+task_status
 status
 current_tips
-task_detail
+task_detail 2
 changed_files
 ```
 
-`status` displays stage progress, `current_tips` displays the current stage task and Checker requirements, `task_detail` views stage details, and `changed_files` views recent modifications.
+`task_status` shows the current stage index and stage list, `status` shows Agent statistics, and `current_tips` shows the current task and Checker requirements. `task_detail 2` shows details for the selected stage; `changed_files` lists recent changes in the output directory.
 
 ## 3. Checking, Fixing, and Continuing
 
-1. Confirm that the previous model/tool operation has ended, then read the artifact, location, expected, and next_action returned by `Check`.
-2. Manually edit files or fix the environment, running a single pytest case if necessary.
+1. Confirm that the previous operation has ended. If `Check` returns `failure_summary`, read `error_code`, `error`, and `next_action`, then use `artifact`, `location`, and `expected` when present. Without a summary, inspect the raw result. Use `tool_invoke Check {"stage_args":{"full_output":true}}` to rerun the check and request its full result.
+2. Supply missing files or repair the environment. Regenerate affected outputs or rerun the relevant steps before checking again.
 3. Re-check:
 
 ```text
 tool_invoke Check
 ```
 
-4. After the check passes, record the work for this stage, then proceed:
+4. If `progress_summary.status` is `batch_advanced`, the batch passed. Follow the next batch's `diagnostic` under `progress_summary.progress`. Once `check_pass: true`, record what you actually did and submit the stage for acceptance. Replace the journal text with your own changes and results:
 
 ```text
-tool_invoke SetCurrentStageJournal {"journal":"Fixed fixture, related tests and Check all passed"}
+tool_invoke SetCurrentStageJournal {"journal":"<Changes, check results and open issues>","mode":"append"}
 tool_invoke Complete
 ```
 
-`Complete` requires that the current stage already has a log; if prompted that reference files are unread, use `ReadTextFile` to read the listed files first. If human review is required, confirm according to the next section and then call `Complete` again.
+`Complete` requires a stage journal and reruns stage validation. If it reports missing prerequisites, resolve them before calling `Complete` again:
+
+- **Unread reference files**: Call `tool_invoke ReadTextFile {"path":"<reported-path>"}` once for each workspace-relative path in `observed.unread_files`.
+- **Missing skill evidence**: Resume the Agent and have it follow the [skill usage flow](08_skill.md#usage-flow-and-evidence).
+- **Required human review**: Approve the stage as shown in the next section.
 
 5. Wait for the preceding tool calls to finish, then choose one way to resume the Agent loop:
 
 ```text
 loop
-loop Fixed fixture, please re-run failed cases and complete the current stage
+loop Continue with the updated requirements
 ```
 
-If `Check` has no output for a long time, inspect logs and operation state. Request cancellation with `Ctrl+C` for local foreground work, or use the [HTTP operation API](10_runtime_control.md#4-http-queries-and-control) for work from other interfaces. Diagnostic tool syntax is:
+If `Check` has no output for a long time, inspect logs and operation state. Press `Ctrl+C` for the local foreground check, or use the [HTTP operation API](10_runtime_control.md#4-http-queries-and-control) to query or cancel an operation by ID. Diagnostic tool syntax is:
 
 ```text
 tool_invoke StdCheck {"lines":-1}
 tool_invoke KillCheck
-tool_invoke Check
 ```
 
-`StdCheck` and `KillCheck` target check processes only. All `tool_invoke` commands share the model-operation slot; these diagnostic calls can also return `busy` while `loop` or `tool_invoke Check` is active. Use operation cancellation in that case and wait for completion before retrying. Do not submit repeated checks; wait for each tool result before the next command.
+`StdCheck` reads available output from the Checker, and `KillCheck` stops a running check process. Because they share the foreground execution queue with `loop` and `tool_invoke Check`, they cannot interrupt an operation already holding it. If you get `busy`, cancel the running operation as shown above and wait for it to finish before calling `Check` again.
 
-## 4. Forced Human Review
+## 4. Forced Human Review {#4-forced-human-review}
 
-You can make a stage wait for human confirmation after the Checker passes:
+You can make a stage wait for human confirmation after the Checker passes. Choose the appropriate command: the first three enable review for one stage, enable it for all eligible stages, or disable it for one stage, respectively. The last two show status and list stages requiring review.
 
 ```text
 hmcheck_set 2 true
@@ -75,36 +81,40 @@ hmcheck_cstat
 hmcheck_list
 ```
 
-The stage index is the flattened index of the current runtime; do not reuse numbering from another configuration. Use `status` or `hmcheck_list`. Review and flag updates can return `busy` while model work is active; pause and wait first. If Web/API reports a stale revision, refresh and confirm the current state before resubmitting.
+Use the stage indices shown by `task_status`; `hmcheck_list` lists only stages configured for human review, and `hmcheck_set all true` applies to the current and later stages that are neither complete nor skipped. Updating flags while the model is running can return `busy`, so pause and wait first. If the web UI or API reports a stale revision, refresh to confirm the current state before resubmitting.
 
-After pausing, confirm the artifacts and test results, then approve or reject the review:
+**Wait until `Complete` requests human review before approving.** Approval is tied to the stage rather than a specific file revision, so an early approval can carry over to a later `Complete` even after further edits. If you approved by mistake while the stage is still incomplete, pause, wait for the operation to finish, run `hmcheck_fail Artifacts changed; review again` to revoke it, and verify with `hmcheck_cstat`.
+
+Inspect the files and check results, then approve or reject the stage. This example reviews a test plan:
 
 ```text
 hmcheck_pass Checked specifications and test coverage
 hmcheck_fail Need to add boundary cases
 ```
 
-You can also approve the review and continue in one step:
+Choose one of the two commands above. After rejection, enter `loop Add boundary cases and recheck` to have the Agent revise and retest. `loop` resumes execution but does not approve the stage. Confirm the rejection with `hmcheck_cstat`, approve with `hmcheck_pass`, then run `Complete`, or approve and continue in one step:
 
 ```text
 hmcheck_pass_and_continue Confirmed
 ```
 
-HM is the human review switch. LFail/LPass on the Web page are LLM failure suggestion and pass review switches, which are not the same function as the human confirmation of `hmcheck_pass`/`hmcheck_fail`.
+HM controls human review. LFail/LPass on the web page control [LLM failure suggestions and pass review](06_llm_check.md), and do not replace human sign-off.
 
 ## 5. Permissions and Stage Control
 
-View or adjust Agent writable paths:
+View or adjust which paths the Agent's tools may write. These examples assume `scratch/` and `inputs/` already exist and the entries to add are absent:
 
 ```text
 list_rw_paths
-add_write_path ut_project/
-add_un_write_path Adder/
-del_write_path ut_project/
-del_un_write_path Adder/
+add_write_path scratch
+add_un_write_path inputs
+del_write_path scratch
+del_un_write_path inputs
 ```
 
-Workflow stage control:
+When removing a rule, use the exact entry from `list_rw_paths`. These commands update tool write rules; use `protect_files_on` / `protect_files_off` to change filesystem protection at runtime.
+
+To control stages, replace these example indices with those of your current task:
 
 ```text
 skip_stage 3
@@ -112,13 +122,14 @@ unskip_stage 3
 tool_invoke GoToStage {"index":2}
 ```
 
-`skip_stage`, `unskip_stage`, and `GoToStage` all use stage indices; `GoToStage` can only return to stages already reached. When starting from the command line, you can also use `--skip`, `--unskip`, and `--force-stage-index`; see [Parameter Description](./03_option.md) for details.
+`skip_stage` and `unskip_stage` operate on later stages only. `GoToStage` can select a reached, unskipped stage; it does not revalidate old artifacts. See the [CLI options](./03_option.md) for `--skip`, `--unskip`, and `--force-stage-index` at startup.
 
 ## 6. Common Commands Table
 
 | Command | Function | Example |
 | --- | --- | --- |
-| `status` | View overall status | `status` |
+| `task_status` | View stage progress and indices | `task_status` |
+| `status` | View Agent statistics | `status` |
 | `task_detail` | View stage details | `task_detail 2` |
 | `current_tips` | Get current stage guidance | `current_tips` |
 | `tool_list` | List available tools | `tool_list` |
@@ -139,18 +150,28 @@ The parameter format for `tool_invoke` is:
 tool_invoke <tool_name> {"key": "value"}
 ```
 
-Arguments use a JSON object with `true/false` booleans. In ToffeeUT, `RunToffee.targets` accepts project-relative paths or actual pytest node IDs. Replace the node ID below with a case from your project:
+Arguments use a JSON object with `true/false` booleans.
+
+### ToffeeUT example: batch diagnostics and rerunning a test
+
+In `toffee-ut:ut`, `UT_BATCH_PENDING` lists up to 12 missing items under `observed.items`, while `observed.remaining` gives the total number missing from this batch. For `UT_SOURCE_REVIEW_PENDING`, inspect `observed.changed_sources` and `observed.invalid_entries`, follow `next_action` and call `Check` again.
+
+`RunToffee.targets` accepts project-relative paths within the registered test selection or exact pytest node IDs, including `[parameter-id]` for parameterized cases. Replace the example below with a node from your project:
 
 ```text
-tool_invoke RunToffee {"targets":["tests/test_adder.py::test_add"],"timeout":120}
+tool_invoke RunToffee {"targets":["testbenches/adder/tests/test_adder.py::test_add"],"timeout":120}
 ```
 
 ## 7. Master Page
 
 The Dashboard, Task, and Agent pages of Master allow viewing logs, stage files, and Diffs, and batch setting HM, Skip, LFail, and LPass. Page operations are similar to local commands in function, but the entry point and permissions are determined by Master configuration; see [Web Master User Guide](./07_web_master.md) for details.
 
-Whether the Web Terminal retains the local terminal simultaneously depends on whether the sub-Agent uses `--web-console` or `--web-terminal`; see [Parameter Description](./03_option.md) for the differences.
+Use `--web-terminal` when you need browser and local terminals at the same time. See the [interface and display options](./03_option.md#interface-and-display) for how it differs from `--web-console`.
 
-## 8. Recovery Principles
+## 8. Recovery Principles {#8-recovery-principles}
 
-UCAgent saves stage history in the workspace. After the process exits, ensure that the old UCAgent and Code Agent have stopped, then restart with the same workspace, DUT, and configuration. After startup, first execute `status` to confirm the current stage and history, then enter `loop` or let the external Agent continue. Do not directly delete `.ucagent/`, test reports, or workflow artifacts for the sake of "recovery".
+Keep `.ucagent/`, your inputs, and workflow outputs. Make sure the old instance and any external client have stopped, then reuse the original workspace, target name, workflow, configuration, `--backend`, and `--output`.
+
+To inspect progress before resuming, launch with `--tui` or `--human`, omit `--loop` and `--no-history`, and verify that your configuration does not run startup commands automatically. (A headless single-mode run without interactive services starts model execution on its own.)
+
+In the TUI or Console, run `task_status` and `current_tips` to verify the restored stage and remaining work, then enter `loop` or let the external client continue.

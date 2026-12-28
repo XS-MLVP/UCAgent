@@ -7,24 +7,31 @@
 
 ## 启动和复用
 
+两种套件生成工作流都通过 `act4-run` 绑定编号任务和冻结配置，不在 Web Launch 中新建。续跑预检和实际启动都会拒绝与已绑定任务不一致的配置。
+
 两种[安装方式](quickstart.md)都能在项目目录直接使用 `act4-run run.yaml`。如果已有 UCAgent 源码，也可在仓库根目录使用自带的 `Sstc` 完整示例：
 
 ```bash
 act4-run ucagent/applications/ACT4/examples/generation.yaml --print-command
+```
+
+每次 `act4-run` 首先打印本轮解析后的配置（含九类策略、来源、限制、工作区）和实际启动参数，不打印 UCAgent 全局配置或认证环境。首次预检的 `--print-command` 用 `<task-directory>` 表示待分配的编号目录，不创建工作区、不启动模型。
+也可用 `python -m ucagent_act4.run_config <run.yaml> --print-command` 调用同一入口。未安装 ACT4 时，从仓库根目录运行模块命令并设置 `PYTHONPATH=ucagent/applications/ACT4/src`。请核对 `command` 与同一环境中 `ucagent --help` 的参数。
+
+检查 `command` 中的 `--application act4:<工作流名>` 是否对应运行 YAML 的 `workflow`，工作区、套件和输出目录是否正确。预检成功后执行：
+
+```bash
 act4-run ucagent/applications/ACT4/examples/generation.yaml
 act4-status output/act4-Sstc
 ```
-
-每次 `act4-run` 首先打印本轮解析后的配置（含九类策略、来源、限制、工作区）和实际启动参数，不打印 UCAgent 全局配置或认证环境。`--print-command` 打印同一份 JSON，不创建工作区、不启动模型。
 
 下图是用[影子栈入门配置](quickstart.md#第一次运行)实际执行预览后的终端输出节选。在 `configuration` 中核对 `suite`、`workflow` 和展开后的 `workspace`；预览通过不代表本地资产已经导入。
 
 ![配置预览：Zicfiss、privileged-suite-generation 和解析后的工作区路径](images/config-preview.png)
 
-也可用 `python -m ucagent_act4.run_config <run.yaml>` 调用同一入口。
 启动器固定使用 Codex 后端、MCP、自动循环和完成退出；模型认证沿用 UCAgent 的设置，配置文件不放密钥。
 两个生成工作流均需通过 MCP 暴露 `ReadTextFile` 和 `EditTextFile`，否则启动检查会报错。首份 ISA 计划写入任务输出目录，无需放宽 Codex 沙箱或更改操作系统权限。
-工作区保存解析后的 `.ucagent/act4-run.yaml`。恢复时使用同一配置；修改目标、来源、策略或限制时换新工作区，
+首次启动会在 YAML 指定的运行根目录下创建编号任务目录，例如 `task-1@Sstc@act4@privileged-suite-generation`。启动输出中的 `run_root` 是运行根目录，`configuration.workspace` 是实际任务目录。配置快照 `.ucagent/act4-run.yaml`、进度和输出均在任务目录内。恢复时使用同一配置；修改目标、来源、策略或限制时换新工作区，
 不要编辑旧运行的证据来强行续跑。配置中选择分支只代表版本选择策略，实际提交由资源阶段固定并记录；
 若要跨运行复现同一版本，请把 `act4_ref`、`manual_ref` 改为记录的提交 SHA。
 
@@ -48,7 +55,7 @@ act4-status output/act4-Sstc
 
 ## 读取运行进度
 
-将工作区传给只读命令，例如 `act4-status output/act4-Zicfiss`。同一入口也可用 `python -m ucagent_act4.run_status <workspace>` 调用。
+将 YAML 指定的运行根目录或实际编号任务目录传给只读命令，例如 `act4-status output/act4-Sstc`。返回的 `workspace` 指向实际任务目录。同一入口也可用 `python -m ucagent_act4.run_status <workspace>` 调用。香山工作区不使用该命令。
 
 下图是对已完成的影子栈工作区执行 `act4-status` 后的终端输出节选。`process: stopped` 和 `all_completed: true` 表示任务正常结束；`17/17` 是阶段进度。测试实际跑了多少、是否通过，要查最终报告及验证记录。
 
@@ -70,15 +77,15 @@ act4-status output/act4-Sstc
 | `schema_version` | 固定整数 `1` |
 | `suite` | [目录](test-suites.md)中的精确 Test Suite 标识 |
 | `workflow` | `privileged-suite-generation` 或 `unprivileged-suite-generation`，按是否需要 trap/状态序列选择 |
-| `workspace` | 独立运行目录；相对路径以 YAML 所在目录为基准 |
-| `output` | 工作区内结果目录，默认 `act4_assets`，不能覆盖源码或配置目录 |
+| `workspace` | 独立运行根目录，相对路径以 YAML 所在目录为基准。重复运行时复用已绑定的编号任务 |
+| `output` | 编号任务目录内的结果目录，默认 `act4_assets`，不能覆盖源码或配置目录 |
 | `target_context` | 用户的范围、目标及假设；独立 ISA 计划原样保留 |
-| `upstream` | ACT/规范根目录和版本、共享缓存位置；默认根目录名由资源阶段解析为共享来源 |
+| `upstream` | `act4_root` / `manual_root`、`act4_ref` / `manual_ref`、`cache_root`；非默认的来源或缓存相对路径以 YAML 所在目录为基准 |
 | `defaults` | suite 资产默认 `mode: improve`、`source: upstream`、`on_missing: generate`；不覆盖共享输入保护 |
 | `assets` | 九类资产的覆盖配置，未写类别继承默认值 |
-| `limits` | 连续无进展暂停轮数、每轮实验总次数、实验总秒数；不是模型 token 预算 |
+| `limits` | `stalled_rounds`：连续无进展轮数（默认 3，范围 1–100）；`experiments`：本轮实验次数（默认 6，范围 1–50）；`experiment_seconds`：本轮实验累计秒数（默认 1800，范围 1–3600） |
 | `accepted_partial_findings` | 默认 `[]`。只在操作方有意按指定 F-ID 部分交付时填写（如 `[F8]`），不豁免证据要求、不把缺项计为修复；不要把跨运行的同编号当作同一问题。 |
-| `runtime` | `use_skill` 为布尔值；`mcp_port: -1` 自动选择端口，也可指定 1..65535 |
+| `runtime` | `use_skill` 为布尔值（默认 `false`）；`mcp_port: -1` 自动选择端口（默认），也可指定 1–65535 |
 
 填写 `assets` 时，从[九类资产对照表](generation.md#5-九类资产的按需补全)选择配置键。只需写出要覆盖的类别和字段。
 未知键、无效目标和含糊策略会报错，不悄悄忽略。显式来源目录必须和工作区分离，不允许软链接路径。
@@ -107,7 +114,7 @@ assets:
 - `improve`：对于 testplan、CTP、coverpoints、tests，在选定来源上检查、补缺或修复；原内容正确时可以完全不改，最终补丁可以为空。
 - `regenerate`：从 ISA 重新设计这一类别，不读取该类别既有测试设计；不填写 `source/path/on_missing`。
   ISA、公共框架 API 和其他类别不是应被忘掉的内容，必须继续核对依赖及一致性。
-- `source: local`：agent 在该目录内定位对应 suite 和类别的原生源码，不要求用户给具体文件名。
+- `source: local`：`path` 指向已存在的目录，相对路径以 YAML 所在目录为基准。agent 在该目录内定位对应 suite 和类别的原生源码。
   默认找不到即报错；只有显式 `on_missing: generate` 才转为新生成，不能静默改成上游来源。
 - 本地目录可包含源码或补丁。只有 patch 时必须有确切基线，且与选定上游提交一致；在隔离副本
   验证应用补丁后，只导入所选类别的源文件。原目录不改；ELF/bin 不能替代可编辑源资产。

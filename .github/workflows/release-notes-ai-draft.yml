@@ -184,7 +184,7 @@ jobs:
           else
             printf "%s\n" \
               "你是 Release Manager。根据给定版本号和 commit logs 生成 Markdown 发布说明。" \
-              "包含分类：Features、Bug Fixes、Breaking Changes（如有）、Assets。" \
+              "包含分类：Features、Bug Fixes、Breaking Changes（如有）。不要猜测发布附件。" \
               "仅输出最终 Markdown。" \
               > prompt.txt
           fi
@@ -288,10 +288,6 @@ jobs:
                   lines.append("### ⚠️ Breaking Changes")
                   lines.extend([f"- **{x}**: 该变更可能影响现有使用方式，请发布前补充升级说明。" for x in br])
                   lines.append("")
-              lines.append("### 📦 Assets")
-              lines.append(f"- `ucagent-{package_version}-py3-none-any.whl` (platform)")
-              lines.append("- `ucagent-docker` (platform)")
-              lines.append("")
               return "\n".join(lines)
 
           notes = None

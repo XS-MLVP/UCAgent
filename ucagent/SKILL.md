@@ -27,7 +27,7 @@ stage:
       - "{OUT}/{DUT}_requirements.md"
 ```
 
-`{WORKSPACE}`、`{DUT}` 和 `{OUT}` 在配置加载后渲染。配置文件中的列表整体替换，覆盖 `stage` 时提供完整的目标阶段列表。更多配置键和加载顺序见[工作流配置](https://xs-mlvp.github.io/UCAgent/content/03_develop/03_workflow/)。
+`{WORKSPACE}`、`{DUT}` 和 `{OUT}` 在配置加载后渲染。配置文件中的列表整体替换，覆盖 `stage` 时提供完整的目标阶段列表。更多配置键和加载顺序见[工作流配置](https://ucagent.open-verify.cc/content/03_develop/03_workflow/)。
 
 ## 校验和执行
 
@@ -45,7 +45,7 @@ ucagent --backend blank --emulate-config --config task.yaml
 ucagent workspace/ DUT --config task.yaml --backend langchain --tui --loop
 ```
 
-该命令的 `workspace/` 就是 single 项目根；产物在 `workspace/docs/`，状态在 `workspace/.ucagent/`，加 `--log` 后日志在 `workspace/log/`。换 workspace 可独立运行另一项目，续跑使用原路径与 DUT。公开 multi 和 Web Projects 的布局见[项目工作区](../docs/content/02_usage/15_workspaces.md)。
+该命令使用 `workspace/` 作为执行目录，产物在 `workspace/docs/`，状态在 `workspace/.ucagent/`，加 `--log` 后日志在 `workspace/log/`。续跑使用原路径与 DUT。编号任务和 Web Master 的目录布局见[任务工作区](../docs/content/02_usage/15_workspaces.md)。
 
 ## 增加验收
 
@@ -54,4 +54,4 @@ ucagent workspace/ DUT --config task.yaml --backend langchain --tui --loop
 - 在阶段的 `checker` 项中用 `clss` 指定完整类名，用 `args` 提供构造参数。直接开发本地模块时，用 `--append-py-path ./checkers` 指定导入目录。
 - 补齐阶段任务、参考文档和验收例子。技能用于辅助，关闭技能时仍需通过相同的 Checker。
 
-完整实现和诊断契约见[自定义 Checker](https://xs-mlvp.github.io/UCAgent/content/03_develop/07_checkers/)。
+完整实现和诊断契约见[自定义 Checker](https://ucagent.open-verify.cc/content/03_develop/07_checkers/)。

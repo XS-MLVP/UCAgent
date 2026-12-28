@@ -3,8 +3,7 @@
 
 task_name: FSM
 dut: FSM
-module: FSM
-output: unit_test
+output: ut_project
 
 files:
   main_rtl: FSM.v

@@ -42,6 +42,8 @@
 
 ## Chisel Source Files
 
+The `HasSbufferConst` trait is defined in [`../Sbuffer.scala`](../Sbuffer.scala). References to `HasSbufferConst.scala` are from the split sources used to produce this specification. The constants are resolved at elaboration and are not DUT pins.
+
 A single file defines the HasSbufferConst trait. It contains pure compile-time constant definitions with no hardware instantiation.
 
 File list:

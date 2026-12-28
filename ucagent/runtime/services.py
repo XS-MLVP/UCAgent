@@ -309,6 +309,38 @@ class ServiceManager:
             raise ControlError("unavailable", f"Service '{name}' is not ready.", state=status["state"])
         return status["endpoint"]
 
+    def _open_cmd_api_dashboard(self, result):
+        """Open the ready local CMD API dashboard and explain manual recovery in English."""
+        from ucagent.util.log import info, warning
+        import webbrowser
+
+        endpoint = result.get("endpoint") if isinstance(result, dict) else None
+        if not isinstance(endpoint, dict) or not endpoint.get("tcp"):
+            warning(
+                "The UCAgent web dashboard is unavailable because CMD API has no TCP listener. "
+                "Start cmd_api_start with TCP enabled to open it in a browser."
+            )
+            return
+        url = str(endpoint.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            warning(
+                "Could not determine the UCAgent web dashboard URL. "
+                "Use cmd_api_status and open the reported HTTP endpoint manually."
+            )
+            return
+        try:
+            opened = bool(webbrowser.open(url, new=2, autoraise=True))
+        except Exception as error:
+            warning(
+                f"Could not open the UCAgent web dashboard automatically: {error}. "
+                f"Open it manually at: {url}"
+            )
+            return
+        if opened:
+            info(f"Opened the UCAgent web dashboard in the default browser: {url}")
+        else:
+            warning(f"Could not open the UCAgent web dashboard automatically. Open it manually at: {url}")
+
     def start_group(self, requests):
         """Start a service sequence and roll back only resources admitted by this call."""
         started, results = [], []
@@ -364,8 +396,8 @@ class ServiceManager:
                                   interval=interval, reconnect_interval=reconnect_interval, access_key=access_key)
             multi = getattr(self.agent, "multi_agent", None)
             if multi is not None and self.agent.cfg.get_value("agent_run.task_id", None):
-                client.worker_updates = multi.worker_updates
-                client.worker_ack = multi.acknowledge_workers
+                client.sub_updates = multi.sub_updates
+                client.sub_ack = multi.acknowledge_subs
             self._clients[master_url] = client
             ok, message = client.start()
             return {"ok": ok, "url": master_url, "message": message}
@@ -507,10 +539,10 @@ class ServiceManager:
             multi = getattr(self.agent, "multi_agent", None)
             if multi:
                 with multi._cv:
-                    observation["children"] = [(record.key, record.state, record.attempt) for record in multi.records.values()]
+                    observation["children"] = [(record.key, record.state, record.sub_attempt) for record in multi.records.values()]
             now = time.monotonic()
             # Heartbeats keep cheap lifecycle facts current. Full presentation is a periodic
-            # checkpoint, or an immediate capture at stage/worker transitions and shutdown.
+            # checkpoint, or an immediate capture at stage/Sub transitions and shutdown.
             if (previous and not final and observation == self._display_observation
                     and now - self._display_captured_at < 30):
                 return copy.deepcopy(previous)
@@ -551,7 +583,7 @@ class ServiceManager:
         # Checkpoint writes may overlap a heartbeat; optional metadata must not
         # turn that short-lived read failure into a lost Master connection.
         try:
-            saved = load_ucagent_info(self.agent.workspace)
+            saved = load_ucagent_info(self.agent.workspace, file_name=self.agent.cfg.get_value("vmanager.progress_file"))
         except (OSError, ValueError):
             saved = {}
         saved_meta = saved.get("meta", {}) if isinstance(saved, dict) else {}
@@ -567,7 +599,7 @@ class ServiceManager:
         operations = runtime.operations if runtime else None
         drained = (not multi or not multi.has_active()) and (not operations or (
             operations._model_id is None and (not operations.stages or operations.stages._active is None)))
-        managed_state = {"execution": execution, "workers_drained": drained,
+        managed_state = {"execution": execution, "subs_drained": drained,
                          "reservation": getattr(owner, "execution_reservation", None)}
         if runtime and self.agent.cfg.has_attr("agent_run") and self.agent.cfg.get_value("agent_run.task_id"):
             from ucagent.runtime.agent_view import runtime_agent_summary
@@ -622,6 +654,14 @@ class ServiceManager:
             return self.status(status_names[command])
         if command in stop_names:
             return self.stop(stop_names[command])
+        if command == "stop_tasks":
+            master = self.get("master")
+            if master is None or not master.is_ready:
+                raise ControlError("unavailable", "Managed task stopping requires a ready local Master service.")
+            try:
+                return master.stop_verification_tasks(arguments.get("task_id"))
+            except ValueError as error:
+                raise ControlError("invalid_argument", str(error)) from error
         if command == "connect_master_list":
             return self.connection_status()
         if command == "terminal_api_list":
@@ -690,6 +730,8 @@ class ServiceManager:
         if name in {"cmd", "master"}:
             parser.add_argument("--sock", "-s")
             parser.add_argument("--no-tcp", action="store_true")
+        if name == "cmd":
+            parser.add_argument("--no-browser", action="store_true")
         if name == "master":
             parser.add_argument("--key", default="")
             parser.add_argument("--timeout", type=float, default=30)
@@ -706,7 +748,10 @@ class ServiceManager:
         if name == "cmd":
             if self.command_factory is None:
                 raise ControlError("unavailable", "No command HTTP factory is attached.")
-            return self.start(name, lambda: self.command_factory(**options))
+            result = self.start(name, lambda: self.command_factory(**options))
+            if result.get("ok") and not values.no_browser:
+                self._open_cmd_api_dashboard(result)
+            return result
         if name == "master":
             if self.master_factory is None:
                 raise ControlError("unavailable", "No Master service factory is attached.")

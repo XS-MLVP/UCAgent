@@ -87,7 +87,7 @@ def test_metadata_populates_variables_and_uses_full_names(
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
     server = ControlApiServer(Controller(SimpleNamespace(
-        workspace=str(workspace), cfg=Config({"cmd_api": {"xpra": {}, "waveform_viewers": {}}}),
+        workspace=str(workspace), cfg=Config({"cmd_api": {"xpra": {}}}),
     )), host="127.0.0.1", port=port, sock="")
     try:
         ok, message = server.start()
@@ -109,7 +109,8 @@ def test_metadata_populates_variables_and_uses_full_names(
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             try:
-                page.goto(f"http://127.0.0.1:{port}/wave/?" + urlencode({"meta": meta}))
+                response = page.goto(f"http://127.0.0.1:{port}/wave/?" + urlencode({"meta": meta}))
+                assert response.ok, (response.status, response.url)
                 page.wait_for_function("typeof window.id_of_name === 'function'", timeout=45000)
                 deadline = time.monotonic() + 45
                 while True:

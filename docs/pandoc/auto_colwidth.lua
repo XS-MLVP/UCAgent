@@ -142,20 +142,24 @@ local function escape_tex(s)
   return escaped
 end
 
+-- Let Pandoc escape each code fragment. Give long options, paths, class names
+-- and hashes break points even when they occur inside a longer command.
 local function code_inline(el)
-  if needs_breaking(el.text) then
-    -- Build escaped code and inject allowbreak as real TeX commands after separators.
-    local chunks = {}
-    for i = 1, #el.text do
-      local c = el.text:sub(i, i)
-      table.insert(chunks, escape_tex(c))
-      if c:match(seps_pattern) then
-        table.insert(chunks, '\\allowbreak{}')
-      end
+  local text = el.text
+  if not FORMAT:match('latex') or utf8.len(text) < 14 then return end
+  local chunks, start = {}, 1
+  for i = 1, #text - 1 do
+    local c = text:sub(i, i)
+    -- Split only after ASCII characters, never within a UTF-8 sequence.
+    if c:match('[ /:%-_.;=]') or (i - start >= 13 and c:match('%w')) then
+      table.insert(chunks, pandoc.Code(text:sub(start, i)))
+      table.insert(chunks, pandoc.RawInline('latex', '\\allowbreak{}'))
+      start = i + 1
     end
-    return pandoc.RawInline('latex', '\\texttt{' .. table.concat(chunks) .. '}')
   end
-  return nil
+  if start == 1 then return end
+  table.insert(chunks, pandoc.Code(text:sub(start)))
+  return chunks
 end
 
 local function str_inline(el)
@@ -180,7 +184,6 @@ function traverse_table_cells(blocks)
     return split_with_breaks(s)
   end
   local handlers = {
-    Code = code_inline,
     Str = str_inline_table,
   }
   return pandoc.walk_block(pandoc.Div(blocks), handlers).content

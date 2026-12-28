@@ -1,86 +1,93 @@
 
 # Start Evaluation Workflow
 
-The evaluation process is used to independently review generated business workflows. Static evaluation must not modify `workflow/` and should not trigger full sub-workflows solely to prove issues. Running an evaluation incurs high costs and must be explicitly chosen by the user.
+Evaluation independently reviews a generated business workflow. Static evaluations read `workflow/` and can run allowlisted deterministic checks. To launch the full generated workflow, explicitly select a runtime evaluation.
 
 ## Evaluation Prerequisites
 
+Before the first evaluation, complete [Builder setup](00_overview.md#environment-configuration) and [generated workflow setup](01_build_workflow.md#6-post-build-verification). The Builder stores paths in `.workflow_builder/local.mk`; the generated project uses its own `.workflow/local/environment.yaml`. In a new shell, set your local paths first. These commands retain existing exports:
+
 ```bash
-test -d ~/work/ucagent_tasks/docx/workspace/workflow
-cd ~/work/UCAgent/examples/workflow_builder
-python setup.py --check
+export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/work/UCAgent}"
+export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
+source "$UCAGENT_VENV/bin/activate" || exit 1
+cd "$UCAGENT_HOME/examples/workflow_builder" || exit 1
+make configure-check
+make -C "$HOME/work/ucagent_tasks/docx/workspace/workflow" configure-check
 ```
 
-The workspace must contain `eval/`, `res/`, and `tmp/`. The Make entry will initialize structured files, but professional knowledge in `res/` must be provided by the user; the evaluation Agent must not pretend the user has written professional judgment.
+Make sure the Builder check passes first. If generated project setup fails, retain its log and exit code for environment evaluation. Static evaluation runs only allowlisted checks; runtime evaluation starts the generated project's `run_tui` or `run_inc_tui` target according to the selected mode.
+
+Evaluation targets initialize `eval/`, `res/`, and `tmp/` in the workspace. Supply any domain knowledge in `res/` yourself. They recreate the Builder workspace's `.ucagent/`, so finish any build or incremental run in that workspace first and back up any runtime state or logs you need to keep.
 
 ## Component Execution
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace run_eval_tools
-make WS=~/work/ucagent_tasks/docx/workspace run_eval_checkers
-make WS=~/work/ucagent_tasks/docx/workspace run_eval_flow
-make WS=~/work/ucagent_tasks/docx/workspace run_eval_env
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_tools
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_checkers
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_flow
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_env
 ```
 
 The four responsibilities are:
 
 - `eval_tools`: Existence, UCAgent registration syntax, callability, error structure, and business requirement coverage.
-- `eval_checkers`: Source code, docstrings, constructor arguments, registration consistency, positive and negative fixtures, and decision semantics.
-- `eval_flow`: `config/inc` configuration, stage handoffs, references and output files, GuideDoc, and user documentation.
-- `eval_env`: Makefile, setup.py for generating workflows, shell, dependencies, paths, ports, and migration capabilities.
+- `eval_checkers`: Source code, `do_check` docstrings, constructor arguments, registration, real producer-to-Checker behavior, and positive and negative fixtures.
+- `eval_flow`: Workflow configurations such as `config.yaml` and `config/inc.yaml`, stage handoffs, references and outputs, guides, and user documentation.
+- `eval_env`: The generated workflow's Makefile, `setup.py`, shell setup, dependencies, paths, ports, and migration support.
 
 Alternatively, run them sequentially and aggregate:
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace run_eval
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval
 ```
 
 ## Running Evaluation
 
-Only choose the following when static checks cannot answer whether the "actual process is stuck or the output is usable":
+Run this only when static checks cannot tell you whether the live pipeline hangs or produces usable output:
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace run_eval_runtime_default
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run_eval_runtime_default
 ```
 
-Incremental run mode uses `run_eval_runtime_inc`. Evaluate only one run mode at a time to avoid mixing costs, logs, and conclusions.
+Use `run_eval_runtime_inc` for incremental runtime evaluation. These targets use `input/example/` in the generated workflow and select `default` or `inc`, respectively. Both append to `eval/run_report.json`. They execute the selected workflow and may write runtime state and business outputs there. Use the Builder's `run_inc` target to repair the generated workflow itself.
 
 ## Reading Results
 
 Reports are located in the `eval/` directory of the build workspace. Aggregation commands are:
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace aggregate_eval
-make WS=~/work/ucagent_tasks/docx/workspace eval-list
+make WS="$HOME/work/ucagent_tasks/docx/workspace" aggregate_eval
+make WS="$HOME/work/ucagent_tasks/docx/workspace" eval-list
 ```
 
-A valid finding must include a stable id, severity, object, evidence, impact, recommendation, and source run. Issues that prevent UCAgent from starting, cause the process to hang, result in erroneous deployment, or corrupt formal documents have the highest priority; reporting unmet requirements as successful also constitutes a high risk.
+A valid finding has a stable ID, severity, affected component, evidence, impact, and recommendation, and is stored under its evaluation run. Prioritize problems that prevent startup, hang the workflow, cause a bad deployment, or damage live files. Reporting unmet requirements as successful is also a serious problem.
 
 ![Evaluation Workflow Running Interface](../resource/evaluation_workflow_running.png)
 
 ## Failure Judgment
 
-The evaluation Agent's own consecutive failures do not necessarily indicate a problem with the evaluated workflow. First, distinguish between: reporting tool parameter errors, reference files causing context issues, network stream interruptions, conflicting evaluation guidance, or indeed finding the target defect. Only conclusions with source code or deterministic command evidence can enter approval.
+Consecutive failures in the evaluation Agent do not automatically mean the evaluated workflow is broken. Check first whether you are hitting report-tool parameter errors, context bloat from loading too many reference files, dropped network streams, conflicting evaluation guidance, or an actual bug in the target workflow. Only findings backed by source code or deterministic command output should go to approval.
 
 ## Minimum Evidence per Component
 
 | Component | Minimum Evidence Required |
 | --- | --- |
 | tools | spec, source entry, registration record, one successful call and one failed call |
-| checkers | spec, class/docstring, constructor arguments, positive/negative fixtures, stage registration |
+| checkers | spec, class and `do_check` docstring, constructor arguments, stage binding, real producer artifact, and reachable negative case |
 | flow | variable definitions and usage, stage input/output mapping, specific reference files, GuideDoc |
 | env | Make variable passing, setup check, dependency declaration, path and port checks |
 
-Evaluation cannot search only for class names just because source files are long, nor can it read all components in full at once to be "complete". Process one target at a time, read the index and direct dependencies first, write evidence to the report, then proceed to the next target.
+Do not settle for grepping class names just because a source file is long, and do not load every component at once in the name of completeness. Inspect one target at a time: read the index and direct dependencies first, write evidence into the report, and then move on.
 
 ## Report Status Judgment
 
-`passed` indicates that all mandatory checks have evidence and no blocking findings exist; `failed` indicates confirmed issues violating the contract; `blocked` indicates evaluation cannot be completed due to missing targets, dependencies, or user knowledge. Network interruptions or Agent call errors belong to evaluation run failures and should not be written as high findings in the evaluated workflow.
+`passed` means all mandatory checks passed and there are no outstanding defects; `info` observations can still be present. `passed_with_findings` indicates only outstanding `medium` or `low` findings. `failed` indicates a failed or skipped mandatory check, or an outstanding `critical` or `high` finding. A blocked check takes precedence and produces `blocked`, for example when a target, dependency, or domain decision is missing. An interruption or tool error in the evaluation Agent does not itself establish a `high` finding in the evaluated workflow.
 
-A finding's recommendation should be scoped to the fix. For example, stating "block and add negative fixture in unknown placeholder validation in config generator" is more suitable for approval and incremental implementation than "optimize config".
+Scope every finding's recommendation to a concrete fix. Writing "block unknown placeholders in the config generator and add a negative fixture" is much easier to approve and implement incrementally than "optimize config".
 
 ## Post-Aggregation Human Review
 
-First, check for startup failures, hangs, file corruption, or false success risks in critical/high findings. Then, verify if different components share the same root cause. Finally, randomly spot-check evidence from passed checks. Evaluation quality is not just about what is found, but also about whether it incorrectly marks unverified items as passed.
+Start with critical and high findings to catch startup failures, hangs, file corruption, or false-success risks. Next, check whether multiple components are reporting the same root cause. Finally, spot-check the evidence behind a few passed checks—good evaluation also means not marking unverified items as passed.
 
-If the report omits obvious issues, check whether the evaluation rules cover general data flows rather than hardcoding a specific string as the only rule. After correcting the rules, re-run the corresponding components and retain the old runs for comparison.
+If the report misses an obvious bug, check whether the evaluation rules cover the general data flow instead of hardcoding one specific string from this case. Update the rules, re-run that component, and keep the old run for comparison.

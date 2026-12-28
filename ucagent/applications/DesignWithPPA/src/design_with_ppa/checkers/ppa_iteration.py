@@ -1457,7 +1457,7 @@ class PPAIterationChecker(Checker):
                 "ppa_iteration_functional_timeout",
                 f"Candidate functional regression exceeded {self.timeout} seconds.",
                 (
-                    "Run the shared test nodes individually with RunTestCases to identify the "
+                    "Run the shared test nodes individually with RunDesignTests to identify the "
                     "first nonterminating transaction. Bound protocol waits with max_cycles and "
                     "repair that shared API/env behavior or selected-language RTL, then call "
                     "Check again. Increase the timeout only after each node terminates alone."

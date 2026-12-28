@@ -113,6 +113,14 @@ def git_read(source: Path, *args: str) -> bytes:
     return result.stdout
 
 
+def repository_source(cfg):
+    """Require the repository location before reserving a task or taking a snapshot."""
+    raw = cfg.get_value("design_with_ppa.repo.source_path", "")
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError("Set design_with_ppa.repo.source_path (SOURCE_PATH) to a Git repository")
+    return Path(raw).expanduser().resolve()
+
+
 class RepoPaths:
     """Resolve one workflow's private state and editable artifacts from resolved config."""
 
@@ -126,10 +134,7 @@ class RepoPaths:
         self.state = inside(self.workspace, ".ucagent/repo_module")
         self.snapshot = inside(self.workspace, "source_snapshot")
         self.run = inside(self.workspace, "run/repo_module")
-        raw = cfg.get_value("design_with_ppa.repo.source_path", "")
-        if not isinstance(raw, str) or not raw.strip():
-            raise ValueError("Set design_with_ppa.repo.source_path (SOURCE_PATH) to a Git repository")
-        self.source = Path(raw).expanduser().resolve()
+        self.source = repository_source(cfg)
         if self.source.is_relative_to(self.workspace) or self.workspace.is_relative_to(self.source):
             raise ValueError("SOURCE_PATH and workspace must be separate, non-overlapping directories")
         self.options = {

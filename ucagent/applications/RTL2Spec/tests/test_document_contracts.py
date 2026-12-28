@@ -1,4 +1,4 @@
-"""Regress metadata isolation and exact interface mapping with real signed inputs."""
+"""Regress metadata isolation and exact interface mapping with captured inputs."""
 
 import json
 
@@ -96,15 +96,9 @@ def test_runtime_guide_example_satisfies_the_draft_contract(tmp_path):
     generate_port_scaffold(tmp_path, "ExampleBlock", "DefaultConfig", generic=True)
     design, report = artifact_paths(tmp_path, "ExampleBlock")
     design.write_text(document + "\n", encoding="utf-8")
-    report.write_text(
-        (TEMPLATE.parent / "document_quality_review_template.md").read_text(encoding="utf-8")
-        .replace("[DUT]", "ExampleBlock")
-        .replace("[config]", "DefaultConfig")
-        .replace("[manifest 中的基线]", "fixture")
-        .replace("[success / partial]", "provided")
-        .replace("`[count]`", "1"),
-        encoding="utf-8",
-    )
+    report_guide = (TEMPLATE.parent / "document_quality_review_template.md").read_text(encoding="utf-8")
+    report_example = report_guide.split("````markdown\n", 1)[1].split("\n````", 1)[0]
+    report.write_text(report_example + "\n", encoding="utf-8")
     update_metadata(tmp_path, "ExampleBlock", "DefaultConfig", generic=True)
     result = validate(tmp_path, "ExampleBlock", "DefaultConfig", "draft", generic=True)
     assert result["ok"], result

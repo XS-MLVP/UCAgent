@@ -16,6 +16,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 from typing import Any
 import pytest
@@ -699,16 +700,18 @@ def test_plugin_pytest_runner_retains_only_failed_rtl_waveform_session(
     """Failed RTL waves remain debuggable while successful transient data is cleaned."""
 
     test_dir = tmp_path / "output" / "tests"
-    session = test_dir / "data" / "toffee_tmp_20260908090000_001"
-    session.mkdir(parents=True)
-    waveform = session / "test_dut_case.vcd"
-    waveform.write_text("$date\n$end\n", encoding="ascii")
+    test_dir.mkdir(parents=True)
+    waveforms = []
     returncodes = iter((1, 0))
 
     def fake_run(command, **kwargs):
         """Return one failed then one passing managed RTL run."""
 
-        del kwargs
+        output, = (Path(arg.split("=", 1)[1]) for arg in command if arg.startswith("--toffee-output="))
+        waveform = test_dir / "data" / f"toffee_tmp_{output.name}" / "a1b2c3d4e5f60708" / "test_dut_case.vcd"
+        waveform.parent.mkdir(parents=True)
+        waveform.write_text("$date\n$end\n", encoding="ascii")
+        waveforms.append(waveform)
         return subprocess.CompletedProcess(command, next(returncodes), "", "")
 
     monkeypatch.setattr("design_with_ppa.checkers.runtime.subprocess.run", fake_run)
@@ -721,7 +724,7 @@ def test_plugin_pytest_runner_retains_only_failed_rtl_waveform_session(
         rtl_dut_identity=("dut", "DUTdut"),
     )
     assert first.returncode == 1
-    assert waveform.is_file()
+    assert waveforms[0].is_file()
 
     second = _run_pytest(
         tmp_path,
@@ -732,7 +735,8 @@ def test_plugin_pytest_runner_retains_only_failed_rtl_waveform_session(
         rtl_dut_identity=("dut", "DUTdut"),
     )
     assert second.returncode == 0
-    assert not session.exists()
+    assert waveforms[0].is_file()
+    assert not waveforms[1].exists()
 
 
 
@@ -939,7 +943,9 @@ def test_workspace_python_dut_supports_direct_pytest_after_move(
     assert "runtime differs from its build receipt" in rejected.stdout
 
 
-def test_prepare_native_artifact_path_creates_and_validates(tmp_path: Path) -> None:
+def test_prepare_native_artifact_path_creates_and_validates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Artifact paths resolve to absolute paths with created parent directories."""
 
     from design_with_ppa import prepare_native_artifact_path
@@ -950,9 +956,12 @@ def test_prepare_native_artifact_path_creates_and_validates(tmp_path: Path) -> N
     assert resolved == (tmp_path / "nested" / "run" / "cover.dat").resolve()
     assert resolved.parent.is_dir()
 
-    relative = prepare_native_artifact_path("waves/probe.vcd", "waveform")
-    assert relative.is_absolute()
-    assert relative.name == "probe.vcd"
+    with TemporaryDirectory(dir=tmp_path) as directory, monkeypatch.context() as patch:
+        cwd = Path(directory).resolve()
+        patch.chdir(cwd)
+        relative = prepare_native_artifact_path("waves/probe.vcd", "waveform")
+        assert relative == cwd / "waves" / "probe.vcd"
+        assert relative.parent.is_dir()
 
     with pytest.raises(PythonDUTError):
         prepare_native_artifact_path(123, "coverage")

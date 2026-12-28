@@ -69,7 +69,7 @@ IntegerDivider (顶层)
 
 在BUSY状态下:
 1. DivStage模块每个周期执行一次迭代:
-   - SelectTable根据部分余数的高8位和除数的高3位选择商位数字
+   - SelectTable 根据部分余数和进位各自的高 8 位，以及归一化除数的 `[31:29]`，选择商位数字
    - 根据选择的商位数字,通过CarrySaveAdder计算新的部分余数
    - 部分余数以进位保留形式(sum和carry)存储
    - DivConverter同步进行在线转换,逐步构建最终商
@@ -148,7 +148,7 @@ PreProcess模块负责除法运算前的数据准备工作,包括符号处理、
    ifD = {posB, 1'b0}
    ```
 
-2. 使用前导零计数器(CountLeadingZeroes)计算前导零个数:
+2. 使用前导零计数器（CountLeadingZeroes）计算 32 位 `posA`、`posB` 的前导零个数：
    - `lzcA`: 被除数的前导零个数
    - `lzcB`: 除数的前导零个数
 
@@ -165,7 +165,7 @@ PreProcess模块负责除法运算前的数据准备工作,包括符号处理、
 
 **迭代周期计算:**
 1. 计算前导零差值: `zeroDiff = lzcD - lzcX`
-2. 判断被除数是否小于除数: `ALTB = (lzcD < lzcX)`
+2. 当前导零计数可判定被除数绝对值小于除数绝对值时，令 `ALTB = (lzcD < lzcX)`。前导零计数相同时由正常路径计算。
 3. 计算结果位数: `resBits = 1 + (ALTB ? 0 : zeroDiff)`
 4. 计算迭代周期数(每次迭代产生2位商):
    ```verilog
@@ -175,7 +175,7 @@ PreProcess模块负责除法运算前的数据准备工作,包括符号处理、
 **被除数调整:**
 为了适应Radix-4算法,需要对被除数进行微调:
 ```verilog
-rightShiftX = !resBits[0]  // 如果结果位数为奇数,需要右移1位
+rightShiftX = !resBits[0]  // 如果结果位数为偶数，需要右移 1 位
 divXShifted = {3'b000, normX} >> rightShiftX
 ```
 
@@ -223,7 +223,7 @@ DivStage模块是Radix-4 SRT除法的核心迭代单元,每个周期选择一个
    msBitsC = pCarry[35:28]
    ```
 
-2. 提取除数的高3位:
+2. 提取归一化除数的 `[31:29]`：
    ```verilog
    msBitsD = io_divD[31:29]
    ```
@@ -249,7 +249,7 @@ DivStage模块是Radix-4 SRT除法的核心迭代单元,每个周期选择一个
 
 2. 确定进位输入:
    ```verilog
-   carryIn = qsm[3] || qsm[2]  // 选择-2或-1时需要进位
+   carryIn = qsm[3] || qsm[2]  // 商位为 +2 或 +1 时，对取反的除数补 1
    ```
 
 3. 使用CarrySaveAdder计算新的部分余数:
@@ -312,7 +312,7 @@ thresholds[3] = {12, 14, 16, 17, 18, 20, 22, 23}          // 2的下界
 ```
 
 **选择逻辑:**
-1. 根据除数高3位`io_divD`索引阈值表
+1. 根据输入 `io_divD`（顶层归一化除数的 `[31:29]`）索引阈值表
 2. 将部分余数估计值`p`与阈值比较:
    ```verilog
    mask[i] = (p >= thresholds[i][io_divD])
@@ -551,6 +551,7 @@ quotient = io_div0 ? 0xFFFFFFFF :      // 除零返回全1
 ### 5.3 时序约束
 
 - `io_valid`应在`io_ready`为高时有效
+- `io_useRem` 直接决定输出选择；检查结果时保持其值到 `io_done` 有效。
 - `io_done`有效时,`io_result`包含有效结果
 - 从`io_valid`到`io_done`的延迟不超过`19`个时钟周期
 
@@ -564,6 +565,6 @@ quotient = io_div0 ? 0xFFFFFFFF :      // 除零返回全1
 
 ## bug分析
 
-模块采用 spinalhdl 编写，源码位于 `IntegerDivider_RTL` 目录下的多个 scala 文件中；生成的 Verilog 位于 `IntegerDivider_RTL/IntegerDivider.v`。
+模块采用 SpinalHDL 编写，Scala 入口为 [`IntegerDivider.scala`](IntegerDivider.scala)，生成的 Verilog 为 [`IntegerDivider.v`](IntegerDivider.v)，两者均位于本目录。
 
 在bug分析时，请参考源码进行分析。

@@ -16,6 +16,7 @@ MAKEFILE = ROOT / "Makefile"
 
 
 def main() -> int:
+    """Check parent output isolation, file-tool scopes and per-stage output declarations."""
     config = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))
     template_overwrite = config.get("template_overwrite") or {}
     test_workflow_root = template_overwrite.get("TEST_WORKFLOW_ROOT")
@@ -25,7 +26,7 @@ def main() -> int:
     )
     assert "{" not in test_workflow_root and ".//" not in test_workflow_root
     makefile = MAKEFILE.read_text(encoding="utf-8")
-    assert "OUT ?= ." in makefile
+    assert config["output"] == "wfgen" and "OUT ?= wfgen" in makefile
     assert "NORMALIZED_OUT := $(patsubst %/,%,$(OUT))" in makefile
     assert "UCAGENT_OUTPUT=$(OUT)" not in makefile
     assert "--output $(OUT)" not in makefile
@@ -43,15 +44,13 @@ def main() -> int:
     assert "GUIDE_DOC_SOURCE_DIR ?= $(WORKFLOW_BUILDER_HOME)/guide_doc" in makefile
     assert 'cp -a "$(GUIDE_DOC_SOURCE_DIR)/." "$(WORKSPACE_GUIDE_DOC_DIR)/"' in makefile
     write_dirs = config.get("write_dirs") or []
-    assert "{TEST_WORKFLOW}" in write_dirs, (
-        "config.yaml must explicitly allow {TEST_WORKFLOW}; {OUT} may resolve to "
-        "'.' and fail prefix checks for paths written as workflow/..."
-    )
+    assert "{TEST_WORKFLOW}" in write_dirs
     resolved_write_dirs = [
-        path.replace("{OUT}", ".").replace("{TEST_WORKFLOW}", "workflow")
+        path.replace("{OUT}", config["output"]).replace("{TEST_WORKFLOW}", "workflow")
         for path in write_dirs
     ]
-    for equivalent_path in ("workflow/.workflow/tool_tests/cases/example.txt",):
+    assert "." not in resolved_write_dirs, "The workspace root cannot be a file-tool write scope"
+    for equivalent_path in ("workflow/.workflow/tool_tests/cases/example.txt", "wfgen/workflow_build.yaml"):
         allowed, message = is_file_writeable(
             equivalent_path,
             un_write_dirs=[],

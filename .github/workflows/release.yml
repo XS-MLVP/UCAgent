@@ -10,7 +10,7 @@ on:
         required: true
         type: string
       publish_pypi:
-        description: "Publish Python packages to PyPI and GitHub Releases instead of publishing the PDF"
+        description: "Also publish Python packages to PyPI and GitHub Releases (both PDFs are always included)"
         type: boolean
         default: false
 
@@ -50,6 +50,24 @@ jobs:
             exit 1
           fi
           printf 'tag=%s\ncommit=%s\npublish_pypi=%s\n' "$TAG" "$commit" "$PUBLISH_PYPI" >> "$GITHUB_OUTPUT"
+
+  build-pandoc:
+    name: Build both handbooks from the verified tag
+    needs: resolve-release-tag
+    uses: ./.github/workflows/build-pandoc.yml
+    with:
+      ref: ${{ needs.resolve-release-tag.outputs.commit }}
+
+  # The website already deploys on documentation changes to main. Preserve
+  # the manual docs-only refresh without deploying the site twice on merges.
+  build-docs:
+    name: Refresh the website for a manual documentation release
+    needs: resolve-release-tag
+    if: needs.resolve-release-tag.outputs.publish_pypi == 'false'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-docs.yml
+    secrets: inherit
 
   build-distributions:
     name: Build and verify Python distributions
@@ -119,7 +137,7 @@ jobs:
 
   pypi:
     name: Publish verified distributions to PyPI
-    needs: [resolve-release-tag, build-distributions]
+    needs: [resolve-release-tag, build-distributions, build-pandoc]
     runs-on: ubuntu-24.04
     concurrency:
       group: ucagent-pypi-${{ needs.resolve-release-tag.outputs.tag }}
@@ -139,24 +157,44 @@ jobs:
         with:
           skip-existing: true
 
-  publish-package-release:
-    name: Publish GitHub Release with Python distributions
-    needs: [resolve-release-tag, pypi]
+  publish-release:
+    name: Publish GitHub Release with both handbooks
+    needs: [resolve-release-tag, build-pandoc, pypi, build-docs]
+    # Exactly one of pypi and build-docs is skipped. Require the selected
+    # branch to succeed before the single writer creates or updates the release.
+    if: >-
+      !cancelled() && needs.resolve-release-tag.result == 'success' &&
+      needs.build-pandoc.result == 'success' &&
+      ((needs.resolve-release-tag.outputs.publish_pypi == 'true' && needs.pypi.result == 'success') ||
+       (needs.resolve-release-tag.outputs.publish_pypi == 'false' && needs.build-docs.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
       group: ucagent-github-release-${{ needs.resolve-release-tag.outputs.tag }}
       cancel-in-progress: false
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      TAG: ${{ needs.resolve-release-tag.outputs.tag }}
     steps:
+      - name: Download the handbooks built for this release
+        uses: actions/download-artifact@v4
+        with:
+          name: ucagent-doc
+          path: pdfs
+
       - name: Publish the tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.resolve-release-tag.outputs.tag }}
+          COMMIT: ${{ needs.resolve-release-tag.outputs.commit }}
+          PUBLISH_PYPI: ${{ needs.resolve-release-tag.outputs.publish_pypi }}
         run: |
           set -euo pipefail
           version="${TAG#v}"
+          pdfs=(pdfs/ucagent-user-guide.pdf pdfs/ucagent-developer-guide.pdf)
+          for file in "${pdfs[@]}"; do
+            test -s "$file" || { echo "Missing handbook: $file" >&2; exit 1; }
+          done
+
           release='{}'
           if result=$(gh release view "$TAG" --json isDraft,assets 2>release-error); then
             release="$result"
@@ -165,36 +203,47 @@ jobs:
             exit 1
           fi
 
-          missing=()
-          for file in "ucagent-$version-py3-none-any.whl" "ucagent-$version.tar.gz"; do
-            if ! jq -e --arg name "$file" 'any(.assets[]?; .name == $name and .state == "uploaded")' \
-              <<< "$release" > /dev/null; then
-              missing+=("$file")
-            fi
-          done
-          if ((${#missing[@]})); then
-            # A retry can rebuild different bytes; attach the files already published to PyPI.
-            curl --fail --silent --show-error --retry 5 --retry-all-errors \
-              "https://pypi.org/pypi/ucagent/$version/json" -o pypi.json
-            for file in "${missing[@]}"; do
-              url=$(jq -er --arg name "$file" '.urls[] | select(.filename == $name) | .url' pypi.json)
-              sha256=$(jq -er --arg name "$file" '.urls[] | select(.filename == $name) | .digests.sha256' pypi.json)
-              curl --fail --silent --show-error --retry 5 "$url" -o "$file"
-              printf '%s  %s\n' "$sha256" "$file" | sha256sum --check
+          # Full retries fill gaps only. An explicit docs-only refresh replaces both PDFs.
+          assets=("${pdfs[@]}")
+          if [[ "$PUBLISH_PYPI" == true ]]; then
+            assets=()
+            for file in "ucagent-$version-py3-none-any.whl" "ucagent-$version.tar.gz" "${pdfs[@]}"; do
+              if jq -e --arg name "${file##*/}" 'any(.assets[]?; .name == $name and .state == "uploaded")' \
+                <<< "$release" > /dev/null; then
+                continue
+              fi
+              if [[ "$file" != pdfs/* ]]; then
+                # A rebuild may differ. Attach the exact bytes already published to PyPI.
+                if [[ ! -f pypi.json ]]; then
+                  curl --fail --silent --show-error --retry 5 --retry-all-errors \
+                    "https://pypi.org/pypi/ucagent/$version/json" -o pypi.json
+                fi
+                url=$(jq -er --arg name "$file" '.urls[] | select(.filename == $name) | .url' pypi.json)
+                sha256=$(jq -er --arg name "$file" '.urls[] | select(.filename == $name) | .digests.sha256' pypi.json)
+                curl --fail --silent --show-error --retry 5 "$url" -o "$file"
+                printf '%s  %s\n' "$sha256" "$file" | sha256sum --check
+              fi
+              assets+=("$file")
             done
           fi
 
           if [[ "$release" != '{}' ]]; then
-            if ((${#missing[@]})); then
-              gh release upload "$TAG" "${missing[@]}" --clobber
+            if ((${#assets[@]})); then
+              gh release upload "$TAG" "${assets[@]}" --clobber
             fi
-            if jq -e '.isDraft' <<< "$release" > /dev/null; then
+            if [[ "$PUBLISH_PYPI" == true ]] && jq -e '.isDraft' <<< "$release" > /dev/null; then
               gh release edit "$TAG" --draft=false
             fi
             exit 0
           fi
 
-          cat > release-notes.md <<EOF
+          title="UCAgent 中文手册 $TAG"
+          options=()
+          : > release-notes.md
+          if [[ "$PUBLISH_PYPI" == true ]]; then
+            title="UCAgent $version"
+            options+=(--generate-notes)
+            cat > release-notes.md <<EOF
           ## 安装
 
           \`\`\`bash
@@ -205,78 +254,12 @@ jobs:
           - Docker 镜像：\`ghcr.io/${GH_REPO,,}:$version\`
 
           EOF
-          gh release create "$TAG" "${missing[@]}" --verify-tag \
-            --title "UCAgent $version" --notes-file release-notes.md --generate-notes
-
-  build-docs:
-    name: Build docs via reusable workflow
-    needs: resolve-release-tag
-    if: needs.resolve-release-tag.outputs.publish_pypi == 'false'
-    permissions:
-      contents: write
-    uses: ./.github/workflows/build-docs.yml
-    secrets: inherit
-
-  build-pandoc:
-    name: Build Pandoc PDFs
-    needs: resolve-release-tag
-    if: needs.resolve-release-tag.outputs.publish_pypi == 'false'
-    uses: ./.github/workflows/build-pandoc.yml
-    with:
-      ref: ${{ needs.resolve-release-tag.outputs.commit }}
-    secrets: inherit
-
-  publish-release:
-    name: Publish GitHub Release with PDFs
-    needs: [resolve-release-tag, build-docs, build-pandoc]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    concurrency:
-      group: ucagent-github-release-${{ needs.resolve-release-tag.outputs.tag }}
-      cancel-in-progress: false
-    steps:
-      - name: Download PDF artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: ucagent-doc
-          path: pdfs
-
-      - name: Move artifacts to flat layout
-        run: |
-          mkdir -p dist
-          find pdfs -name "*.pdf" -exec cp {} dist/ \;
-
-      - name: Publish PDF assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.resolve-release-tag.outputs.tag }}
-          COMMIT: ${{ needs.resolve-release-tag.outputs.commit }}
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          pdfs=(dist/*.pdf)
-          if ((${#pdfs[@]} == 0)); then
-            echo "Error: No PDF files found in dist/" >&2
-            exit 1
           fi
+          cat >> release-notes.md <<EOF
+          **UCAgent 中文手册 PDF**
 
-          if gh release view "$TAG" --json tagName > /dev/null 2>release-error; then
-            gh release upload "$TAG" "${pdfs[@]}" --clobber
-            exit 0
-          elif ! grep -Fxq 'release not found' release-error; then
-            cat release-error >&2
-            exit 1
-          fi
-
-          cat > release-notes.md <<EOF
-          **UCAgent 开发者手册 PDF**
-
-          本 Release 包含项目文档的 PDF 版本。
-
-          **文件说明：**
-          - \`ucagent-doc.pdf\` - 单面打印版本
+          - \`ucagent-user-guide.pdf\` - 用户手册：运行任务、使用应用、检查结果与排障
+          - \`ucagent-developer-guide.pdf\` - 开发者手册：编写工作流、扩展工具与检查器、维护框架
 
           **在线文档：** https://ucagent.open-verify.cc
 
@@ -286,5 +269,5 @@ jobs:
           - Workflow Run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID
           - Commit: $COMMIT
           EOF
-          gh release create "$TAG" "${pdfs[@]}" --verify-tag \
-            --title "UCAgent 开发者手册 $TAG" --notes-file release-notes.md
+          gh release create "$TAG" "${assets[@]}" --verify-tag \
+            --title "$title" --notes-file release-notes.md "${options[@]}"

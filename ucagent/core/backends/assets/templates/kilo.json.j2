@@ -5,7 +5,7 @@
   {% endfor %}
   {{ server_name | tojson }}: {
     "type": "remote", "url": {{ mcp_url | tojson }}, "enabled": true, "timeout": {{ tool_timeout * 1000 }},
-    "headers": { {% if mcp_token %}"Authorization": "Bearer {env:UCAGENT_WORKER_MCP_TOKEN}"{% endif %} }
+    "headers": { {% if mcp_token %}"Authorization": "Bearer {env:UCAGENT_SUB_MCP_TOKEN}"{% endif %} }
   }},
   "agent": { {{ server_name | tojson }}: {
     "mode": "primary", "permission": {"*": "deny", {{ (server_name ~ '_*') | tojson }}: "allow"}

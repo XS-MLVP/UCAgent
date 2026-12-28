@@ -1,8 +1,9 @@
+
 # Stage 23: verify_migrated_release
 
 ## 阶段目标
 
-验证迁移后的发布包仍满足交付边界。本文件是维护者根据历史运行经验维护的静态指导，不由运行中的 Agent 修改。执行阶段时必须先读取本文件，再处理业务产物。
+在隔离目录验证全量和部分迁移包，确认最终交付可以按声明部署。
 
 ## 前置输入与边界
 
@@ -17,26 +18,13 @@
 或部署契约问题，必须保留结构化失败证据并返回 Stage 22 修复；不得为了让本阶段
 通过而临时放宽 partial 排除规则或保留被排除的工具/Checker。
 
-1. 读取 .install/manifest.json，确认 full/partial 包边界和洁净度。
-2. 在临时 full 和 partial 部署目录执行 make check_example，并核对 docs/01快速启动.md 与 requirements.txt；full 还必须执行 make check、静态安装检查、需求文件检查和 input/output 运行契约检查；partial 不启动 UCAgent。
-3. 确认源工程和迁移包均无运行中子 UCAgent，记录最终交付路径并 Complete。
+1. 读取候选的 `.install/manifest.json`，用 `WorkflowArtifactInspector(workflow_root='{TEST_WORKFLOW_ROOT}', action='migration_manifest')` 核对两种模式的包树。根据 Stage 22 的证据和 `.workflow/acceptance_rules.yaml` 核对边界及洁净度。
+2. 在 `{TEST_WORKFLOW_ROOT}/tmp/` 放置一个隔离部署验证批处理，用 `WorkflowCommandRunner(workflow_root='{TEST_WORKFLOW_ROOT}', command='python tmp/verify_deployment.py')` 执行。批处理使用候选的 `install.py`，分别以 `-o` 指向源候选之外的全新临时目录，并传 `--mode full` 或 `--mode partial`。在两份副本中运行 `make check_example` 并核对快速启动和依赖文件；只在 full 副本运行 `make check`，核对静态安装、需求文件及输入输出契约。记录实际退出码；随后移除本次副本和该批处理。
+3. 追加本阶段规划后调用 `Check`。核对 `final_migration_package_check` 的结果，确认没有残留测试子流程，记录最终交付路径，写 journal 后 `Complete`。
 
 ## 关键文件的最小可通过版本
 
-本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
-
-```yaml
-stage: verify_migrated_release
-status: passed
-artifacts:
-  - 本阶段无新增文件，需记录实际检查证据
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
-
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+按 `guide_doc/stages/README.md` 的「阶段记录示例」分别记下两种模式的部署与检查结果。发布洁净度依据测试前的源包；在临时副本中执行检查所生成的文件不计入源包。
 
 ## 常见示例
 
@@ -44,7 +32,7 @@ checks:
 
 ## Checker 与通过条件
 
-- `final_migration_package_check`：必须读取真实 artifact 并满足配置及本指导规定的结构化契约。
+- `final_migration_package_check` 会把两种包部署到独立临时目录，核对必需文件、目录及 partial 排除规则。部署后的 Make 检查证据来自前述验证批处理。
 
 ## 常见问题
 

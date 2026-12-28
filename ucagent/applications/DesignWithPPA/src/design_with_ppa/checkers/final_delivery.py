@@ -39,6 +39,7 @@ from .common import (
     _contract_identity,
     _hash_rows,
     _rows_sha256,
+    _test_source_rows,
     _validated_file_rows,
     _validated_input_identity,
 )
@@ -405,25 +406,6 @@ class DesignDocumentationSyncChecker(Checker):
             ):
                 raise ValueError("final Toffee report does not cover all test cases")
 
-            output_root = resolve_workspace_path(workspace, resolved_output(self.cfg))
-            unwanted_bug_documents = sorted(
-                path.relative_to(workspace).as_posix()
-                for path in output_root.rglob("*")
-                if path.is_file()
-                and not path.is_symlink()
-                and (
-                    path.name.endswith("_bug_analysis.md")
-                    or path.name.endswith("_static_bug_analysis.md")
-                )
-            )
-            if unwanted_bug_documents:
-                failure_artifact = unwanted_bug_documents[0]
-                failure_location = unwanted_bug_documents[0]
-                raise ValueError(
-                    "design workflows must not publish Bug-analysis documents: "
-                    + ", ".join(unwanted_bug_documents[:20])
-                )
-
             sync_payload = {
                 "schema_version": "1.0",
                 "status": "pass",
@@ -476,7 +458,6 @@ class DesignDocumentationSyncChecker(Checker):
                     "toffee_report_sha256": toffee_report["report_sha256"],
                 },
                 "documents": document_rows,
-                "bug_documents": [],
                 "checked_at": datetime.now(timezone.utc).isoformat(),
             }
             sync_path = resolve_workspace_path(workspace, self.sync_manifest_file)
@@ -494,12 +475,6 @@ class DesignDocumentationSyncChecker(Checker):
                     "A non-empty design document describing the unchanged required function "
                     "and the final implementation/interface."
                 )
-            elif str(failure_artifact).endswith(("_bug_analysis.md", "_static_bug_analysis.md")):
-                next_action = (
-                    f"Remove {failure_artifact}; a delivered design must pass every shared TC "
-                    "and must not publish Bug-analysis artifacts. Then call Check again."
-                )
-                expected = "No *_bug_analysis.md or *_static_bug_analysis.md exists in the design output."
             elif failure_artifact == self.final_validation_file:
                 next_action = (
                     "Run RunDesignConsistency with its defaults. Start with the first reported "
@@ -658,6 +633,19 @@ class DesignFinalDeliveryChecker(Checker):
         rtl_dut_identity = runtime._validate_workspace_python_dut(workspace, rtl_manifest)
         source_rows = _hash_rows(workspace, test_files)
         source_hash = _rows_sha256(source_rows)
+        if not Path(self.ledger_file).name.startswith(".consistency-placeholder") and self.rtl_manifest_file:
+            optimization_state = load_json(workspace / ".ucagent" / "design_with_ppa" / "state.json")
+            bound_ledger = _load_bound_ledger(workspace, optimization_state, self.ledger_file)
+            best_iteration = optimization_state.get("best_iteration")
+            best_record = next((record for record in bound_ledger.get("records", [])
+                                if record.get("iteration") == best_iteration
+                                and (record.get("kind") == "base" or record.get("accepted") is True)), None)
+            if best_record is None:
+                raise ValueError("best ledger record is missing for final test provenance")
+            current_contract_sources = _test_source_rows(workspace, test_dir)
+            if (current_contract_sources != best_record.get("test_sources")
+                    or _rows_sha256(current_contract_sources) != best_record.get("test_sources_sha256")):
+                raise ValueError("final test source identity differs from the best accepted ledger record")
         backend_results: dict[str, dict[str, Any]] = {}
         final_report_path: Path | None = None
         final_report_hash: str | None = None
@@ -679,7 +667,7 @@ class DesignFinalDeliveryChecker(Checker):
                 backend,
                 self.timeout,
                 [
-                    "--ucagent-report-dir=uc_test_report",
+                    "--design-report-dir=uc_test_report",
                 ],
                 test_files=test_files,
                 rtl_dut_identity=dut_identity,
@@ -1646,9 +1634,8 @@ class DesignFinalDeliveryChecker(Checker):
                     'id="ppa-score-value"',
                     ".ucagent/runtime_config.json",
                     ".ucagent/design_with_ppa/state.json",
-                    ".ucagent/current_test_report.json",
                     "uc_test_report/index.html",
-                    "deriveToffeeReportPath",
+                    'id="toffee-report-link"',
                     "file.text()",
                     "fetch(source.href",
                     'getContext("2d")',

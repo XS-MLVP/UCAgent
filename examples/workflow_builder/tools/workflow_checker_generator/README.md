@@ -1,3 +1,4 @@
+
 # Workflow Checker Generator
 
 ## 作用
@@ -7,14 +8,14 @@
 ## 内联源码
 
 spec 可包含完整受信任 Python `source`。生成器会执行 AST 校验：入口类名必须匹配
-`entry.class_name` 并继承 `Checker`，`entry.method` 必须存在且有方法级 docstring。
+`entry.class_name` 并继承从 `ucagent` 导入的 `Checker`，`entry.method` 使用带有方法级 docstring 的 `do_check`。
 内联源码模式必须提供非空 `fixtures`，路径位于
 `.workflow/checker_tests/cases/<CheckerName>/`，并在 `tests` 中至少声明一个 PASS
-与一个 FAIL。生成器原样写入源码并物化 fixture，不再受下面四类声明式规则限制。
+与一个 FAIL。每个测试包含 `name`、构造参数 `args` 和布尔值 `expected_pass`。
 
 ## 支持的规则
 
-以下规则继续用于兼容独立的声明式 Checker spec：
+独立维护时也可以用 `rules.type` 选择以下声明式规则：
 
 - `json_required_keys`：JSON 包含必需字段。
 - `json_numeric_range`：JSON 数值字段位于闭区间。
@@ -29,30 +30,36 @@ spec 可包含完整受信任 Python `source`。生成器会执行 AST 校验：
 auto_tests: true
 ```
 
-生成器会在 `.workflow/checker_tests/cases/<checker_name>/` 创建正反 fixture，并把测试项写回 spec。这样 Layer 2 可以验证 checker，而不把测试责任交给未来运行工作流的 Layer 3。
+声明式规格可用 `auto_tests: true` 生成正反用例；需要文件的规则会在
+`.workflow/checker_tests/cases/<checker_name>/` 写入 fixture。测试参数写回 `tests[].args`，阶段绑定仍使用 `register.args`。内联源码使用显式 fixture 和测试。
 
 ## CLI
 
+将[完整 Checker spec 示例](../../guide_doc/checker_generation_guide.md)保存到默认工作区的候选后，从仓库根目录执行：
+
 ```bash
-python -m examples.workflow_builder.tools.workflow_checker_generator.cli <workflow_root> \
-  --from-spec .workflow/checker_specs/my_checker.yaml \
-  --overwrite
+python -m examples.workflow_builder.tools.workflow_checker_generator.cli examples/workflow_builder/workspace/workflow \
+  --from-spec .workflow/checker_specs/CoverageResultChecker.yaml
 ```
 
 ## UCAgent 工具
 
 ```yaml
-- examples.workflow_builder.tools.workflow_checker_generator.uc_tools.WorkflowCheckerGenerator
+ex_tools:
+  - examples.workflow_builder.tools.workflow_checker_generator.uc_tools.WorkflowCheckerGenerator
 ```
 
+本例的 `inc.yaml` 注册了这个工具。主构建通过 `WorkflowBuilder` 生成中心规范中的 Checker。
+
 ## 验证闭环
+
+在生成工作流根目录运行：
 
 ```bash
 make check_checker_specs
 make check_checkers
 make test_checkers
 make check
-make smoke
 ```
 
-前三项验证 spec、代码和正反行为；`make smoke` 启动真实子 UCAgent，确认 checker 在阶段完成时实际触发。
+前三项验证 spec、代码和正反行为。Checker 的实际阶段绑定由 `.workflow/workflow_spec.yaml` 和相应运行配置核对；骨架的 `make smoke` 只验证文档读取阶段，不会执行业务 Checker。

@@ -54,13 +54,13 @@ void (async () => {
     let replacement;
     const meta="waves/波形 a.fst.json";
     const prepared=await api.prepareLocation(
-      {href:"https://example.test"+prefix+"/surfer/?meta="+encodeURIComponent(meta)+"&sub_worspace=child"},
+      {href:"https://example.test"+prefix+"/surfer/?meta="+encodeURIComponent(meta)+"&sub_workspace=child"},
       {replaceState(_state,_title,url){replacement=url;}},
       async (url,options)=>{
         const request=new URL(url);
         assert.equal(request.pathname,prefix+"/api/waveform/metadata");
         assert.equal(request.searchParams.get("meta"),meta);
-        assert.equal(request.searchParams.get("sub_worspace"),"child");
+        assert.equal(request.searchParams.get("sub_workspace"),"child");
         assert.equal(options.credentials,"same-origin");
         return {ok:true,json:async()=>payload};
       });
@@ -68,7 +68,7 @@ void (async () => {
     const updated=new URL(replacement,"https://example.test");
     const wave=new URL(updated.searchParams.get("load_url"));
     assert.equal(decodeURIComponent(wave.pathname),prefix+"/workspace/waves/波形 a.fst");
-    assert.equal(wave.searchParams.get("sub_worspace"),"child");
+    assert.equal(wave.searchParams.get("sub_workspace"),"child");
     assert.equal(updated.searchParams.get("startup_commands"),
       "run_command_file_from_url https://example.test"+prefix+"/surfer/ucagent-wave-ready.sucl");
   }

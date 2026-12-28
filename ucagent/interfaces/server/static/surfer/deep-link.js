@@ -77,7 +77,7 @@
     const file = meta.slice(0, meta.lastIndexOf("/") + 1) + payload.waveform_file;
     const path = file.split("/").map(encodeURIComponent).join("/");
     const url = new URL(servicePrefix(locationLike.pathname) + "/workspace/" + path, locationLike.origin);
-    if (subWorkspace) url.searchParams.set("sub_worspace", subWorkspace);
+    if (subWorkspace) url.searchParams.set("sub_workspace", subWorkspace);
     return url.toString();
   }
 
@@ -86,11 +86,11 @@
     const meta = current.searchParams.get("meta");
     if (!meta) return {active: false, payload: null};
     relativePath(meta);
-    const subWorkspace = current.searchParams.get("sub_worspace") || current.searchParams.get("sub_workspace") || "";
+    const subWorkspace = current.searchParams.get("sub_workspace") || "";
     const prefix = servicePrefix(current.pathname);
     const metadataUrl = new URL(prefix + "/api/waveform/metadata", current.origin);
     metadataUrl.searchParams.set("meta", meta);
-    if (subWorkspace) metadataUrl.searchParams.set("sub_worspace", subWorkspace);
+    if (subWorkspace) metadataUrl.searchParams.set("sub_workspace", subWorkspace);
     const response = await fetcher(metadataUrl.toString(), {credentials: "same-origin", cache: "no-store"});
     const body = await response.json();
     if (!response.ok) throw protocolError([body.detail?.message || body.message || body.error || body.detail || "Cannot read waveform metadata", body.detail?.next_action].filter(Boolean).join(" "));

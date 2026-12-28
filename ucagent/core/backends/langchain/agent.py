@@ -13,7 +13,7 @@ from ucagent.core.backends.langchain.content import content_text, format_message
 from ucagent.util.log import info, warning
 from ucagent.core.backends.langchain.middleware import (
     MessageStatistic,
-    TokenSpeedCallbackHandler,
+    StreamedOutputCallbackHandler,
     TrimAndSummaryMiddleware,
 )
 from langchain.agents import create_agent
@@ -36,9 +36,9 @@ class UCAgentLangChainBackend(AgentBackendBase):
         config = execution_config(config) if config is not None else config
         super().__init__(vagent, config, **kwargs)
         self.message_statistic = MessageStatistic()
-        self.cb_stream_output = TokenSpeedCallbackHandler()
-        self.cb_summary_stream_output = TokenSpeedCallbackHandler()
-        self.cb_runtime_output = TokenSpeedCallbackHandler()
+        self.cb_stream_output = StreamedOutputCallbackHandler()
+        self.cb_summary_stream_output = StreamedOutputCallbackHandler()
+        self.cb_runtime_output = StreamedOutputCallbackHandler()
         # Retain the old attribute for callers that inspect the backend directly.
         self.cb_token_speed = self.cb_runtime_output
         # Stream events replace this tuple atomically, keeping status rendering
@@ -397,7 +397,7 @@ class UCAgentLangChainBackend(AgentBackendBase):
         return True
 
     def get_work_config(self):
-        """Attach the session callback and optional worker correlation to every graph run."""
+        """Attach the session callback and optional Sub correlation to every graph run."""
         work_config = {
             "configurable": {"thread_id": f"{self.vagent.thread_id}"},
             "recursion_limit": self.config.get_value("agent.recursion_limit", 100000),

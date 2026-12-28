@@ -75,17 +75,17 @@ def _extract_final_toffee_cases(
     workspace: Path,
     test_files: list[Path],
 ) -> dict[str, str]:
-    """Extract exact executed pytest nodes and statuses from the UnitTest report."""
+    """Extract exact executed pytest nodes and statuses from the design run report."""
     raw_tests = report.get("tests")
     if not isinstance(raw_tests, list):
-        raise ValueError("UnitTest report requires a tests list. Rerun the final RTL test suite.")
+        raise ValueError("The design run report requires a tests list. Rerun the final RTL test suite.")
     cases = {}
     for item in raw_tests:
         if not isinstance(item, dict) or not isinstance(item.get("nodeid"), str):
-            raise ValueError("UnitTest report requires an exact nodeid for each test. Rerun the final RTL test suite.")
+            raise ValueError("The design run report requires an exact nodeid for each test. Rerun the final RTL test suite.")
         status = item.get("status")
         if not isinstance(status, dict) or not isinstance(status.get("word"), str):
-            raise ValueError("UnitTest report requires a status word for each test. Rerun the final RTL test suite.")
+            raise ValueError("The design run report requires a status word for each test. Rerun the final RTL test suite.")
         node = _normalize_final_test_node(item["nodeid"], workspace, test_files)
         if node in cases:
             raise ValueError(f"Duplicate test result for {node}")

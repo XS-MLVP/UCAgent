@@ -19,15 +19,10 @@ class StatusBar(Horizontal):
         yield Static(id="status-left")
         yield Static("F1 for shortcuts", id="status-hint")
 
-    def on_mount(self) -> None:
-        self.update_content()
-        self.set_interval(1.0, self.update_content)
-
-    def update_content(self) -> None:
-        """Update status bar content."""
-        console = self.app.frontend
-        stats = console.agent.status_info()
-        backend_type = console.agent.cfg.get_value("agent.backend.key_name", "unknown")
+    def update_snapshot(self, snapshot) -> None:
+        """Use the same counters and backend as the mission panel."""
+        stats = snapshot["statistics"]
+        backend_type = snapshot["backend"]
 
         fields = [
             ("Run Time", stats.get("Run Time", "-")),

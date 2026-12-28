@@ -14,7 +14,7 @@ from ucagent.interfaces.server import api_terminal
 from ucagent.interfaces.server.api_terminal import WebTerminalServer, _get_web_console_exit_code
 
 
-@pytest.mark.parametrize("application", [None, "unittest"])
+@pytest.mark.parametrize("application", [None, "toffee-ut"])
 def test_web_console_child_preserves_application_and_end_of_options(application, tmp_path, monkeypatch):
     from ucagent.interfaces.cli.arguments import get_args
 

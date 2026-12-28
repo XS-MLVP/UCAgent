@@ -1,5 +1,5 @@
 
-# FG/FC/CK 与统一 UT 合同
+# FG/FC/CK 与共享单元测试合同
 
 功能文档沿用 UCAgent 的唯一 FG/FC/CK 标签格式。普通功能 CK 只描述能由 DUT 公共 pin、transaction 或 backend-neutral 事件观测的行为，并且必须能形成一个真实布尔 predicate。功能 CK 由同一套 pytest 测试在 Python 和 RTL backend 上验证，测试不得因 backend 改变期望值。
 
@@ -11,7 +11,7 @@
 前一行的 Markdown heading 中，不能写成 `<FG-ARITH: Arithmetic>` 或把空格、冒号、斜线
 放进标签。ID 在整个文档中唯一；前缀后的字符只使用字母、数字、点、下划线和连字符。
 
-测试只接收 `env` fixture；不要定义或使用公开的 `dut` fixture。`env` 是 backend-neutral
+单元测试只从 `env` fixture 获取 DUT；不要定义或使用公开的 `dut` fixture。`env` 是 backend-neutral
 环境，负责把 reference model 与 RTL DUT 的引脚、reset、组合刷新、Step、latency、异常和
 观测结果归一化。reference 与 RTL 可以有不同的内部时序，但同一测试通过 `env` 必须看到同一
 个外部 transaction 合同。底层 DUT 只能作为 adapter 的私有成员使用，测试、API、coverage
@@ -23,7 +23,10 @@ Python reference 是 README、Spec、已确认 architecture 和 FG/FC/CK 的可�
 expected，并重新运行受影响的 Python 与 RTL 节点。若 Python 已按权威合同通过而 RTL 失败，
 不得把 reference 或 expected 改成 RTL 的当前输出。
 
-测试必须作为 `{OUT}/tests` 下已有的真实 pytest 用例执行。开发时使用 `RunTestCases` 运行函数级节点，Check/Complete 会在独立测试进程中复验并读取结构化报告。不得把 `RunTestCases` 当作任意 Python 执行器，也不得通过直接 import、`python -c` 或临时脚本执行 DUT 来代替 pytest 证据。
+用受管 pytest 执行 `{OUT}/tests` 下的既有用例。开发时调用
+`RunDesignTests(targets=["test_Adder_functional.py::test_Adder_add_wrap"])` 调试 Python reference，
+`Check` / `Complete` 执行阶段门禁。两种实现分别通过同一套测试；直接 import、`python -c`
+或临时脚本不产生有效验证证据。
 
 RTL adapter 使用立即写入端口时，必须遵守 `guide_doc/rtl_backend.md` 的“立即写入与组合刷新”顺序：一次写完当前事务的所有输入，先调用 `RefreshComb()` 执行立即输入驱动的组合逻辑，再调用 `Step(1)` 推进延迟一个周期的时序逻辑；边沿后需要观察新状态的组合输出时再次刷新。不得在首次刷新前推进时钟。
 
@@ -80,20 +83,21 @@ Checker 会复验并同步完成统计，不得为了匹配批次提示而回退
 ```python
 """Shared directed tests for both design backends."""
 
-import pytest
-
 from Adder_api import api_Adder_add
 
 
-@pytest.mark.parametrize("a,b,expected", [(1, 2, 3), (255, 1, 0)])
-def test_Adder_add(env, a, b, expected):
-    """Cover FG-ARITH/FC-ADD/CK-NORMAL and CK-WRAP."""
+def test_Adder_add_normal(env):
+    """Cover FG-ARITH/FC-ADD/CK-NORMAL."""
 
-    checkpoints = ["CK-WRAP"] if a + b > 255 else ["CK-NORMAL"]
-    env.fc_cover["FG-ARITH"].mark_function(
-        "FC-ADD", test_Adder_add, checkpoints
-    )
-    assert api_Adder_add(env, a, b, max_cycles=4) == expected
+    env.fc_cover["FG-ARITH"].mark_function("FC-ADD", test_Adder_add_normal, ["CK-NORMAL"])
+    assert api_Adder_add(env, 1, 2, max_cycles=4) == 3
+
+
+def test_Adder_add_wrap(env):
+    """Cover FG-ARITH/FC-ADD/CK-WRAP."""
+
+    env.fc_cover["FG-ARITH"].mark_function("FC-ADD", test_Adder_add_wrap, ["CK-WRAP"])
+    assert api_Adder_add(env, 255, 1, max_cycles=4) == 0
 ```
 
 ## 完整覆盖模型示例
@@ -101,7 +105,29 @@ def test_Adder_add(env, a, b, expected):
 ```python
 """Functional coverage matching the complete Adder FG/FC/CK contract."""
 
-from unit_test.coverage import CovGroup
+from design_with_ppa.checkpoint_coverage import CovGroup
+
+
+def ck_normal(env):
+    """Match a completed add whose inputs do not overflow."""
+
+    data = env.last_event_data
+    return (
+        env.last_event == "response_observed"
+        and data["operation"] == "add"
+        and data["a"] + data["b"] <= 255
+    )
+
+
+def ck_wrap(env):
+    """Match a completed add whose inputs overflow."""
+
+    data = env.last_event_data
+    return (
+        env.last_event == "response_observed"
+        and data["operation"] == "add"
+        and data["a"] + data["b"] > 255
+    )
 
 
 def get_coverage_groups(env):
@@ -111,8 +137,8 @@ def get_coverage_groups(env):
     arithmetic.add_watch_point(
         env,
         {
-            "CK-NORMAL": lambda model: model.a.value + model.b.value <= 255,
-            "CK-WRAP": lambda model: model.a.value + model.b.value > 255,
+            "CK-NORMAL": ck_normal,
+            "CK-WRAP": ck_wrap,
         },
         name="FC-ADD",
     )
@@ -208,9 +234,14 @@ backpressure 或 pipeline CK 使用真实 post-`RefreshComb`/post-`Step` 观察�
 latency CK 使用同一 response 中的 `accepted_at`、`response_at` 与 `latency_cycles`。不能把
 transaction ID 大小、奇偶、时间戳存在性或无关 precision 分区当成功能差异。
 空模板保留占位断言；进入实现阶段后必须删除占位并添加独立
-expected 与真实断言。随机测试必须固定 seed、调用 `test_utils.repeat_count()`，只
+expected 与真实断言。随机测试文件使用 `test_{DUT}_random*.py`，函数使用 `test_random_*`。
+使用 `import test_utils` 导入只读模板 `{OUT}/tests/test_utils.py`，在测试内用
+`rng = random.Random(test_utils.get_seed(1234))` 固定整数种子，用
+`for _ in range(test_utils.repeat_count()):` 执行 100 次可复现采样。只
 `mark_function` 其采样能实际命中的 CK；不适合随机化的 CK 在 `stage_args.generated`
-中给出具体原因，且不要在随机测试中 `mark_function` 这些 CK。
+中以 `not_randomizable: <具体理由>` 记录，且不要在随机测试中 `mark_function` 这些 CK。
+每个执行的随机 pytest node 都必须在运行时真实调用 `mark_function` 并由自身采样命中所声明的 CK；
+源码中的不可达分支或其他参数实例的命中不能替代该 node 的动态关联。
 
 ## Observation contract 与 predicate
 

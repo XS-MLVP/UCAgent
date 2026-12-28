@@ -1,3 +1,4 @@
+
 # 评估工作流紧凑执行契约
 
 ## 目的
@@ -6,29 +7,25 @@
 `eval_run.yaml` 唯一的运行时指导文档。它把评估工作拆成可独立取证的小单元，避免把完整
 规则库、所有源码、所有规格和所有测试同时放进一次模型上下文。
 
-`evaluation_contract.md` 与 `eval_*.md` 是维护者使用的详细规则目录。它们仍由
-`EvaluationGuideCoverageChecker` 静态验证行数、规则 ID 和严重度定义，但运行 Agent 不得将
-它们作为 `reference_files` 全文读取，也不得为了“完整性”重新枚举其内容。需要核对某个
-规则时，只依据本文件中的检查 ID、静态审计证据和当前组件的直接契约；详细规则库由后续
-维护者离线维护，不是每次运行都要重读的上下文负担。
+按本文件的检查 ID、静态审计证据和当前组件的直接契约完成评估。`guide_doc/evaluation_contract.md`
+和 `guide_doc/eval_*.md` 是离线规则目录，本阶段不全文读取。
 
 ## 共同边界
 
-1. 评估只读：不得修改 `workflow/`、`res/` 或已有 eval JSON；报告只能通过
-   `StructuredJsonStore` 写入，临时文件只能写入根级 `tmp/`。
+1. 保持 `workflow/` 的源码和配置、`res/` 和既有报告记录不变。只通过
+   `StructuredJsonStore` 写入本次报告，临时文件写入根级 `tmp/`。
 2. 除 `eval_run` 外，禁止启动任何 UCAgent 子工作流。`eval_run` 每次只能启动用户请求的
    一个 `default` 或 `inc` 子流程，并在结束时停止它。
 3. 先调用 `StaticEvaluationAudit`，读取其结构化 finding 和受检文件索引。审计没有 finding
    不等于其余检查自动通过；它只决定后续源码深读的优先顺序和范围。
 4. 所有表述性文字使用中文；规则 ID、字段、路径、命令、类名、函数名和真实源码保持原文。
-5. finding 必须有精确 path、location、expected、actual、severity_reason、confidence、
-   requirement_refs 和结构化 evidence。无法证实的问题写为 `info/suspected`，不能猜测成
-   high 或 critical。
+5. 按 `StructuredJsonStore` 的 `finding_template` 填写发现。证据须包含精确的 `path`、`location` 和
+   `observation`；对于转录的静态审计发现，保留原始 `rule_id`、`path` 和 `location`。
+   无法证实的问题只能作为 `info/suspected` 观察项。
 
 ## 上下文预算与批处理
 
-1. 先读本文件、当前 report、对应 `res/<type>.json`、`res/common.json` 和静态审计 JSON；
-   不在开始阶段读取详细规则库或业务源码树。
+1. 逐项通过 `ReadTextFile` 读取当前阶段声明的 `reference_files`，再使用结构化报告与静态审计结果；不在开始阶段读取详细规则库或业务源码树。
 2. 从 `workflow_spec`、配置和审计结果得到组件索引后，每次只选择一个组件或一个紧密相关
    配置组。读取该组件的实现、对应 spec、注册/绑定和直接测试；取得证据后立刻将简短结论
    写入当前 report run，再进入下一个组件。
@@ -41,15 +38,18 @@
 
 ## 通用执行顺序
 
-1. 通过 `StructuredJsonStore` 读取当前报告历史、公共资源和本类型资源；使用 `template`
-   创建一个 contract_version=2 的运行记录。
-2. 运行 `StaticEvaluationAudit`，将所有 critical/high finding 原样转入同名或相应的检查证据。
+1. 通过 `StructuredJsonStore(action='get_document', document=...)` 读取当前报告历史和资源，
+   然后用 `action='template'` 获取对应报告模板。准备一个新 `run_id` 和 `contract_version=2` 的 `record`。
+2. 运行 `StaticEvaluationAudit`；流程评估使用 `output_path='tmp/eval_static_audit/flow.json'`，
+   将每条审计 finding 及其身份字段写入报告。其余类型至少保留适用于当前职责的高危发现和证据。
 3. 建立轻量组件队列。队列项只包含组件名称、直接文件、关联检查 ID 和预期验证命令。
-4. 按队列逐项取证、反证、写入 report。一个工具、Checker、配置文件或环境入口完成后不再
-   保留其全文。
-5. 执行允许的确定性命令；报告保存真实 command、argv、returncode、stdout_tail、stderr_tail。
-6. 最后补齐本类型规定的十个 check。没有发现不是 `skipped` 的理由；每项必须说明审查对象、
-   证据和结论。再调用 `StructuredJsonStore` 结束运行。
+4. 用 `action='create'` 提交包含 `started_at`、`status='running'`、`checks` 和 `findings` 的初始
+   `record`，随后按队列逐项取证、反证并更新本次报告。一个组件完成后不再保留其全文。
+5. 静态评估需要执行确定性命令时，使用 `EvaluationCommandRunner` 的命令 ID，例如 `make_check`；保留工具返回的
+   `command`、`argv`、`returncode`、`stdout_tail` 和 `stderr_tail`，并记录结构化 `evidence`。
+6. 补齐本类型的全部必检项。每条 check 提供 `id`、`status`、`summary` 和非空 `evidence`；每条证据包含
+   `kind` 和 `observation`。没有发现时仍要说明审查对象、证据和结论。写入 `finished_at` 和最终状态，
+   使用 `action='update'` 提交同一 `run_id` 的完整 `record`，然后调用 `Complete`。
 
 ## 工具评估
 
@@ -101,9 +101,11 @@ fixture，也不得把异常当作通过。报告必须含
 
 ## 运行评估
 
-先读取 run_request、静态审计和运行报告；只启动请求指定的一个模式。监控只保存阶段索引、
-失败次数、活跃时间、关键产物变化和终端输出尾部，不把完整终端日志重复放入上下文。相同
-失败达到阈值、无进度或超时后停止会话并记录证据。报告必须含 `RUN-PREFLIGHT`、`RUN-START`、
+先读取 `eval/run_request.json`、静态审计和运行报告。用 `ChildWorkflowSupervisor(action='start', ...)`
+传入请求的 `workflow_root`、`target`，按 `mode` 选择 `make_target='run_tui'` 或 `'run_inc_tui'`。
+后续 `status`、`capture` 和 `stop` 使用同一个 `workflow_root` 和工具返回的 `run_id`。
+监控仅保留阶段索引、失败次数、活跃时间、关键产物变化和终端输出尾部。
+使用请求中的 `stall_timeout_seconds` 和 `max_runtime_seconds` 判定停滞与超时。无论运行结果如何，启动后都调用 `stop` 并核对会话及子进程清理结果。报告必须含 `RUN-PREFLIGHT`、`RUN-START`、
 `RUN-PROGRESS`、`RUN-RETRY`、`RUN-STALL`、`RUN-TIMEOUT`、`RUN-CLEANUP`、`RUN-OUTPUTS`、
 `RUN-RESULT`、`RUN-SEMANTICS` 和 `RUN-CHALLENGE`。
 
@@ -111,6 +113,4 @@ fixture，也不得把异常当作通过。报告必须含
 
 导致 UCAgent、构建、部署或必要检查无法运行，或会造成数据破坏、越权修改、假成功的为
 critical；违反用户硬需求、关键语义、注册或绑定契约的为 high；可控的质量、维护或体验问题
-为 medium/low；未证实猜测只能为 info。所有 critical/high finding 未消失时报告 status 必须
-为 failed。评估完成只表示报告证据完整，不表示问题已修复；修复必须经过用户批准并由增量
-工作流处理。
+为 medium/low；未证实观察为 `info/suspected`。若有必检项因缺少证据而标记 `blocked`，报告状态为 `blocked`；否则有 `failed`、`skipped` 或未关闭的 critical/high finding 时为 `failed`。各项通过且仍有 medium/low finding 时为 `passed_with_findings`；其余为 `passed`。修复须经用户批准并由增量工作流处理。

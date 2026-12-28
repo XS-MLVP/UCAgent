@@ -62,14 +62,7 @@ class WorkflowBuilder(UCTool):
     ) -> str:
         workspace_root = self._workspace_root()
         config_path = self._resolve_input_path(build_config_path)
-        if base_dir:
-            resolved_base = self._resolve_input_path(base_dir)
-        else:
-            output_dir = (
-                os.environ.get("UCAGENT_OUTPUT", "").strip()
-                or os.environ.get("UCAGENT_OUT", "").strip()
-            )
-            resolved_base = self._resolve_input_path(output_dir) if output_dir else workspace_root
+        resolved_base = self._resolve_input_path(base_dir) if base_dir else workspace_root
         try:
             report = build_workflow(config_path, resolved_base)
             copied_files: list[str] = []

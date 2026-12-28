@@ -3,7 +3,7 @@
 
 ## DUT 整体功能描述
 
-bosc_IFU（Branch-oriented Out-of-order Superscalar Core - Instruction Fetch Unit）是处理器的指令取指单元，位于FTQ（Fetch Target Queue）和ICache之后，负责从ICache或uncache总线获取指令，进行指令定界、预译码和预测检查，最终将处理好的指令发送到IBuffer（指令缓冲区）。
+IFU（Instruction Fetch Unit）位于 FTQ（Fetch Target Queue）和 ICache 之后，负责从 ICache 或 uncache 通路获取指令，进行指令定界、预译码和预测检查，再将处理后的指令发往 IBuffer。
 
 ### 主要功能
 
@@ -12,11 +12,13 @@ bosc_IFU（Branch-oriented Out-of-order Superscalar Core - Instruction Fetch Uni
 - **预译码**：提前生成分支属性、CFI类型、跳转偏移量等信息
 - **预测检查**：检测分支预测错误并及时纠正
 - **Uncache处理**：处理MMIO指令和不可缓存指令的取指
-- **Two Fetch**：支持在一个周期内获取两个预测块
-- **触发器**：支持调试模式下的PC匹配触发
+- **Two Fetch**：在满足 [V3 设计约束](../doc/AS-IFU-V3.md)时同时处理两个预测块
+- **触发器**：支持 PC 匹配；进入调试模式后禁止再次触发
 - **流水线控制**：处理外部冲刷信号和反压信号
 
 ### 端口接口说明
+
+下列名称用于描述功能分组，也包含内部信号。实际外部端口及位宽见 [`bosc_Ifu.sv`](../rtl/bosc_Ifu.sv)。
 
 **输入端口：**
 - `fromFTQ`：FTQ取指请求，包含起始PC、预测信息等
@@ -63,7 +65,7 @@ IFU采用3级流水线结构：
 - <CK-RESET> 复位功能：验证系统复位时IFU所有流水线级和状态机正确复位到初始状态
 - <CK-FLUSH> 冲刷功能：验证接收到冲刷信号时IFU正确清空流水线并恢复到初始状态
 - <CK-IDLE> 空闲状态：验证无取指请求时IFU保持空闲状态，不产生无效输出
-- <CK-ENABLE> 使能控制：验证IFU使能信号控制功能生效情况
+- <CK-ENABLE> 使能控制：验证取指功能只在规定的使能条件下生效。当前顶层没有独立的全局 `enable` 端口；确认该条件对应的接口或状态之前，将本检测点保留为待核对项。
 
 
 <FG-INSTR-BOUNDARY>
@@ -305,7 +307,7 @@ IFU采用3级流水线结构：
 
 ### 触发器功能分组
 
-支持调试模式下的PC匹配触发，可以设置4个独立的触发器。
+支持 PC 匹配并可配置 4 个独立触发器；按 [V3 设计](../doc/AS-IFU-V3.md)，调试模式下可以配置触发器，但不执行匹配触发。
 
 #### 触发器配置功能
 

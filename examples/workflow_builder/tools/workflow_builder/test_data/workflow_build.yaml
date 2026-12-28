@@ -155,8 +155,6 @@ config:
         max_loop_retry: 5
         retry_delay_start: 3
   tools:
-    RunTestCases:
-      test_dir: .workflow/tool_tests/cases
     GeneratedTools: []
   checkers: []
   guide_docs:

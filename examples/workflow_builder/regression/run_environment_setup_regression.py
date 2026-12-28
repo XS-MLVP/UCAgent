@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import os
 import sys
 import tempfile
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,15 +39,27 @@ def main() -> int:
             "--set", f"WS={Path(temporary_dir) / 'workspace'}",
             "--set", "WORKFLOW_BUILDER_PROXY_ENABLED=0",
         ]
-        assert module.main(arguments) == 0
+        # An empty user-info component exercises authenticated URL handling without real credentials.
+        private = "http://@proxy.invalid:8080"
+        public = "http://proxy.invalid:8080"
+        with patch.dict(os.environ, {"HTTP_PROXY": private, "https_proxy": public}, clear=True):
+            assert module.main(arguments) == 0
         assert module.LOCAL_CONFIG.is_file()
         before = module.LOCAL_CONFIG.read_bytes()
-        assert module.main(["--show"]) == 0
+        shown = io.StringIO()
+        with redirect_stdout(shown):
+            assert module.main(["--show"]) == 0
+        assert private not in shown.getvalue() and private.encode() not in before
+        assert public in shown.getvalue() and module.load_local()["HTTPS_PROXY"] == public
         assert module.LOCAL_CONFIG.read_bytes() == before, "--show changed the config"
         assert module.main(["--check"]) == 0
         expected_error = io.StringIO()
         with redirect_stderr(expected_error):
             assert module.main(["--check", "--set", "EVAL_UI_PORT=70000"]) == 2
+            for enabled in ("0", "1"):
+                assert module.main([*arguments, "--set", f"WORKFLOW_BUILDER_PROXY_ENABLED={enabled}",
+                                    "--set", f"HTTP_PROXY={private}"]) == 2
+        assert private not in expected_error.getvalue() and module.LOCAL_CONFIG.read_bytes() == before
         assert "EVAL_UI_PORT" in expected_error.getvalue()
         saved = module.load_local()
         assert saved["PYTHON"] == str(python), "virtualenv Python symlink was resolved"

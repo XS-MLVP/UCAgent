@@ -1,57 +1,58 @@
-
 # Running and Phase Failures
 
 ## No Auto-Execution After Startup
 
-**Symptom**: TUI opens but hangs waiting for input.
+**Symptom**: The TUI opens and sits idle waiting for input.
 
-**Verification**: Check if the actual command originates from `make run` and whether `RUN_LOOP_ARGS` is empty. Supervision mode requires `--loop --loop-msg`; intervention mode intentionally omits these parameters.
+**Verification**: Check which Makefile target ran and whether `RUN_LOOP_ARGS` is empty. Parent `make run` passes `--loop --loop-msg` by default, while `make run RUN_LOOP_ARGS=` opens the TUI for manual MCP intervention. The generated workflow's `make run_tui` also launches without auto-looping.
 
-**Resolution**: In supervision mode, re-use the default `make WS=... run`. Do not manually input `loop` in the same session and then start a second automatic Agent.
+**Resolution**: For supervised mode, stop the existing instance and restart parent `make run` against the same `WS` with default loop flags, confirming no second Agent is writing to that workspace.
 
 ## Restored Old Phases
 
-UCAgent defaults to reading `.ucagent` history. This is correct behavior when resuming; history should only be cleared or disabled when a completely independent, fresh evaluation is required. Arbitrarily adding `--no-history` will lose the context of already completed phases.
+Parent `make run` resumes progress from `.ucagent/` by default, whereas parent `run_cli` and generated `run_tui`/`run_inc_tui` pass `--no-history`. Because parent evaluation targets recreate `.ucagent/`, never run them in the same workspace alongside an active build. When resuming a build, keep `WS`, `OUT`, and `run` consistent and verify the restored stage first; keep evaluation inputs and candidates in a separate workspace when preserving build progress.
 
 ## First Phase Fails Multiple Times
 
-**Common Causes**: The implementation plan lacks mandatory sections, phase block markers are invalid, the level of detail is insufficient, the tool/Checker plan merely rewrites user text, or the Checker has hidden requirements for minimum formatting.
+**Common causes**: Missing plan sections, malformed stage markers, thin prose detail, or tool/Checker plans lacking verifiable implementation and test details.
 
-**Verification**: Read the full Checker message and the minimum passable example in `guide_doc/stages/00...`; compare generated file titles, markers, body length, and required items. Do not assume repetition is needed just because of "word count"; missing elements are often data flow, exceptions, tests, or extended analysis.
+**Verification**: Read the Checker response from `Check` (set `stage_args.full_output: true` if the summary is truncated). Compare the plan, requirements, and input example manifest in `wfgen/` against `guide_doc/stages/00_extract_requirements_and_plan.md`, checking headings, stage markers, and substance. Fill missing data flows, exceptions, tests, or extension notes before adding filler prose.
 
-**Prevention**: The Phase FAQ explicitly states strict rules, and after the minimum example, it clarifies that the formal body must be more detailed.
+**Prevention**: Spell out strict rules in the stage FAQ and state right below the minimal example that the formal plan needs fuller detail.
 
 ## Cited Files Misjudged as Unread
 
-It previously occurred where configuration wrote `.//workflow/...` but actually read `workflow/...`; string tracking failed to normalize, leading to a misjudgment. The correct approach is to eliminate duplicate slashes when generating paths and normalize before comparison. Both `reference_files` and `output_files` should list specific files, not directories; do not cite files that are uncertainly present in the current environment.
+Verify the active stage, resolved relative path, and whether the read succeeded. Outer Builder tools expect `workflow/...` under the default output path, whereas child workflow tools resolve relative to the generated root; mixing prefixes reads the wrong place. Normalize paths before comparing so `.//workflow/...` and `workflow/...` match cleanly. List only concrete files in `reference_files` and `output_files`, sourcing references from available inputs or strictly earlier outputs.
 
 ## Phase Stuck for Long Duration
 
-First observe if there are new tool invocations, file timestamps, Checker results, or context compression. If the Agent runs a full `make check_docs` for every batch of documents as each file is written, it should be changed to complete the batch of files first, then run a comprehensive check once. Independent tools can generate in parallel, but shared registration files must be serialized.
+Inspect recent tool calls, file modification timestamps, Checker responses, and context compaction events. If a full check runs after every single document, batch the writes first and check once at the end. In the generated workflow, `make check_docs` validates GuideDoc and required user docs, while source snippets in developer docs must also pass the parent stage's `generated_user_docs_check`.
 
-If the same failure check repeats and the state does not change, it is a spin, not "still working". Stop and locate the state machine or task description.
+Repeating the exact same failing check with unchanged state and files is a spin loop—stop and inspect the state machine or stage prompt.
 
 ## TUI Suddenly Disappears
 
-Check if the tmux session still exists, the command return code, and the terminal's last output. It may be user interruption, Make recipe completion, remote exception recovery failure, or the startup command was originally CLI. Do not infer workflow failure solely because "the interface is not visible".
+Check the tmux session, process status, exit code, and trailing output. Pressing `q` in the TUI returns to the Console while tasks keep running; `Ctrl+C` cancels the foreground operation. To shut down the whole instance cleanly, type `shutdown` in a writable Console or TUI and wait for exit. See [TUI](../../../02_usage/04_tui.md).
 
 ## Checker Reports Missing Description
 
-Check the configuration registration pointing to the actual class, the class-level description, and the Checker method docstring, then regress using the checker description. The configuration may register another class with the same name, so checking only the currently open file is insufficient. Fix the central spec or template, and increase regression tests; do not just add temporary comments to historical artifacts.
+Inspect the class referenced by `clss` and its `do_check()` docstring: UCAgent's `No description provided` points to a missing method docstring rather than the class-level `description`. Fix the central spec or template and verify from the parent root with `make -C regression PYTHON=/path/to/venv/bin/python checker_descriptions`.
 
 ## Fails Many Times but Eventually Passes
 
-If errors gradually decrease, the Agent may be making valid repairs. If the same format is repeatedly guessed, the GuideDoc lacks a minimum example or error messages are insufficient. If the product is correct but misjudged by path string, it is a Checker issue. The number of failures itself cannot be directly attributed to body length.
+If errors shrink on each attempt, the Agent is making real progress. Repeated guessing on the same syntax points to a missing minimal example in the GuideDoc or vague error text; a valid artifact rejected over path formatting points to unnormalized path checks in the Checker. High retry counts alone do not prove the prose is too long.
 
 ## Long Phase Confirmation Commands
 
 ```bash
-find <workspace>/wfgen <workspace>/workflow -type f -mmin -5 -exec ls -l {} +
-tmux capture-pane -pt <session> -S -200
+workspace=/path/to/workspace
+session=ucagent_workflow_builder
+find "$workspace/wfgen" "$workspace/workflow" -type f -mmin -5 -exec ls -l {} +
+tmux capture-pane -pt "$session" -S -200
 ```
 
-Continue observing if new files or different invocations appear; optimize batches if full re-reading or full checks are repeated. Check context and service links only when stuck at a model node with stream exceptions.
+Substitute your actual tmux session name if overridden. Keep observing while files update and distinct tool calls progress; batch repeated reads and checks; if execution stalls inside a model call with streaming errors, inspect context size and network connectivity.
 
 ## Post-Fix Re-Run
 
-First run relevant deterministic regressions, stop old processes, then start with the same WS while preserving history. Clear history only if phase structure is incompatible with old history or the user explicitly requests it. Setting WS itself does not close TUI; if no interface is visible, check if CLI, pipes, or non-TTY were used.
+Run matching deterministic regressions, confirm the previous instance exited, and restart parent `make run` with the same `WS` and `OUT`. If stage definitions changed, test in a fresh workspace rather than resuming from an old history index. Setting `WS` never disables the TUI—if no UI appears, check for a CLI target, piped stdin, or a non-TTY session.

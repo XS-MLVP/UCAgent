@@ -7,25 +7,60 @@
 <link rel="icon" type="image/svg+xml" href="/static/share/ucagent-favicon.svg">
 <link rel="stylesheet" href="/static/share/ucagent-shell.css">
 <script src="/static/share/stage-view.js"></script>
+<script src="/static/share/ucagent-shell.js?v=2"></script>
 <script>
-(function(){
-  var CH='ucagent-master-dashboard';
-  var bc=typeof BroadcastChannel!=='undefined'?new BroadcastChannel(CH):null;
-  var _overlay=null;
+const dashboardSignal = (() => {
+  const lifetime = new AbortController();
+  let channel = null;
+
+  /** Retire this document until the operator explicitly reloads it. */
   function showSuperseded(){
-    if(_overlay)return;
-    _overlay=document.createElement('div');
-    _overlay.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(15,17,23,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-family:monospace;';
-    _overlay.innerHTML='<div style="font-size:22px;color:#ef4444;">&#9888; Dashboard opened in another tab</div>'
-      +'<div style="color:#8892a4;font-size:13px;">This tab has been superseded. Close it or</div>'
-      +'<button onclick="location.reload()" style="padding:8px 22px;background:#6366f1;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;">Reactivate this tab</button>';
-    document.body?document.body.appendChild(_overlay):document.addEventListener('DOMContentLoaded',function(){document.body.appendChild(_overlay)});
+    lifetime.abort();
+    channel?.close();
+    channel = null;
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', showOverlay, {once:true});
+    } else {
+      showOverlay();
+    }
   }
-  if(bc){
-    bc.onmessage=function(e){if(e.data==='opened')showSuperseded();};
-    bc.postMessage('opened');
-    window.addEventListener('beforeunload',function(){bc.close();});
+
+  /** Make the Dashboard inert and leave a single action to take it over again. */
+  function showOverlay(){
+    for (const element of document.body.children) element.inert = true;
+    const overlay = document.createElement('div');
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'dashboard-superseded-title');
+    overlay.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(15,17,23,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;font-family:monospace;';
+    overlay.innerHTML='<div id="dashboard-superseded-title" style="font-size:22px;color:#ef4444;">&#9888; Dashboard opened in another tab</div>'
+      +'<div style="color:#8892a4;font-size:13px;">This tab has stopped contacting Master.</div>'
+      +'<button type="button" style="padding:8px 22px;background:#6366f1;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px;">Reactivate this tab</button>';
+    const reactivate = overlay.querySelector('button');
+    reactivate.addEventListener('click', () => location.reload());
+    document.body.appendChild(overlay);
+    reactivate.focus();
   }
+
+  /** Announce this Dashboard on initial load and after restoration by the browser. */
+  function openChannel(){
+    if (lifetime.signal.aborted || channel || typeof BroadcastChannel === 'undefined') return;
+    channel = new BroadcastChannel('ucagent-master-dashboard');
+    channel.onmessage = event => {
+      if (event.data === 'opened' && !lifetime.signal.aborted) showSuperseded();
+    };
+    channel.postMessage('opened');
+  }
+
+  openChannel();
+  window.addEventListener('pagehide', () => {
+    channel?.close();
+    channel = null;
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) openChannel();
+  });
+  return lifetime.signal;
 })();
 </script>
 <style>
@@ -83,7 +118,7 @@
   .header-toggle{color:var(--text-dim);font-size:13px;display:flex;align-items:center;gap:6px;cursor:pointer}
   .section-title{font-size:15px;font-weight:700;margin:4px 0 10px;color:var(--text);text-align:center}
   /* ── Table ───────────────────────────────────────────────────────────── */
-  .table-wrap{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden}
+  .table-wrap{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow-x:auto}
   table{width:100%;border-collapse:collapse;table-layout:auto}
   thead th{background:var(--surface2);padding:8px 8px;text-align:left;font-size:10px;
     text-transform:uppercase;letter-spacing:.7px;color:var(--text-dim);white-space:nowrap;
@@ -186,9 +221,9 @@
   <div class="logo uc-shell-brand"><span class="uc-shell-brand-mark">UC</span><span>UC<span>Agent</span> Master</span></div>
   <div class="refresh-info">Auto-refresh in <span id="countdown">5</span>s</div>
   <div class="header-actions" id="uc-shell-header-actions">
-    <a class="btn btn-primary btn-sm" href="/projects/">Projects</a>
+    <a class="btn btn-secondary btn-sm" href="/task/">Tasks</a>
     <a href="/launch/" class="btn btn-secondary btn-sm">Launch</a>
-    <a id="completed-task-btn" href="/agent/self/cmd/complete/" class="btn btn-secondary btn-sm" style="display:none">Completed Task</a>
+    <a id="completed-task-btn" href="/agent/self/cmd/complete/" class="btn btn-secondary btn-sm" style="display:none">Saved Workspaces</a>
     <label class="header-toggle" title="Display the local self client in the agent list and statistics">
       <input type="checkbox" id="show-self-client" style="accent-color:var(--accent)"> Show self
     </label>
@@ -215,19 +250,21 @@
     <div class="stat-card"><div class="stat-label">Total</div><div class="stat-value stat-total" id="stat-total">—</div></div>
     <div class="stat-card"><div class="stat-label">Online</div><div class="stat-value stat-online" id="stat-online">—</div></div>
     <div class="stat-card"><div class="stat-label">Offline</div><div class="stat-value stat-offline" id="stat-offline">—</div></div>
+    <div class="stat-card"><div class="stat-label">No heartbeat</div><div class="stat-value" id="stat-unregistered">—</div></div>
     <div class="stat-card" title="Tasks queued because the parallel task limit (master_api.max_task_count) is reached"><div class="stat-label">Waiting</div><div class="stat-value stat-waiting" id="stat-waiting">—</div></div>
   </div>
   <div class="toolbar">
-    <input type="search" class="search-box" id="search-box" placeholder="Filter by task / client / host / mission…" oninput="onSearchChange()"/>
-    <select class="filter-select" id="filter-status" onchange="renderTable()">
-      <option value="all">All status</option>
+    <input type="search" class="search-box" id="search-box" placeholder="Filter by task / DUT / client / host / mission…" oninput="onSearchChange()"/>
+    <select class="filter-select" id="filter-status" onchange="onSearchChange()">
+      <option value="all">All client states</option>
       <option value="online">Online only</option>
       <option value="offline">Offline / exit only</option>
+      <option value="unregistered">No heartbeat</option>
     </select>
-    <select class="filter-select" id="sort-by" onchange="onSortChange()" title="Sort agent list">
+    <select class="filter-select" id="sort-by" onchange="onSortChange()" title="Sort tasks and clients">
       <option value="id">Sort by: Client ID</option>
       <option value="host">Sort by: Host</option>
-      <option value="status">Sort by: Status</option>
+      <option value="status">Sort by: Client status</option>
       <option value="last_seen">Sort by: Last active</option>
       <option value="first_seen">Sort by: First seen</option>
       <option value="current_stage_index">Sort by: Stage position</option>
@@ -258,8 +295,8 @@
           <th>Task ID</th>
           <th>Client ID</th>
           <th>Host</th>
-          <th>Status</th>
-          <th>Local</th>
+          <th>Client status</th>
+          <th>Task status</th>
           <th>Version</th>
           <th>Progress</th>
           <th>Run Time</th>
@@ -354,12 +391,12 @@
 <div id="toast-container"></div>
 <script>
 // ── State ──────────────────────────────────────────────────────────────────
-let _allAgents = [];          // raw API data (always include_offline=true)
+let _dashboardRows = [];     // Each row has a task, a registration, or both.
 let _selectedIds = new Set(); // currently checked rows
 let _currentDetailId = null;  // agent shown in detail modal
 let _countdownVal = 5;
 let _countdownTimer = null;
-let _refreshTimer = null;
+dashboardSignal.addEventListener('abort', () => clearInterval(_countdownTimer), {once:true});
 let _autoDeleteOfflineThreshold = 60 * 60; // 1 hour: agent offline before deletion (seconds)
 let _autoDeleteCheckInterval = 30;          // 30 seconds: check interval frequency
 let _lastAutoDeleteCheck = 0;               // timestamp of last auto-delete check
@@ -369,17 +406,20 @@ let _pageSize = 20;           // items per page
 let _totalPages = 1;          // total pages (from server)
 let _totalCount = 0;          // total count (from server)
 let _onlineCount = 0;         // online count (from server)
-let _offlineCount = 0;        // offline count (from server)
+let _offlineCount = 0;
+let _unregisteredCount = 0;
 let _waitingTaskCount = 0;    // queued managed tasks waiting for a free task slot
 let _sortBy = 'last_seen';    // current sort field: id, host, status, last_seen, first_seen, current_stage_index
 let _sortDesc = true;         // sort descending by default
-let _isSearching = false;     // whether user is searching (if true, use client-side filtering)
 let _showSelfClient = false;
 let _showUnregisterControls = false;
 let _showStopControls = false;
 let _selfAgent = null;
 let _taskDuplicateWarnings = [];
-let _duplicateCleanupRunning = false;
+/** Restrict client actions to registrations on the visible page. */
+function pageAgents() {
+  return _dashboardRows.map(row => row.agent).filter(Boolean);
+}
 // ── Toast ──────────────────────────────────────────────────────────────────
 function toast(msg, ok = true) {
   const c = document.getElementById('toast-container');
@@ -390,17 +430,21 @@ function toast(msg, ok = true) {
   setTimeout(() => t.remove(), 3500);
 }
 // ── Fetch agents ───────────────────────────────────────────────────────────
-function buildAgentsParams(overrides = {}) {
+/** Bind every Dashboard request to the active lifetime of this tab. */
+async function dashboardFetch(url, options) {
+  dashboardSignal.throwIfAborted();
+  return fetch(url, {...options, signal:dashboardSignal});
+}
+function buildAgentsParams() {
   const params = {
-    'include_offline': 'true',
+    'include_offline': document.getElementById('show-offline').checked,
+    'client_status': document.getElementById('filter-status').value,
     'include_self': _showSelfClient ? 'true' : 'false',
-    'strip_ansi': 'false',
     'page': _currentPage,
     'page_size': _pageSize,
     'sort_by': _sortBy,
     'sort_desc': _sortDesc ? 'true' : 'false',
     'q': currentSearchQuery(),
-    ...overrides,
   };
   return new URLSearchParams(params);
 }
@@ -408,37 +452,38 @@ let agentLoadGeneration = 0;
 async function loadAgentPage() {
   const generation = ++agentLoadGeneration;
   const params = buildAgentsParams();
-  const url = `/api/agents?${params}`;
+  const url = `/api/dashboard?${params}`;
   console.log(`[API] Fetching: ${url}`);
-  const r = await fetch(url);
+  const r = await dashboardFetch(url);
   if (!r.ok) throw new Error(r.statusText);
   const d = await r.json();
-  if (generation !== agentLoadGeneration) return;
-  _allAgents = d.agents || [];
+  if (generation !== agentLoadGeneration) return false;
+  _dashboardRows = d.rows;
+  _taskDuplicateWarnings = duplicateOnlineWarnings(pageAgents());
   // Update pagination info from server response
   _currentPage = d.page || 1;
   _totalPages = d.total_pages || 1;
   _totalCount = d.count || 0;
   _onlineCount = d.online_count || 0;
   _offlineCount = d.offline_count || 0;
+  _unregisteredCount = d.unregistered_count || 0;
   _waitingTaskCount = d.waiting_task_count || 0;
+  return true;
 }
 function currentSearchQuery() {
   const searchBox = document.getElementById('search-box');
   return searchBox ? searchBox.value.trim().toLowerCase() : '';
 }
 async function fetchAgents() {
+  if (dashboardSignal.aborted) return;
   try {
-    await loadAgentPage();
+    if (!await loadAgentPage()) return;
     await fetchSelfAgentInfo();
-    const cleanedDuplicates = await reconcileTaskClientDuplicates();
-    if (cleanedDuplicates) {
-      await loadAgentPage();
-    }
-
   } catch (e) {
-    console.error('Fetch error:', e);
+    if (!dashboardSignal.aborted) toast('Could not refresh dashboard: ' + e.message, false);
+    return;
   }
+  if (dashboardSignal.aborted) return;
   updateStats();
   checkAutoDeleteOffline();
   renderTable();
@@ -447,11 +492,12 @@ function updateStats() {
   document.getElementById('stat-total').textContent   = _totalCount;
   document.getElementById('stat-online').textContent  = _onlineCount;
   document.getElementById('stat-offline').textContent = _offlineCount;
+  document.getElementById('stat-unregistered').textContent = _unregisteredCount;
   document.getElementById('stat-waiting').textContent = _waitingTaskCount;
 }
 async function fetchSelfAgentInfo() {
   try {
-    const r = await fetch('/api/agent/self?strip_ansi=true');
+    const r = await dashboardFetch('/api/agent/self?strip_ansi=true');
     if (!r.ok) {
       _selfAgent = null;
       updateCompletedTaskButton();
@@ -483,13 +529,6 @@ function isOnlineAgent(agent) {
 function isOfflineLikeAgent(agent) {
   return !isOnlineAgent(agent);
 }
-function agentStatusRank(agent) {
-  const status = agent && agent.status;
-  if (status === 'online') return 0;
-  if (status === 'offline') return 1;
-  if (status === 'exit') return 2;
-  return 3;
-}
 function agentBadgeClass(agent) {
   const status = agent && agent.status;
   if (status === 'online') return 'badge-online';
@@ -506,21 +545,13 @@ function updateUnregisterControlsUi() {
   if (!_showUnregisterControls) _selectedIds.clear();
   updateBatchBtn();
 }
-function isManagedTaskAgent(agent) {
-  return Boolean(agent && agent.launch_task_exists && agent.launch_task_id);
-}
-function isManagedTaskActive(agent) {
-  return ['starting', 'running'].includes(String(agent?.launch_task_status || '').toLowerCase());
-}
-function managedTaskStopAction(agent) {
-  if (!_showStopControls) return '';
-  if (!isManagedTaskAgent(agent) || !isManagedTaskActive(agent)) return '';
-  const taskId = String(agent.launch_task_id || '');
-  const clientId = String(agent.id || '');
-  return `<button class="btn btn-danger btn-sm" type="button" onclick="confirmStopManagedTask('${esc(taskId)}','${esc(clientId)}')" title="Stop managed task">Stop</button>`;
+function managedTaskStopAction(task) {
+  if (!_showStopControls || !task?.client_id || !['starting', 'running'].includes(task.process_status)) return '';
+  return `<button class="btn btn-danger btn-sm" type="button" data-task="${esc(task.task_id)}" data-client="${esc(task.client_id)}"
+    onclick="confirmStopManagedTask(this.dataset.task,this.dataset.client)" title="Stop managed task">Stop</button>`;
 }
 function agentById(id) {
-  return (_allAgents || []).find((item) => item.id === id) || null;
+  return pageAgents().find((item) => item.id === id) || null;
 }
 function clientRemovalAction(agentOrId) {
   const agent = typeof agentOrId === 'string' ? agentById(agentOrId) : agentOrId;
@@ -540,97 +571,15 @@ function batchRemovalLabel(ids) {
   if (unregisterCount === 0) return 'Delete';
   return 'Remove';
 }
-function hasCompletedWorkspace(agent) {
-  if (!agent) return false;
-  if (String(agent.completed_sub_workspace || '').trim()) return true;
-  return Boolean(agent.launch && agent.launch_task_finished && agent.launch_task_id);
+/** Open the current execution or its saved workspace, independently of client registration. */
+function openTarget(task, agent) {
+  if (task) return task.actions.connect || task.actions.progress || task.actions.history || '';
+  if (agent?.completed_sub_workspace && !isOnlineAgent(agent) && selfCmdApiAvailable()) {
+    return '/agent/self/cmd/?' + new URLSearchParams({sub_workspace: agent.completed_sub_workspace});
+  }
+  return agent && isOnlineAgent(agent) && agent.cmd_api_tcp ? agent.cmd_api_proxy : '';
 }
-function shouldOpenCompletedWorkspace(agent) {
-  if (!hasCompletedWorkspace(agent)) return false;
-  return !isOnlineAgent(agent);
-}
-function taskOpenUrl(agent) {
-  if (!agent) return '';
-  if (shouldOpenCompletedWorkspace(agent)) return '';
-  if (agent.launch_task_exists && agent.launch_task_id && !agent.launch_task_finished) {
-    return agent.cmd_api_proxy || `/task/${encodeURIComponent(agent.launch_task_id)}/cmd/`;
-  }
-  return agent.cmd_api_proxy || '';
-}
-function completedWorkspaceUrl(path) {
-  if (path) {
-    return `/agent/self/cmd/?sub_worspace=${encodeURIComponent(path)}`;
-  }
-  return '';
-}
-async function resolveCompletedWorkspacePath(agent) {
-  const path = agent && agent.completed_sub_workspace;
-  const raw = String(path || '').trim();
-  const taskId = String((agent && agent.launch_task_id) || '').trim();
-  if (!raw && !taskId) return '';
-  const params = new URLSearchParams();
-  if (raw) params.set('path', raw);
-  if (taskId) params.set('task_id', taskId);
-  const url = `/agent/self/cmd/api/sub_workspace?${params.toString()}`;
-  const r = await fetch(url);
-  const d = await r.json().catch(() => ({}));
-  if (!r.ok || d.status !== 'ok') {
-    throw new Error(d.detail || d.message || 'Completed workspace not available');
-  }
-  return (d.data && d.data.path) || raw;
-}
-function detailOpenTarget(agent) {
-  if (!agent) return '';
-  if (shouldOpenCompletedWorkspace(agent)) {
-    if (agent.completed_sub_workspace) return completedWorkspaceUrl(agent.completed_sub_workspace);
-    return '';
-  }
-  return agent.cmd_api_proxy || '';
-}
-function canOpenAgent(agent) {
-  if (!agent) return false;
-  if (shouldOpenCompletedWorkspace(agent)) {
-    return Boolean((agent.completed_sub_workspace || agent.launch_task_id) && selfCmdApiAvailable());
-  }
-  if (agent.launch_task_exists) return Boolean(taskOpenUrl(agent));
-  return Boolean(agent.cmd_api_tcp && taskOpenUrl(agent));
-}
-function openButtonTitle(agent) {
-  if (shouldOpenCompletedWorkspace(agent)) return 'Open completed workspace';
-  if (agent && agent.launch_task_exists) return 'Open task CMD API';
-  return 'Open CMD API';
-}
-async function openAgent(agentId) {
-  const agent = agentById(agentId);
-  if (!agent) {
-    toast(`Agent ${agentId} not found`, false);
-    return;
-  }
-  const proxy = taskOpenUrl(agent);
-  if (shouldOpenCompletedWorkspace(agent) && !selfCmdApiAvailable()) {
-    toast('Self CMD API not running', false);
-    return;
-  }
-  if (shouldOpenCompletedWorkspace(agent)) {
-    try {
-      const resolvedPath = await resolveCompletedWorkspacePath(agent);
-      window.open(completedWorkspaceUrl(resolvedPath), '_blank');
-    } catch (e) {
-      toast(e.message || 'Completed workspace not available', false);
-    }
-    return;
-  }
-  if (proxy) {
-    window.open(proxy, '_blank');
-    return;
-  }
-  if (shouldOpenCompletedWorkspace(agent)) {
-    toast('Completed workspace not available', false);
-  } else {
-    toast('CMD API not running', false);
-  }
-}
-// ── Task/client duplicate cleanup ──────────────────────────────────────────
+// ── Task/client warnings ──────────────────────────────────────────
 function agentTaskId(agent) {
   return String((agent && agent.launch_task_id) || '').trim();
 }
@@ -688,65 +637,20 @@ function updateMultiClientAlert() {
     </div>`;
   el.style.display = '';
 }
-function duplicateOnlineWarnings(agents, idsToRemove = new Set()) {
+function duplicateOnlineWarnings(agents) {
   const warnings = [];
-  const groups = groupAgentsByTask((agents || []).filter(agent => !idsToRemove.has(agent.id)));
+  const groups = groupAgentsByTask(agents.filter(isOnlineAgent));
   groups.forEach((items, taskId) => {
-    if (items.length > 1 && items.every(isOnlineAgent)) {
+    if (items.length > 1) {
       warnings.push({taskId, agents: sortByActivityDesc(items)});
     }
   });
   warnings.sort((a, b) => String(a.taskId).localeCompare(String(b.taskId)));
   return warnings;
 }
-async function reconcileTaskClientDuplicates() {
-  if (_duplicateCleanupRunning) return false;
-  _duplicateCleanupRunning = true;
-  try {
-    const snapshot = _allAgents.slice();
-    const groups = groupAgentsByTask(snapshot);
-    const idsToDelete = new Set();
-    groups.forEach(items => {
-      if (items.length <= 1) return;
-      const onlineItems = items.filter(isOnlineAgent);
-      if (onlineItems.length === items.length) return;
-      if (onlineItems.length > 0) {
-        items.filter(isOfflineLikeAgent).forEach(agent => {
-          if (agent.id !== 'self') idsToDelete.add(agent.id);
-        });
-        return;
-      }
-      const sorted = sortByActivityDesc(items);
-      sorted.slice(1).forEach(agent => {
-        if (agent.id !== 'self') idsToDelete.add(agent.id);
-      });
-    });
-    const deletedIds = new Set();
-    for (const id of idsToDelete) {
-      try {
-        const r = await fetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=false`, { method: 'DELETE' });
-        if (r.ok) {
-          deletedIds.add(id);
-          _selectedIds.delete(id);
-          console.log(`[Duplicate cleanup] Deleted stale client ${id}`);
-        } else {
-          console.warn(`[Duplicate cleanup] Failed to delete ${id}: ${r.statusText}`);
-        }
-      } catch (e) {
-        console.warn(`[Duplicate cleanup] Failed to delete ${id}:`, e);
-      }
-    }
-    _taskDuplicateWarnings = duplicateOnlineWarnings(snapshot, deletedIds);
-    return deletedIds.size > 0;
-  } catch (e) {
-    console.warn('[Duplicate cleanup] Failed:', e);
-    return false;
-  } finally {
-    _duplicateCleanupRunning = false;
-  }
-}
 // ── Auto-delete offline agents ─────────────────────────────────────────────
 function checkAutoDeleteOffline() {
+  if (dashboardSignal.aborted) return;
   const autoDeleteSwitch = document.getElementById('auto-delete-offline');
   if (!autoDeleteSwitch || !autoDeleteSwitch.checked) return;
   const now = Math.floor(Date.now() / 1000);
@@ -754,7 +658,7 @@ function checkAutoDeleteOffline() {
   if (now - _lastAutoDeleteCheck < _autoDeleteCheckInterval) return;
   _lastAutoDeleteCheck = now;
   // Find offline agents that have been offline for more than threshold
-  const toDelete = _allAgents.filter(a => {
+  const toDelete = pageAgents().filter(a => {
     if (a.id === 'self') return false;
     if (!isOfflineLikeAgent(a)) return false;
     const lastSeen = a.last_seen || 0;
@@ -771,129 +675,62 @@ async function batchDeleteSilent(ids) {
   let ok = 0, fail = 0;
   for (const id of ids.filter(item => item !== 'self')) {
     try {
-      const r = await fetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=false`, { method: 'DELETE' });
-      if (r.ok) { ok++; _allAgents = _allAgents.filter(a => a.id !== id); _selectedIds.delete(id); }
+      const r = await dashboardFetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=false`, { method: 'DELETE' });
+      if (r.ok) { ok++; _selectedIds.delete(id); }
       else fail++;
-    } catch { fail++; }
+    } catch {
+      if (dashboardSignal.aborted) return;
+      fail++;
+    }
   }
   if (ok > 0) {
     console.log(`[Auto-delete] Deleted ${ok} agent(s)${fail ? `, ${fail} failed` : ''}`);
-    updateStats(); 
-    renderTable();
+    await fetchAgents();
   }
 }
-// ── Filtering & sorting ───────────────────────────────────────────────────
-function getVisible() {
-  const q      = document.getElementById('search-box').value.trim().toLowerCase();
-  const filter = document.getElementById('filter-status').value;
-  const showOff = document.getElementById('show-offline').checked;
-  // If user is searching, we need to filter the current data
-  // Note: when searching, _allAgents contains the full result set from a full fetch
-  if (q) {
-    _isSearching = true;
-    let result = _allAgents.filter(a => {
-      if (!_showSelfClient && a.id === 'self') return false;
-      if (!showOff && isOfflineLikeAgent(a)) return false;
-      if (filter === 'online'  && a.status !== 'online')  return false;
-      if (filter === 'offline' && !isOfflineLikeAgent(a)) return false;
-      const hay = `${a.launch_task_id || ''} ${a.id} ${a.host} ${a.mission || ''} ${a.current_stage_name || ''}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-      return true;
-    });
-    // Apply sorting (server already sorted, but search results need re-sorting)
-    result.sort((a, b) => {
-      let aVal, bVal;
-      switch (_sortBy) {
-        case 'id':
-        case 'host':
-          aVal = a[_sortBy];
-          bVal = b[_sortBy];
-          break;
-        case 'status':
-          aVal = agentStatusRank(a);
-          bVal = agentStatusRank(b);
-          break;
-        case 'last_seen':
-        case 'first_seen':
-        case 'current_stage_index':
-          aVal = a[_sortBy];
-          bVal = b[_sortBy];
-          break;
-        default:
-          return 0;
-      }
-      if (aVal < bVal) return _sortDesc ? 1 : -1;
-      if (aVal > bVal) return _sortDesc ? -1 : 1;
-      return 0;
-    });
-    return result;
-  } else {
-    _isSearching = false;
-    // No search: return server-paginated results (already sorted by backend)
-    // But still apply status filter since backend returns all statuses
-    return _allAgents.filter(a => {
-      if (!_showSelfClient && a.id === 'self') return false;
-      if (!showOff && isOfflineLikeAgent(a)) return false;
-      if (filter === 'online'  && a.status !== 'online')  return false;
-      if (filter === 'offline' && !isOfflineLikeAgent(a)) return false;
-      return true;
-    });
-  }
-}
-// ── Render table ───────────────────────────────────────────────────────────
+// ── Render the filtered and ordered server page ─────────────────────────────
 function renderTable() {
-  const tbody   = document.getElementById('agents-tbody');
-  const visible = getVisible();
+  const tbody = document.getElementById('agents-tbody');
   updateMultiClientAlert();
-  // Determine if we need to do pagination (only when searching)
-  let pageItems = visible;
-  let totalPages = 1;
-  let totalFilteredCount = visible.length;
-  if (_isSearching) {
-    // When searching: do client-side pagination on filtered results
-    totalPages = Math.max(1, Math.ceil(visible.length / _pageSize));
-    if (_currentPage > totalPages) _currentPage = totalPages;
-    if (_currentPage < 1) _currentPage = 1;
-    const startIdx = (_currentPage - 1) * _pageSize;
-    const endIdx = Math.min(startIdx + _pageSize, visible.length);
-    pageItems = visible.slice(startIdx, endIdx);
-  } else {
-    // When not searching: use server pagination info
-    totalPages = _totalPages;
-    totalFilteredCount = _totalCount;
-  }
-  // clean up selected ids that are no longer visible
-  const visibleIds = new Set(visible.map(a => a.id));
+  const visibleIds = new Set(pageAgents().map(a => a.id));
   for (const id of [..._selectedIds]) { if (!visibleIds.has(id)) _selectedIds.delete(id); }
   if (!_showUnregisterControls) _selectedIds.clear();
   updateBatchBtn();
-  if (pageItems.length === 0) {
-      tbody.innerHTML = '<tr class="empty-row"><td colspan="15"><div style="display:flex;flex-direction:column;align-items:center;gap:12px"><div>No agents found.</div><a href="/launch/" class="btn btn-primary" style="text-decoration:none;font-size:24px;padding:6px 18px" title="Launch a new managed task">＋</a></div></td></tr>';
+  if (!_dashboardRows.length) {
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="15"><div style="display:flex;flex-direction:column;align-items:center;gap:12px"><div>No tasks or clients found.</div><a href="/launch/" class="btn btn-primary" style="text-decoration:none;font-size:24px;padding:6px 18px" title="Launch a new managed task">＋</a></div></td></tr>';
     syncHeaderCheckbox();
-    updatePaginationControls(_currentPage, totalPages, totalFilteredCount);
+    updatePaginationControls(_currentPage, _totalPages, _totalCount);
     return;
   }
-  tbody.innerHTML = pageItems.map(a => {
-    const st     = isOnlineAgent(a);
-    const progress = UCAgentStageView.progress(a);
+  tbody.innerHTML = _dashboardRows.map(({task, agent}) => {
+    const a = agent || {};
+    const taskId = task?.task_id || '';
+    const taskStatus = task?.status && task.status !== task.process_status
+      ? `${task.status} · ${task.process_status}` : task?.process_status;
+    const taskUrl = `/task/?task_id=${encodeURIComponent(taskId)}`;
+    const mission = a.mission || [task?.dut_name, task?.workflow].filter(Boolean).join(' · ');
+    const progress = UCAgentStageView.progress(agent || {
+      total_stage_count: task.stage_count, task_list: {task_list: {stage_list: task.stages}},
+    });
     const tot = progress.total;
     const pct = progress.percent;
     const progLabel = progress.label;
     const done   = a.is_mission_complete;
     const checked = _selectedIds.has(a.id) ? 'checked' : '';
-    const rowClass = st ? '' : 'style="opacity:.6"';
-    const canUnregister = _showUnregisterControls && a.id !== 'self';
+    const rowClass = (task ? ['stopped', 'failed'].includes(task.process_status) : !isOnlineAgent(a))
+      ? 'style="opacity:.65"' : '';
+    const canUnregister = agent && _showUnregisterControls && a.id !== 'self';
     const removeAction = clientRemovalAction(a);
-    const taskId = a.launch_task_id || '';
-    const stopAction = managedTaskStopAction(a);
-    const lastActive = formatTimestamp(a.last_seen);
+    const stopAction = managedTaskStopAction(task);
+    const target = openTarget(task, agent);
+    const lastActive = formatTimestamp(a.last_seen || task?.finished_at || task?.created_at);
     return `<tr ${rowClass}>
       <td>${canUnregister ? `<input type="checkbox" class="row-cb" data-id="${esc(a.id)}" ${checked} onchange="onRowCheckbox(this)"/>` : ''}</td>
-      <td><span class="id-cell" title="${esc(taskId)}">${esc(taskId || '—')}</span></td>
-      <td><span class="id-cell" title="${esc(a.id)}">${esc(a.id)}</span></td>
+      <td>${task ? `<a class="id-cell" href="${taskUrl}" title="${esc(task.task_name || taskId)}">${esc(taskId)}</a>` : '—'}</td>
+      <td><span class="id-cell" title="${esc(a.id || task?.client_id)}">${esc(a.id || task?.client_id || '—')}</span></td>
       <td><span class="host-cell" title="${esc(a.host)}">${esc(a.host || '—')}</span></td>
-      <td><span class="badge ${agentBadgeClass(a)}">${esc(a.status)}</span></td>
-      <td>${a.launch ? '<span class="badge badge-yes">yes</span>' : '<span style="color:var(--text-dim);font-size:12px">—</span>'}</td>
+      <td><span class="badge ${agent ? agentBadgeClass(a) : 'badge-exit'}">${esc(a.status || (task?.actions.connect ? 'local' : '—'))}</span></td>
+      <td>${task ? `<span class="badge badge-yes" title="Process: ${esc(task.process_status)}">${esc(taskStatus)}</span>` : '—'}</td>
       <td><span class="version-cell" title="${esc(a.version || '—')}">${esc(a.version || '—')}</span></td>
       <td>
         ${tot > 0
@@ -906,23 +743,18 @@ function renderTable() {
       <td>${a.mcp_running ? '<span class="badge badge-yes">on</span>' : '<span style="color:var(--text-dim);font-size:12px">—</span>'}</td>
       <td>${a.is_break    ? '<span class="badge badge-break">yes</span>' : '<span style="color:var(--text-dim);font-size:12px">—</span>'}</td>
       <td><span class="cmd-cell" title="${esc(a.last_cmd || '')}">${esc(a.last_cmd || '—')}</span></td>
-      <td><span class="mission-cell" title="${esc(a.mission || '')}">${esc(a.mission || '—')}</span></td>
+      <td><span class="mission-cell" title="${esc(mission)}">${esc(mission || '—')}</span></td>
       <td style="white-space:nowrap;display:flex;gap:4px">
-        <button class="btn btn-ghost btn-sm" onclick="openDetail('${esc(a.id)}')">👁 Detail</button>
-        ${(()=> {
-          if (!canOpenAgent(a)) {
-            const title = shouldOpenCompletedWorkspace(a) ? 'Completed workspace not available' : 'CMD API not running';
-            return `<button class="btn btn-ghost btn-sm" disabled title="${esc(title)}" style="opacity:.35;cursor:not-allowed">Open</button>`;
-          }
-          return `<button class="btn btn-secondary btn-sm" type="button" onclick="openAgent('${esc(a.id)}')" style="text-decoration:none" title="${esc(openButtonTitle(a))}">Open</button>`;
-        })()}
+        ${agent ? `<button class="btn btn-ghost btn-sm" data-id="${esc(a.id)}" onclick="openDetail(this.dataset.id)">👁 Detail</button>`
+          : `<a class="btn btn-ghost btn-sm" href="${taskUrl}">Detail</a>`}
+        ${target ? `<a class="btn btn-secondary btn-sm" href="${esc(target)}" target="_blank" rel="noopener">Open</a>` : ''}
         ${stopAction}
-        ${canUnregister ? `<button class="btn btn-danger btn-sm" onclick="confirmDelete('${esc(a.id)}')" title="${esc(removeAction.title)}">&#x2298; ${esc(removeAction.label)}</button>` : ''}
+        ${canUnregister ? `<button class="btn btn-danger btn-sm" data-id="${esc(a.id)}" onclick="confirmDelete(this.dataset.id)" title="${esc(removeAction.title)}">&#x2298; ${esc(removeAction.label)}</button>` : ''}
       </td>
     </tr>`;
   }).join('');
   syncHeaderCheckbox();
-  updatePaginationControls(_currentPage, totalPages, totalFilteredCount);
+  updatePaginationControls(_currentPage, _totalPages, _totalCount);
 }
 function updatePaginationControls(currentPage, totalPages, totalCount) {
   const prevBtn = document.getElementById('page-prev');
@@ -932,9 +764,6 @@ function updatePaginationControls(currentPage, totalPages, totalCount) {
   prevBtn.disabled = currentPage <= 1;
   nextBtn.disabled = currentPage >= totalPages;
   pageNumSpan.textContent = `${currentPage}/${totalPages}`;
-  const currentPageSize = _isSearching && getVisible().length > 0 
-    ? Math.min(_pageSize, getVisible().length - (currentPage - 1) * _pageSize)
-    : _pageSize;
   const startIdx = (currentPage - 1) * _pageSize + 1;
   const endIdx = Math.min(currentPage * _pageSize, totalCount);
   paginationInfo.textContent = totalCount > 0 ? `${startIdx}-${endIdx} of ${totalCount}` : '—';
@@ -943,18 +772,14 @@ function prevPage() {
   if (_currentPage > 1) {
     _currentPage--;
     localStorage.setItem('master-current-page', String(_currentPage));
-    if (!_isSearching) fetchAgents();
-    else renderTable();
+    return fetchAgents();
   }
 }
 function nextPage() {
-  const visible = getVisible();
-  const pages = _isSearching ? Math.ceil(visible.length / _pageSize) : _totalPages;
-  if (_currentPage < pages) {
+  if (_currentPage < _totalPages) {
     _currentPage++;
     localStorage.setItem('master-current-page', String(_currentPage));
-    if (!_isSearching) fetchAgents();
-    else renderTable();
+    return fetchAgents();
   }
 }
 function onPageSizeChange() {
@@ -963,8 +788,7 @@ function onPageSizeChange() {
   _currentPage = 1;
   localStorage.setItem('master-page-size', String(_pageSize));
   localStorage.setItem('master-current-page', '1');
-  if (!_isSearching) fetchAgents();
-  else renderTable();
+  fetchAgents();
 }
 function onSortChange() {
   const select = document.getElementById('sort-by');
@@ -972,13 +796,7 @@ function onSortChange() {
   _currentPage = 1; // reset to first page when sorting changes
   localStorage.setItem('master-sort-by', _sortBy);
   localStorage.setItem('master-current-page', '1');
-  // If searching, renderTable will re-sort the filtered results
-  // If not searching, need to refetch from server with new sort
-  if (!_isSearching) {
-    fetchAgents(); // This will use the new _sortBy
-  } else {
-    renderTable();
-  }
+  fetchAgents();
 }
 function toggleSortOrder() {
   _sortDesc = !_sortDesc;
@@ -986,16 +804,7 @@ function toggleSortOrder() {
   localStorage.setItem('master-sort-desc', _sortDesc ? '1' : '0');
   localStorage.setItem('master-current-page', '1');
   updateSortOrderButton();
-  console.log(`[Sort] Changed sort direction to: ${_sortDesc ? 'DESC' : 'ASC'}, isSearching=${_isSearching}`);
-  // If searching, renderTable will re-sort the filtered results
-  // If not searching, need to refetch from server with new sort order
-  if (!_isSearching) {
-    console.log(`[Sort] Fetching agents with sort_desc=${_sortDesc}`);
-    fetchAgents(); // This will use the new _sortDesc
-  } else {
-    console.log(`[Sort] Re-rendering table with new sort order`);
-    renderTable();
-  }
+  fetchAgents();
 }
 function updateSortOrderButton() {
   const btn = document.getElementById('sort-order-btn');
@@ -1003,7 +812,6 @@ function updateSortOrderButton() {
 }
 function onSearchChange() {
   _currentPage = 1;
-  _isSearching = false;
   localStorage.setItem('master-current-page', '1');
   fetchAgents();
 }
@@ -1031,7 +839,7 @@ function onRowCheckbox(cb) {
 function onHeaderCheckboxChange() {
   if (!_showUnregisterControls) return;
   const hc = document.getElementById('header-checkbox');
-  getVisible().forEach(a => {
+  pageAgents().forEach(a => {
     if (a.id === 'self') return;
     if (hc.checked) _selectedIds.add(a.id); else _selectedIds.delete(a.id);
   });
@@ -1039,13 +847,13 @@ function onHeaderCheckboxChange() {
 }
 function toggleSelectAll() {
   if (!_showUnregisterControls) return;
-  const vis = getVisible().filter(a => a.id !== 'self');
+  const vis = pageAgents().filter(a => a.id !== 'self');
   const allSel = vis.every(a => _selectedIds.has(a.id));
   vis.forEach(a => { if (allSel) _selectedIds.delete(a.id); else _selectedIds.add(a.id); });
   renderTable();
 }
 function syncHeaderCheckbox() {
-  const vis = _showUnregisterControls ? getVisible().filter(a => a.id !== 'self') : [];
+  const vis = _showUnregisterControls ? pageAgents().filter(a => a.id !== 'self') : [];
   const hc  = document.getElementById('header-checkbox');
   hc.checked       = vis.length > 0 && vis.every(a => _selectedIds.has(a.id));
   hc.indeterminate = !hc.checked && vis.some(a => _selectedIds.has(a.id));
@@ -1097,7 +905,7 @@ function ansiToHtml(text) {
 }
 // ── Detail modal ───────────────────────────────────────────────────────────
 function openDetail(id) {
-  const a = _allAgents.find(x => x.id === id);
+  const a = agentById(id);
   if (!a) return;
   _currentDetailId = id;
   document.getElementById('detail-modal-title').textContent = `Agent: ${id}`;
@@ -1122,7 +930,7 @@ function openDetail(id) {
     ['Complete',     a.is_mission_complete ? 'Yes ✓' : 'No'],
     ['Task ID',      a.launch_task_id || '—'],
     ['Task Status',  a.launch_task_status || '—'],
-    ['Completed Workspace', a.completed_sub_workspace || '—'],
+    ['Saved Workspace', a.completed_sub_workspace || '—'],
     ['MCP Running',  a.mcp_running ? 'Yes' : 'No'],
     ['Break',        a.is_break    ? 'Yes' : 'No'],
     ['Last CMD',     a.last_cmd || '—'],
@@ -1130,9 +938,10 @@ function openDetail(id) {
     ['First Seen',   a.first_seen  ? new Date(a.first_seen  * 1000).toLocaleString() : '—'],
     ['Last Active',  formatTimestamp(a.last_seen)],
   ];
-  const cmdApiTarget = detailOpenTarget(a);
-  const cmdApiHtml = canOpenAgent(a)
-    ? `<div class="detail-field"><div class="detail-field-label">Open</div><div class="detail-field-value"><a href="${esc(cmdApiTarget)}" target="_blank" style="color:var(--accent)" onclick="event.preventDefault();openAgent('${esc(a.id)}')">${esc(cmdApiTarget || 'Open')}</a></div></div>`
+  const task = _dashboardRows.find(row => row.agent?.id === id)?.task;
+  const cmdApiTarget = openTarget(task, a);
+  const cmdApiHtml = cmdApiTarget
+    ? `<div class="detail-field"><div class="detail-field-label">Open</div><div class="detail-field-value"><a href="${esc(cmdApiTarget)}" target="_blank" style="color:var(--accent)" rel="noopener">${esc(cmdApiTarget)}</a></div></div>`
     : `<div class="detail-field"><div class="detail-field-label">Open</div><div class="detail-field-value" style="color:var(--text-dim)">—</div></div>`;
   const grid = fields.map(([k, v]) =>
     `<div class="detail-field"><div class="detail-field-label">${esc(k)}</div><div class="detail-field-value">${esc(String(v))}</div></div>`
@@ -1212,7 +1021,8 @@ function closeDetailModal() {
   _currentDetailId = null;
 }
 function confirmDeleteFromDetail() {
-  if (_currentDetailId && _currentDetailId !== 'self') { closeDetailModal(); confirmDelete(_currentDetailId); }
+  const id = _currentDetailId;
+  if (id && id !== 'self') { closeDetailModal(); confirmDelete(id); }
 }
 // ── Settings modal ─────────────────────────────────────────────────────────
 function openSettings() {
@@ -1313,7 +1123,7 @@ function confirmStopManagedTask(taskId, clientId='') {
   showConfirm(
     'Stop managed task',
     `Stop task "${taskId}"${clientText}? The task record and Task ID will remain visible on this page.`,
-    () => stopManagedTask(taskId),
+    () => stopManagedTask(taskId, clientId),
     'Stop'
   );
 }
@@ -1325,11 +1135,10 @@ async function deleteAgent(id) {
   }
   const action = clientRemovalAction(id);
   try {
-    const r = await fetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=${action.blockRejoin ? 'true' : 'false'}`, { method: 'DELETE' });
+    const r = await dashboardFetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=${action.blockRejoin ? 'true' : 'false'}`, { method: 'DELETE' });
     const d = await r.json().catch(() => ({}));
     if (r.ok) {
       toast(`${action.doneLabel}: ${id}`);
-      _allAgents = _allAgents.filter(a => a.id !== id);
       _selectedIds.delete(id);
       fetchAgents();
     } else {
@@ -1343,20 +1152,23 @@ async function batchDelete(ids) {
   for (const id of ids.filter(item => item !== 'self')) {
     const action = clientRemovalAction(id);
     try {
-      const r = await fetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=${action.blockRejoin ? 'true' : 'false'}`, { method: 'DELETE' });
-      if (r.ok) { ok++; _allAgents = _allAgents.filter(a => a.id !== id); _selectedIds.delete(id); }
+      const r = await dashboardFetch(`/api/agent/${encodeURIComponent(id)}?block_rejoin=${action.blockRejoin ? 'true' : 'false'}`, { method: 'DELETE' });
+      if (r.ok) { ok++; _selectedIds.delete(id); }
       else fail++;
-    } catch { fail++; }
+    } catch {
+      if (dashboardSignal.aborted) return;
+      fail++;
+    }
   }
   toast(`${label} ${ok} client(s)${fail ? `, ${fail} failed` : ''}.`, fail === 0);
   fetchAgents();
 }
-async function stopManagedTask(taskId) {
+async function stopManagedTask(taskId, clientId) {
   try {
-    const r = await fetch(`/api/task/${encodeURIComponent(taskId)}/stop`, {
+    const r = await dashboardFetch(`/api/task/${encodeURIComponent(taskId)}/stop`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({force: false})
+      body: JSON.stringify({force: false, expected_client_id: clientId})
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(d.detail || d.message || r.statusText);
@@ -1369,7 +1181,7 @@ async function stopManagedTask(taskId) {
 // ── Countdown + auto-refresh ───────────────────────────────────────────────
 function startCountdown() {
   clearInterval(_countdownTimer);
-  clearTimeout(_refreshTimer);
+  if (dashboardSignal.aborted) return;
   _countdownVal = 5;
   document.getElementById('countdown').textContent = _countdownVal;
   _countdownTimer = setInterval(() => {
@@ -1380,7 +1192,7 @@ function startCountdown() {
 }
 function refreshNow() { clearInterval(_countdownTimer); fetchAgents().then(startCountdown); }
 // ── Show-offline toggle ────────────────────────────────────────────────────
-document.getElementById('show-offline').addEventListener('change', renderTable);
+document.getElementById('show-offline').addEventListener('change', onSearchChange);
 document.getElementById('show-self-client').addEventListener('change', e => {
   _showSelfClient = e.target.checked;
   localStorage.setItem('master-show-self-client', _showSelfClient ? '1' : '0');
@@ -1479,12 +1291,8 @@ const savedAutoDelete = localStorage.getItem('master-auto-delete-offline');
 if (savedAutoDelete === '1') {
   document.getElementById('auto-delete-offline').checked = true;
 }
-fetchSelfAgentInfo();
 fetchAgents().then(startCountdown);
-</script>
-<script src="/static/share/ucagent-shell.js"></script>
-<script>
-window.UCAgentShell.init({actionsSelector:'#uc-shell-header-actions',metaUrl:'/api/ui-meta'});
+window.UCAgentShell.init({actionsSelector:'#uc-shell-header-actions',metaUrl:'/api/ui-meta',signal:dashboardSignal});
 </script>
 </body>
 </html>

@@ -39,10 +39,8 @@ class TestBackend(AgentBackendBase):
             Path(self.vagent.workspace, "ready-port").write_text(str(endpoint["port"]))
         if manager.stage_index < len(manager.stages):
             manager.set_current_stage_journal("Evidence reviewed by deterministic test backend")
-            result = manager.complete(2)
-            if not result["complete"]:
-                return result
-        return manager.exit()
+            return manager.complete(2)
+        raise AssertionError("Unexpected round after the last Complete")
     def do_work_stream(self, instructions, config):
         """Use the same deterministic gate for streaming mode."""
         return self.do_work_values(instructions, config)
@@ -73,6 +71,21 @@ def test_real_cli_once_completes_and_persists(tmp_path):
     state = json.loads((tmp_path / ".ucagent/ucagent_info.json").read_text())
     assert state["all_completed"] and state["is_agent_exit"]
     assert state["runtime"]["task_outcome"] == "completed"
+
+
+def test_restarting_finished_single_preserves_completion_without_a_model_turn(tmp_path):
+    """Restoring a completed one-shot run must not start services on a closing host."""
+    command = cli_command(tmp_path)
+    command.remove("--no-history")
+    path = tmp_path / ".ucagent/ucagent_info.json"
+    first = run_cli(command)
+    assert first.returncode == 0, first.stdout + first.stderr
+    ended = json.loads(path.read_text())["time_end"]
+    resumed = run_cli(command)
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    saved = json.loads(path.read_text())
+    assert saved["is_agent_exit"] and saved["runtime"]["task_outcome"] == "completed"
+    assert saved["time_end"] == ended and ended is not None
 
 
 def test_real_cli_human_wait_without_control_returns_nonzero(tmp_path):

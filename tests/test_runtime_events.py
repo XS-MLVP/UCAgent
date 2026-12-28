@@ -76,14 +76,14 @@ def test_model_echo_once_with_and_without_tui_and_real_log_metadata(tmp_path):
         host.wait(3)
 
 
-@pytest.mark.parametrize("worker", [None, "plan/sub-01"])
-def test_console_capture_preserves_original_output_and_excludes_message_echo(tmp_path, monkeypatch, worker):
+@pytest.mark.parametrize("sub", [None, "plan/sub-01"])
+def test_console_capture_preserves_original_output_and_excludes_message_echo(tmp_path, monkeypatch, sub):
     """Every printed Console chunk survives with its owner, without inherited message metadata."""
     from ucagent.util import log
     monkeypatch.setattr(log, "get_log_time_str", lambda: "2026-12-02 12:34:56")
     host, _ = make_host(tmp_path)
     host.start()
-    actor = AGENT_ACTOR.set({"worker_id": worker, "worker_attempt": 2, "role": "sub"} if worker else None)
+    actor = AGENT_ACTOR.set({"sub_id": sub, "sub_attempt": 2, "agent_role": "sub"} if sub else None)
     try:
         with host.capture_output():
             with output_context(source="tool", kind="call", message_id="inherited-call",
@@ -106,7 +106,7 @@ def test_console_capture_preserves_original_output_and_excludes_message_echo(tmp
                         "ordinary output\n  indented detail\n\x1b[32mcolored detail\x1b[0m\n"
                         "\x1b[33m[2026-12-02 12:34:56 WARN] ToolCheck:\nexplicit result body\x1b[0m\n"
                         "backend diagnosticcommand stdout\nplain bytes\r\n")
-        assert all(row.get("worker_id") == worker for row in rows)
+        assert all(row.get("sub_id") == sub for row in rows)
         assert all(row["kind"] in {"log", "output"} for row in rows)
         assert all(not any(key in row for key in ("message_id", "message_role", "tool_call_id", "content"))
                    for row in rows)
@@ -119,8 +119,8 @@ def test_console_capture_preserves_original_output_and_excludes_message_echo(tmp
         host.wait(3)
 
 
-@pytest.mark.parametrize("worker_context", [False, True])
-def test_service_records_are_owned_classified_once_and_handlers_restored(tmp_path, worker_context):
+@pytest.mark.parametrize("sub_context", [False, True])
+def test_service_records_are_owned_classified_once_and_handlers_restored(tmp_path, sub_context):
     """A service record and its terminal echo produce one classified record in the right instance."""
     logger = logging.getLogger("uvicorn.access")
     original_handlers = list(logger.handlers)
@@ -139,10 +139,10 @@ def test_service_records_are_owned_classified_once_and_handlers_restored(tmp_pat
         # Point the retained handler at the live bridge to exercise echo suppression.
         saved[0].stream = sys.stderr
         owner = OUTPUT_OWNER.set(first.output)
-        actor = AGENT_ACTOR.set({"role": "sub", "worker_id": "plan/sub-01", "worker_attempt": 1}
-                               if worker_context else None)
+        actor = AGENT_ACTOR.set({"agent_role": "sub", "sub_id": "plan/sub-01", "sub_attempt": 1}
+                               if sub_context else None)
         try:
-            with output_context(source="tool", operation_id="worker-operation"):
+            with output_context(source="tool", operation_id="sub-operation"):
                 logger.info('GET /api/status 200')
             first.message_echo("Sub explains HTTP/GET behavior")
         finally:
@@ -152,12 +152,12 @@ def test_service_records_are_owned_classified_once_and_handlers_restored(tmp_pat
         hits = [row for row in rows if "GET /api/status" in row["text"]]
         assert len(hits) == 1 and hits[0]["source"] == "http" and hits[0]["scope"] == "instance"
         assert not second.events.read("system")["data"]
-        assert not hits[0].get("worker_id") and hits[0]["operation_id"] is None
+        assert not hits[0].get("sub_id") and hits[0]["operation_id"] is None
         raw_hits = [row for row in first.events.read("raw")["data"] if "GET /api/status" in row["text"]]
-        assert raw_hits and all(not row.get("worker_id") and row["operation_id"] is None for row in raw_hits)
+        assert raw_hits and all(not row.get("sub_id") and row["operation_id"] is None for row in raw_hits)
         activity = first.events.read("activity")["data"]
         assert len(activity) == 1 and activity[0]["text"] == "Sub explains HTTP/GET behavior\n"
-        assert activity[0].get("worker_id") == ("plan/sub-01" if worker_context else None)
+        assert activity[0].get("sub_id") == ("plan/sub-01" if sub_context else None)
         logger.warning("unowned process log")
         assert second.events.read("system")["data"][-1]["scope"] == "process"
         with output_context(source="stage"):
@@ -285,32 +285,32 @@ def test_langchain_output_distinguishes_model_messages_from_tool_results(streami
 
 
 def test_actor_filter_precedes_recent_selection_and_incremental_pagination(tmp_path):
-    """Unrelated traffic cannot delay an old worker, and its drained cursor skips that traffic."""
+    """Unrelated traffic cannot delay an old sub, and its drained cursor skips that traffic."""
     events = EventBuffer(max_records=10000, max_bytes=1024 * 1024)
     events.identity = {"task_id": "task", "client_id": "client"}
-    for worker, attempt, count in ((None, 1, 300), ("target", 1, 3), ("target", 2, 5), ("sibling", 1, 300)):
-        token = AGENT_ACTOR.set({"worker_id": worker, "worker_attempt": attempt} if worker else None)
+    for sub, attempt, count in ((None, 1, 300), ("target", 1, 3), ("target", 2, 5), ("sibling", 1, 300)):
+        token = AGENT_ACTOR.set({"sub_id": sub, "sub_attempt": attempt} if sub else None)
         try:
             for index in range(count):
-                events.append(f"{worker}/{attempt}/{index}\n")
+                events.append(f"{sub}/{attempt}/{index}\n")
         finally:
             AGENT_ACTOR.reset(token)
     read = lambda **kwargs: events.read("activity", **kwargs)
-    recent = read(after=None, worker_id="target", worker_attempt=2, limit=2)
+    recent = read(after=None, sub_id="target", sub_attempt=2, limit=2)
     assert [row["text"] for row in recent["data"]] == ["target/2/3\n", "target/2/4\n"]
     assert recent["cursor"] == 608 and recent["gap"] and not recent["has_more"]
-    assert read(after=recent["cursor"], worker_id="target", worker_attempt=2)["data"] == []
-    first = read(after=0, worker_id="target", worker_attempt=2, limit=3)
+    assert read(after=recent["cursor"], sub_id="target", sub_attempt=2)["data"] == []
+    first = read(after=0, sub_id="target", sub_attempt=2, limit=3)
     assert first["has_more"] and [row["id"] for row in first["data"]] == [304, 305, 306]
-    last = read(after=first["cursor"], worker_id="target", worker_attempt=2, limit=3)
+    last = read(after=first["cursor"], sub_id="target", sub_attempt=2, limit=3)
     assert [row["id"] for row in last["data"]] == [307, 308]
     assert last["cursor"] == 608 and not last["has_more"]
-    parent = read(after=None, worker_id="", limit=2)
+    parent = read(after=None, sub_id="", limit=2)
     assert [row["id"] for row in parent["data"]] == [299, 300]
-    token = AGENT_ACTOR.set({"worker_id": "target", "worker_attempt": 2})
+    token = AGENT_ACTOR.set({"sub_id": "target", "sub_attempt": 2})
     try:
         events.append("new target message")
     finally:
         AGENT_ACTOR.reset(token)
-    following = read(after=last["cursor"], worker_id="target", worker_attempt=2)
+    following = read(after=last["cursor"], sub_id="target", sub_attempt=2)
     assert [row["text"] for row in following["data"]] == ["new target message"]

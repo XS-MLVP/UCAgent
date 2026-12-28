@@ -1,25 +1,28 @@
 
 # Browser FST fallback converter
 
-This crate builds the WebAssembly module used by the bundled Surfer page when
-the current Surfer FST reader cannot handle ARRAY, ENUM, or PACK hierarchy
-attributes. It does not replace Surfer and compatible FST files are not
-converted. Conversion runs in a browser Web Worker; only converted VCD data is
-persisted in the browser cache.
+The bundled Surfer page uses this WebAssembly module to check for ARRAY,
+ENUM, or PACK hierarchy attributes before loading an FST. The browser Web
+Worker passes compatible FST through and converts matching files to VCD for
+display. The workspace recording stays intact. When browser cache storage is
+available, the fallback caches only converted VCD data.
 
-Build the checked-in browser artifact with:
+From the repository root, build the checked-in browser artifact using the
+dependencies in `Cargo.lock`:
 
 ```bash
 rustup target add wasm32-unknown-unknown
 CARGO_TARGET_DIR=/tmp/ucagent-fst-converter-target \
   cargo build --manifest-path ucagent/interfaces/server/fst_converter/Cargo.toml \
-  --release --target wasm32-unknown-unknown
+  --locked --lib --release --target wasm32-unknown-unknown
 cp /tmp/ucagent-fst-converter-target/wasm32-unknown-unknown/release/ucagent_fst_converter.wasm \
   ucagent/interfaces/server/static/surfer/fst-converter.wasm
 ```
 
-When conversion behavior changes, update the matching converter version in
-`fst-fallback.js` and `fst-fallback-worker.js` so existing browser cache entries
-cannot be mistaken for output from the new converter.
+When conversion behavior changes, update `CONVERTER_VERSION` in
+`../static/surfer/fst-fallback.js` and the matching version in `CONVERTER_URL` in
+`../static/surfer/fst-fallback-worker.js`. These version the converted-data cache
+and the WebAssembly URL, respectively.
 
-The converter uses `fst-reader`, distributed under the BSD-3-Clause license.
+The converter uses [`fst-reader` 0.17.0](https://docs.rs/crate/fst-reader/0.17.0),
+distributed under the BSD-3-Clause license.

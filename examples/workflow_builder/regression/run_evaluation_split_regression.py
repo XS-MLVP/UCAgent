@@ -520,6 +520,18 @@ def check_approved_deployment() -> None:
         )
         passed, details = verify_incremental_application(workspace, "workflow")
         require(passed, f"approved deployment did not verify: {details}")
+        original = (workspace / "workflow/README.md").read_bytes()
+        candidate.write_text("second revision\n", encoding="utf-8")
+        duplicate = {"source": "tmp/inc_candidates/run-1/README.md", "target": "README.md",
+                     "approval_ids": [approval_id], "rationale": "Apply the approved update once per file."}
+        try:
+            deploy_incremental_changes(workspace, "workflow", [duplicate, {**duplicate, "target": "./README.md"}],
+                                       [approval_id], "change-duplicate")
+        except IncrementalDeploymentError as exc:
+            require("duplicate target" in str(exc), f"unexpected duplicate rejection: {exc}")
+        else:
+            raise AssertionError("duplicate deployment target was accepted")
+        require((workspace / "workflow/README.md").read_bytes() == original, "duplicate mapping replaced the original")
         uncited = workspace / "tmp/inc_candidates/run-2/README.md"
         uncited.parent.mkdir(parents=True)
         uncited.write_text("unscoped update\n", encoding="utf-8")

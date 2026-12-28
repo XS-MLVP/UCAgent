@@ -22,7 +22,9 @@ TARGET ?= workflow
 SESSION ?= ucagent_workflow_builder
 INC_SESSION ?= ucagent_workflow_builder_inc
 EVAL_SESSION ?= ucagent_workflow_builder_eval
-OUT ?= .
+# Snapshot the build specifications. The workspace contains its own history,
+# and workflow/ must stay absent until the initial skeleton is generated.
+OUT ?= wfgen
 NORMALIZED_OUT := $(patsubst %/,%,$(OUT))
 # Keep each isolated workspace paired with its sibling input directory:
 #   <workspace-root>/input + <workspace-root>/workspace
@@ -63,8 +65,7 @@ EVAL_OUTPUT_ROOT ?= tmp/eval_agent_outputs
 EVAL_LOG_DIR ?= tmp/eval_logs
 GUIDE_DOC_PATH ?= $(WORKFLOW_BUILDER_HOME)/guide_doc/
 WORKFLOW_PYTHONPATH := $(UCAGENT_HOME):$${PYTHONPATH:-}
-# The builder's custom stages use the UnitTest RunTestCases tool.
-UCAGENT := $(PYTHON) $(UCAGENT_HOME)/ucagent.py unittest
+UCAGENT := $(PYTHON) $(UCAGENT_HOME)/ucagent.py
 
 help:
 	@echo "Workflow Builder direct workflow"
@@ -90,7 +91,7 @@ help:
 	@echo "  make session_eval  - Start evaluation workflow in shared tmux"
 	@echo "  make session_cli   - Start non-TUI workflow in shared tmux"
 	@echo "  make regression    - Run deterministic component regression"
-	@echo "  make clean         - Remove generated workflow outputs and logs"
+	@echo "  make clean         - Remove generated workflow and runtime state, preserving incremental history"
 
 configure:
 	@python3 "$(WORKFLOW_BUILDER_DIR)/setup.py"
@@ -308,43 +309,34 @@ endef
 $(eval $(call EVAL_RUNTIME_TARGETS,default))
 $(eval $(call EVAL_RUNTIME_TARGETS,inc))
 
-session: prepare_workspace_state
-	@tmux has-session -t $(SESSION) 2>/dev/null && tmux kill-session -t $(SESSION) || true
-	@mkdir -p $(WFB_WORKSPACE)
-	@tmux new-session -d -s $(SESSION) -c $(WFB_WORKSPACE) bash
-	@tmux send-keys -t $(SESSION) 'export TERM=xterm-256color COLORTERM=truecolor FORCE_COLOR=1' C-m
-	@tmux send-keys -t $(SESSION) 'make -f $(WORKFLOW_BUILDER_HOME)/Makefile run WFB_WORKSPACE=$(WFB_WORKSPACE) OUT=$(OUT)' C-m
-	@echo "Observe: tmux attach -t $(SESSION) -r"
+session: private session_name = $(SESSION)
+session_cli: private session_name = $(SESSION)_cli
+session_inc: private session_name = $(INC_SESSION)
+session_eval: private session_name = $(EVAL_SESSION)
 
-session_cli: prepare_workspace_state
-	@tmux has-session -t $(SESSION)_cli 2>/dev/null && tmux kill-session -t $(SESSION)_cli || true
-	@mkdir -p $(WFB_WORKSPACE)
-	@tmux new-session -d -s $(SESSION)_cli -c $(WFB_WORKSPACE) bash
-	@tmux send-keys -t $(SESSION)_cli 'export TERM=xterm-256color COLORTERM=truecolor FORCE_COLOR=1' C-m
-	@tmux send-keys -t $(SESSION)_cli 'make -f $(WORKFLOW_BUILDER_HOME)/Makefile run_cli WFB_WORKSPACE=$(WFB_WORKSPACE) OUT=$(OUT)' C-m
-	@echo "Observe: tmux attach -t $(SESSION)_cli -r"
-
-session_inc: prepare_workspace_state
-	@tmux has-session -t $(INC_SESSION) 2>/dev/null && tmux kill-session -t $(INC_SESSION) || true
-	@mkdir -p $(WFB_WORKSPACE)
-	@tmux new-session -d -s $(INC_SESSION) -c $(WFB_WORKSPACE) bash
-	@tmux send-keys -t $(INC_SESSION) 'export TERM=xterm-256color COLORTERM=truecolor FORCE_COLOR=1' C-m
-	@tmux send-keys -t $(INC_SESSION) 'make -f $(WORKFLOW_BUILDER_HOME)/Makefile run_inc WFB_WORKSPACE=$(WFB_WORKSPACE) OUT=$(OUT)' C-m
-	@echo "Observe: tmux attach -t $(INC_SESSION) -r"
-
-session_eval: prepare_workspace_state
-	@tmux has-session -t $(EVAL_SESSION) 2>/dev/null && tmux kill-session -t $(EVAL_SESSION) || true
-	@mkdir -p $(WFB_WORKSPACE)
-	@tmux new-session -d -s $(EVAL_SESSION) -c $(WFB_WORKSPACE) bash
-	@tmux send-keys -t $(EVAL_SESSION) 'export TERM=xterm-256color COLORTERM=truecolor FORCE_COLOR=1' C-m
-	@tmux send-keys -t $(EVAL_SESSION) 'make -f $(WORKFLOW_BUILDER_HOME)/Makefile run_eval WFB_WORKSPACE=$(WFB_WORKSPACE) OUT=$(OUT)' C-m
-	@echo "Observe: tmux attach -t $(EVAL_SESSION) -r"
+# Exact matching prevents the build session from replacing an incremental or evaluation session.
+# Pass resolved paths: the inner Make runs in the workspace and can have different saved defaults.
+session session_cli session_inc session_eval: prepare_workspace_state
+	@tmux has-session -t '=$(session_name)' 2>/dev/null && tmux kill-session -t '=$(session_name)' || true
+	@tmux new-session -d -s '$(session_name)' -c "$(WFB_WORKSPACE)" bash
+	@tmux send-keys -t '=$(session_name):' 'export TERM=xterm-256color COLORTERM=truecolor FORCE_COLOR=1' C-m
+	@tmux send-keys -t '=$(session_name):' 'make -f "$(WORKFLOW_BUILDER_HOME)/Makefile" $(subst session,run,$@) WS="$(abspath $(WS))" WFB_WORKSPACE="$(abspath $(WFB_WORKSPACE))" INPUT_DIR="$(abspath $(INPUT_DIR))" OUT="$(OUT)" MCP_SERVER_HOST="$(MCP_SERVER_HOST)" MCP_SERVER_PORT="$(MCP_SERVER_PORT)"' C-m
+	@echo "Observe: tmux attach -t $(session_name) -r"
 
 regression:
 	$(MAKE) -C $(WORKFLOW_BUILDER_HOME)/regression PYTHON="$(PYTHON)" all
 
 clean:
-	@rm -rf "$(WFB_WORKSPACE)/.ucagent" "$(WFB_WORKSPACE)/workflow"
-	@mkdir -p "$(WFB_WORKSPACE)/tmp"
-	@find "$(WFB_WORKSPACE)/tmp" -mindepth 1 -maxdepth 1 ! -name inc_runs ! -name change_history -exec rm -rf {} +
-	@echo "[PASS] removed generated workflow and disposable runtime files; preserved eval/, res/, input/, and incremental version history"
+	@set -e; \
+	ws='$(subst ','"'"',$(WFB_WORKSPACE))'; \
+	root=$$(realpath -m -- "$$ws"); \
+	if [ "$$root" = / ] || [ "$$root" = "$$HOME" ] || [ "$$root" != "$$(realpath -ms -- "$$ws")" ] || [ -L "$$root/tmp" ]; then \
+		echo "Unsafe Builder workspace: $$ws" >&2; exit 1; \
+	fi; \
+	if [ ! -e "$$root" ]; then echo "Builder workspace already absent: $$root"; exit 0; fi; \
+	cd "$$root"; \
+	exec 9<.; flock -n 9 || { echo "Builder workspace in use: $$root" >&2; exit 1; }; \
+	mkdir -p tmp; \
+	rm -rf .ucagent workflow; \
+	find tmp -mindepth 1 -maxdepth 1 ! -name inc_runs ! -name change_history -exec rm -rf -- {} +; \
+	echo "[PASS] removed generated workflow and disposable runtime files; preserved eval/, res/, input/, and incremental version history"

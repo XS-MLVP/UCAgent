@@ -1,3 +1,4 @@
+
 # Stage 09: freeze_smoke_baseline
 
 ## 阶段目标
@@ -21,18 +22,7 @@
 
 本阶段最小通过版本必须同时提供真实产物、结构化验证证据和持续规划记录。不能只创建空文件或写“已完成”：
 
-```yaml
-stage: freeze_smoke_baseline
-status: passed
-artifacts:
-  - {WFGEN_DIR}/requirements_manifest.yaml
-checks:
-  - name: configured_checker
-    passed: true
-    evidence: 实际日志、结构化报告或测试输出路径
-```
-
-实际文件必须采用本阶段 reference、output 和 Checker 约定的 schema；上例只展示所有阶段都必须具备的最小证据外形，不能替代业务内容。
+沿用 `guide_doc/stages/00_extract_requirements_and_plan.md` 中的需求清单结构，仅把 `milestones.smoke_ready` 更新为 `true`。依据 `guide_doc/stages/08_verify_generated_tools_through_mcp.md` 中的证据摘要确认当前工具调用结果。
 
 ## 常见示例
 

@@ -1,6 +1,6 @@
 """Managed pytest fixtures binding test cases to the latest measured unit build.
 
-The conftest loads the most recent sealed measurement record, imports its
+The conftest loads the most recent measurement record, imports its
 compiled public-pin DUT, and exposes an ``env`` fixture with the same pin
 discipline as the managed workflow runner. It also exposes the frozen Python
 reference as a ``reference`` fixture so test cases derive expected values
@@ -20,10 +20,9 @@ import pytest
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-WORKSPACE = Path(__file__).resolve().parents[4]
 
 
-def _latest_record():
+def _latest_record(workspace):
     """Return the record backing these tests: the delivered variant when the
     delivery revalidation pins it via REPO_TC_RECORD, else the newest record."""
 
@@ -31,11 +30,11 @@ def _latest_record():
 
     override = os.environ.get("REPO_TC_RECORD")
     if override:
-        return json.loads(Path(override).read_text(encoding="utf-8"))["payload"]
-    records = sorted((WORKSPACE / ".ucagent" / "repo_module" / "records").glob("*.json"))
+        return json.loads(Path(override).read_text(encoding="utf-8"))
+    records = sorted((workspace / ".ucagent" / "repo_module" / "records").glob("*.json"))
     if not records:
-        return None
-    return json.loads(records[-1].read_text(encoding="utf-8"))["payload"]
+        pytest.fail("No measured unit build is available; complete the baseline stage first")
+    return json.loads(records[-1].read_text(encoding="utf-8"))
 
 
 @pytest.fixture
@@ -51,16 +50,16 @@ def reference():
 
 
 @pytest.fixture
-def env():
+def env(request):
     """Provide one fresh public-pin environment for the latest measured build."""
 
-    record = _latest_record()
-    if record is None:
-        pytest.skip("No measured unit build is available; complete the baseline stage first")
+    # Managed runs set rootdir to the workspace, including for nested output paths.
+    workspace = request.config.rootpath
+    record = _latest_record(workspace)
     from design_with_ppa.repo.models import Interface, TaskContract, read_model
     from design_with_ppa.repo.runner import PinEnvironment
 
-    build = WORKSPACE / record["run_directory"] / "validation"
+    build = workspace / record["run_directory"] / "validation"
     dut_path = build / "run" / "design_with_ppa" / "python-dut"
     if str(dut_path) not in sys.path:
         sys.path.insert(0, str(dut_path))

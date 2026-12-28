@@ -23,14 +23,14 @@ def _populate_workspace(workspace: Path) -> list[Path]:
     preserved = [
         workspace / ".ucagent/runtime_config.json",
         workspace / ".ucagent/ucagent_info.json",
-        workspace / ".ucagent/waveinfo_receipts.json",
-        workspace / ".ucagent/.waveinfo_receipt_key",
-        workspace / ".ucagent/current_test_report.json",
+        workspace / ".ucagent/receipts.json",
+        workspace / ".ucagent/.receipt_key",
+        workspace / ".ucagent/state.json",
         workspace / ".ucagent/history/stage.json",
-        workspace / ".ucagent/batch_checkpoints/test_cases.json",
-        workspace / "unit_test/Demo_bug_analysis.md",
+        workspace / ".ucagent/batch_checkpoints/items.json",
+        workspace / "output/result.md",
         workspace / "tests/data/session/test_demo.vcd",
-        workspace / "uc_test_report/report.json",
+        workspace / "reports/report.json",
         workspace / "Demo/build/output.bin",
         workspace / "AGENTS.md",
     ]
@@ -102,7 +102,7 @@ def test_refresh_rejects_unsafe_workspace_and_guide_paths(tmp_path):
         "/tmp/guide_doc",
         "docs/../guide_doc",
         ".ucagent/guide_doc",
-        "unit_test",
+        "output",
     ):
         result = _run_script(workspace, unsafe_guide)
         assert result.returncode == 2

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import re
 import subprocess
 from typing import Any
 from ucagent import Checker
@@ -14,12 +15,14 @@ from ..contracts import (
     diagnostic,
     load_json,
     resolve_workspace_path,
+    sha256_file,
 )
 from ..rtl import (
     discover_rtl_libraries,
     discover_rtl_sources,
     resolve_rtl_config,
 )
+from ..pytest_report import case_artifact_dir
 
 from .common import (
     _PLACEHOLDER,
@@ -131,7 +134,7 @@ class _BackendRegressionChecker(Checker):
             return False, diagnostic(
                 "test_target_unsupported",
                 "A targeted dual-implementation Check is available only in the RTL shared-regression stage.",
-                "Use RunTestCases for a targeted Python-reference test, or call the RTL stage Check with stage_args.test_target.",
+                "Use RunDesignTests for a targeted Python-reference test, or call the RTL stage Check with stage_args.test_target.",
                 artifact=self.test_dir,
                 location=self.test_dir,
                 observed=test_target,
@@ -257,7 +260,7 @@ class _BackendRegressionChecker(Checker):
                 return False, diagnostic(
                     f"{self.backend}_test_placeholder",
                     "One or more tests still contain the required unimplemented placeholder.",
-                    "Open every file in observed.files, replace the Not implemented placeholder with requirements-derived stimulus and exact assertions, run the affected nodes with RunTestCases, then call Check.",
+                    "Open every file in observed.files, replace the Not implemented placeholder with requirements-derived stimulus and exact assertions, run the affected nodes with RunDesignTests, then call Check.",
                     artifact=self.test_glob,
                     location=placeholders[0],
                     observed={"files": placeholders[:20], "truncated": len(placeholders) > 20},
@@ -267,11 +270,10 @@ class _BackendRegressionChecker(Checker):
                 collected = runtime._run_pytest(
                     workspace,
                     test_dir,
-                    self.backend,
+                    "python",
                     effective_timeout,
                     [*self.pytest_args, "--collect-only"],
                     test_files=test_files,
-                    rtl_dut_identity=rtl_dut_identity,
                 )
                 if collected.returncode != 0:
                     failure = _public_pytest_failure(collected)
@@ -285,7 +287,7 @@ class _BackendRegressionChecker(Checker):
                         )
                     return False, diagnostic(
                         "rtl_test_collection_failed",
-                        "The target RTL regression tests could not be collected.",
+                        "The Python reference collection for the shared regression failed.",
                         "Start with the first failed node or assertion diagnostic in observed. Repair that test/API/fixture import or syntax error without changing the selected functional TC set, then call Check again.",
                         artifact=self.test_glob,
                         location=(failure.get("failed_nodes") or [self.test_glob])[0],
@@ -356,6 +358,7 @@ class _BackendRegressionChecker(Checker):
                     run_test_count = 1
                 else:
                     run_test_count = self._total_tests
+                selected_nodes = set(pytest_targets) if pytest_targets else collected_nodes
                 reference_completed = runtime._run_pytest(
                     workspace,
                     test_dir,
@@ -364,12 +367,10 @@ class _BackendRegressionChecker(Checker):
                     self.pytest_args,
                     test_files=test_files,
                     pytest_targets=pytest_targets,
+                    expected_nodes=selected_nodes,
                 )
-                reference_passed = min(
-                    run_test_count,
-                    _parse_pytest_pass_count(
-                        f"{reference_completed.stdout}\n{reference_completed.stderr}"
-                    ),
+                reference_passed = _parse_pytest_pass_count(
+                    f"{reference_completed.stdout}\n{reference_completed.stderr}"
                 )
                 if (
                     reference_completed.returncode != 0
@@ -396,7 +397,7 @@ class _BackendRegressionChecker(Checker):
                                 "The conftest is workflow-managed read-only; a "
                                 "drifted copy must be restored from the rendered "
                                 "plugin template, not edited in place. Rerun the "
-                                "same target with RunTestCases, then call Check."
+                                "same target with RunDesignTests, then call Check."
                             ),
                             artifact=self.test_dir,
                             location=self.test_dir,
@@ -444,6 +445,15 @@ class _BackendRegressionChecker(Checker):
                         observed=failure,
                         expected="The exact target TC set passes against the current Python executable specification before RTL comparison.",
                     )
+            if self.backend == "rtl" and reference_passed != run_test_count:
+                return False, diagnostic(
+                    "rtl_shared_python_regression_failed",
+                    "The current shared tests do not pass against the Python executable specification.",
+                    "Repair the first Python failure and rerun the complete target suite before comparing RTL.",
+                    artifact=self.test_glob, location=self.test_dir,
+                    observed={"progress": {"passed": reference_passed, "selected": run_test_count,
+                                           "total": self._total_tests}},
+                    expected="Every Python target collected for this run passes.")
             completed = runtime._run_pytest(
                 workspace,
                 test_dir,
@@ -453,13 +463,11 @@ class _BackendRegressionChecker(Checker):
                 test_files=test_files,
                 rtl_dut_identity=rtl_dut_identity,
                 pytest_targets=pytest_targets,
+                expected_nodes=selected_nodes if self.backend == "rtl" else None,
             )
             if self.backend == "rtl":
-                self._passed_tests = min(
-                    run_test_count,
-                    _parse_pytest_pass_count(
-                        f"{completed.stdout}\n{completed.stderr}"
-                    ),
+                self._passed_tests = _parse_pytest_pass_count(
+                    f"{completed.stdout}\n{completed.stderr}"
                 )
         except subprocess.TimeoutExpired as exc:
             if self.backend == "rtl" and self._total_tests:
@@ -596,22 +604,25 @@ class _BackendRegressionChecker(Checker):
                     "full_target_tests": self._total_tests,
                 }
                 if debug_target is not None:
-                    data_dir = test_dir / "data"
-                    retained_waveform = any(
-                        path.is_file()
-                        and not path.is_symlink()
-                        and path.suffix.lower() in {".vcd", ".fst"}
-                        for session in data_dir.glob("toffee_tmp_*")
-                        if session.is_dir() and not session.is_symlink()
-                        for path in session.rglob("*")
-                    )
+                    command = completed.args if isinstance(completed.args, (list, tuple)) else ()
+                    session = next((Path(arg.split("=", 1)[1]).name for arg in command
+                                    if arg.startswith("--toffee-output=")), "")
+                    retained = None
+                    if re.fullmatch(r"[0-9a-f]{32}", session):
+                        nodeid = f"{test_dir.relative_to(workspace).as_posix()}/{debug_target}"
+                        folder = case_artifact_dir(test_dir / "data", session, nodeid)
+                        candidates = [path for path in folder.iterdir()
+                                      if path.suffix in {".vcd", ".fst"} and path.is_file()
+                                      and path.resolve() == path and path.stat().st_size] if folder.is_dir() else []
+                        if len(candidates) == 1:
+                            retained = candidates[0].relative_to(workspace).as_posix()
                     failure["rtl_debug"] = {
                         "test_target": debug_target,
                         "targeted_check": {
                             "stage_args": {"test_target": debug_target}
                         },
-                        "waveform_test_case_name": debug_target,
-                        "waveform_retained": retained_waveform,
+                        "waveform": retained,
+                        "waveform_retained": retained is not None,
                     }
             if self.ret_std_out:
                 failure["stdout_tail"] = _redact_backend_output(
@@ -639,11 +650,11 @@ class _BackendRegressionChecker(Checker):
                     "Also check reset/clock RefreshComb/Step ordering, latency, handshake, and boundary behavior required by the architecture. "
                     + (
                         f"Recheck only the first failure with Check stage_args.test_target={json.dumps(debug_target)}, "
-                        f"and inspect its retained waveform with WaveInfo test_case_name={json.dumps(debug_target)} when waveform_retained is true. "
+                        "and pass rtl_debug.waveform to InspectDesignWaveform when waveform_retained is true. "
                         if debug_target is not None
                         else "Call Check again after the focused RTL repair. "
                     )
-                    + "RunTestCases validates Python only and cannot validate this RTL stage."
+                    + "RunDesignTests validates Python only and cannot validate this RTL stage."
                     if self.backend == "rtl"
                     else (
                         "Compare the failure with README, Spec, architecture, and FG/FC/CK. "
@@ -701,6 +712,8 @@ class _BackendRegressionChecker(Checker):
         }
         if self.backend == "rtl":
             summary["target_test_count"] = self._total_tests
+            summary["test_nodes"] = sorted(collected_nodes)
+            summary["rtl_manifest_sha256"] = sha256_file(resolve_workspace_path(workspace, self.rtl_manifest_file))
             summary["python_reference_regression"] = "pass"
         if self.ret_std_out:
             summary["stdout_tail"] = _redact_backend_output(

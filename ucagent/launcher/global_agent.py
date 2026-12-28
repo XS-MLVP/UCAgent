@@ -42,24 +42,22 @@ def configure_agent_sessions(agent, prepared):
     service = getattr(agent, "global_service", None)
     if service is None:
         return None
-    project = Path(prepared.project_root or agent.workspace).resolve()
-    session = Path(agent.workspace).parent
-    client = MasterTaskClient.discover(project)
+    root = Path(prepared.launch_root or agent.workspace).resolve()
+    client = MasterTaskClient.discover(root)
     owned = client is None
     if owned:
-        manifest = project / ".ucagent/master_db/connection.json"
+        manifest = root / ".ucagent/master_db/connection.json"
         previous = json.loads(manifest.read_text()) if manifest.exists() else {}
         status = host.services.start("master", lambda: MasterApiServer(
-            workspace=str(project), cfg=agent.cfg, host="127.0.0.1", port=previous.get("port", 0), sock="",
+            workspace=str(root), cfg=agent.cfg, host="127.0.0.1", port=previous.get("port", 0), sock="",
             password=previous.get("password") or secrets.token_urlsafe(24),
             access_key=previous.get("access_key") or secrets.token_urlsafe(24)))
         if not status["ok"]:
             raise RuntimeError(status["message"])
         server = host.services.get("master")
         client = MasterTaskClient(f"http://127.0.0.1:{server.port}", server.password)
-    host.events.identity = {"session_id": session.name, "role": "global"}
     # Agent metadata uses an empty string for an omitted config; the loader expects None.
-    runtime = AgentSessions(service, project, client=client, host=host, session_dir=session,
+    runtime = AgentSessions(service, root, client=client, host=host,
                             config_file=getattr(agent, "config_file", None) or None)
     runtime.owns_master = owned
     service.attach_runtime(runtime)

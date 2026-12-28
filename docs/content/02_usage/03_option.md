@@ -1,42 +1,37 @@
 
-# 参数说明
+# 命令行参数
 
 ## 参数与选项
 
-UCAgent 的使用方式为：
+先用 `ucagent --help` 查看当前版本支持的参数。下面是命令格式：方括号表示可省略，尖括号中的内容替换为实际值。
 
-```bash
-ucagent [application] <workspace> <dut_name> [options]
+```text
+ucagent [application] <workspace> <dut> [options]
 ucagent [workspace] --agent-mode multi [options]
 ucagent [workspace] --as-master [options]
-ucagent attach <session_dir> --agent <agent_id>
-ucagent clean-project [--workspace <project-dir>]
+ucagent attach <workspace> [--agent <task_id> [--sub <sub_id>]] [--execution <execution_id>]
+ucagent clean-workspace [--workspace <workspace-dir>]
 ucagent prepare-workspace --application <app[:workflow]> --source <dir> --workspace <dir> --dut <name>
 ```
 
-新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式选择。使用 `ucagent --list-apps` 查看可用应用。`prepare-workspace` 要求所选工作流声明了工作区准备钩子。工作目录与应用或子命令同名时，使用带 `./` 的路径消除歧义。`clean-project` 完整删除一个已停止的项目，默认目录为 `workspace/`，详见[项目清理](15_workspaces.md#清理项目与开发缓存)。
+新建直接任务默认选择 `toffee-ut:ut`，也可用 `ucagent toffee-ut <workspace> <dut>` 显式指定；可用 `ucagent --list-apps` 查看当前支持的应用。当工作目录与某个应用或子命令同名时，请使用带 `./` 的路径避免歧义。
 
-## 输入与输出
+用 `--source <dir> --prepare-only` 创建[编号 Single 任务](../01_start/02_normal_mode.md)。独立子命令 `prepare-workspace` 只把输入准备到指定目录，不分配任务编号，要求工作流声明准备钩子。`clean-workspace` 用于彻底删除一个已停止的工作区（默认目标目录为 `workspace/`），详见[工作区清理](15_workspaces.md#清理工作区与开发缓存)。
 
-- workspace：工作流使用的目录。以 ToffeeUT 为例，输入可放在 `workspace/Adder/`。
-  - `workspace/<DUT_DIR>/README.md`：DUT 验证需求与目标
-  - `workspace/<DUT_DIR>/*.md`：其他参考文件
-  - `workspace/<DUT_DIR>/*.{v,sv}`：RTL 源文件，连同所需的 include 和其他依赖
-  - 其他与验证相关的文件（例如：提供的测试实例、需求说明等）
-- dut_name: 待测设计的名称，即 <DUT_DIR>，例如：Adder
+### 输入
+
+`workspace` 指定工作区，`dut` 是直接启动时的目标名。目标目录里放哪些文件由[工作流](../04_case/applications.md)决定。例如，[文档生成示例](../03_develop/08_mini_example.md)读取项目的 `README.md`；[ToffeeUT 单元验证](../01_start/02_normal_mode.md)使用待测电路的源码、依赖和规格。
 
 ### 输出
 
-- 工作流在工作区准备 `guide_doc/`，并按阶段生成文档、用例与运行结果。`--output` 可覆盖工作流声明的输出目录；ToffeeUT 默认使用 `ut_project`，实际运行证据写入 `ut_project/results/`。
-
-> 对输出的详细解释可以参考[结果分析与流程总结](../01_start/06_summary.md#工作区结构)
+`--output` 指定工作流的产物目录。省略时采用工作流的 `output` 设置，未声明时使用 `output/`。例如，文档生成示例写入 `documents/`，[ToffeeUT 默认工程](../04_case/toffee_ut/project.md#paths)位于 `ut_project/`。
 
 ### 任务与工作区
 
 | 参数      | 必填 | 说明                                                         | 示例     |
 | :-------- | :--: | :----------------------------------------------------------- | :------- |
-| workspace | 位置参数；交互 multi/Master 可省略 | 项目工作区，也可传本地 `.tar.gz` 或 HTTP(S) 压缩包 URL；省略时使用启动目录下的 `workspace/` | ./workspace |
-| dut | 普通任务必填；交互 multi 可省略 | DUT 名称；multi 的直接任务启动需指定 | Adder |
+| workspace | 位置参数；交互 multi/Master 可省略 | 任务工作区，也可传本地 `.tar.gz` 或 HTTP(S) 压缩包 URL；省略时使用启动目录下的 `workspace/` | ./workspace |
+| dut | 直接任务必填；交互 multi 可省略 | 任务目标名，在硬件工作流中通常是待测设计的名称 | Adder |
 
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -51,7 +46,7 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 | --plugin | | id/path（可多次） | 配置值 | 加载无工作流的普通插件 |
 | --application | | app[:workflow]（可多次） | 配置值 | 加载应用；单应用可用默认流程，多应用须显式指定唯一流程 |
 | --override              |      | A.B.C=VALUE[,X.Y=VAL2,...] | 无         | 以点号路径覆盖配置，可重复使用；值按 Python 字面量解析，布尔值写 `True/False`，未解析的值作为字符串 |
-| --explain-config | | current/single/global/super/sub | current | 显示指定作用域的最终 Agent 配置及来源，隐藏敏感值，不启动执行 |
+| --explain-config | | [current/single/global/super/sub] | 关闭；省略作用域用 `current` | 显示脱敏后的配置及来源，不执行任务。仍需正常启动参数，例如 `ucagent ./workspace Adder --explain-config` |
 
 ### 执行与模型
 
@@ -63,7 +58,11 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 | --loop / --no-loop   | -l   | flag                       | 关闭     | 初始化时提交自动执行循环（可配合 --loop-msg） |
 | --loop-msg           |      | str                        | 空       | 进入循环时注入的首条消息                                      |
 | --agent-mode | | single / multi | 未指定 | 选择单 Agent 或 Global→Super→Sub 三层模式；覆盖配置。详见[多 Agent](11_multi_agent.md)与 [Global Agent](13_global_agent.md) |
-| --max-subagents | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 1—128 |
+| --source | | 路径 | 未指定 | 新任务的 DUT 来源目录 |
+| --prepare-only | | flag | 否 | 准备 Single 任务目录后退出 |
+| --prepare-options | | JSON 对象 | 未指定 | 传给新建 Single 或首个 Super 的工作区准备参数 |
+| --task-name | | str | 未指定 | 为新建 Single 或首个 Super 指定自定义任务名 |
+| --max-subs | | int | 未指定 | 每个 Super 的 Sub 并发上限，范围 1—128 |
 | --backend               |      | str                        | 无         | 指定后端（覆盖配置文件设置）                                    |
 | --icmd               |      | str（可多次）              | []       | 启动时执行的初始命令，可多次使用                              |
 | --exit-on-completion / --no-exit-on-completion | -eoc | flag                       | 关闭     | 在当前模式的任务收尾条件满足后自动退出；multi 条件见 [Global Agent](13_global_agent.md) |
@@ -81,8 +80,8 @@ ucagent prepare-workspace --application <app[:workflow]> --source <dir> --worksp
 `--web-console` 提供独立 Web 会话；`--web-terminal` 可与本地终端同时使用。例如：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --tui --web-console '127.0.0.1:8000 mysecret'
-ucagent toffee-ut workspace/Adder Adder --human --web-terminal '127.0.0.1:8818 mysecret'
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --tui --web-console '127.0.0.1:8000 mysecret'
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --human --web-terminal '127.0.0.1:8818 mysecret'
 ```
 
 Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指南](07_web_master.md)。
@@ -119,7 +118,7 @@ Master 的 Dashboard、Launch、Task 和 Agent 页面见 [Web Master 使用指�
 | --ex-tools       | -et  | name1[,name2...] | 无     | 逗号分隔的外部工具类名列表（如：SqThink），可多次使用 |
 | --no-embed-tools |      | `true_or_false`（可省略值） | `true` | 禁用内置的检索/记忆类嵌入工具；裸参数或 `true` 表示禁用，传 `false` 才启用 |
 | --append-py-path    | -app | path（可多次）  | []     | 添加 Python 路径或文件用于模块加载            |
-| --enable-context-manage-tools |      | flag      | 关闭   | 启用上下文管理工具；适用于 API 模式等需要显式管理上下文的场景 |
+| --enable-context-manage-tools |      | flag      | 关闭   | 为提供消息管理节点的 LangChain 后端启用 `ArbitContextSummary` |
 
 ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始，新建计划需要 2–20 步；工具用途见[工具列表](../03_develop/06_tool_list.md)。
 
@@ -149,8 +148,8 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 | 选项 | 简写 | 取值/类型 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | --log      |      | flag      | 否     | 启用日志                         |
-| --log-file |      | path      | 自动   | 日志输出文件；相对路径按项目根解析 |
-| --msg-file |      | path      | 自动   | 消息日志文件；相对路径按项目根解析 |
+| --log-file |      | path      | 自动   | 日志输出文件；相对路径按启动工作区解析 |
+| --msg-file |      | path      | 自动   | 消息日志文件；相对路径按启动工作区解析 |
 
 ### 检查与管理操作
 
@@ -168,36 +167,38 @@ ToDo 工具用于记录计划，不替代阶段验收。步骤索引从 1 开始
 
 ### 示例
 
-直接运行已准备的 DUT：
+打开 Global，等待输入任务：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --backend langchain --tui --loop
+ucagent --agent-mode multi --backend opencode --tui
 ```
 
-使用命令行后端，通过 MCP 调用验证工具：
+以下示例均使用[准备好的 ToffeeUT 工作区](../01_start/02_normal_mode.md)，按需选择一条。用 LangChain 直连模型并开始执行：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --backend opencode \
-  --no-embed-tools --mcp-server --mcp-server-port -1 --tui --loop
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --backend langchain --tui --loop
+```
+
+为手动连接的外部客户端启动 [MCP 服务](../01_start/03_mcp_mode.md)，自动选择端口：
+
+```bash
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --backend blank \
+  --mcp-server --mcp-server-port -1 --tui
 ```
 
 临时覆盖配置：
 
 ```bash
-ucagent toffee-ut workspace/Adder Adder --config config.yaml \
+ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --config config.yaml \
   --override 'runtime_options.ut_reference_model=True' \
   --override 'common.agent.conversation_summary.max_tokens=16384'
 ```
 
 `--override` 在 YAML 加载后处理，取值可使用 Python 字面量（如 `True` 或 `['toffee-ut:ut']`）。在 shell 中为整个 `键=值` 参数加引号；多个覆盖项可分别传入。YAML 布尔值写作 `true/false`。配置优先级和列表替换规则见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
 
-??? note "兼容已有 UnitTest 工程"
-
-    UCAgent 2.0.0 的裸命令默认选择 `unittest:unittest`。继续旧工程时，使用 `ucagent unittest <workspace> <dut>` 并沿用原配置和输出目录（通常为 `unit_test/`，报告另在 `uc_test_report/`）。旧阶段进度不会交给别的工作流续跑。源码仓库显式选择 UnitTest 的配方（如 `make test_Adder APPLICATION=unittest:unittest`）见 [UnitTest 使用说明](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UnitTest/README.md)。
-
 ## 环境变量说明
 
-UCAgent 支持通过环境变量配置各类参数。环境变量用于覆盖内置配置文件中的默认值；用户配置文件中显式写入的键以配置文件为准。
+UCAgent 在加载配置文件时解析环境变量占位符。使用已登录的 OpenCode 时，通常沿用[客户端的模型配置](../01_start/00_installation.md#3-配置模型后端)。后加载配置中的字面值会替换前层解析出的值。
 
 ### 模型配置
 
@@ -244,7 +245,9 @@ UCAgent 支持通过环境变量配置各类参数。环境变量用于覆盖内
 | `SUMMARY_MAX_KEEP_MSG` | 独立触发压缩的上下文消息数上限；`0` 表示禁用该触发条件 | `100` |
 | `SUMMARY_TAIL_KEEP_MSG` | 传递给 LLM 的最近消息保留数 | `1` |
 
-`SUMMARY_MAX_CTX_TOKEN` 和 `SUMMARY_MAX_KEEP_MSG` 是两个独立触发条件，任意一个超限都会压缩。上下文 token 在模型调用前属于预估值；运行过程中若模型服务返回 usage，LangChain 后端会使用最近一次实际输入 token 校准后续估算。`status` 中的 `ProviderTokens` 以 `input/output/total` 显示服务端累计 token，`Context` 显示当前预估值与阈值，`Compression` 显示最近一次压缩的原因和前后规模。
+`SUMMARY_MAX_CTX_TOKEN` 和 `SUMMARY_MAX_KEEP_MSG` 是两个独立的触发阈值，只要满足其中之一就会触发压缩。调用模型前的上下文 token 数为预估值；运行过程中如果模型服务返回了实际 usage，LangChain 后端会用最近一次的真实输入 token 数来校准后续估算。
+
+在 `status` 命令输出中，`ProviderTokens` 以 `input/output/total` 格式显示服务端累计 token，`Context` 显示当前预估值与阈值，`Compression` 显示最近一次压缩的原因及压缩前后的规模变化。
 
 ### LLM 限流配置
 
@@ -275,15 +278,13 @@ UCAgent 支持通过环境变量配置各类参数。环境变量用于覆盖内
 
 | 环境变量名 | 说明 | 默认值 |
 | :-------- | :--- | :----- |
-| `HUMAN_CHECK_CK` | 验证复杂 DUT 时是否开启检测点人工检查 | `false` |
-| `UC_ENV_CMD_BACKEND_EX_ARGS` | 命令行后端执行时的额外参数 | 无 |
+| `HUMAN_CHECK_CK` | 在 `formal:formal` 工作流中启用人工检查点审核 | `false` |
+| `UC_ENV_CMD_BACKEND_EX_ARGS` | 新建会话与恢复会话共用的额外命令行后端参数 | 无 |
+| `UC_ENV_CMD_BACKEND_EX_ARGS_N` | 仅用于新建会话的额外参数 | 无 |
+| `UC_ENV_CMD_BACKEND_EX_ARGS_C` | 仅用于恢复会话的额外参数 | 无 |
 
-`single.direct.max_stalled_rounds` 默认为 `18`，控制 `--loop` 的连续停滞轮数；设为 `0` 可关闭，或用 `--override single.direct.max_stalled_rounds=VALUE` 覆盖。计数与恢复规则见[循环停滞保护](../03_develop/03_workflow.md#9-循环停滞保护)。
+`single.direct.max_stalled_rounds` 默认为 `0`（关闭）。用 `--override single.direct.max_stalled_rounds=VALUE` 设为正整数可限制 `--loop` 的连续停滞轮数。计数与恢复规则见[循环停滞保护](../03_develop/03_workflow.md#9-循环停滞保护)。
 
-### 测试工具配置
+### 应用配置
 
-| 环境变量名 | 说明 | 默认值 |
-| :-------- | :--- | :----- |
-| `UC_TEST_RCOUNT` | 测试用例重复执行次数 | `3` |
-| `UC_IS_IMP_TEMPLATE` | 是否为实现层测试模板 | `false` |
-| `UC_SEED_MODEL` | 随机测试种子的获取模式：`manual`原样返回`test_utils.get_seed(seed)`传入的字面值；`random`返回全新随机种子；`time`按当前时间生成；`uniform:<min>:<max>`在闭区间内均匀取值；`normal:<mu>:<sigma>`按高斯分布取值并钳位到`[0, 2^31-1]`。非法取值会直接报错 | `manual` |
+工作流专用选项由[各应用](../04_case/applications.md)定义。例如，ToffeeUT 的测试种子、并发数、超时和仿真器见 [ToffeeUT 配置参考](../04_case/toffee_ut/options.md)。

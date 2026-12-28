@@ -63,13 +63,7 @@ from design_with_ppa.checkers import (  # noqa: E402
     _run_workflow_ppa,
     select_best_accepted_record,
 )
-from unit_test.checkers.unit_test import (  # noqa: E402
-    BaseUnityChipCheckerTestCase,
-    UnityChipCheckerTestCase,
-)
-from unit_test.checkers import (  # noqa: E402
-    UnityChipCheckerTestCaseWithLineCoverage,
-)
+from design_with_ppa.checkers.test_contracts import SharedTestChecker
 
 
 
@@ -214,6 +208,51 @@ def test_rtl_regression_forwards_call_time_timeout_to_build_and_pytest(
     assert observed["pytest_timeouts"] == [5000, 5000, 5000]
 
 
+def test_rtl_regression_collects_python_nodes_before_rtl_and_rejects_missing_parameter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RTL own collection cannot hide a missing parameterized Python node."""
+    tests = tmp_path / "output/tests"
+    tests.mkdir(parents=True)
+    (tests / "test_dut_functional.py").write_text(
+        "def test_case(value):\n    assert value\n", encoding="utf-8")
+    manifest_path = tmp_path / ".ucagent/design_with_ppa/rtl_backend_manifest.json"
+    manifest_path.parent.mkdir(parents=True)
+    manifest_path.write_text("{}\n")
+    monkeypatch.setattr(RTLBackendBuildChecker, "do_check", lambda *_a, **_k: (True, {}))
+    monkeypatch.setattr("design_with_ppa.checkers.runtime._validate_workspace_python_dut",
+                        lambda *_a: ("dut", "DUTdut"))
+    monkeypatch.setattr("design_with_ppa.checkers.runtime._parse_collected_final_nodes",
+                        lambda *_a: {"output/tests/test_dut_functional.py::test_case[x]",
+                                     "output/tests/test_dut_functional.py::test_case[y]"})
+    calls = []
+
+    def run(_workspace, _test_dir, backend, _timeout, args, **kwargs):
+        calls.append((backend, list(args), kwargs.get("expected_nodes")))
+        if "--collect-only" in args:
+            assert backend == "python"
+            return subprocess.CompletedProcess([], 0,
+                "output/tests/test_dut_functional.py::test_case[x]\n"
+                "output/tests/test_dut_functional.py::test_case[y]\n", "")
+        if backend == "python":
+            return subprocess.CompletedProcess([], 0, "2 passed", "")
+        return subprocess.CompletedProcess([], 0, "1 passed", "")
+
+    monkeypatch.setattr("design_with_ppa.checkers.runtime._run_pytest", run)
+    checker = RTLAllPassRegressionChecker(
+        test_dir="output/tests", test_glob="output/tests/test_dut_*.py",
+        summary_file="output/reports/rtl.json", markdown_summary_file=None,
+        timeout=30,
+        cfg=_config(), rtl_architecture_file="output/dut_architecture.md",
+        rtl_manifest_file=".ucagent/design_with_ppa/rtl_backend_manifest.json",
+    ).set_workspace(str(tmp_path))
+    passed, result = checker.do_check()
+    assert passed is False, result
+    assert result["error_code"] in {"rtl_shared_python_regression_failed", "rtl_regression_failed"}
+    assert [row[0] for row in calls] == ["python", "python", "rtl"]
+    assert result["observed"]["progress"]["passed"] == 1
+
+
 
 
 def test_rtl_regression_description_reports_partial_pass_progress(
@@ -309,11 +348,11 @@ def test_rtl_regression_description_reports_partial_pass_progress(
                 "test_target": "test_dut_functional.py::test_case_4"
             }
         },
-        "waveform_test_case_name": "test_dut_functional.py::test_case_4",
+        "waveform": None,
         "waveform_retained": False,
     }
     assert "fix the selected RTL implementation" in result["next_action"]
-    assert "RunTestCases validates Python only" in result["next_action"]
+    assert "RunDesignTests validates Python only" in result["next_action"]
     assert "byte-to-element table" in result["next_action"]
     assert "A[i][0]*B[0][j] + A[i][1]*B[1][j]" in result["next_action"]
     assert "enough signed width" in result["next_action"]
@@ -518,7 +557,7 @@ def test_core_checker_passes_private_backend_option_to_pytest(
     test_dir.mkdir(parents=True)
     doc = tmp_path / "output" / "dut_functions_and_checks.md"
     doc.write_text("\n# Contract\n", encoding="utf-8")
-    checker = BaseUnityChipCheckerTestCase(
+    checker = SharedTestChecker(
         doc_func_check="output/dut_functions_and_checks.md",
         test_dir="output/tests",
         test_func_rules=[],

@@ -1,3 +1,5 @@
+applications: []
+
 ex_tools:
   - "examples.workflow_builder.tools.workflow_evaluation_control.uc_tools.StructuredJsonStore"
   - "examples.workflow_builder.tools.workflow_child_supervisor.uc_tools.ChildWorkflowSupervisor"

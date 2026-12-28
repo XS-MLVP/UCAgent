@@ -3,8 +3,7 @@
 
 task_name: Adder
 dut: Adder
-module: Adder
-output: unit_test
+output: ut_project
 
 files:
   main_rtl: Adder.v

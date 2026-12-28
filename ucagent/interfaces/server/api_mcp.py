@@ -40,7 +40,7 @@ def _collect_mcp_tools(agent: Any, no_file_ops: bool) -> List[Any]:
 
             tools = get_tools_from_cfg(tools, tool_config)
     # Workflow requirements apply to the business endpoint; supervisors above
-    # deliberately expose delegation tools instead of the workers' file tools.
+    # deliberately expose delegation tools instead of the Subs' file tools.
     runtime_options = getattr(getattr(agent, "cfg", None), "runtime_options", {})
     if hasattr(runtime_options, "as_dict"):
         runtime_options = runtime_options.as_dict()

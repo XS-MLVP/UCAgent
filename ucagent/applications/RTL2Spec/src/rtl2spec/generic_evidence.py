@@ -3,7 +3,7 @@
 The generic workflow consumes an existing Verilog/SystemVerilog source tree. It
 uses a SystemVerilog frontend to parse and elaborate exact port types, without
 running simulation or synthesis. The source tree and its top-level RTL are
-explicit user inputs signed before document writing begins.
+explicit user inputs recorded before document writing begins.
 """
 
 from __future__ import annotations
@@ -14,11 +14,14 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .evidence import digest, local_path, output_root, read_json, receipt
+from .evidence import COMMON_MANIFEST_FIELDS, digest, local_path, output_root, read_json
 from .verilog import VerilogPreprocessor, compilation_config
 from .sv_frontend import load_frontend, module_lines, typed_ports
 
 GENERIC_SCHEMA_VERSION = 3
+GENERIC_MANIFEST_FIELDS = COMMON_MANIFEST_FIELDS | {
+    'source_baseline', 'compilation', 'preprocessed_sha256', 'source_map_sha256',
+}
 GENERIC_INPUT_ROOT = "inputs"
 HDL_SUFFIXES = {".v", ".sv", ".vh", ".svh"}
 
@@ -177,7 +180,7 @@ def generic_input_preflight(root: Path, module: str) -> dict[str, object]:
 def generate_generic(
     root: Path, module: str, config: str, output_dir: str = "outputs"
 ) -> None:
-    """Capture supplied RTL and signed source facts as generic module evidence."""
+    """Capture supplied RTL and source facts as generic module evidence."""
 
     from .documents import require_clean_output
 
@@ -215,34 +218,30 @@ def generate_generic(
         )
         writer.writeheader()
         writer.writerows(ports)
-    manifest = receipt(
-        root,
-        {
-            "schema_version": GENERIC_SCHEMA_VERSION,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "module": module,
-            "config": config,
-            "source_state": state,
-            "compilation": facts["compilation"],
-            "preprocessed_sha256": digest(view_path),
-            "source_map_sha256": digest(map_path),
-            "source_baseline": state["digest"],
-            "generation_status": "provided",
-            "command": "user-supplied Verilog/SystemVerilog input",
-            "generator_flags": [],
-            "tool_versions": {"pyslang": load_frontend().__version__},
-            "related_sources": [],
-            "rtl_source": rtl.relative_to(root).as_posix(),
-            "rtl_sha256": hashlib.sha256(data).hexdigest(),
-            "port_count": len(ports),
-            "port_counts": {
-                direction: sum(p["direction"] == direction for p in ports)
-                for direction in ("input", "output", "inout")
-            },
-            "ports_file": "ports.csv",
+    manifest = {
+        "schema_version": GENERIC_SCHEMA_VERSION,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "module": module,
+        "config": config,
+        "source_state": state,
+        "compilation": facts["compilation"],
+        "preprocessed_sha256": digest(view_path),
+        "source_map_sha256": digest(map_path),
+        "source_baseline": state["digest"],
+        "generation_status": "provided",
+        "command": "user-supplied Verilog/SystemVerilog input",
+        "generator_flags": [],
+        "tool_versions": {"pyslang": load_frontend().__version__},
+        "related_sources": [],
+        "rtl_source": rtl.relative_to(root).as_posix(),
+        "rtl_sha256": hashlib.sha256(data).hexdigest(),
+        "port_count": len(ports),
+        "port_counts": {
+            direction: sum(p["direction"] == direction for p in ports)
+            for direction in ("input", "output", "inout")
         },
-        sign=True,
-    )
+        "ports_file": "ports.csv",
+    }
     payload = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
     local_path(root, folder / "manifest.json").write_text(payload, encoding="utf-8")
     validate_generic_evidence(root, module, config, output_dir)
@@ -253,16 +252,15 @@ def record_generic_related_sources(
     root: Path, module: str, config: str, related_files: list[str],
     output_dir: str = "outputs",
 ) -> None:
-    """Add signed generic source references to an existing evidence manifest."""
+    """Add generic source references to an existing evidence manifest."""
 
     manifest, _ = validate_generic_evidence(root, module, config, output_dir)
     manifest["related_sources"] = collect_generic_related_sources(
         root, module, related_files
     )
-    signed = receipt(root, manifest, sign=True)
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     local_path(root, folder / "manifest.json").write_text(
-        json.dumps(signed, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     validate_generic_evidence(root, module, config, output_dir)
     print(
@@ -278,12 +276,11 @@ def validate_generic_evidence(
 
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     manifest = read_json(local_path(root, folder / "manifest.json"))
-    receipt(root, manifest)
     if (
         manifest.get("schema_version"),
         manifest.get("module"),
         manifest.get("config"),
-    ) != (GENERIC_SCHEMA_VERSION, module, config):
+    ) != (GENERIC_SCHEMA_VERSION, module, config) or manifest.keys() != GENERIC_MANIFEST_FIELDS:
         raise ValueError(
             f"{folder}/manifest.json: expected generic schema {GENERIC_SCHEMA_VERSION}, module {module}, config {config}"
         )
@@ -342,6 +339,7 @@ def validate_generic_evidence(
         raise ValueError(
             f"{folder}/manifest.json: related source paths or hashes changed; rerun generic_related_sources"
         )
-    if manifest.get("generation_status") != "provided":
-        raise ValueError(f"{folder}/manifest.json: generic RTL evidence has an invalid status")
+    if (manifest['generation_status'] != 'provided' or manifest['ports_file'] != 'ports.csv'
+            or manifest['command'] != 'user-supplied Verilog/SystemVerilog input' or manifest['generator_flags'] != []):
+        raise ValueError(f'{folder}/manifest.json: invalid generic input metadata; rerun generic_evidence')
     return manifest, ports

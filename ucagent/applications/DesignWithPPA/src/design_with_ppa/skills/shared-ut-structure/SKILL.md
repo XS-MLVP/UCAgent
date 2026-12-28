@@ -3,7 +3,7 @@ name: shared-ut-structure
 description: Deterministically author repetitive coverage skeletons, prioritized-batch coverage predicate bindings, and shared pytest templates while leaving checkpoint semantics to the LLM.
 ---
 
-# Shared UT Structure
+# Shared Unit Test Structure
 
 Use this Skill only in the coverage-structure, coverage-predicate, and shared-test-template stages. The scripts maintain canonical Python structure without importing generated workspace code or changing workflow progress.
 

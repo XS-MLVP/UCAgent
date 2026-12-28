@@ -44,7 +44,7 @@ assets:
   ctp:         {source: local, path: my-act4}
 ```
 
-- **本地文件在哪里？** 把四处 `my-act4` 都换成自己的目录。例如复审[首次运行](quickstart.md#第一次运行)后的可编辑源码，四处均填 `output/act4-first/riscv-arch-test`。无需逐个列出文件。相对路径从 YAML 所在目录算起；也可填绝对路径。输入和新工作区不能相同或相互包含，路径不能经过符号链接。
+- **本地文件在哪里？** 把四处 `my-act4` 都换成自己的目录。例如复审[首次运行](quickstart.md#第一次运行)后的可编辑源码，四处均填上次 `act4-status` 返回的编号任务目录下的 `riscv-arch-test/` 完整路径。无需逐个列出文件。相对路径从 YAML 所在目录算起；也可填绝对路径。输入和新工作区不能相同或相互包含，路径不能经过符号链接。
 - **为什么写四次？** 每类可分别选来源，不能在 `defaults` 中统一设为本地。这里四类均默认为 `mode: improve`、`on_missing: error`。其余[五类共享输入](run-configuration.md#按类别选择)沿用上游的 `repair_only` 策略。若一个文件供多类共用，需选相同来源和兼容的策略。
 - **想使用整个本地仓库的某次提交？** 若是干净的 Git 仓库，可用 `upstream.act4_root` 指向该仓库作为基线，`upstream.act4_ref` 填该仓库当前 `HEAD` 的完整提交号。指定版本与实际检出版本必须一致。若要纳入尚未提交的资产，按本例逐类指定本地来源，不要把有改动的目录当作上游仓库。
 - **只有上次的补丁怎么办？** `path` 可指向包含补丁的目录，例如上次的 `act4_assets/`，而不是某个 `.patch` 文件。需要能在选定的上游提交上准确还原所需源码，见第 7 节。补丁可能不含未改动的文件；能拿到完整源码时优先用源码。仅有 ELF、二进制或日志不够。
@@ -73,7 +73,7 @@ act4-status output/review-local
 
 ## 2. 核对导入记录和修复前后证据
 
-本例先打开 `output/review-local/act4_assets/`。下表路径都从这里算起；换套件后，把 `Zicfiss` 换成实际名称。
+本例先打开 `act4-status output/review-local` 返回的 `workspace` 下的 `act4_assets/`。下表路径都从这里算起；换套件后，把 `Zicfiss` 换成实际名称。
 
 | 想确认什么 | 打开哪个文件 | 怎么判断 |
 | --- | --- | --- |

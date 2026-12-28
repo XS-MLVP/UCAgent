@@ -10,10 +10,13 @@ import time
 from uuid import uuid4
 from ucagent.runtime.task_contracts import TaskClient, TaskUnavailable
 from ucagent.runtime.agent_view import project_task_status
+from ucagent.runtime.views.global_session import GlobalViews
+from ucagent.runtime.views.tasks import TaskViews
 
 from ucagent.core.multi_agent.global_agent.session_contracts import SuperRequest
 from ucagent.core.multi_agent.global_agent.duts import DUTCatalog
 from ucagent.core.multi_agent.global_agent.business import business_configuration_digest
+from ucagent.util.workspace_identity import global_workspace, workspace_exclusions
 from ucagent.core.workspace.preparation import PreparationOptions, preparation_manifest, preparation_digest
 from ucagent.runtime.agent_events import GlobalInbox, InboxFull
 from ucagent.util.persistence import atomic_json
@@ -23,30 +26,30 @@ from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
 class AgentSessions:
     """Discover and connect tasks; the Master alone prepares, schedules and owns executions."""
 
-    def __init__(self, service, workspace, *, client: TaskClient, host=None, session_dir=None, config_file=None):
+    def __init__(self, service, workspace, *, client: TaskClient, host=None, config_file=None):
         """Restore references before reconciliation; corrupt state must never be replaced by empty state."""
         self.service, self.settings, self.catalog = service, service.settings, service.catalog
         self.workspace = Path(workspace).resolve()
-        self.root = Path(session_dir or self.workspace / "output/default").resolve()
+        self.root = global_workspace(self.workspace) / ".ucagent"
         self.root.mkdir(parents=True, exist_ok=True)
-        self.session_id = self.root.name
+        self.session_id = "global"
         self.client, self.host, self.config_file = client, host, config_file
         self.events = host.events if host else None
         self.lock = threading.RLock()
         self.stop = threading.Event()
         self.thread, self.closed = None, False
         self.owns_master = False
+        self.archived_agents = []
         self._close_poll_at = 0.0
         self._close_stopped = set()
         self.current_tasks = set()
         path = self.root / "session.json"
-        state = json.loads(path.read_text()) if path.exists() else {
-            "version": 1, "workspace_dir": str(self.workspace), "tasks": {}, "notifications": {}, "requests": {}}
-        if state.get("version") not in (1, 2) or state.get("workspace_dir") != str(self.workspace):
-            raise ValueError("Unsupported or mismatched Global session state")
+        self._manifest_ready = path.exists()
+        if self._manifest_ready:
+            state = json.loads(path.read_text())
+            if state != {"version": 2, "session_id": self.session_id, "workspace_dir": str(self.workspace)}:
+                raise ValueError("Unsupported or mismatched Global session state")
         from ucagent.util.record_store import RecordDatabase
-        if state.get("version") == 1 and any(state.get(key) for key in ("tasks", "notifications", "requests")):
-            raise ValueError("Global session requires offline import: python -m ucagent.runtime.task_store import-session <session_directory>")
         self.session_db = RecordDatabase(self.root / "session.sqlite3")
         self.references = self.session_db.collection("references", index=lambda row: {
             "status": "settled" if row.get("settled") or row.get("deleted") else "active",
@@ -64,17 +67,17 @@ class AgentSessions:
             "AND controls.key=json_extract(records.data,'$.continuation_id')))) LIMIT 1").fetchone()
         if invalid:
             self.session_db.close()
-            raise ValueError("Global session has invalid control references. For embedded continuations, stop Global and run "
-                             "python -m ucagent.runtime.task_store import-controls <session_directory>. "
-                             "For missing control records, restore the session database from a verified backup.")
+            raise ValueError("Global session has invalid control references. Restore a verified session "
+                             "backup or start with a new session directory.")
         for control in self.controls.select(status="pending"):
             control.update(status="blocked", error_code="CONTROL_INTERRUPTED",
                 next_action="Global stopped before this operation finished. Inspect AgentStatus and submit a new explicit instruction.")
         self.startup_sequence = self.progress["startup_sequence"]
         self._task_failed = False
-        self._manifest_ready = state.get("version") == 2
-        self.duts = DUTCatalog(self.workspace, self.settings.workspace_roots, self.root)
+        self.duts = DUTCatalog(self.workspace, self.settings.workspace_roots, global_workspace(self.workspace))
         self.inbox = GlobalInbox(host, self.root, service=service) if host else None
+        self.views = GlobalViews(self)
+        self.task_views = TaskViews(client, session=self)
         self.save()
 
     def save(self):
@@ -121,6 +124,10 @@ class AgentSessions:
             raise RuntimeError("Global conversation runtime is not attached")
         return self.inbox.submit(text)
 
+    def cancel_turn(self, operation_id):
+        """Interrupt only the Global conversation turn observed by this operator."""
+        return self.inbox.cancel_turn(operation_id)
+
     def list_duts(self, query=None):
         """Discover DUT sources independently of the currently associated tasks."""
         self._source_exclusions()
@@ -128,19 +135,7 @@ class AgentSessions:
 
     def _source_exclusions(self):
         """Exclude registered managed outputs from DUT discovery and source fingerprints."""
-        output_root = self.root.parent
-        excluded = [self.root, self.workspace / "log"]
-        if output_root != self.workspace:
-            excluded.append(output_root)
-        for row in self.client.workspaces():
-            if not row.get("workspace_dir"):
-                continue
-            path = Path(row["workspace_dir"]).resolve()
-            if any(path.is_relative_to(root) for root in excluded):
-                continue
-            excluded = [root for root in excluded if not root.is_relative_to(path)]
-            excluded.append(path)
-        self.duts.excluded_paths = tuple(excluded)
+        self.duts.excluded_paths = workspace_exclusions(self.workspace, self.client.workspaces())
 
     def _entry(self, spec):
         """Apply the existing workflow/profile and accepted-input declaration policy."""
@@ -155,10 +150,17 @@ class AgentSessions:
 
     def _visible(self, row):
         """Keep model tools within the selected workflow catalog and authorized source roots."""
+        if row.get("agent_role") == "single":
+            return Path(row["workspace_dir"]).resolve().parent == self.workspace
+        if row.get("agent_role") == "global":
+            return False
         workflow = row.get("workflow") or self.references.get(row["task_id"], {}).get("workflow")
         if workflow not in self.catalog.entries:
             return False
-        source = Path(row.get("source_workspace") or row.get("workspace_dir", "")).resolve()
+        source = row.get("source_workspace") or row.get("workspace_dir")
+        if not source:
+            return False
+        source = Path(source).resolve()
         roots = self.duts.roots
         return any(source.is_relative_to(root) for root in roots)
 
@@ -172,7 +174,8 @@ class AgentSessions:
         workspaces = self.client.workspaces(workspace_id=spec.workspace_id or "") if spec.workspace_id or spec.task_id else ()
         source = spec.source_workspace
         if source is None:
-            existing = [row for row in self.client.tasks(workflow=spec.workflow) if row.get("workflow") == spec.workflow
+            existing = [row for row in self.client.tasks(workflow=spec.workflow) if row.get("agent_role") == "super" and row.get("workflow") == spec.workflow
+                        and (not spec.task_name or row.get("task_name") == spec.task_name)
                         and (not spec.dut_name or row.get("dut_name") == spec.dut_name)
                         and (not spec.task_id or row["task_id"] == spec.task_id)]
             sources = {row.get("source_workspace") for row in existing if row.get("source_workspace")}
@@ -182,7 +185,7 @@ class AgentSessions:
                 ws = next((row for row in workspaces if (spec.workspace_id and row["workspace_id"] == spec.workspace_id)
                            or (spec.task_id and row.get("task_id") == spec.task_id)), None)
                 if ws:
-                    source = ws.get("picker_workspace") or ws["workspace_dir"]
+                    source = ws["workspace_dir"]
         dut, source = self.duts.resolve(spec.dut_name, source)
         schema = getattr(entry.workflow, "preparation_schema", None) or PreparationOptions
         options = schema.model_validate(spec.preparation).model_dump(exclude_unset=True)
@@ -208,18 +211,18 @@ class AgentSessions:
         identity["source_digest"] = preparation_digest(manifest, config=config, source=source)
         business_key = hashlib.sha256(json.dumps({key: value for key, value in identity.items()
                                                 if key not in {"config", "override"}}, sort_keys=True).encode()).hexdigest()
-        submission_key = hashlib.sha256(f"{self.root}:{request_id}:{business_key}:{spec.independent}".encode()).hexdigest()
-        start_key = self._control_key(business_key, "start", control_id) if control_id else None
+        submission_key = hashlib.sha256(f"{self.root}:{request_id}:{business_key}:{spec.independent}:{spec.task_name}".encode()).hexdigest()
+        start_key = self._control_key(submission_key, "start", control_id) if control_id else None
         if start_key and start_key in self.controls:
             return {**self.agent_status(self.controls[start_key]["task_id"]), "duplicate": True}
         selector = entry.owner.selector
         if Path(selector).exists():
             selector = str(Path(selector).resolve())
         payload = {**identity, "business_key": business_key, "submission_key": submission_key,
-                   "instruction": spec.instruction, "role": "super",
+                   "instruction": spec.instruction, "agent_role": "super",
                    "application_sources": [selector if value == spec.workflow else self.catalog.plugins[value.split(":")[0]].selector for value in applications],
                    "output_logs": dict(self.host.log_settings) if self.host else {},
-                   "base_root": str(self.root.parent), "source_manifest": manifest,
+                   "source_manifest": manifest,
                    "env": {CONFIG_APPLICATION_SOURCES_ENV: json.dumps({
                        name: item.source if item.python_import_root is not None else item.selector
                        for name, item in self.catalog.plugins.items() if item.plugin.kind == "application"
@@ -227,40 +230,23 @@ class AgentSessions:
                    "execution_config": execution_config,
                    "profile": profile.model_dump(exclude_unset=True), "launch_profile": spec.launch_profile, "owner_session_id": str(self.root), "request_id": request_id,
                    "resources": profile.resources, "preparation_timeout": profile.preparation_timeout,
-                   "execution_policy": {"max_parallel_supers": self.settings.max_parallel_supers,
-                                        "max_runs_per_request": self.settings.max_runs_per_request,
-                                        "resources": self.settings.resources}}
-        workspaces = [] if spec.independent else list(self.client.workspaces(str(source), workspace_id=spec.workspace_id or ""))
-        by_workspace = {row.get("workspace_id"): row for row in workspaces}
-        tasks = [] if spec.independent else ([self.client.task(spec.task_id)] if spec.task_id else
-                  list(self.client.tasks(source=str(source), dut=dut)))
+                   "execution_policy": self.settings.execution_policy()}
+        if spec.task_name is not None:
+            payload["task_name"] = spec.task_name
+        if spec.independent and (spec.task_id or spec.workspace_id):
+            raise ValueError("Independent work cannot select an existing task or workspace")
+        tasks = [] if spec.independent else (
+            [self.client.task(spec.task_id)] if spec.task_id else
+            self.client.tasks(source=str(source), dut=dut))
         candidates = []
         for row in tasks:
-            ws = by_workspace.get(row.get("workspace_id"), {})
-            info = ws.get("ucagent_info", {})
-            same_workspace = str(source) == str(Path(ws.get("picker_workspace") or row.get("workspace_dir", "")).resolve())
-            compatible = (row.get("business_key") == business_key or
-                          (not row.get("business_key") and same_workspace
-                           and (not (row.get("workflow") or info.get("workflow_ref"))
-                                or (row.get("workflow") or info.get("workflow_ref")) == spec.workflow)
-                           and (row.get("dut_name") or info.get("dut_name")) == dut))
-            selected = (not spec.task_id or row["task_id"] == spec.task_id) and (
-                        not spec.workspace_id or row.get("workspace_id") == spec.workspace_id)
-            if compatible and selected:
-                candidates.append(row)
-        known = {row.get("workspace_id") for row in tasks}
-        for ws in workspaces:
-            info = ws.get("ucagent_info", {})
-            if ws.get("workspace_id") in known or not info.get("exists"):
+            if row.get("agent_role") != "super" or row.get("business_key") != business_key:
                 continue
-            if (spec.task_id and ws["task_id"] != spec.task_id) or (spec.workspace_id and ws["workspace_id"] != spec.workspace_id):
+            if spec.workspace_id and row["workspace_id"] != spec.workspace_id:
                 continue
-            if Path(ws.get("picker_workspace") or ws["workspace_dir"]).resolve() != source or info.get("dut_name") != dut:
+            if spec.task_name is not None and row.get("task_name") != spec.task_name:
                 continue
-            if info.get("workflow_ref") and info["workflow_ref"] != spec.workflow:
-                continue
-            candidates.append({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
-                               "workspace_dir": ws["workspace_dir"], "process_status": "stopped", "import_workspace": True})
+            candidates.append(row)
         if (spec.task_id or spec.workspace_id) and not candidates:
             raise ValueError("Selected task/workspace is missing or incompatible with the source, DUT or workflow")
         if not spec.independent and len(candidates) > 1:
@@ -268,20 +254,15 @@ class AgentSessions:
                     "next_action": "Select an explicit task_id or workspace_id; several compatible tasks exist."}
         if candidates and not spec.independent:
             task = candidates[0]
-            if not task.get("import_workspace"):
-                task = self.client.task(task["task_id"])
+            task = self.client.task(task["task_id"])
             if not allow_continue:
                 if task.get("task_outcome") == "succeeded" and task.get("evidence_status") == "accepted":
-                    return self._status(task)
-                return {**self._status(task), "accepted": False, "error_code": "USER_INSTRUCTION_REQUIRED",
+                    return self._session_status(project_task_status(task))
+                return {**self._session_status(project_task_status(task)), "accepted": False, "error_code": "USER_INSTRUCTION_REQUIRED",
                         "next_action": "Report the existing task state. A new explicit user instruction is required to continue it."}
             with self.lock:
                 if self.closed:
                     raise RuntimeError("Global session is closing")
-                if task.get("role") != "super" and task["process_status"] in {"stopped", "failed"}:
-                    task = self.client.relaunch({**payload,
-                        "task_id": task["task_id"], "workspace_id": task["workspace_id"],
-                        "expected_client_id": task.get("client_id")})
                 self.references.setdefault(task["task_id"], {})["workflow"] = spec.workflow
             return self.continue_super(task["task_id"],
                 spec.instruction if continuation_message is None else continuation_message, request_id=request_id, control_id=control_id)
@@ -300,13 +281,15 @@ class AgentSessions:
             self.save()
         return self.agent_status(task["task_id"])
 
-    def start_initial_task(self, *, workflow, dut_name, instruction=None, applications=None, plugins=()):
+    def start_initial_task(self, *, workflow, dut_name, task_name=None, preparation=None, source_workspace=None, instruction=None, applications=None, plugins=()):
         """Resolve a CLI task with the same default reuse rule as model tool calls."""
         with self.lock:
             self.startup_sequence += 1
             request_id = f"startup-{self.startup_sequence:06d}"
             self.save()
-        return self.start_super(SuperRequest(workflow=workflow, dut_name=dut_name,
+        return self.start_super(SuperRequest(workflow=workflow, dut_name=dut_name, task_name=task_name,
+            source_workspace=source_workspace,
+            preparation=preparation if preparation is not None else {},
             instruction=instruction or f"Verify {dut_name} with {workflow}."), request_id=request_id, control_id=request_id,
             continuation_message=instruction or "", applications=applications, plugins=plugins)
 
@@ -329,27 +312,25 @@ class AgentSessions:
             rows.append(row)
         return {"agents": rows, "next_action": "Use ListAgents or AgentStatus to inspect other tasks or details."}
 
-    def agent_history(self, task_id, kind="executions", after="", limit=20, client_id="", worker_id=""):
-        """Read authorized execution/worker history through Master's indexed endpoints."""
+    def agent_history(self, task_id, kind="executions", after="", limit=20, client_id="", sub_id=""):
+        """Read authorized execution/sub history through Master's indexed endpoints."""
         self.agent_status(task_id, live=False)
         return self.client.history(task_id, kind=kind, after=after, limit=limit,
-                                   client_id=client_id, worker_id=worker_id)
-
-    def agent_counts(self):
-        """Count active tasks within the same workflow and source scope as task browsing."""
-        return self.client.counts([str(root) for root in self.duts.roots], list(self.catalog.entries))
+                                   client_id=client_id, sub_id=sub_id)
 
     def list_agents(self, after="", limit=50, *, before=""):
         """Return one authorized task-summary page with an explicit continuation cursor."""
         page = self.client.task_page(after=after, before=before, limit=limit)
         return {"session_id": self.session_id, "session_dir": str(self.root),
-                "agents": [self._status(row) for row in page["tasks"] if self._visible(row)],
+                "agents": [self._session_status(row) for row in page["tasks"] if self._visible(row)],
                 "cursor": page["cursor"], "has_more": page["has_more"], "watermark": page["watermark"],
                 "first": page.get("first", ""), "has_previous": page.get("has_previous", False)}
 
-    def _status(self, row):
-        """Apply session workflow metadata to the shared task projection."""
-        row = project_task_status(row)
+    def _session_status(self, row):
+        """Attach session metadata once to an already projected task or summary."""
+        row = dict(row)
+        if row.get("agent_role") == "single":
+            return row
         row["workflow"] = row.get("workflow") or self.references.get(row["task_id"], {}).get("workflow")
         continuation = self.controls.get(self.references.get(row["task_id"], {}).get("continuation_id"))
         if continuation:
@@ -358,12 +339,42 @@ class AgentSessions:
             row["next_action"] = continuation["next_action"]
         return row
 
-    def agent_status(self, task_id, *, live=True):
-        """Read saved status for immediate display, or refresh the live execution projection."""
-        row = self.client.status(task_id) if live else self.client.task(task_id)
+    def agent_status(self, task_id, *, live=True, view=None):
+        """Optionally include a bounded tail from the same stream as Web and TUI."""
+        row = self.client.status(task_id) if live else project_task_status(self.client.task(task_id))
+        self.require_visible(row)
+        row = self._session_status(row)
+        if view is not None:
+            from ucagent.runtime.views.contracts import Stream
+            stream = Stream(task_id, row["client_id"])
+            snapshot = self.task_views.initial_snapshot(task_id, seed=row)
+            page = self.task_views.events(stream, snapshot, view=view, after=None, generation=None)
+            row["recent_output"] = {"view": view, "available": page.get("available", True),
+                "text": "".join(event["text"] for event in page["data"])[-8192:]}
+        return row
+
+    def require_visible(self, row):
+        """Check a Master record against this session's workflow and source scope."""
         if not self._visible(row):
             raise ValueError("Task is outside this Global workflow/source scope")
-        return self._status(row)
+
+    def agent_changes(self, after, visible_ids):
+        """Filter every change independently of the caller's current page membership."""
+        page = self.client.changes(after)
+        updated, removed = {}, set()
+        reload_page = False
+        for change in page["changes"]:
+            key = change["task_id"]
+            if change["deleted"] or not self._visible(change["task"]):
+                if key in visible_ids:
+                    removed.add(key)
+                    reload_page = True
+            elif key in visible_ids:
+                updated[key] = self._session_status(change["task"])
+            else:
+                reload_page = True
+        return {"updated": list(updated.values()), "removed": sorted(removed), "reload_page": reload_page,
+                "cursor": page["cursor"], "has_more": page["has_more"]}
 
     def _control_key(self, task_id, action, control_id):
         """Scope a durable user action to its task and verb; retries retain the same key."""
@@ -377,7 +388,48 @@ class AgentSessions:
                 "action": control["action"], "next_action": control["next_action"],
                 **({"error_code": control["error_code"]} if control.get("error_code") else {})}
 
-    def continue_super(self, task_id, message="", *, request_id="operator", control_id=None):
+    def _control_single(self, row, action, message, request_id, key, control_id):
+        """A Single stays outside Global requests, resource budgets and result notifications."""
+        task_id, client = row["task_id"], row["client_id"]
+        previous = self.controls.get(key)
+        if previous:
+            if previous["request_id"] != request_id or previous["message"] != message:
+                raise ValueError("This control was already submitted with different arguments")
+            return {**row, "duplicate": True, "accepted": previous["status"] == "succeeded",
+                    "control": dict(previous)}
+        control = self.controls.setdefault(key, {"task_id": task_id, "client_id": client,
+            "request_id": request_id, "control_id": control_id, "message": message,
+            "action": action, "status": "pending"})
+        self.save()
+        try:
+            if action == "cancel":
+                row = project_task_status(self.client.stop_task(task_id, expected_client_id=client))
+            elif action == "pause":
+                if row["process_status"] != "running":
+                    raise ValueError("Only a running Single can be paused")
+                state = self.client.pause_task(task_id, expected_client_id=client)
+                row = project_task_status(row, state)
+            elif action == "continue" and row["process_status"] in {"stopped", "failed"}:
+                row = project_task_status(self.client.relaunch({"task_id": task_id,
+                    "expected_client_id": client, "submission_key": key, "loop": True, "loop_msg": message}))
+            elif row["process_status"] != "running" or row.get("connection_error"):
+                raise ValueError("The Single controller is unavailable. Inspect its status before continuing.")
+            elif action == "message" or row.get("execution") == "running":
+                if message:
+                    self.client.single_command(task_id, client, "workflow_message", message)
+            elif row.get("execution") in {"paused", "idle", "failed"}:
+                self.client.single_command(task_id, client, "loop", message)
+            else:
+                raise ValueError("Inspect the current Single state and resolve pending reviews before resuming.")
+            control.update(status="succeeded")
+        except (ValueError, RuntimeError) as error:
+            control.update(status="blocked", error=str(error)[:2000])
+            raise
+        finally:
+            self.save()
+        return {**row, "accepted": True, "duplicate": False, "control": dict(control)}
+
+    def continue_super(self, task_id, message="", *, request_id="operator", control_id=None, expected_client_id=None):
         """Admit one explicit continuation; its control identity, not request budget, fences replays."""
         control_id = control_id or uuid4().hex
         key = self._control_key(task_id, "continue", control_id)
@@ -385,6 +437,10 @@ class AgentSessions:
             if self.closed:
                 raise RuntimeError("Global session is closing")
             row = self.agent_status(task_id)
+            if expected_client_id is not None and expected_client_id != row["client_id"]:
+                raise ValueError("Execution changed. Reopen the task.")
+            if row.get("agent_role") == "single":
+                return self._control_single(row, "continue", message, request_id, key, control_id)
             previous = self.controls.get(key)
             if previous:
                 if message != previous["message"] or request_id != previous["request_id"]:
@@ -415,7 +471,7 @@ class AgentSessions:
     def _advance_continuation(self, task_id, row):
         """Advance the authorized continuation once; never recover a later interruption."""
         if self.closed:
-            return self._status(row)
+            return self._session_status(row)
         continuation = self.controls[self.references[task_id]["continuation_id"]]
         previous = dict(continuation)
         try:
@@ -434,21 +490,23 @@ class AgentSessions:
                 key = hashlib.sha256(f"{self.root}:continue:{task_id}:{row['client_id']}:{continuation['control_id']}".encode()).hexdigest()
                 from ucagent.core.agent.settings import child_launch_config
                 parent_cfg = getattr(getattr(self.service, "agent", None), "cfg", None)
+                execution_config = child_launch_config(parent_cfg) if parent_cfg is not None else {"layers": [], "overrides": []}
+                # Admit this continuation through recover/resume after registration, so its
+                # instruction and any restored human gate precede the first planning turn.
+                execution_config["overrides"].append({"multi.super.launch.loop": False})
                 task = self.client.relaunch({"task_id": task_id,
-                    "execution_config": child_launch_config(parent_cfg) if parent_cfg is not None else {"layers": [], "overrides": []}, "expected_client_id": row["client_id"],
+                    "execution_config": execution_config, "expected_client_id": row["client_id"],
                     "submission_key": key, "request_id": continuation["request_id"],
                     "retry_preparation": bool(preparation and preparation.get("status") != "ready"),
                     "owner_session_id": str(self.root), "resources": profile.resources,
-                    "execution_policy": {"max_parallel_supers": self.settings.max_parallel_supers,
-                                         "max_runs_per_request": self.settings.max_runs_per_request,
-                                         "resources": self.settings.resources},
+                    "execution_policy": self.settings.execution_policy(),
                     "config": str((self.workspace / config).resolve()) if config else None,
                     "profile": profile.model_dump(exclude_unset=True)})
                 continuation.update(client_id=task["client_id"], relaunched=True, action="starting")
-                row = self._status(task)
+                row = self._session_status(project_task_status(task))
             elif row["process_status"] == "running" and row.get("cmd_api", {}).get("status") == "running":
                 if row.get("connection_error") or row.get("instance") in {"starting", "closing"} or row.get("execution") == "pausing":
-                    return self._status(row)
+                    return self._session_status(row)
                 operation_id = continuation.get("operation_id")
                 result = None
                 if operation_id:
@@ -461,7 +519,7 @@ class AgentSessions:
                         # A workflow loop remains active for the task's lifetime; startup is enough.
                         result = {"accepted": True}
                     else:
-                        return self._status(row)
+                        return self._session_status(row)
                 else:
                     issue = row.get("recovery", {}).get("issue") or {}
                     message = continuation["message"]
@@ -481,12 +539,12 @@ class AgentSessions:
                     elif row.get("execution") == "completed":
                         continuation.update(status="succeeded", action="awaiting_result",
                             next_action="Execution finished; wait for the accepted result notification.")
-                        return self._status(row)
+                        return self._session_status(row)
                     else:
-                        return self._status(row)
+                        return self._session_status(row)
                     if isinstance(result, dict) and result.get("operation_id"):
                         continuation["operation_id"] = result["operation_id"]
-                        return self._status(row)
+                        return self._session_status(row)
                 if isinstance(result, dict) and (result.get("accepted") is False or result.get("status") == "error"):
                     raise ValueError(str(result.get("error") or result.get("message") or result))
                 if continuation["action"] == "resuming":
@@ -499,17 +557,19 @@ class AgentSessions:
         finally:
             if continuation != previous:
                 self.save()
-        return self._status(row)
+        return self._session_status(row)
 
-    def pause_super(self, task_id, *, request_id="operator", control_id=None):
+    def pause_super(self, task_id, *, request_id="operator", control_id=None, expected_client_id=None):
         """Pause one live execution and withdraw pending continuation without shutting it down."""
-        return self._interrupt_super(task_id, "pause", request_id=request_id, control_id=control_id)
+        return self._interrupt_super(task_id, "pause", request_id=request_id, control_id=control_id,
+                                     expected_client_id=expected_client_id)
 
-    def cancel_super(self, task_id, *, request_id="operator", control_id=None):
+    def cancel_super(self, task_id, *, request_id="operator", control_id=None, expected_client_id=None):
         """End one execution and withdraw pending continuation while preserving completed controls."""
-        return self._interrupt_super(task_id, "cancel", request_id=request_id, control_id=control_id)
+        return self._interrupt_super(task_id, "cancel", request_id=request_id, control_id=control_id,
+                                     expected_client_id=expected_client_id)
 
-    def _interrupt_super(self, task_id, action, *, request_id, control_id):
+    def _interrupt_super(self, task_id, action, *, request_id, control_id, expected_client_id):
         """Serialize explicit interruption, persist replay results and fence the target execution."""
         control_id = control_id or uuid4().hex
         key = self._control_key(task_id, action, control_id)
@@ -517,6 +577,10 @@ class AgentSessions:
             if self.closed:
                 raise RuntimeError("Global session is closing")
             row = self.agent_status(task_id)
+            if expected_client_id is not None and expected_client_id != row["client_id"]:
+                raise ValueError("Execution changed. Reopen the task.")
+            if row.get("agent_role") == "single":
+                return self._control_single(row, action, "", request_id, key, control_id)
             previous = self.controls.get(key)
             if previous:
                 if previous["request_id"] != request_id:
@@ -540,9 +604,9 @@ class AgentSessions:
                             or row.get("connection_error") or row.get("instance") in {"closing", "closed", "failed"}):
                         raise ValueError("Pause requires an available Super process. Inspect AgentStatus; wait for startup or use ContinueSuper after exit.")
                     state = self.client.pause_task(task_id, expected_client_id=row["client_id"])
-                    row = self._status(project_task_status(row, state))
+                    row = self._session_status(project_task_status(row, state))
                 else:
-                    row = self._status(self.client.stop_task(task_id, expected_client_id=row["client_id"]))
+                    row = self._session_status(project_task_status(self.client.stop_task(task_id, expected_client_id=row["client_id"])))
                 control.update(status="succeeded")
             except (ValueError, RuntimeError) as error:
                 control.update(status="blocked", error=str(error)[:2000],
@@ -552,10 +616,15 @@ class AgentSessions:
                 self.save()
             return {**row, "accepted": True, "duplicate": False, "control": dict(control)}
 
-    def message_super(self, task_id, message):
+    def message_super(self, task_id, message, *, request_id="operator", control_id=None):
         """Queue guidance at the Super planning boundary without implicit resume."""
-        self.agent_status(task_id)
-        return self.client.guide(task_id, message)
+        with self.lock:
+            row = self.agent_status(task_id)
+            if row.get("agent_role") == "single":
+                control_id = control_id or uuid4().hex
+                key = self._control_key(task_id, "message", control_id)
+                return self._control_single(row, "message", message, request_id, key, control_id)
+            return self.client.guide(task_id, message)
 
     def read_agent_artifact(self, task_id, client_id, path, max_bytes=65536):
         """Read immutable accepted history through the same Master evidence verifier."""
@@ -588,7 +657,7 @@ class AgentSessions:
         from ucagent.runtime.task_contracts import TaskNotFound
         for task_id, reference in references:
             try:
-                rows[task_id] = self._status(self.client.task(task_id))
+                rows[task_id] = self._session_status(project_task_status(self.client.task(task_id)))
             except TaskNotFound:
                 pass
         settled = True
@@ -706,7 +775,7 @@ class AgentSessions:
             owner=str(self.root), status=sorted(ACTIVE_TASK_STATUSES | {WAITING_TASK_STATUS})))
 
     def close(self):
-        """Drain the notification loop and retain task references for reopening default."""
+        """Drain the notification loop and retain task references for reopening Global."""
         if self.session_db._closed:
             return {"closed": True}
         # Finish any admitted continuation before closing its process owner.
@@ -740,5 +809,11 @@ class AgentSessions:
         self.save()
         drained = not self.thread or not self.thread.is_alive()
         if drained:
+            if self.events and self.events.transcript:
+                from ucagent.runtime.executions import archive_agents
+                try:
+                    self.archived_agents = archive_agents(self)
+                except (TaskUnavailable, ValueError, OSError) as error:
+                    self.host.record_warning("execution_history", error)
             self.session_db.close()
         return {"closed": drained}

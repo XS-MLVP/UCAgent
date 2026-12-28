@@ -39,10 +39,10 @@ Tools are responsible for parsing requirements, planning document structure, gen
 
 ## Documentation and Environment
 
-Provide complete user documentation, developer documentation, `requirements.txt`, `setup.py`, `Makefile`, sample inputs, and `make check/check_example/run` entry points.
+Provide complete user and developer documentation, `requirements.txt`, `setup.py`, a `Makefile`, sample inputs, and the `make check`, `make check_example`, and `make run` entry points.
 ```
 
-This version is only for explaining the minimum structure. Formal requirements should specify tool inputs/outputs, exception handling, Checker evidence, and business acceptance criteria item by item; otherwise, the Agent will need to make numerous design decisions during the initial phase.
+This minimal example only shows the bare structure. For real requirements, spell out each tool's inputs and outputs, error handling, Checker evidence, and acceptance criteria; otherwise, the Agent has to make too many design calls during the first stage.
 
 ## 2. Prepare Sample Inputs
 
@@ -56,41 +56,56 @@ test_input/
     └── architecture.png
 ```
 
-The body text must include at least one level-2 heading, paragraphs, lists, a table, and an image reference. Document requirements should specify Chinese font fallback, page size, behavior when images are missing, and output filename. This allows the generator to plan meaningful tool testing and Checker fixtures.
+Save the [sample body](#sample-body) as `test_input/content.md`. Create `document_requirements.md` alongside it, for example:
+
+```markdown
+Use A4 portrait pages with 2.5 cm margins. Preserve heading levels 1 and 2 and include both in the table of contents.
+Use SimSun for body text. If unavailable, use Noto Serif CJK SC. Record the font choice in the generation report.
+Bold table headers and center page numbers in the footer. Keep image alt text and proportions; limit width to 15 cm.
+If a referenced image is missing, stop and list its path in the validation report. On success, write document.docx.
+```
 
 When using the sample body text below, you can copy the document screenshot as `assets/architecture.png`:
 
 ```bash
-cp ~/work/UCAgent/docs/content/04_case/03_workflow_builder/resource/workflow_builder_running.png \
+assets=~/work/UCAgent/docs/content/04_case/03_workflow_builder/resource
+cp "$assets/workflow_builder_running.png" \
   ~/work/ucagent_tasks/docx/input/test_input/assets/architecture.png
 ```
 
 ## 3. Check Environment
 
+On first use, follow [Environment Configuration](00_overview.md#environment-configuration) to save the Builder's checkout, virtual environment, and workspace paths in `.workflow_builder/local.mk`. In a new terminal, the commands below preserve existing path settings. If you use custom paths, replace the defaults with the paths you configured:
+
 ```bash
-cd ~/work/UCAgent/examples/workflow_builder
-python setup.py --check
-test -f ~/work/ucagent_tasks/docx/input/guide.md
-test -d ~/work/ucagent_tasks/docx/input/test_input
+export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/work/UCAgent}"
+export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
+cd "$UCAGENT_HOME/examples/workflow_builder" || exit 1
+source "$UCAGENT_VENV/bin/activate" || exit 1
+make configure-check
+inputs="$HOME/work/ucagent_tasks/docx/input"
+for file in guide.md test_input/content.md test_input/document_requirements.md test_input/assets/architecture.png; do
+  test -s "$inputs/$file" || echo "Missing or empty: $inputs/$file"
+done
 ```
 
-If not using local configuration, you must explicitly pass the source, Python, and workspace paths to Make; passing only `WS` is insufficient. Do not start the environment check until it passes. Whether an agent is required depends on the model service; do not write tokens into `guide.md` or `.workflow_builder/local.mk`.
+Expect `make configure-check` to pass and the loop to print nothing. Fix each `Missing or empty` file before continuing. If you need a proxy, enable it in [Environment Configuration](00_overview.md#environment-configuration).
 
 ## 4. Start Supervised Mode
 
 Launch the TUI directly:
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace run
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run
 ```
 
-The `run` target defaults to `--loop`, allowing the Agent to automatically retrieve and continue tasks. When observing in a shared tmux session, you can use the `session` target from the Makefile, or create your own tmux session and execute the same command within it. In supervised mode, do not generate business files for the Agent; after consecutive failures, locate the parent workflow contract, guide documentation, or Checker issues.
+The `run` target defaults to `--loop`, so the Agent picks up and advances tasks on its own. To watch from another terminal, run the same command inside tmux as shown below. Let the Agent write the business files itself; if it fails repeatedly, check the Builder's workflow conventions, guide, and Checkers.
 
 ![Workflow Builder Runtime Interface](../resource/workflow_builder_running.png)
 
 ## 5. Observe Progress
 
-Normally, `workspace/wfgen/workflow_implementation_plan.md` appears first, followed by the requirements manifest, input sample manifest, workflow build spec, and finally the materialization of `workspace/workflow/`. Stage records in the plan file can only be appended with content from the current stage; they must not overwrite previous stages.
+The first stage writes `requirements_manifest.yaml`, `input_example_manifest.yaml`, and `workflow_implementation_plan.md` under `workspace/wfgen/`. The second stage produces `workflow_build.yaml`. The Builder then creates a scaffold at `workspace/workflow/` and fills it out. Each stage appends its own plan record and preserves earlier records.
 
 Check periodically:
 
@@ -99,28 +114,51 @@ find ~/work/ucagent_tasks/docx/workspace/wfgen -maxdepth 1 -type f -print
 find ~/work/ucagent_tasks/docx/workspace/workflow -maxdepth 2 -type f | head
 ```
 
-Do not terminate immediately due to a single long model call. Continuous failures, repeated checks with unchanged timestamps, continuous context compression, or explicit exception stacks are signals requiring diagnosis.
+Do not abort just because a single model call takes a long time. Look for real failure signals instead: consecutive failures, repeated checks with unchanged file timestamps, continuous context compaction, or explicit stack traces.
 
-## 6. Post-Build Verification
+## 6. Post-Build Verification {#6-post-build-verification}
+
+Switch to the generated project. Check its README for system dependencies, such as Chinese fonts for this example. If the workflow renders pages with LibreOffice, check that it is installed. Install the Python dependencies from the generated `requirements.txt`. On first use, `setup.py` writes a separate `.workflow/local/environment.yaml` and updates configuration blocks in `Makefile` and `ucagent_setup.sh`.
 
 ```bash
-cd ~/work/ucagent_tasks/docx/workspace/workflow
-python setup.py --check
+export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/work/UCAgent}"
+export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
+source "$UCAGENT_VENV/bin/activate" || exit 1
+cd ~/work/ucagent_tasks/docx/workspace/workflow || exit 1
+python -m pip install -r requirements.txt
+python3 setup.py --non-interactive --set ucagent_home="$UCAGENT_HOME" \
+  --set ucagent_venv="$VIRTUAL_ENV" --set python="$VIRTUAL_ENV/bin/python"
+make configure-check
 make check
 make check_example
 ```
 
-The generated `setup.py` and `Makefile` for the workflow itself reside in `workspace/workflow/`; they are distinct from the environment configuration files in the Workflow Builder root directory. When failures occur, retain the full exit code and logs; do not declare completion based solely on the existence of an output file.
+**If you need a proxy**, the generated project has its own settings and does not read the Builder's `.workflow_builder/local.mk`. Set `HTTP_PROXY` and `HTTPS_PROXY`, append `--set proxy_enabled=true --set http_proxy="$HTTP_PROXY" --set https_proxy="$HTTPS_PROXY"` to the `python3 setup.py` command above, and rerun configuration and checks. The generated startup script clears `ALL_PROXY`.
+
+`make configure-check` validates local settings, `make check` runs static checks and unit tests, and `make check_example` only checks the sample input. Passing all three does not mean a DOCX has been generated.
+
+**To use LangChain**, load the [model API settings](../../../02_usage/01_direct.md#1-configure-the-model) in this terminal. The generated project's `make run` does not use the Builder's `RUN_EXTRA`. Set `key_name` in the generated `config.yaml` as shown. Merge it into the existing `common.agent` mapping, keeping `loop_settings` and the other fields:
+
+```yaml
+common:
+  agent:
+    backend:
+      key_name: langchain
+```
+
+In the generated project, run `python -m ucagent . example --config ./config.yaml --explain-config single`. Confirm that `agent.backend.key_name` is `langchain`, then rerun `make check`. Replace `example` here and below with the actual sample name.
+
+Check the sample name in the generated README. If the directory is `input/example/`, run `make run TARGET=example` here or use [runtime evaluation](02_evaluate_workflow.md#running-evaluation). For the requirements in this example, open `output/example/document.docx` and compare the table, images and fonts with `generation_report.json` and `validation_report.json`. Keep the exit code and logs on failure.
 
 ## Common Failures
 
 - `missing guide file`: `WS` should point to the `workspace/` directory under the business root, not the business root itself.
-- TUI did not start automatically: Confirm you used `make ... run` and that `RUN_LOOP_ARGS` was not cleared.
-- Restoring old stages: This is historical `.ucagent` behavior; whether to clear history depends on whether the current run requires resuming.
-- Referenced file missing: Check if the workflow build spec incorrectly references future files as current references.
+- TUI did not start automatically: Confirm you used the Builder's `run` target and did not clear `RUN_LOOP_ARGS`.
+- Resuming old stages: `.ucagent` keeps prior state by default; clear history when you want a fresh run instead of resuming.
+- Missing referenced file: Check whether the workflow build spec mistakenly points to a future output file as an existing reference.
 - Repeated stage failures: First examine the Checker's accurate description in the TUI, then check the "Issues and Fixes" section of `workflow_implementation_plan.md`.
 
-## Ready-to-Use Sample Body Text
+## Ready-to-Use Sample Body Text {#sample-body}
 
 `input/test_input/content.md` may include:
 
@@ -148,18 +186,19 @@ This document explains the workspace, generation, evaluation, and incremental re
 ![Workflow Architecture](assets/architecture.png)
 ```
 
-`document_requirements.md` should specify A4 paper size, margins, heading hierarchy, Chinese font fallback, page numbers, table of contents, table styles, maximum image width, behavior when images are missing, and output filename. Images can be copied from a smaller screenshot in the document's `resource/` folder as a sample, but image-only provision without alternative text is not acceptable.
-
 ## tmux Startup and Viewing
 
-When another terminal is used for read-only observation:
+Start the build in tmux, then attach from another terminal in read-only mode:
 
 ```bash
-make WS=~/work/ucagent_tasks/docx/workspace session
+tmux new-session -s ucagent_workflow_builder -c "$HOME/work/UCAgent/examples/workflow_builder"
+# In tmux:
+make WS="$HOME/work/ucagent_tasks/docx/workspace" run
+# In another terminal:
 tmux attach -t ucagent_workflow_builder -r
 ```
 
-Read-only attach does not pass keystrokes to TUI. To stop, enter the writable session, run `shutdown` in UCAgent, and wait for actual process exit. `Ctrl+C` only cancels foreground work, and TUI `q` only detaches the view. Do not delete the tmux session directly and leave child processes or permission daemons running.
+A read-only attach will not forward keystrokes to the TUI. To stop the run, switch to the writable session, type `shutdown` in UCAgent, and wait for the process to exit. `Ctrl+C` only cancels foreground work, and `q` in the TUI only detaches the view—don't kill the tmux session directly and leave child processes or permission daemons behind.
 
 ## Stage Observation Table
 
@@ -167,10 +206,10 @@ Read-only attach does not pass keystrokes to TUI. To stop, enter the writable se
 | --- | --- | --- |
 | Tool calls continue to change, files increase | Normal execution | Continue supervision |
 | Same Checker fails 1–2 times with content changes | Agent is fixing | Do not intervene |
-| Same error repeats multiple times, no file changes | Likely contract or guide issue | Check Stage GuideDoc and Checker |
+| Same error repeats with no file changes | Likely a workflow rule or guide issue | Check the stage GuideDoc and Checker |
 | Automatic retry after model stream anomaly | External call interruption | Observe if retry recovers |
 | Full re-read immediately after compression | Context strategy issue | Limit reads and revise parent guide |
 
 ## Artifact Inspection Order
 
-After build completion, first verify that `workflow_implementation_plan.md` covers all stages and issue records. Then check whether tools and Checkers in `workflow_build.yaml` are more specific than the original user requirements. Subsequently verify public files in `workflow/`, config registration, developer documentation source analysis, and environment entry points. Only then run Make acceptance. This order avoids repeatedly running expensive checks when obvious design gaps exist.
+After the build finishes, check `workflow_implementation_plan.md` first to confirm it covers every stage and issue log, then verify that the tools and Checkers in `workflow_build.yaml` add concrete detail beyond the raw requirements. Next, review the public files in `workflow/`, config registrations, source analysis in the developer docs, and environment entry points before running Make acceptance checks. Checking the design first saves you from running expensive checks repeatedly when obvious gaps remain.

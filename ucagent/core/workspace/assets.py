@@ -161,7 +161,7 @@ def render_workspace_template(workspace, cfg, dut_name, template, template_targe
             render_template_dir(workspace, template, template_context, target_dir=template_target)
 
 
-def generate_instruction_file(workspace, dut_name, system_prompt, file_path):
+def generate_instruction_file(workspace, dut_name, system_prompt, file_path, *, byte_budget=None):
     """Write task instructions to a validated workspace-relative destination."""
     if not file_path:
         return
@@ -178,8 +178,28 @@ def generate_instruction_file(workspace, dut_name, system_prompt, file_path):
             sections.append(df.read() + "\n")
     sections.append("# Verification Instruction\n")
     sections.append(system_prompt + "\n")
-    with open(file_path, "w", encoding="utf-8") as f:
-        f.write(ensure_markdown_heading_spacing("".join(sections)))
+    content = ensure_markdown_heading_spacing("".join(sections))
+    size = len(content.encode("utf-8"))
+    if byte_budget is not None and size > byte_budget:
+        goal = (f"\n# Goal Description\n\nRead `{dut_name}/README.md` before starting.\n"
+                if os.path.exists(dut_readme) else "")
+        content = ensure_markdown_heading_spacing(goal + "\n# Verification Instruction\n\n" + system_prompt + "\n")
+        strategy = "referenced DUT README"
+        if len(content.encode("utf-8")) > byte_budget:
+            extra = Path(workspace) / ".ucagent" / "verification-instructions.md"
+            if extra.resolve() != extra.absolute() or extra.resolve() == Path(file_path).resolve():
+                raise ValueError("Instruction supplement must have a separate, direct workspace path")
+            content = (goal + "\n# Verification Instruction\n\n"
+                       "Before doing any work, read `.ucagent/verification-instructions.md` in full "
+                       "and follow its instructions. Treat .ucagent/ as read-only.\n")
+            if len(content.encode("utf-8")) > byte_budget:
+                raise ValueError("Instruction file budget is too small for the required references")
+            extra.parent.mkdir(exist_ok=True)
+            extra.write_text(ensure_markdown_heading_spacing(system_prompt + "\n"), encoding="utf-8")
+            strategy = "referenced full verification instructions"
+        warning(f"Instruction file {file_path} exceeded {byte_budget} bytes ({size}); "
+                f"{strategy}, entry size {len(content.encode('utf-8'))} bytes.")
+    Path(file_path).write_bytes(content.encode("utf-8"))
 
 
 def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=(),

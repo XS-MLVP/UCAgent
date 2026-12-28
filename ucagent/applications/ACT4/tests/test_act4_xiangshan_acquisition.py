@@ -1,5 +1,6 @@
 """Test upstream-first module selection and actual gap-generation orchestration boundaries."""
 
+import json
 from pathlib import Path
 import shutil
 from types import SimpleNamespace
@@ -121,7 +122,12 @@ def test_gap_generation_runs_existing_workflow_and_requires_completed_stages(har
         """Emulate command boundaries while preserving actual filesystem receipt checks."""
         calls.append(argv)
         log.write_text("fixture child process")
-        assert argv[1:6] == ["-m", "ucagent", f"act4:{workflow_name}", str(cwd), "H"]
+        assert argv[1:5] == ["-m", "ucagent", str(cwd), "H"]
+        assert cwd.name == f"task-1@H@act4@{workflow_name}"
+        assert json.loads((cwd / "handoff-request.json").read_text())["job"]["id"] == "G1"
+        assert json.loads((cwd / ".ucagent/workspace.json").read_text())["prepared"] is True
+        assert log == cwd / "workflow.log"
+        assert argv[argv.index("--application") + 1] == workflow_id
         assert "--exit-on-completion" in argv and "--loop" in argv
         assert "--mcp-server" in argv and "--mcp-server-no-file-tools" not in argv and "--mcp-server-port" in argv
         from ucagent import Config
@@ -138,10 +144,10 @@ def test_gap_generation_runs_existing_workflow_and_requires_completed_stages(har
         shutil.copytree(harness.framework, cwd / "riscv-arch-test")
         stages = {str(index): {"task": {"title": f"{index + 1}-{stage['name']}-fixture"}, "is_completed": outcome != "incomplete",
             "check_pass": True, "is_skipped": outcome == "skipped"} for index, stage in enumerate(workflow["stage"])}
-        info = {"all_completed": outcome != "incomplete", "DUT": "H", "workflow": workflow_id,
+        info = {"all_completed": outcome != "incomplete", "DUT": "H", "workflow_ref": workflow_id,
                 "stages_info": stages}
         if outcome == "wrong_workflow":
-            info["workflow"] = "act4:unrelated-workflow"
+            info["workflow_ref"] = "act4:unrelated-workflow"
         if outcome == "missing_stage":
             del stages['1']
         if outcome == "wrong_stage":

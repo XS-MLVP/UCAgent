@@ -1,7 +1,19 @@
 
 # 最终设计报告
 
-最终报告只总结 Check/Complete 从全部完整、功能通过的 accepted 版本中选出的 best 源码和 PPA。不得把 rejected candidate 写成最终版本。终止状态后的 Complete 还会执行一次最终全量一致性门禁：从 `{OUT}/tests/test_{DUT}_*.py` 收集唯一 TC 集合，用同一组文件分别运行 Python reference 和最新 RTL；两边每个节点都必须通过，且最终 RTL 的 `uc_test_report/toffee_report.json` 必须覆盖完整集合。机器收据写入 `{OUT}/reports/{DUT}_final_all_tc_validation.json`，其中保存两边的节点、状态、测试源哈希以及最终 Toffee 报告哈希。终止状态后的 Check 会生成 `{OUT}/{DUT}_performance_curve.json`：该文件按连续 `version`（base 为 0，随后每次候选递增 1）保留所有评估版本的 accepted/rejected/omitted 状态；只有具备完整功能、性能和 PPA 证据的版本才包含指标曲线点。功能或 PPA 证据不完整的 candidate 同时记录在 `omitted_iterations` 和连续版本表中，不得伪造曲线点或手工编辑曲线 JSON。`{OUT}/reports/ppa/iterations/iteration-XXX.json` 对每个版本都存在并使用同一个编号。`{OUT}/{DUT}_ppa_dashboard.html` 由工作流模板预置，浏览器直接绘制响应式曲线，不再维护一份可能与数据分离的 SVG 文件。
+最终报告只总结从全部完整、功能通过的 accepted 版本中选出的最佳源码和 PPA。`ppa_result_artifacts` 的
+Check/Complete 生成 `{OUT}/{DUT}_performance_curve.json`：版本编号连续（base 为 0），完整的
+accepted/rejected 版本包含指标点；证据不完整的候选仍列在版本表和 `omitted_iterations`，不补写虚构指标。
+`{OUT}/reports/ppa/iterations/iteration-XXX.json` 与版本编号对应。浏览器看板位于
+`{OUT}/{DUT}_ppa_dashboard.html`。
+
+最终交付阶段的 Check/Complete 从 `{OUT}/tests/test_{DUT}_*.py` 收集同一套单元测试，通过受管
+pytest 分别验证 Python reference 和最终 RTL。两边必须有相同的精确节点集合，且每个节点都通过。
+工作区根目录下的 `uc_test_report/toffee_report.json` 保存最终 RTL 的用例结果投影；两个实现各有一份
+快照 `{OUT}/reports/design_with_ppa/{backend}_toffee_report.json`。同次运行生成的
+`uc_test_report/index.html` 展示最终 RTL 的精确节点、结果和各阶段状态。门禁通过后，机器收据
+`{OUT}/reports/{DUT}_final_all_tc_validation.json` 保存两边的节点、状态、测试源与报告哈希。
+最终执行的 Python 源文件集合必须与最佳 accepted ledger 的源哈希相同；增加或修改测试后须重建基线、性能与 PPA 证据。
 
 `design_summary` fenced YAML 只记录公开交付身份、停止原因、最少/最大配置轮数、连续无改善计数、接受门禁保护的指标类别（`no_regression_metrics`，默认 `[performance, timing]`）、最佳版本和报告路径。正文必须给出功能覆盖、base 到 final 的指标变化、被拒候选、未满足风险和复现方式，并用相对 Markdown 链接打开同目录看板。方向归一化定义为：`max` 指标使用 `(current - base) / abs(base) * 100`，`min` 指标使用 `(base - current) / abs(base) * 100`；正值表示改善。非零 current 遇到零 base 时 JSON 使用 `null` 和 `zero_baseline`，不生成 NaN 或 Infinity。曲线中的单一 `ppa.selection_score` 以 base 为 1.0，使用 `timing_efficiency^w_t * area_efficiency^w_a * power_efficiency^w_p`（指数由 `design_with_ppa.score_weights` 配置，默认各 1.0；自定义性能指标不设权重，性能维度只由 frequency/critical delay 体现），越大越好，只是 accepted 版本上的诊断排名：交付的 best 版本由保护类别上的 Pareto 支配选择确定（curve 的顶层 `best_iteration` 与 `iterations[].best` 标记），当未保护类别（如面积/功耗）回退换得保护类别改善时，score 最大值可以与交付 best 不同，这属于合法分歧而非证据不一致。rejected 版本的诊断 score 不具备任何资格。接受门禁为：`no_regression_metrics` 列出的指标类别中任何指标不得相对上一 accepted 版本回退，且至少一项主要指标严格改善。
 
@@ -67,9 +79,10 @@ design_summary:
 
 ## 最终全量 TC 收据示例
 
-Complete 生成的 `{OUT}/reports/{DUT}_final_all_tc_validation.json` 必须记录同一套
+最终门禁通过后生成的 `{OUT}/reports/{DUT}_final_all_tc_validation.json` 必须记录同一套
 pytest 节点在两个 backend 的结果。以下是完整的最小通过结构；`test_cases` 顺序按节点
-字典序稳定保存，RTL 条目指向最后一次生成的原始 Toffee JSON。
+字典序稳定保存，两个实现各用自己的 `snapshot_path`，工作区根目录的 `report_path` 最终保留的是
+RTL 投影。`html_path` 是最终门禁要求的用例报告路径。
 
 ```json
 {

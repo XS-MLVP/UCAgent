@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from ucagent import Config, load_runtime_config
-from toffee_ut.paths import local_path
+from toffee_ut.workspace.paths import local_path
 from toffee_ut.tools import UTBatchWrite
 
 

@@ -1,8 +1,9 @@
+
 # Workflow Evaluation Control
 
 This package owns the fixed `eval/*.json` and `res/*.json` contracts used by the
 split evaluation workflows. `StructuredJsonStore` provides initialization,
-validation, record CRUD, optimistic revisions, atomic writes under
+validation, record CRUD, optimistic revisions, atomic updates using temporary files under
 `tmp/json_store/`, mutation auditing, runtime request selection, and summary
 aggregation. Agents must use the tool. Users can use the review CLI instead of
 hand-writing `eval/user_suggestions.json` or `eval/approvals.json`.
@@ -15,25 +16,30 @@ accepts candidates only from the current
 `eval/approvals.json`, and requires every file mapping to cite its authorizing
 approval ids and a concrete rationale. It deploys paths relative to the
 generated workflow and appends per-file approval links and hashes to
-`eval/applied_changes.json`. A deployed finding remains
-`fix_applied_pending_recheck` until its evaluator runs again.
+`eval/applied_changes.json`. The final incremental stage audits the deployed
+`workflow/` and runs `make check` there. It stores command receipts under the
+run's `checks/` directory. Once that check and the affected tests pass and the
+issue no longer reproduces in the audit, mark it `fix_applied_pending_recheck`
+until its evaluator runs again.
 
-The legacy YAML control classes remain import-compatible for old configurations,
-but the current `eval_*.yaml` and `inc.yaml` workflows use JSON reports.
-
-CLI examples:
+From the repository root, use the default workspace as follows:
 
 ```bash
+WS="$PWD/examples/workflow_builder/workspace"
 python -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$WS" initialize
 python -m examples.workflow_builder.tools.workflow_evaluation_control.cli --workspace "$WS" validate
-make eval-list WS="$WS"
-make eval-review WS="$WS"
-make eval-approve WS="$WS" ID=flow/finding-id REASON="accept this bounded change"
-make eval-reject WS="$WS" ID=flow/finding-id REASON="the cited behavior is intentional"
-make eval-defer WS="$WS" ID=flow/finding-id REASON="needs domain-owner review"
-make eval-suggest WS="$WS" TITLE="Tighten timeout" \
+make -C examples/workflow_builder eval-list WS="$WS"
+make -C examples/workflow_builder eval-review WS="$WS"
+make -C examples/workflow_builder eval-suggest WS="$WS" TITLE="Tighten timeout" \
   DESCRIPTION="Detect logs without stage progress." PRIORITY=high
-make eval-ui WS="$WS"
+make -C examples/workflow_builder eval-ui WS="$WS"
+```
+
+To make a direct decision, set `REVIEW_ID` to an exact ID from `eval-list`. Choose one of `eval-approve`, `eval-reject`, or `eval-defer` and supply the reason. For example:
+
+```bash
+make -C examples/workflow_builder eval-approve WS="$WS" \
+  ID="${REVIEW_ID:?Set REVIEW_ID from eval-list}" REASON="accept this bounded change"
 ```
 
 The graphical console is available at `http://127.0.0.1:8765` by default. It
@@ -84,7 +90,9 @@ current SHA256, distinguishes verified, drifted, missing, and superseded
 targets, and presents the run, batch, attempt, approval provenance, and version chain.
 Deployment review is not an overwrite gate: while the originating finding approval
 remains current, the incremental workflow may create successive attempts until
-`make check` succeeds.
+`make check` succeeds, with no fixed retry limit. A failure outside the approved
+scope or an external execution block ends the run with a `failed` or `blocked`
+report. This does not roll back deployments that already succeeded.
 
 Before each new deployment, the deployer archives the displaced target under
 `tmp/inc_runs/<run_id>/history/<change_id>/before/` and stores its path and SHA256 beside
@@ -92,9 +100,9 @@ the applied file record. The repair view can restore or delete that archive.
 Restore first archives the current target and appends a new `operation=restore`
 entry, so rollback does not destroy the version being displaced. Delete removes
 only the archived file and retains its hash, deletion time, and user reason.
-Deployments created before this history feature correctly show no prior version;
-their old bytes cannot be reconstructed from a SHA256. Normal `make clean` and
-later incremental runs preserve `tmp/inc_runs/` and legacy `tmp/change_history/`;
+Before a restore, the displaced version is backed up under `tmp/change_history/`,
+which also contains earlier archives. Normal `make clean` and later incremental
+runs preserve both `tmp/inc_runs/` and `tmp/change_history/`;
 recoverable versions are removed only through an explicit version-management action.
 
 New report runs use `contract_version=2`. Their evaluator-specific mandatory

@@ -1,7 +1,7 @@
 
 # 定制工具
 
-工具提供 Agent 执行任务所需的能力，例如解析文件、统计数据、运行仿真或访问领域服务。推荐继承 `UCTool`，获得调用计数、超时、进度反馈和 MCP 转换支持；验收规则放在 [Checker](07_checkers.md) 中。
+工具让 Agent 能解析文件、统计数据、运行仿真或访问领域服务。继承 `UCTool` 可获得调用计数、超时、进度反馈和 MCP 转换支持；产物的验收规则放在 [Checker](07_checkers.md) 中。
 
 ## 一个可运行的工具
 
@@ -43,11 +43,11 @@ ex_tools:
   - my_tools.HelloTool
 ```
 
-临时注册可以使用 `--ex-tools my_tools.HelloTool`。配置和 CLI 中的外部工具都会被装配；配置文件之间的 `ex_tools` 列表仍遵循整体替换规则。工具类或工厂需要支持零参调用。
+临时注册可以使用 `--ex-tools my_tools.HelloTool`。配置和 CLI 传入的外部工具会合并装配；而不同配置文件层之间的 `ex_tools` 列表仍遵循整体替换规则。工具类或工厂需要支持零参调用。
 
-内置短名从 `ucagent.core.tools` 导出，目前通过 `ucagent/core/tools/__init__.py` 的延迟导出映射维护。项目工具通常使用完整模块路径即可。需要运行时上下文、包内资源或独立分发时，使用[插件](09_plugins.md)。
+内置短名由 `ucagent.core.tools` 导出（当前通过 `ucagent/core/tools/__init__.py` 的延迟导出映射维护）。项目自定义工具通常写完整模块路径即可；需要运行期上下文、包内资源或独立分发时，再使用[插件](09_plugins.md)。
 
-本地测试：
+在 `my_tools` 可导入的环境中运行以下单元测试，验证本地调用和 MCP 转换：
 
 ```python
 from my_tools import HelloTool
@@ -59,11 +59,16 @@ mcp_tool = to_mcp_tool(tool)
 assert mcp_tool.name == "Hello"
 ```
 
-启动后可以用 `tool_list` 查看工具，用 `tool_invoke Hello {"who":"UCAgent"}` 调用。
+启动配置了该工具的任务后，可在 Console 或 TUI 中查看和调用它：
+
+```text
+tool_list Hello
+tool_invoke Hello {"who":"UCAgent"}
+```
 
 ## 文件路径与权限
 
-文件工具应使用 `BaseReadWrite` 的路径和权限校验，避免依赖进程当前目录或直接对用户输入调用 `os.path.abspath()`：
+文件工具应以任务工作区为根目录，用 `BaseReadWrite` 校验路径和权限：
 
 ```python
 """Example workspace-aware text statistics tool."""
@@ -99,21 +104,21 @@ class TextLength(UCTool, BaseReadWrite):
         return {"path": path, "characters": len(text)}
 ```
 
-上例还需要初始化工作区上下文，不能直接作为零参 `ex_tools` 使用。独立测试时，先执行 `tool = TextLength()`，再调用 `tool.init_base_rw(workspace, write_dirs=[], un_write_dirs=[])`。正式扩展推荐通过[插件工具工厂](09_plugins.md)接收 workspace 和读写策略并完成初始化；普通 `ex_tools` 装配器不会自动注入这些值。
+`TextLength` 使用前需要工作区上下文。独立测试时，先执行 `tool = TextLength()`，再用已有的工作区路径调用 `tool.init_base_rw(workspace, write_dirs=[], un_write_dirs=[])`。接入工作流时，通过[插件工具工厂](09_plugins.md)取得工作区和读写策略并完成初始化；`ex_tools` 不会自动注入这些值。
 
-`get_real_path` 解析工作区路径；`check_file` 检查文件并返回 `(ok, error, real_path)`。写入工具要使用 `check_file(path, for_write=True, allow_missing=True)`，同时处理父目录、已有文件和失败回滚。不要绕过配置的可写/禁止写入目录。
+`get_real_path` 用于解析工作区相对路径；`check_file` 校验路径并返回 `(ok, error, real_path)`。写入类工具通过 `for_write=True` 应用目录写入策略，允许新建文件时再传 `allow_missing=True`。路径校验本身不会创建文件，工具还需自行处理父目录创建、已有文件及失败回滚。
 
 ## 通过 MCP 暴露
 
-`to_mcp_tool` 要求 `args_schema` 是 Pydantic `BaseModel`，不支持 LangChain injected arguments。加入外部工具列表后，工具会随 UCAgent 的 MCP Server 暴露：
+`to_mcp_tool` 要求 `args_schema` 是 Pydantic `BaseModel` 的子类，且不支持 LangChain 的注入参数。single 模式的 MCP 服务会暴露工作流中已注册且符合工具筛选配置的外部工具：
 
 - `--mcp-server`：包含文件操作工具组。
-- `--mcp-server-no-file-tools`：省略该组；基础 `ReadTextFile` 和外部工具仍会暴露，因此自定义工具必须自行遵守权限。
-- 默认端点：`http://127.0.0.1:5000/mcp`，地址由 MCP host/port 参数控制。
+- `--mcp-server-no-file-tools`：省略该组。基础 `ReadTextFile`、外部工具和启用的 `RunSkillScript` 仍可能可用。自定义工具和脚本必须自行检查读写范围。
+- 默认端点：`http://127.0.0.1:5000/mcp`，可用 `--mcp-server-host`、`--mcp-server-port` 更改。
 
 控制台也可以执行 `start_mcp_server [host] [port]`。只有工作流不要求被省略的工具时，才能使用 `--mcp-server-no-file-tools` 或 `start_mcp_server --no-file-ops [host] [port]`；校验规则见 [MCP 接入](../01_start/03_mcp_mode.md)。
 
-下面使用随 UCAgent 依赖安装的 MCP SDK，无需另装 `fastmcp` 客户端包：
+为已注册 `Hello` 的任务启动 MCP 服务后，用随 UCAgent 安装的 MCP SDK 连接：
 
 ```python
 """Call the Hello tool on a running UCAgent MCP server."""
@@ -138,7 +143,9 @@ if __name__ == "__main__":
 
 ## 长任务与排查
 
-长任务可以在 `_run` 中调用 `self.put_alive_data(message)` 报告进度。MCP 调用需要日志推送时，可启用 `sync_block_log_to_client`。UCAgent 默认工具超时来自 `setting.yaml` 的 `common.agent.call_time_out`；客户端还需配置足够的调用超时。
+通过 MCP 调用且带有 `Context` 时，工具可在 `_run` 中调用 `self.put_alive_data(message)` 上报进度；构造时设置 `sync_block_log_to_client=True` 还可向客户端推送日志。本地直接调用和 LangChain 调用不一定具备该上下文，重要结果仍应通过返回值或产物文件交付。
+
+`common.agent.call_time_out` 控制默认的单次调用超时预算。MCP 超时会发出取消信号，但无法强制打断同步执行的 `_run`。耗时循环应定期检查 `self.is_force_exit()`，并为子进程和网络请求单独设置超时及清理逻辑。
 
 工具未出现时，先检查模块导入、零参构造、`ex_tools`、忽略列表和 `args_schema`；调用失败时，再检查输入路径、权限、依赖和超时。测试应覆盖成功、缺文件、非法路径和错误输入，且验证本地调用与 MCP 转换。
 

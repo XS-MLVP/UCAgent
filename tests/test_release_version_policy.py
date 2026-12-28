@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / ".github/scripts/version_policy.py"
@@ -184,3 +185,39 @@ def test_first_semver_tag_collision_is_rejected(repo, tmp_path):
     git(repo, "switch", "-q", "main")
     result = policy(repo, "next", target, response)
     assert result.returncode == 1 and "already exists outside" in result.stderr
+
+
+def test_each_tagged_release_builds_both_handbooks_before_one_release_writer():
+    """Package releases, docs-only refreshes and release uploads share the tagged PDFs."""
+    workflows = Path(__file__).resolve().parents[1] / ".github/workflows"
+    release = yaml.load((workflows / "release.yml").read_text(), Loader=yaml.BaseLoader)
+    pdf = yaml.load((workflows / "build-pandoc.yml").read_text(), Loader=yaml.BaseLoader)
+    jobs = release["jobs"]
+
+    build = jobs["build-pandoc"]
+    assert build["uses"] == "./.github/workflows/build-pandoc.yml"
+    assert "if" not in build
+    assert build["with"]["ref"] == "${{ needs.resolve-release-tag.outputs.commit }}"
+
+    docs = jobs["build-docs"]
+    assert docs["needs"] == "resolve-release-tag"
+    assert docs["if"] == "needs.resolve-release-tag.outputs.publish_pypi == 'false'"
+
+    publish = jobs["publish-release"]
+    assert publish["needs"] == ["resolve-release-tag", "build-pandoc", "pypi", "build-docs"]
+    assert "needs.build-pandoc.result == 'success'" in publish["if"]
+    assert "needs.pypi.result == 'success'" in publish["if"]
+    assert "needs.build-docs.result == 'success'" in publish["if"]
+    assert "build-pandoc" in jobs["pypi"]["needs"]
+    script = next(step["run"] for step in publish["steps"] if step.get("name") == "Publish the tagged release")
+    assert "pdfs=(pdfs/ucagent-user-guide.pdf pdfs/ucagent-developer-guide.pdf)" in script
+    assert 'gh release upload "$TAG" "${assets[@]}" --clobber' in script
+    assert 'gh release create "$TAG" "${assets[@]}" --verify-tag' in script
+    assert "--generate-notes" in script and "**UCAgent 中文手册 PDF**" in script
+
+    artifact = next(step["with"] for step in pdf["jobs"]["build"]["steps"]
+                    if step.get("uses", "").startswith("actions/upload-artifact@"))
+    assert artifact["name"] == "ucagent-doc"
+    assert "ucagent-user-guide.pdf" in artifact["path"]
+    assert "ucagent-developer-guide.pdf" in artifact["path"]
+    assert artifact["if-no-files-found"] == "error"

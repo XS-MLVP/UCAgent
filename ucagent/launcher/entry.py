@@ -3,7 +3,9 @@
 """Public CLI entrypoint, launch orchestration, error presentation and exit codes."""
 
 from ucagent.launcher.plan import LaunchRequest
+import io
 import os
+import stat
 import sys
 import traceback
 from typing import Any
@@ -24,10 +26,10 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
     """Dispatch management requests and task launches."""
     args = get_args(argv)
     subcommand = getattr(args, "subcommand", None)
-    if subcommand == "clean-project":
-        from ucagent.util.workspace_cleanup import clean_project
+    if subcommand == "clean-workspace":
+        from ucagent.util.workspace_cleanup import clean_workspace
         try:
-            removed = clean_project(args.workspace)
+            removed = clean_workspace(args.workspace)
         except (OSError, ValueError, RuntimeError) as error:
             info(f"Cleanup refused or failed: {error}")
             return 1
@@ -35,7 +37,7 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         return True
     if subcommand == "attach":
         from ucagent.interfaces.cli.attach import attach
-        return attach(args.session_dir, args.agent)
+        return attach(args.workspace, args.agent, args.sub, args.execution)
     if subcommand == "prepare-workspace":
         from ucagent.launcher.prepare_workspace import prepare_workflow_workspace
         options = vars(args).copy()
@@ -43,7 +45,6 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         target = prepare_workflow_workspace(**options)
         info(f"Prepared workspace: {target}")
         return
-
     if run_management_commands(args):
         return True
 
@@ -104,8 +105,29 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
             LAUNCH_CONFIG.reset(context_token)
 
 
+class _MasterDiagnosticPipe(io.FileIO):
+    """Keep a managed Super alive when the Master reading its diagnostic tail exits."""
+
+    def write(self, data):
+        """Detach a disconnected diagnostic sink without affecting runtime events or task logs."""
+        try:
+            return super().write(data)
+        except BrokenPipeError:
+            # The new Master has no reader for this pipe. Redirect future writes, including flushes.
+            with open(os.devnull, "wb") as sink:
+                os.dup2(sink.fileno(), self.fileno())
+            return len(data)
+
+
 def main() -> None:
     """Main entry point with exception handling."""
+    if "UCAGENT_LAUNCH_CONFIG_FD" in os.environ:
+        for name in ("stdout", "stderr"):
+            stream = getattr(sys, name)
+            if stat.S_ISFIFO(os.fstat(stream.fileno()).st_mode):
+                pipe = _MasterDiagnosticPipe(stream.fileno(), "wb", closefd=False)
+                setattr(sys, name, io.TextIOWrapper(pipe, encoding=stream.encoding, errors=stream.errors,
+                                                   write_through=True))
     try:
         result = run()
         if result is True:

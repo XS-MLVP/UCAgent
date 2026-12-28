@@ -193,7 +193,7 @@ def test_generic_workflow_preserves_output_lifecycle_guard(tmp_path: Path) -> No
         )
 
 
-def test_generic_capture_signs_input_and_ports(
+def test_generic_capture_records_input_and_ports(
     generic_workspace: Path, generic_command: RTL2SpecCommand
 ) -> None:
     """Capture a non-XiangShan module without requiring an HDL build tool."""
@@ -211,10 +211,24 @@ def test_generic_capture_signs_input_and_ports(
     assert (generic_workspace / "outputs/evidence/ports.csv").is_file()
 
 
+@pytest.mark.parametrize('extra', ['xiangshan_commit', 'other_inputs'])
+def test_generic_manifest_cannot_expand_scope_to_xiangshan(generic_workspace, generic_command, extra):
+    """Unrelated project metadata must not make a tracked external source a generic input."""
+    from rtl2spec.generic_evidence import validate_generic_evidence
+
+    assert generic_command._run('generic_evidence', 'GenericBlock', config='Generic')['ok']
+    path = generic_workspace / 'outputs/evidence/manifest.json'
+    manifest = json.loads(path.read_bytes())
+    manifest[extra] = 'other-project'
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match='generic schema'):
+        validate_generic_evidence(generic_workspace, 'GenericBlock', 'Generic')
+
+
 def test_generic_related_source_is_hashed_and_reported(
     generic_workspace: Path, generic_command: RTL2SpecCommand
 ) -> None:
-    """Record an input file by relative path and retain its signed hash."""
+    """Record an input file by relative path and retain its content hash."""
 
     assert generic_command._run(
         "generic_evidence", "GenericBlock", config="Generic"
@@ -440,7 +454,7 @@ endmodule
     ],
 )
 def test_generic_ports_reject_malformed_conditionals(directives: str, error: str) -> None:
-    """Malformed directives must fail instead of signing an inferred port set."""
+    """Malformed directives must fail instead of publishing an inferred port set."""
 
     with pytest.raises(ValueError, match=error):
         parse_generic_ports(directives + "module X(input clk); endmodule\n", "X")

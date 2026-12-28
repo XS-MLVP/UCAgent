@@ -36,20 +36,20 @@ class HookMessageAction(argparse.Action):
 
     def __call__(self, parser, namespace, values, option_string=None):
         """Execute the requested management action and report its exit status."""
-        import ucagent.util.functions as fc
+        from ucagent.util.functions import get_ucagent_hook_msg
+        from ucagent.util.progress import read_progress, runtime_progress_path
         # Hook stdout is a protocol response; config-loading logs must not enter it.
         with redirect_stdout(io.StringIO()):
             success, continue_msg, stop_msg = get_interaction_messages(values[0])
             msg = ""
             status_data = {}
             if success:
-                msg = fc.get_ucagent_hook_msg(
+                status_data = read_progress(runtime_progress_path("."))
+                msg = get_ucagent_hook_msg(
                     msg_continue=continue_msg, msg_cmp=stop_msg, msg_exit=stop_msg,
                     msg_init=continue_msg, msg_wait_hm="", workspace=".",
-                    need_agent_exit=self.need_agent_exit,
+                    need_agent_exit=self.need_agent_exit, status_data=status_data,
                 )
-                if not msg:
-                    status_data = fc.load_ucagent_info(".")
         if not success:
             parser.exit(1)
         if msg:

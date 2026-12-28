@@ -315,13 +315,13 @@ def multi_log_settings():
     return files if len(files) == 2 else {}
 
 
-def close_worker_logs(worker_id, attempt):
-    """Release actor-owned file descriptors after worker execution drains."""
+def close_sub_logs(sub_id, attempt):
+    """Release actor-owned file descriptors after sub execution drains."""
     for logger in (get_log_logger(), get_msg_logger()):
         if logger is not None:
             for handler in logger.handlers:
                 if isinstance(handler, AgentFileHandler):
-                    handler.close_worker(worker_id, attempt)
+                    handler.close_sub(sub_id, attempt)
 
 
 def write_event_log(text, *, view, level=None):

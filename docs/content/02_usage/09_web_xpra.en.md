@@ -3,13 +3,13 @@
 
 The CMD WebUI can display server-side graphical applications in the browser via Xpra, or run interactive commands through a graphical terminal. The **Xpra** button on the Agent Dashboard opens the session management page; clicking **Create session** opens the creation dialog; the **Open** link for each session directly opens the application display page. The display page uses the UCAgent interface, reusing the protocol and rendering libraries of the official HTML5 client, and no longer displays the official connection form.
 
-Sessions belong to the CMD service that created them. They do not discover, take over, or delete Xpra sessions started by other users or services on the same machine. Web Terminal, Web Console, and Xpra use independent connections and can run simultaneously.
+Sessions belong to the CMD service that created them. They do not discover, take over, or delete Xpra sessions started by other users or services on the same machine. Xpra connects independently and can run alongside either terminal mode started by the same Agent.
 
 ## Installation and Startup Requirements
 
-Install the Xpra server, X11 service support, a virtual display program (such as Xvfb), and the official `xpra-html5` client in the environment where the CMD service runs. Console mode also requires a graphical terminal, which defaults to `xterm`. Real integration verification uses Xpra 6.5.5 as the baseline.
+Install the Xpra server, X11 support, a virtual display program such as Xvfb, and the official [xpra-html5](https://github.com/Xpra-org/xpra-html5) client assets where the CMD service runs. Console mode also requires a graphical terminal, which defaults to `xterm`. The server must support `seamless` mode and HTML5 over a private Unix socket. Integration tests use the locally installed version.
 
-The CMD service and target applications can be deployed on Linux hosts or Docker containers that have the above dependencies. Users access the session management page and application display page via a browser. Direct connection and Master proxy access have been verified on macOS using Chrome and WebKit.
+The CMD service and applications can run on Linux hosts or Docker containers with these dependencies. Users open the session manager and display page in a browser. Browser regression tests support Chromium and WebKit and can also use an installed Chrome to test direct and Master-proxied access.
 
 The CMD service can still start if Xpra is missing, and other APIs remain available. The management page will display prompts indicating missing programs or resources. The `status` endpoint checks executables, versions, and explicitly configured resource paths; when actually creating a session, it further checks whether the server and HTML5 service can start.
 
@@ -19,13 +19,13 @@ Follow the CMD service's startup and authentication settings, for example, execu
 cmd_api_start --passwd your-password
 ```
 
-Access `http://127.0.0.1:8765/api/xpra/` directly, using the same Basic authentication as other CMD APIs. If the CMD service has no password configured, Xpra also allows passwordless access. HTML5 pages, resources, and WebSockets are also subject to this policy; passwords are not written into the connection URL. After entering the management page and completing CMD or Master login, clicking **Open** will automatically check access permissions and connect based on the session ID in the URL, without requiring re-entry of the Xpra host, port, username, or password. The session ID itself does not grant access permissions; unauthenticated new browsers must still complete the login for the current entry point first.
+Direct access to `http://127.0.0.1:8765/api/xpra/` uses the same HTTP Basic authentication as the other CMD APIs (when no password is set on the CMD service, Xpra also allows passwordless access). HTML5 pages, static assets, and WebSockets follow the same policy, and passwords never appear in connection URLs. After signing in to CMD or Master on the management page, clicking **Open** verifies access from the session ID in the URL and connects automatically without re-entering an Xpra host, port, username, or password—though an unauthenticated browser must still sign in at the entry point first.
 
-Some browsers do not include the page's Basic authentication header in the WebSocket handshake. Before each connection, the display page obtains a connection Cookie with a 5-minute validity period via an authenticated HTTP request; the Cookie uses HttpOnly, SameSite=Strict, and also uses Secure under HTTPS, and is only applicable to the WebSocket of the current session and current proxy path. It cannot be used to call management interfaces, nor can it be used by other sessions; once the connection is established, it will not be disconnected due to Cookie expiration, and it is automatically re-issued upon reconnection. Command-line WebSocket clients can still directly use Basic authentication.
+Because some browsers omit Basic auth headers during WebSocket handshakes, the display page fetches a 5-minute connection Cookie via an authenticated HTTP request before connecting. The Cookie is scoped with `HttpOnly`, `SameSite=Strict` (plus `Secure` over HTTPS) to the current session and proxy path: it cannot access management endpoints or other sessions, does not drop an active connection when it expires, and is automatically re-issued on reconnect. Command-line WebSocket clients can still authenticate directly with Basic auth.
 
 ## Configuration
 
-Place the following settings in the UCAgent configuration file; fields are read from the currently effective configuration, and the CMD service must be restarted after modifications:
+Place the following settings in the UCAgent configuration file. The CMD service uses the resolved configuration; restart the UCAgent process running CMD after editing the file:
 
 ```yaml
 cmd_api:
@@ -79,7 +79,7 @@ cmd_api:
 | `executable` | Xpra program name or executable file path |
 | `max_sessions` | Number of simultaneously active sessions, default 5; must be a positive integer |
 | `terminal_command` | List of startup arguments for the Console graphical terminal, followed by the appended application command and its arguments |
-| `html_dir` | Official HTML5 resource directory, must contain `index.html`; `null` uses Xpra's built-in resources |
+| `html_dir` | Official HTML5 asset directory; must contain `index.html`. With `null`, Xpra looks for the installed assets |
 | `startup_timeout` | Seconds to wait for the HTML5 service to be ready, must be a positive number |
 | `shutdown_timeout` | Seconds to wait for the associated Xpra to stop normally, forcibly reclaims after timeout |
 | `presets` | List of shortcut buttons for the creation form; `[]` hides all buttons. A custom list completely replaces the default list |
@@ -88,17 +88,18 @@ Xpra uses a private temporary directory and Unix socket, and does not open an ad
 
 ## Creation Shortcut Buttons and Code Agent
 
-The creation form provides **Terminal**, **Browser**, **Codex**, **OpenCode**, and **Qwen Code** shortcut buttons by default. Clicking **Create session** opens the creation dialog, which provides these shortcut buttons. Clicking a button completely fills in the name, mode, command, working directory, environment variables, and idle timeout; only after confirming or modifying the parameters and clicking **Create session** will the program start. The buttons themselves do not start sessions, nor do they occupy quota.
+Clicking **Create session** opens a dialog with five default shortcut buttons: **Terminal**, **Browser**, **Codex**, **OpenCode**, and **Qwen Code**. Clicking a button fills in the name, mode, command, working directory, environment variables, and idle timeout without launching a session or using quota; the program starts only after you review or adjust the fields and click **Create session**:
 
-**Terminal** uses Console mode to start `bash -l`, displaying an interactive shell through the configured graphical terminal; the command can be changed to installed shells such as `zsh -l`. **Browser** uses GUI mode to start `chromium --no-first-run --no-default-browser-check about:blank`; the command can be changed to the actual browser path or programs like Firefox. The browser runs in the environment where the CMD service is located, and the corresponding programs need to be installed there; the accessed network and files also come from that service environment.
+- **Terminal**: Starts `bash -l` in Console mode inside the configured graphical terminal (change the command to another installed shell such as `zsh -l` if needed).
+- **Browser**: Starts `chromium --no-first-run --no-default-browser-check about:blank` in GUI mode (or point it to another installed browser such as Firefox). Because the browser runs inside the CMD service environment, its binary, network, and files all come from that environment.
 
-Each `presets` entry includes required `label` (button text) and `command`; other fields are consistent with the creation interface: `name` defaults to an empty string, `mode` defaults to `gui`, `cwd` defaults to `.`, `env` defaults to `{}`, and `idle_timeout` defaults to `-1`. Code Agent presets should explicitly use `mode: console` to run the interactive interface through the configured graphical terminal. The command can be modified to the absolute path of the executable file, or parameters supported by that CLI can be appended; the working directory must still be located within the workspace.
+Each `presets` entry requires `label` (button text) and `command`; remaining fields match the creation API (`name` defaults to an empty string, `mode` to `gui`, `cwd` to `.`, `env` to `{}`, and `idle_timeout` to `-1`). Code Agent presets should set `mode: console` explicitly so their interactive UI runs in the graphical terminal. You can change `command` to an absolute executable path or append supported CLI flags, while keeping `cwd` inside the workspace.
 
-`codex`, `opencode`, and `qwen` must be installed in the **environment where the CMD service actually runs** and be findable via its PATH; if CMD runs in a container, CLI installations on the host machine will not automatically appear in the container. Presets use interactive startup commands; the CLI's own first-time login, model configuration, and authorization are still completed by that CLI. If the command is missing, the creation interface and page will prompt to install the program or correct the path.
+`codex`, `opencode`, and `qwen` must be installed and available on `PATH` in the **environment where the CMD service runs** (if CMD runs inside a container, host-side CLI installations are not visible inside it). Presets launch the interactive CLI directly, so initial login, model setup, and authorization still happen inside that CLI. Missing binaries trigger an install or path-fix prompt from the creation API and UI.
 
-Preset parameters are sent to the browser via the authenticated API for user viewing and editing. Do not put API keys, tokens, or passwords in preset commands or `env`; set the required credentials in the CMD runtime environment, and let child processes inherit them. Shortcut buttons do not modify the Code Agent's login configuration or approval options.
+Because preset fields are sent to the browser for display and editing, never place API keys, tokens, or passwords in preset commands or `env`—set credentials in the CMD runtime environment so child processes inherit them. Shortcut buttons leave each Code Agent's own login configuration and approval settings untouched.
 
-The preset list can still be read even if Xpra or the target CLI is missing. If the format is invalid, the page displays a configuration error, and the manual creation form remains available. Restart the CMD service after modifying the configuration.
+The preset list can still be read even if Xpra or the target CLI is missing. If the format is invalid, the page displays a configuration error, and the manual creation form remains available.
 
 ## API
 
@@ -140,7 +141,9 @@ Creating a Console session uses the same interface and fields, for example:
 }
 ```
 
-`command` is required; `mode` defaults to `gui`, `name` defaults to the startup program name, `cwd` defaults to the workspace root directory, and `env` defaults to an empty object. The working directory must exist and be located within the workspace; symbolic links cannot point to external directories.
+GUI and Console sessions require `command`. The default `mode` is `gui`. If `name` is empty, it uses the executable name (the configured graphical terminal in Console mode). `cwd` defaults to the workspace root and `env` to an empty object. The working directory must exist inside the workspace, including after resolving symlinks.
+
+The waveform viewer uses the same creation endpoint with `wave_meta` alone. The server uses the waveform metadata to launch the viewer without a `command` field.
 
 Commands are split into arguments by quotes and do not automatically interpret shell expressions. When pipes, redirections, or shell initialization are needed, explicitly submit `bash -lc 'your command'`. Console mode appends the split arguments after `terminal_command`; GUI mode directly starts the application.
 
@@ -148,31 +151,27 @@ Sessions include `id`, `name`, `mode`, `command`, `cwd`, `idle_timeout`, `status
 
 ## Coverage reports and Xpra
 
-Open the current UnitTest run's `uc_test_report/index.html` in the UCAgent workspace browser. The Verdi and UVS buttons open existing native coverage databases through Xpra. Install the corresponding viewer in the CMD service environment. Verilator line coverage opens directly from the report.
+Open `vendor-coverage.html` from `RunToffee` in the UCAgent workspace browser, then follow its native viewer link to `native-viewers.html`. The Verdi and UVS buttons start `verdi` and `uvd` via Xpra using the database paths recorded when the report was generated. The CMD service needs the corresponding executable and access to those absolute paths. Verilator line coverage is visible directly in `coverage.html`.
 
 ## Display Page Operations
 
-Clicking **Open** launches the application directly. The Console defaults to filling the available display area, while the GUI retains the application's own window size and adjustment capabilities. The top bar displays the actual connection status and provides **Reconnect**, **Full screen**, **Sessions**, **Exit**, and a window switch list; minimized applications can be restored via the window list.
+Clicking **Open** connects straight to the running application. Console sessions fill the available display area by default, while GUI sessions keep their own window dimensions and resize behavior. The top bar shows the live connection state and provides **Reconnect**, **Full screen**, **Sessions**, **Exit**, and a window switcher (including minimized windows).
 
-In the Console, drag the mouse to select text, then right-click to choose **Copy selection** to copy to the local clipboard; right-click to choose **Paste** to paste local clipboard text into the terminal. Support for `⌘C` / `⌘V` and `Ctrl+Shift+C` / `Ctrl+Shift+V` is also available; ordinary `Ctrl+C` remains for terminal interruption. Opening a menu does not change the current selection, and the copy button is unavailable when no text is selected.
-
-When the browser requires clipboard permissions, you must allow this visit. If standard HTTP, browser restrictions, or permission denial occur, a manual copy/paste window will open. You can also directly select **Paste text…**, perform the browser's paste operation in the local text box, and then click **Paste into terminal**. Content in the text box is not sent to the application before submission. Pasted text is sent as-is; newlines in the text may trigger terminal execution.
-
-In the Console, hold a modifier key (Shift, Control, Command, or Alt) and right-click; the right-click is still handed to the remote application for its own menu or mouse functions. Right-clicks in GUI mode are always handed to the remote application; local browser menus do not pop up in the application area. Top navigation and buttons retain the browser's right-click behavior.
-
-Clicking **Exit** and confirming will stop the application, delete the current session, and return to the session management page of the current entry; the current client will disconnect. During exit, automatic reconnection is paused; if it fails, the reason is displayed and retry is allowed. Closing the browser tab retains the application based on the idle timeout setting for that session.
-
-Refreshing the page re-verifies and automatically connects. In case of temporary disconnection, automatic retry occurs up to 5 times, displaying the retry progress. If the session is deleted, exited, or access is denied, the specific reason and operation prompt are displayed without redirecting to the official connection page. Clicking **Reconnect** manually initiates a new connection. The initial connection does not proactively read the local clipboard or request audio permissions; clipboard interactions are triggered by user copy/paste operations.
-
-Each session allows only one client control simultaneously. Newly opened display pages automatically preempt the original connection; the original page displays the **Session opened in another client** prompt and **Take back** button, stopping automatic reconnection. Clicking **Take back** reclaims the current page, and the other page receives the same prompt. Direct connection, Master task proxy, and agent proxy all adhere to this rule.
+- **Copy and paste (Console)**: Drag to select text, then right-click **Copy selection** to copy to your local clipboard (opening the menu preserves the selection, and Copy is disabled when nothing is selected) or **Paste** to paste into the terminal. `⌘C` / `⌘V` and `Ctrl+Shift+C` / `Ctrl+Shift+V` also work, leaving standard `Ctrl+C` for terminal interrupts. Grant clipboard permission if prompted; over plain HTTP or when blocked by browser policy, a manual copy/paste dialog opens instead. You can also choose **Paste text…**, paste into the local text box, and click **Paste into terminal** (nothing is sent until submission, and text is transmitted verbatim—so embedded newlines may execute commands).
+- **Right-click behavior**: In Console mode, holding a modifier key (`Shift`, `Control`, `Command`, or `Alt`) while right-clicking forwards the click to the remote application. In GUI mode, right-clicks inside the application canvas always go to the remote application with no browser context menu, while the top bar keeps normal browser right-click behavior.
+- **Exit, refresh, and reconnect**: Clicking **Exit** and confirming stops the application, deletes the session, disconnects the client, and returns to the session manager (auto-reconnect pauses during exit; errors let you retry). Closing a browser tab keeps the application running according to its `idle_timeout`. Refreshing re-authenticates and reconnects automatically; temporary drops retry up to 5 times with progress feedback, or you can click **Reconnect** manually. Deleted, exited, or unauthorized sessions display the exact reason and next step without redirecting to the upstream connection form. Initial connect never reads the clipboard or requests audio permissions—clipboard access happens only when you copy or paste.
+- **Single-client control**: Only one client can control a session at a time. Opening a second display page preempts the first; the displaced page stops auto-reconnecting and shows **Session opened in another client** with a **Take back** button to reclaim control. Direct connections, Master task proxies, and agent proxies all follow this rule.
 
 ## Lifecycle and Error Handling
 
 Status includes `starting`, `running`, `stopping`, `exited`, and `failed`. Sessions in starting, running, or stopping states occupy active quotas; exited or failed sessions do not occupy quotas but can still be viewed for logs or deleted.
 
-An `idle_timeout` can be set during creation, in integer seconds: `-1` (default) means no timeout, a positive integer means the application exits automatically if no connected client has been present for that many seconds; `0`, other negative numbers, non-integers, or values exceeding `4294967` are invalid. Timing starts when the session service is ready and no client is connected; it is cancelled upon client connection and restarted after the last client disconnects. The session does not timeout even without keyboard/mouse input while a client maintains the connection; polling the management page, viewing details, and loading resources do not count as client connections. New clients during preemption continue the session.
+You can set `idle_timeout` in integer seconds when creating a session:
 
-After idle timeout exit, an `exited` record is retained in the list for viewing logs and deletion; active quotas and process resources are released. With `-1`, closing the browser or losing network connection retains the application; with a finite timeout, it can be reopened before expiration. Upon application exit, the session ends; deleting the session, stopping the CMD service, or normally exiting UCAgent cleans up associated Xpra, child processes, and temporary resources. Old sessions are not restored after service restart.
+- `-1` (default) disables idle timeout; a positive integer exits the application automatically once no client has been connected for that many seconds (`0`, other negative values, non-integers, and values above `4294967` are invalid).
+- The timer starts when the session is ready with no connected clients, cancels when a client connects (new clients during preemption keep the session alive), and restarts after the last client disconnects. Connected sessions never time out for lack of keyboard/mouse activity, and management polling, detail views, or asset fetches do not count as client connections.
+
+After an idle-timeout exit, the session stays listed as `exited` so you can inspect logs or delete the entry, while its quota slot and process resources are freed. With `-1`, closing the browser or dropping the network keeps the app running; with a finite timeout, reopening before expiry resumes it. Deleting a session, stopping the CMD service, or exiting UCAgent normally cleans up all owned Xpra processes, child processes, and temporary directories; existing sessions are not restored across service restarts.
 
 Interface failures return structured diagnostics via `detail`:
 
@@ -207,9 +206,9 @@ When accessing via an existing Master CMD proxy, prepend `/task/{task_id}/cmd` o
 /agent/{agent_id}/cmd/api/xpra/sessions/{id}/view
 ```
 
-The management page, HTML5 resources, and WebSocket use the same proxy prefix. The browser uses Master authentication, providing corresponding credentials for the upstream CMD connection to Master. HTTPS pages automatically use WSS; when deployed behind an external reverse proxy, WebSocket Upgrade should continue to be allowed.
+The management page, HTML5 assets, and WebSocket use the same proxy prefix. The browser authenticates to Master, and Master supplies the child Agent's credentials to the upstream CMD service. HTTPS pages automatically use WSS; allow WebSocket Upgrade on any external reverse proxy.
 
-Agents update CMD proxy credentials to the connected Master via actual registration and heartbeat; Master uses these in memory for HTTP/WebSocket forwarding and does not return or save this password in the Agent list, details, or persisted Agent snapshots. Master credentials are restored by new heartbeats after Master restart.
+Agents send CMD proxy credentials to the connected Master during registration and heartbeats. Master keeps them in memory for HTTP/WebSocket forwarding, without including them in the Agent list, details, or persisted Agent snapshots. After Master restarts, new heartbeats restore the upstream CMD credentials.
 
 Existing terminals maintain an independent `/ws` service; Master maintains `/terminal/ws` and `/web-console/ws`. Xpra uses `/api/xpra/sessions/{id}/client/` under CMD; deleting, refreshing, or reconnecting Xpra does not take over the terminal connection nor terminate the terminal process.
 
@@ -221,4 +220,10 @@ In a Linux environment with the project's full dependencies, picker, Verilator, 
 UCAGENT_RUN_XPRA_INTEGRATION=1 python -m pytest -q tests/test_api_xpra_full_runtime.py
 ```
 
-The test first exports and compiles a real DUT package from Adder RTL using picker and Verilator, then loads the default verification workflow via the formal CLI, verifying coexistence of Web Terminal, Web Console modes, and CMD API/Xpra. It checks real Console command execution, terminal input/output, Master authentication proxy after actual heartbeat registration, GUI/Console session creation/deletion, and process cleanup after normal UCAgent exit. Web Terminal and Web Console for the same Agent follow the mutual exclusion limits of the CLI; tests can be run separately across multiple Agents. The test uses the project's built-in `blank` backend, does not initiate model requests, and does not replace Agent, Console, or workflow objects. This test is skipped unless explicitly enabled; standard unit tests do not require local Xpra server installation.
+The test builds a real DUT package from Adder RTL using Picker and Verilator, then loads the default workflow through the UCAgent CLI to verify CMD API and Xpra alongside both Web Terminal and Web Console modes—covering Console command execution, terminal I/O, authenticated Master proxying after heartbeat registration, GUI and Console session lifecycle, and process cleanup on clean exit.
+
+It uses the built-in `blank` backend without making model requests, and runs only when explicitly enabled; standard unit tests do not require a local Xpra server.
+
+## Live and archived workspaces
+
+On a running Sub, the initial directory and relative working directory are resolved inside its actual shared or isolated workspace. A Sub can access only its own attempt’s sessions. Its parent Super can manage all sessions it owns. Reopen Agents after a retry. From History, **Open copies in Xpra** creates a temporary directory containing only saved files or accepted, digest-verified artifacts. This does not launch a verification workflow. Changes in this directory are disposable. The viewer still runs local programs with the service account’s permissions. A working directory is not an OS sandbox. The serving Global or Master releases viewer processes and copies when it stops.

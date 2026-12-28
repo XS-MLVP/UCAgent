@@ -1620,7 +1620,7 @@ class TestBaseReadWrite(unittest.TestCase):
         """File validation must not create a missing path."""
         base = BaseReadWrite()
         base.init_base_rw(self.test_dir)
-        base.create_file = True
+        self.assertFalse(hasattr(base, "create_file"))
 
         success, msg, real_path = base.check_file(
             "new_file.txt", allow_missing=True

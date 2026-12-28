@@ -1,15 +1,15 @@
 
 # AI agent 执行指南
 
-本文供接收 README 一句话任务的 AI agent 使用。你的职责是准备启动条件、实际调用 UCAgent、
-跟踪任务并交付结果，不是绕过 UCAgent 的阶段和检查自行写一套资产后宣称工作流完成。
+本文供接收 README 一句话任务的 AI agent 使用。准备启动条件，调用 UCAgent 完成各阶段和检查，
+跟踪任务并交付结果。
 
 ## 1. 解析用户请求
 
 从用户的话中取得工作流、目标、工作区和输入来源。先定位当前 UCAgent 仓库，所有相对路径都转换为
 明确的实际路径；不要假定终端当前目录就是仓库根目录。
 
-| 工作流 | 目标 | 默认输出目录 | 详细说明 |
+| 工作流 | 目标 | 示例输出目录 | 详细说明 |
 | --- | --- | --- | --- |
 | `privileged-suite-generation` | Test Suite | `act4_assets` | [场景型生成](generation.md) |
 | `unprivileged-suite-generation` | Test Suite | `act4_assets` | [表驱动指令生成](generation.md#非特权指令生成) |
@@ -18,7 +18,7 @@
 两个生成工作流的目标必须取自 [Test Suite 目录](test-suites.md)，使用代码格式的标识并精确匹配大小写。
 CLI 标识不是原生文件名；组合目标需保留完整范围。生成路线按是否需要 trap 或非规则状态序列选择，
 不能仅凭扩展名称判断；发现用户指定的路线不适合时，解释原因并确认切换，不擅自缩减测试内容。
-香山目标不受该目录限制，但交付的是整核架构测试资产，不是独立微架构模块的接口级 UT。
+香山模块名不受该目录限制；交付资产在整核 SimTop 上运行，不能直接用于独立微架构模块的接口级单元测试。
 
 生成流程先按 [配置指南](run-configuration.md) 创建或复用运行 YAML，落实每类来源与处理策略。
 默认改进上游的四类套件资产，整类缺失时生成；五类共享输入只修复有证据的缺陷。不要求用户预先填写源文件清单或命令。香山仍使用其独立输入配置。
@@ -29,12 +29,13 @@ CLI 标识不是原生文件名；组合目标需保留完整范围。生成路�
 外层 agent 负责启动和观察，UCAgent 调用 Codex CLI 推进内部阶段。因此即使用 OpenCode 发起任务，
 也必须先确认 Codex CLI 在 UCAgent 的 PATH 中可用，并已配置可用的模型访问。
 
-需要 Python 3.11+、UCAgent `>=2.0.0,<3.0.0`、UCAgent-ACT4 及 Git。优先复用已有兼容 Python 环境，
+需要 Python 3.11+、兼容的 UCAgent、可发现的 `act4` 应用及 Git。优先复用已有兼容 Python 环境，
 缺失时在专用虚拟环境中安装；不要为了执行任务替换系统 Python 或直接升级全局环境。
 按[安装与首次运行](quickstart.md)选择 pip 或源码安装；已有兼容安装时不重复安装。
 在选定 Python 环境内检查应用、启动命令和模型后端：
 
 ```bash
+ucagent --version
 ucagent --list-apps
 ucagent --validate-plugin act4
 command -v act4-run act4-status
@@ -53,7 +54,7 @@ codex --version
 
 ## 3. 实际启动 UCAgent
 
-生成任务使用统一入口，不再拼接环境变量：
+生成任务使用统一配置。先按[启动和复用](run-configuration.md#启动和复用)检查启动器与核心的 CLI 是否匹配，再运行：
 
 ```bash
 act4-run /absolute/path/run.yaml --print-command
@@ -62,7 +63,7 @@ act4-run /absolute/path/run.yaml
 
 启动器设置 Codex、MCP、自动循环、完成退出和配置中的端口/Skill 开关。
 必须实际运行，打印命令或创建 YAML 不算已执行工作。香山按 [独立指南](xiangshan.md) 启动。
-将进程放在可持续跟踪的终端任务或后台会话中，记录实际命令、工作区、进程/会话标识和日志位置。
+将进程放在可持续跟踪的终端任务或后台会话中，记录实际命令、运行根目录、编号任务目录、进程/会话标识和日志位置。生成任务的实际目录以正式启动时显示的 `configuration.workspace` 为准。
 不要因单次终端调用的等待时间到期而另开重复任务。需要保留启动日志时，放在工作区的运行资料目录，
 不要混入最终交付压缩包。
 
@@ -75,7 +76,7 @@ act4-run /absolute/path/run.yaml
 
 ## 4. 跟踪、恢复和完成判定
 
-- 用 `act4-status <工作区>` 查看阶段、审查批次和最近正式 Check/Complete，结合最新日志区分正常长任务、等待输入、模型失败、阶段验证失败与已完成。字段说明见[读取运行进度](run-configuration.md#读取运行进度)。
+- 两个生成工作流用 `act4-status <工作区>` 查看阶段、审查批次及最近正式 Check/Complete；字段说明见[读取运行进度](run-configuration.md#读取运行进度)。香山直接查看本轮 UCAgent 终端日志和阶段输出。结合日志区分正常长任务、等待输入、模型失败、阶段验证失败与已完成。
   正在运行只能报告进度，不能报告已经生成完毕。
 - 阶段由 UCAgent 内部使用 `CurrentTips`、`Check`、`Complete` 推进并维护 journal。
   若 `activity.check` 显示检查在途，等待其结束；模型循环失败时按 `activity.next_action` 处理，不能把服务在线当作仍在生成。
@@ -96,9 +97,9 @@ act4-run /absolute/path/run.yaml
 
 先用几句话解释完成了什么、修复或生成了什么、仍有哪些限制及需要用户协助的事项，再给实际文件路径：
 
-- 两个生成工作流均交付 `<工作区>/<输出目录>/<Suite>-expert-review.zip`，并在同目录保留 `final.md` 和总补丁 `changes.patch`。有 PR 时按编号说明解决的问题、验证基线、实际通过的模型和目标覆盖；未测或仍需复验的部分单列。没有改动时说明原因。见[专家如何审核](generation.md#专家如何审核)。
-- 香山交付：报告中列出的实际交付目录及压缩包，并说明接收方操作指南的位置。
-- 计划、日志、验证证据位于输出中的 `intermediate/`，只在解释结论时引用，不重复打包给接收方。
+- 两个生成工作流均交付 `<编号任务目录>/<输出目录>/<Suite>-expert-review.zip`，并在同目录保留 `final.md` 和总补丁 `changes.patch`。有 PR 时按编号说明解决的问题、验证基线、实际通过的模型和目标覆盖；未测或仍需复验的部分单列。没有改动时说明原因。见[专家如何审核](generation.md#专家如何审核)。
+- 香山交付：`<编号任务目录>/<输出目录>/final.md`、`delivery/` 和 `<模块>-kunminghu-v3.tar.gz`。`delivery/README.md` 是接收方操作指南。
+- 完整计划、日志和验证记录在输出的 `intermediate/`；审核包只携带供复核所需的文件和收据。
 
-区分“资产生成/修复完成”“本地原生验证通过”“商业 coverage 已验证”和“真实 DUT 已运行”。
+区分“资产生成或修复完成”“本地原生验证通过”“覆盖率已实测”和“真实 DUT 已运行”。
 未执行某项验证就明确写未验证；表格状态、模型口头判断和成功安装工具都不能替代运行证据。

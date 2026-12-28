@@ -49,8 +49,8 @@ def test_exec_routing_never_probes_environment(tmp_path, monkeypatch, profile, e
     assert main(["--config", str(target)]) == 0
     assert commands == [build_command(target)]
     command = commands[0]
-    assert command[4] == "rtl2spec"
-    assert command[command.index("--workflow") + 1] == f"{profile}-design-document" + ("-fmagent" if enabled else "")
+    assert command[4:6] == [str(tmp_path / data["rtl2spec"]["workspace"]), data["rtl2spec"]["module"]]
+    assert command[command.index("--application") + 1] == f"rtl2spec:{profile}-design-document" + ("-fmagent" if enabled else "")
     assert "--no-history" in command
 
 
@@ -69,6 +69,12 @@ def test_unmocked_default_export_cannot_start_real_agent(tmp_path):
     """The shared safety guard stops a forgotten subprocess mock before process creation."""
     target = tmp_path / "run.yaml"
     assert main(["--init", "generic", "--config", str(target)]) == 0
+    root = tmp_path / "generic-spec-workspace"
+    source = root / "inputs/GenericBlock"
+    source.mkdir(parents=True)
+    (source / "GenericBlock.sv").write_text("module GenericBlock(input clk); endmodule\n")
     with pytest.raises(pytest.fail.Exception, match="Real agent process forbidden"):
         main(["--config", str(target)])
-    assert not (tmp_path / "generic-spec-workspace").exists()
+    task, = root.glob("task-*")
+    assert (task / "inputs/GenericBlock/GenericBlock.sv").is_file()
+    assert not (task / ".ucagent/ucagent_info.json").exists()

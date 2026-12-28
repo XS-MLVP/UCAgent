@@ -6,15 +6,37 @@ MiniWorkflow 自定义工具
 """
 
 import os
+from pathlib import Path
 import re
+from markdown_it import MarkdownIt
 from pydantic import BaseModel, Field
 from ucagent import UCTool
+
+
+def read_document(file_path: str) -> str:
+    """Read a UTF-8 document relative to this single-task launch's workspace."""
+    workspace = os.environ.get("UCAGENT_WORKSPACE")
+    if not workspace:
+        raise ValueError("请在已启动的单任务工作区调用此工具。")
+    root = Path(workspace).resolve()
+    path = Path(file_path)
+    target = (root / path).resolve()
+    if path.is_absolute() or ".." in path.parts or not target.is_relative_to(root):
+        raise ValueError("请使用工作区内的相对路径。")
+    return target.read_text(encoding="utf-8")
+
+
+def document_headings(content: str) -> list[tuple[int, str]]:
+    """Return top-level Markdown headings, excluding examples in code or quotations."""
+    tokens = MarkdownIt().parse(content)
+    return [(int(token.tag[1:]), tokens[index + 1].content.strip())
+            for index, token in enumerate(tokens) if token.type == "heading_open" and token.level == 0]
 
 
 class CountWordsArgs(BaseModel):
     """CountWords 工具的参数定义"""
 
-    file_path: str = Field(description="要统计字数的文件路径")
+    file_path: str = Field(description="要统计字数的工作区相对路径")
 
 
 class CountWords(UCTool):
@@ -30,64 +52,9 @@ class CountWords(UCTool):
     args_schema: type[BaseModel] = CountWordsArgs
 
     def _run(self, file_path: str, run_manager=None) -> str:
-        """
-        执行字数统计
-
-        参数:
-            file_path: 文件路径（支持相对路径和变量）
-            run_manager: 运行管理器（可选）
-
-        返回:
-            统计结果字符串，包含字数和段落数
-        """
-        # 限制文件路径为工作空间内的相对路径，防止路径穿越和任意文件读取
-        allowed_root = os.path.realpath(os.getcwd())
-
-        # 禁止使用绝对路径
-        if os.path.isabs(file_path):
-            return (
-                f"错误：不支持绝对路径 - {file_path}\n"
-                f"提示：请使用相对于当前工作目录的相对路径"
-            )
-
-        # 简单阻止路径穿越：禁止包含 '..' 路径段
-        if ".." in file_path.split(os.path.sep):
-            return (
-                f"错误：文件路径包含非法的 '..' 段 - {file_path}\n"
-                f"提示：请不要访问工作目录之外的文件"
-            )
-
-        # 尝试多个可能的路径来找到文件（均需在 allowed_root 下）
-        current_dir = os.getcwd()
-        possible_paths = [
-            file_path,  # 当前目录
-            os.path.join(current_dir, file_path),  # 相对于当前工作目录
-            os.path.join(current_dir, "output", file_path),  # 相对于 output 子目录
-        ]
-
-        abs_path = None
-        for path in possible_paths:
-            if not os.path.exists(path):
-                continue
-            candidate = os.path.realpath(path)
-            # 确保文件位于允许的根目录内
-            if candidate == allowed_root or candidate.startswith(
-                allowed_root + os.path.sep
-            ):
-                abs_path = candidate
-                break
-
-        # 检查文件是否存在且位于允许的目录下
-        if not abs_path or not os.path.exists(abs_path):
-            return (
-                f"错误：文件不存在或不在允许的目录内 - {file_path}\n"
-                f"提示：请确保文件位于当前工作目录或其子目录（例如 output）下，并使用相对路径"
-            )
-
+        """统计工作区文档的字数、非空行数和标题数。"""
         try:
-            # 读取文件内容
-            with open(abs_path, "r", encoding="utf-8") as f:
-                content = f.read()
+            content = read_document(file_path)
 
             # 统计中文字符数（不包括标点符号和空格）
             chinese_chars = len(re.findall(r"[\u4e00-\u9fa5]", content))
@@ -101,8 +68,7 @@ class CountWords(UCTool):
             # 统计段落数（非空行数）
             paragraphs = len([line for line in content.split("\n") if line.strip()])
 
-            # 统计章节数（# 开头的行）
-            sections = len(re.findall(r"^#+\s+.+$", content, re.MULTILINE))
+            sections = len(document_headings(content))
 
             # 返回统计结果
             result = f"""字数统计结果：
@@ -115,14 +81,14 @@ class CountWords(UCTool):
 
             return result
 
-        except Exception as e:
+        except (OSError, ValueError) as e:
             return f"错误：统计字数失败 - {str(e)}"
 
 
 class ExtractSectionsArgs(BaseModel):
     """ExtractSections 工具的参数定义"""
 
-    file_path: str = Field(description="要提取章节的 Markdown 文件路径")
+    file_path: str = Field(description="要提取章节的 Markdown 文件的工作区相对路径")
 
 
 class ExtractSections(UCTool):
@@ -138,53 +104,9 @@ class ExtractSections(UCTool):
     args_schema: type[BaseModel] = ExtractSectionsArgs
 
     def _run(self, file_path: str, run_manager=None) -> str:
-        """
-        执行章节提取
-
-        参数:
-            file_path: 文件路径（支持相对路径和变量）
-            run_manager: 运行管理器（可选）
-
-        返回:
-            章节列表字符串，按层级组织
-        """
-        # 尝试多个可能的路径来找到文件
-        if os.path.isabs(file_path):
-            # 如果是绝对路径，直接使用
-            abs_path = file_path
-        else:
-            # 尝试相对路径的多个可能位置
-            current_dir = os.getcwd()
-            possible_paths = [
-                file_path,  # 当前目录
-                os.path.join(current_dir, file_path),  # 相对于当前工作目录
-                os.path.join(current_dir, "output", file_path),  # 相对于 output 子目录
-            ]
-
-            abs_path = None
-            for path in possible_paths:
-                if os.path.exists(path):
-                    abs_path = os.path.abspath(path)
-                    break
-
-        # 检查文件是否存在
-        if not abs_path or not os.path.exists(abs_path):
-            return f"错误：文件不存在 - {file_path}\n提示：请尝试使用绝对路径，或确保文件在当前工作目录下"
-
+        """按层级列出工作区文档的实际 Markdown 标题。"""
         try:
-            # 读取文件内容
-            with open(abs_path, "r", encoding="utf-8") as f:
-                content = f.read()
-
-            # 提取所有章节标题（# 开头的行）
-            # 使用正则表达式匹配：^(#+)\s+(.+)$
-            # 分组1：井号数量（表示层级）
-            # 分组2：标题文本
-            sections = []
-            for match in re.finditer(r"^(#+)\s+(.+)$", content, re.MULTILINE):
-                level = len(match.group(1))  # 井号数量 = 层级
-                title = match.group(2).strip()  # 标题文本
-                sections.append((level, title))
+            sections = document_headings(read_document(file_path))
 
             # 如果没有找到章节
             if not sections:
@@ -209,7 +131,7 @@ class ExtractSections(UCTool):
 
             return "\n".join(result_lines)
 
-        except Exception as e:
+        except (OSError, ValueError) as e:
             return f"错误：提取章节失败 - {str(e)}"
 
 

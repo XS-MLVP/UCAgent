@@ -1,6 +1,6 @@
 ---
 name: ucv4xs-workflow
-description: 仅在已有 ucv4xs 工程中判断基线、配方、完整 RTL/闭包、构建与 UT 的责任边界，保留项目特有的发布和证据经验；独立 UT 不强加香山目录，不用 Skill 替代 ucv 或 ToffeeUT 自动化。
+description: 仅在已有 ucv4xs 工程中判断基线、配方、完整 RTL/闭包、构建与单元测试的责任边界，保留项目特有的发布和证据经验；独立工程不强加香山目录，不用 Skill 替代 ucv 或 ToffeeUT 自动化。
 metadata:
   source: ucv4xs/skills/ucv4xs-workflow/SKILL.md
   source_sha256: 3c6e03541e4437fe79ffd8f4d085c6f58231a61acb70645227e68653ffa1716f
@@ -24,11 +24,11 @@ src/ucv/ 与工程配方共同确认；没有这些条件就回到独立 ToffeeU
 
 | 当前工作 | 用什么完成机械操作 | 仍需判断什么 |
 |---|---|---|
-| 盘点/接入本次 UT | UTProject inspect/scaffold；已有工程按 workspace.json 映射 | DUT 层级、资料版本、是否已有可用规格 |
+| 盘点本次单元测试输入 | `UTProject(action="inspect")`、`UTProject(action="scaffold")`；已有工程按 workspace.json 映射 | DUT 层级、资料版本、是否已有可用规格 |
 | 查看继承、基线、实际 top/导出类 | 工程已有 ucv list/info 与配方 | 是否覆盖本次参数和配置，不猜默认值 |
 | 只读源码/写规格 | 工程已有 source-only 入口或已提供的源码 | 不为阅读启动全量生成、安装或编译 |
 | 生成 RTL、求 DUT 闭包、复杂构建 | 工程已有 prepare/build 配方 | 完整生成与 DUT 闭包的来源是否一致 |
-| 实际 UT 与本工作流验收 | RunToffee、UTProject audit/summary | 与工程自有 doctor/check/report 的验收范围区分 |
+| 实际执行与本工作流验收 | `RunToffee`、`UTProject(action="audit")` 和 `UTProject(action="summary")` | 与工程自有 doctor/check/report 的验收范围区分 |
 | 工程资料生成和只读审计 | 已有 ucv docs/check、布局与资源审计 | 原生执行、结构一致性、语义正确性分别陈述 |
 
 命令参数以当前工程和版本的 help/配方为准，不照搬其他 DUT、固定并发数或机器路径。
@@ -37,7 +37,7 @@ RunToffee 不等于已经调用了 ucv 的基线/布局门禁；需要这些结�
 
 ## 基线、生成与构建
 
-1. 保持实际工程的“完整配置的香山 → RTL → DUT 闭包 → Picker → UT”来源链。不能为省事
+1. 保持实际工程的“完整配置的香山 → RTL → DUT 闭包 → Picker → 单元测试”来源链。不能为省事
    私自加单 DUT 源码/配置 override，或用一个独立生成小例子代替本次 DUT。
 2. 原工程有统一命名基线与继承约束时，按原配方保留；根、分组、工程的选择共同决定输入。
    缓存里的命令、参数和 hash 不一致时先查来源，不改生成物绕过核验。
@@ -55,7 +55,7 @@ RunToffee 不等于已经调用了 ucv 的基线/布局门禁；需要这些结�
 
 源码断言可能在生成时被裁掉；需要被动不变量检查时，明确替代了哪些性质、遗漏什么。
 Monitor 非消费式快照、DUT 加载、特殊多接口装配等能力先核对当前公开 API，再说明工程
-补充差异。通过 CoverageInfo 核对签名 DAT 的物理行、分支和翻转，分别引用计数和位置。
+补充差异。按 `guide_doc/ut_coverage.md` 用 `CoverageInfo` 核对本轮可查询的原生覆盖，按实际依据引用计数和位置。
 覆盖网页可辅助定位。共享来源的 first/last metadata 只表明首末采样，逐例归因须另有证据。
 
 ## 工程和资料接入
@@ -75,10 +75,10 @@ Monitor 非消费式快照、DUT 加载、特殊多接口装配等能力先核�
 
 ## 仅在明确授权发布完整 RTL 时
 
-这些是原项目特有的发布边界，不是所有 UT 的默认任务：
+这些是原项目特有的发布边界：
 
 1. 发布某 commit 的完整香山 RTL，不从单 DUT 闭包拼装整芯片；确认 baseline 与真实生成
-   命令。模块 UT 结果只是这份 RTL 的一条记录，不改变发布范围。
+   命令。模块单元测试结果只是这份 RTL 的一条记录，不改变发布范围。
 2. 保留生成器给出的权威 filelist、依赖顺序和原路径语义，不用通配替换或手改原件。
 3. 附真实 commit、子模块、design/生成参数、工具版本、完整命令、许可与逐文件校验和。
 4. 说明源码断言层是否保留，以及条件编译的 difftest 等外部依赖边界，不能暗示独立编译

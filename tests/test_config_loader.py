@@ -71,176 +71,17 @@ class TestConfigLoader(unittest.TestCase):
         self.assertEqual(config["un_write_dirs"], ["{DUT}", "{GUIDE_DOC}"])
         self.assertEqual(config["write_dirs"], ["{OUT}"])
 
-    def test_unittest_workflows_carve_out_simulator_artifacts(self):
-        """Simulator artifacts and waveform metadata stay writable inside protected DUTs."""
-
-        workflow_dir = os.path.join(
-            current_dir,
-            "..",
-            "ucagent",
-            "applications",
-            "UnitTest",
-            "src",
-            "unit_test",
-            "workflows",
-        )
-        simulator_write_dirs = [
-            "{OUT}", "{DUT}/**/*.vdb", "{DUT}/**/*.vdb.lock", "{DUT}/**/*.fsdb", "{DUT}/**/*.fsdb.json",
-            "{DUT}/**/*.vpd", "{DUT}/**/*.usdb", "{DUT}/**/*.usdb.json",
-        ]
-        for name in ("unittest.yaml", "incremental.yaml", "vibe.yaml"):
-            workflow_config = load_yaml_with_env_vars(os.path.join(workflow_dir, name))
-            self.assertEqual(workflow_config["write_dirs"], simulator_write_dirs, name)
-
-        framework_config = load_yaml_with_env_vars(
-            os.path.join(current_dir, "..", "ucagent", "setting.yaml")
-        )
-        values = {"DUT": "Adder", "OUT": "out", "GUIDE_DOC": "guide_doc"}
-        un_write_dirs = [entry.format(**values) for entry in framework_config["un_write_dirs"]]
-        write_dirs = [entry.format(**values) for entry in simulator_write_dirs]
+    def test_toffee_workflow_keeps_simulator_artifacts_in_project(self):
+        """Managed vendor databases and waves use the project write scope."""
+        from ucagent.core.agent.configuration import resolve_task_configuration
         from ucagent.util.file_policy import is_file_writeable
 
-        allowed = [
-            "Adder/simv.vdb",
-            "Adder/simv.vdb.lock",
-            "Adder/tests/cov.vdb.lock",
-            "Adder/simv.vdb/snapshot/data",
-            "Adder/tests/cov.vdb/history",
-            "Adder/tests/wave.fsdb",
-            "Adder/tests/wave.fsdb.json",
-            "Adder/wave.vpd",
-            "Adder/wave.usdb",
-            "Adder/wave.usdb.json",
-            "Adder/tests/wave.usdb",
-            "Adder/tests/wave.usdb.json",
-            "out/Adder_report.md",
-        ]
-        for path in allowed:
-            ok, reason = is_file_writeable(
-                path, un_write_dirs=un_write_dirs, write_dirs=write_dirs
-            )
-            self.assertTrue(ok, f"{path} must be writable: {reason}")
-        protected = [
-            "Adder/top.v",
-            "Adder/tests/test_api.py",
-            "Adder/simv.vdb.bak",
-            "Adder/simv.vdb.lock.bak",
-            "Adder/tests/cov.lock",
-            "Adder/tests/wave.fsdb.old",
-            "Adder/wave.vpd.json",
-            "Adder/tests/wave.usdb.bak",
-            "Adder/tests/wave.usdb.json.bak",
-            "guide_doc/dut_test_case.md",
-        ]
-        for path in protected:
-            ok, _ = is_file_writeable(
-                path, un_write_dirs=un_write_dirs, write_dirs=write_dirs
-            )
-            self.assertFalse(ok, f"{path} must stay protected")
-
-    def test_default_vdb_locks_remain_usable_after_dut_protection(self):
-        """Startup protection must preserve VCS locks while keeping RTL read-only."""
-        from pathlib import Path
-        import fcntl
-        from ucagent.util.functions import chmode_ro_by_pattern
-
-        framework = load_yaml_with_env_vars(os.path.join(current_dir, "..", "ucagent", "setting.yaml"))
-        workflow = load_yaml_with_env_vars(
-            os.path.join(
-                current_dir,
-                "..", "ucagent", "applications", "UnitTest", "src", "unit_test",
-                "workflows", "unittest.yaml",
-            )
-        )
-        values = {"DUT": "Adder", "OUT": "out", "GUIDE_DOC": "guide_doc"}
-        protected = [entry.format(**values) for entry in framework["un_write_dirs"]]
-        writable = [entry.format(**values) for entry in workflow["write_dirs"]]
         with tempfile.TemporaryDirectory() as workspace:
-            dut = Path(workspace) / "Adder"
-            nested = dut / "tests"
-            nested.mkdir(parents=True)
-            locks = [dut / "Adder.vdb.lock", nested / "coverage.vdb.lock"]
-            for path in locks:
-                path.touch()
-            rtl = dut / "Adder.v"
-            rtl.write_text("module Adder; endmodule\n", encoding="utf-8")
-            chmode_ro_by_pattern(workspace, protected, write_dirs=writable)
-            try:
-                self.assertFalse(rtl.stat().st_mode & 0o200)
-                for path in locks:
-                    self.assertTrue(path.stat().st_mode & 0o200)
-                    with path.open("r+b") as lock:
-                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        fcntl.flock(lock, fcntl.LOCK_UN)
-                # Picker may also create its first lock after startup protection.
-                with (nested / "new.vdb.lock").open("w+b") as lock:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            finally:
-                rtl.chmod(0o644)
-
-    def test_default_document_path_uses_template_overwrite(self):
-        config_path = os.path.join(
-            current_dir,
-            "..",
-            "ucagent",
-            "applications",
-            "UnitTest",
-            "src",
-            "unit_test",
-            "workflows",
-            "unittest.yaml",
-        )
-        config_data = _merge_config_file(Config(), config_path, []).as_dict()
-
-        self.assertEqual(config_data["template_overwrite"]["DOC_PATH"], "{DUT}_Doc")
-        functional_stage = next(
-            stage
-            for stage in config_data["stage"]
-            if stage["name"] == "functional_specification_analysis"
-        )
-        self.assertIn("{DOC_PATH}/*.md", functional_stage["reference_files"])
-        line_map_stage = next(
-            stage
-            for stage in functional_stage["stage"]
-            if stage["name"] == "functional_line_mapping_gap_analysis"
-        )
-        self.assertIn(
-            "{DOC_PATH}/*.md",
-            line_map_stage["checker"][0]["args"]["file_list"],
-        )
-
-        config = Config(config_data)
-        config.update_template({"DUT": "Adder"})
-        config.update_template(config.template_overwrite.as_dict())
-        resolved = config.as_dict()
-        resolved_functional_stage = next(
-            stage
-            for stage in resolved["stage"]
-            if stage["name"] == "functional_specification_analysis"
-        )
-        self.assertIn("Adder_Doc/*.md", resolved_functional_stage["reference_files"])
-
-        labeled_spec_path = os.path.join(
-            current_dir,
-            "..",
-            "ucagent",
-            "applications",
-            "UnitTest",
-            "src",
-            "unit_test",
-            "presets",
-            "labeled_spec.yaml",
-        )
-        labeled_spec = load_yaml_with_env_vars(labeled_spec_path)
-        self.assertIn("{DOC_PATH}/", "\n".join(labeled_spec["stage[2].task"]))
-        self.assertIn(
-            "{DOC_PATH}/*.md",
-            labeled_spec["stage[2].checker"][1]["args"]["source_files"],
-        )
-        with_preset = _merge_config_file(Config(config_data), labeled_spec_path, [])
-        self.assertEqual(with_preset.stage[2].name, "functional_specification_analysis")
-        self.assertEqual(with_preset.stage[2].task, labeled_spec["stage[2].task"])
-        self.assertEqual(with_preset.stage[2].checker[1].clss, "MustHaveCKs")
+            cfg = resolve_task_configuration(workspace, "Adder", applications=["toffee-ut:ut"]).cfg
+        policy = dict(un_write_dirs=list(cfg.un_write_dirs), write_dirs=list(cfg.write_dirs))
+        for name in ("case.vdb.lock", "wave.fsdb", "wave.usdb"):
+            self.assertTrue(is_file_writeable(f"ut_project/results/run/{name}", **policy)[0])
+        self.assertFalse(is_file_writeable("Adder_RTL/Adder.v", **policy)[0])
 
     def test_default_prompt_requires_stage_local_reference_file_reads(self):
         config_path = os.path.join(
@@ -299,7 +140,7 @@ class TestConfigLoader(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp_dir:
             framework_file = os.path.join(temp_dir, "default.yaml")
-            workflow_file = os.path.join(temp_dir, "unittest.yaml")
+            workflow_file = os.path.join(temp_dir, "task.yaml")
             override_file = os.path.join(temp_dir, "override.yaml")
             with open(framework_file, "w", encoding="utf-8") as handle:
                 handle.write(

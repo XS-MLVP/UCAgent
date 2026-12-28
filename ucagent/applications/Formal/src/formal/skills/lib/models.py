@@ -35,6 +35,7 @@ class RunResults(BaseModel):
     """Auto-collected layer: Automatically overwritten by Checker execution"""
     timestamp: str
     log_hash: str
+    proof_id: str = ""
     stats: Dict[str, int]
     failing_properties: List[str]
     tt_properties: List[str]
@@ -42,7 +43,8 @@ class RunResults(BaseModel):
     iteration_history: List[IterationEntry] = []
 
 class AnalysisEntry(BaseModel):
-    """Manual analysis layer: Filled by LLM, Checker only appends, never overwrites"""
+    """Keep the original reasoning visible when an input change requires review."""
+    proof_id: str = ""
     id: str
     prop_name: str
     analysis: str = Field("[LLM-TODO]", description="Detailed analysis process")
@@ -55,13 +57,14 @@ class AnalysisEntry(BaseModel):
     resolution: Optional[str] = Field(None, description="FA: Resolution: RTL_BUG, ENV_FIXED, etc.")
 
 class BugEntry(BaseModel):
+    proof_id: str = ""
     id: str
     property: str
     ck_id: str = "[LLM-TODO]"
     fg_id: str = "[LLM-TODO]"
     fc_id: str = "[LLM-TODO]"
     rtl_file: str = "[LLM-TODO]"
-    rtl_line: int = 0
+    rtl_line: int = Field(0, strict=True)
     description: str = "[LLM-TODO]"
     root_cause: str = "[LLM-TODO]"
     trigger: str = "[LLM-TODO]"

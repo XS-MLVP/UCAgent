@@ -214,30 +214,6 @@ def test_design_documentation_sync_rejects_changed_final_rtl(
 
 
 
-def test_design_documentation_sync_rejects_bug_analysis_documents(
-    tmp_path: Path,
-) -> None:
-    """Pure design delivery must not retain verification Bug-analysis artifacts."""
-
-    workspace, cfg, documents = _documentation_sync_fixture(tmp_path)
-    unwanted = workspace / "output" / "dut_bug_analysis.md"
-    unwanted.write_text("# no bugs\n", encoding="utf-8")
-    checker = DesignDocumentationSyncChecker(
-        documentation_files=[path.relative_to(workspace).as_posix() for path in documents],
-        rtl_manifest_file=".ucagent/design_with_ppa/rtl_backend_manifest.json",
-        final_validation_file="output/reports/dut_final_all_tc_validation.json",
-        sync_manifest_file="output/reports/dut_documentation_sync.json",
-        cfg=cfg,
-    ).set_workspace(str(workspace))
-
-    passed, result = checker.do_check()
-
-    assert passed is False
-    assert result["error_code"] == "design_documentation_sync_invalid"
-
-
-
-
 def test_final_delivery_rejects_tampered_final_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -448,28 +424,51 @@ def test_final_delivery_curve_contains_accepted_candidate(
         row for row in curve["series"] if row["metric_id"] == "ppa.area.total"
     )
     assert [point["value"] for point in area_series["points"]] == [10.0, 9.0]
+    assert curve["selection_metric"]["weights"] == {
+        "timing": 1.0, "area": 1.0, "power": 1.0,
+    }
+    assert curve["selection_metric"]["formula"] == (
+        "timing_efficiency * area_efficiency * power_efficiency"
+    )
+    assert curve["no_regression_metrics"] == ["performance", "timing"]
+    assert curve["selection_metric"]["best_iteration"] == 1
+    assert curve["selection_metric"]["best_value"] == pytest.approx(10.0 / 9.0)
+    assert [point["eligible"] for point in curve["selection_metric"]["points"]] == [True, True]
     assert [
         point["normalized_improvement_percent"] for point in area_series["points"]
     ] == [0.0, 10.0]
     assert curve["schema_version"] == "1.3"
     assert curve["selection_metric"]["metric_id"] == "ppa.selection_score"
-    assert curve["selection_metric"]["weights"] == {
-        "timing": 1.0,
-        "area": 1.0,
-        "power": 1.0,
-    }
-    assert curve["selection_metric"]["formula"] == (
-        "timing_efficiency * area_efficiency * power_efficiency"
-    )
-    assert curve["no_regression_metrics"] == [
-        "performance",
-        "timing",
-    ]
-    assert curve["selection_metric"]["best_iteration"] == 1
-    assert curve["selection_metric"]["best_value"] == pytest.approx(10.0 / 9.0)
-    assert [
-        point["eligible"] for point in curve["selection_metric"]["points"]
-    ] == [True, True]
+
+
+def test_final_delivery_rejects_test_source_drift_from_best_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Final passing TCs cannot silently diverge from the best accepted base source set."""
+    checker, _ = _prepare_iteration_workspace(tmp_path, iterations=0)
+    def run_pytest(*args, **kwargs):
+        """Collect one exact node and report the deterministic execution summary."""
+        del kwargs
+        if "--collect-only" in args[4]:
+            return subprocess.CompletedProcess([], 0,
+                "output/tests/test_dut_functional.py::test_dut_functional\n", "")
+        return subprocess.CompletedProcess([], 0, "1 passed", "")
+
+    monkeypatch.setattr("design_with_ppa.checkers.runtime._run_pytest", run_pytest)
+    passed, result = checker.do_check()
+    assert passed, result
+    _write_final_summary(tmp_path)
+    final_checker = _final_delivery_checker(tmp_path, checker, iterations=0)
+    final_checker.test_dir = "output/tests"
+    final_checker.test_glob = "output/tests/test_dut_*.py"
+    final_checker.rtl_manifest_file = ".ucagent/design_with_ppa/rtl_backend_manifest.json"
+    (tmp_path / "output/tests/test_dut_functional.py").write_text(
+        "def test_dut_functional():\n    assert True\n\n"
+        "def test_added_after_ledger():\n    assert True\n", encoding="utf-8")
+    passed, result = final_checker.do_check()
+    assert passed is False
+    assert result["error_code"] == "design_final_delivery_invalid"
+    assert "final test source identity differs" in result["observed"]["reason"]
 
 
 
@@ -635,9 +634,7 @@ def test_final_delivery_validates_dashboard_contract(
     assert snapshot["curve"]["schema_version"] == "1.3"
     assert snapshot["curve"]["selection_metric"]["best_value"] == 1.0
     dashboard_path.write_text(
-        dashboard_text.replace(
-            "deriveToffeeReportPath", "deriveTestReportPath"
-        ),
+        dashboard_text.replace('id="toffee-report-link"', 'id="broken-link"'),
         encoding="utf-8",
     )
 
