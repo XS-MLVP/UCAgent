@@ -17,7 +17,9 @@ teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网�
 `RunToffee` 在 `coverage_reports` 中返回实际生成的覆盖报告路径，例如 `functional`、`html`、`vendor_html` 或 `native_viewers`。完成写入并归属本节点的波形才记入 `cases.json`，按 `guide_doc/ut_waveform.md` 查询。
 `uncertain` 最多列出 12 个证据不足的节点及原因。`uncertain_total` 给出总数，完整明细见同轮 `cases.json`。
 
-分批运行时，`Check` 列出当前场景，`missing_cells` 指出其中尚未比较的必验项。按 `guide_doc/ut_contracts.md` 核对 `ut_check` 的矩阵 id，在 `cases.json` 对应节点的 `phases.call.comparisons` 查看结果。同一场景可由多个节点共同完成；已比较的 FAIL 保留，首错挡住的其他必验项可另用节点补测。涉及多类边界、子操作或不同失效模式的向量集，应按子类别拆分用例函数或参数化节点，不要在单一循环里捕获全部异常后仅抛出 `first_error`——否则后续溢出、舍入、特殊值或状态残留等独立缺陷会被首个失败遮盖，即使覆盖率很高也会漏报故障类别。
+分批运行时，`Check` 列出当前场景，`missing_cells` 指出其中尚未比较的必验项。按 `guide_doc/ut_contracts.md` 核对 `ut_check` 的矩阵 id，在 `cases.json` 对应节点的 `phases.call.comparisons` 查看结果。同一场景可由多个节点共同完成。矩阵项有结果不代表该项的所有输入都比较过。
+
+独立向量用参数化节点隔离，依赖前态的多笔事务作为一条序列验证。`ut_check` 失配时让当前节点立即失败，保留首错；其他节点继续执行。核对该节点首错前实际比较到哪一笔，首错挡住的独立检查另建节点补测，所需前序在该节点重建。不要捕获异常后继续用失步状态比较，也不要只抛出循环中的 `first_error`。
 
 按 `guide_doc/ut_environment.md` 用独立预期或事件前基准值 `pre` 检查。`expected = obs` 仍是同一观察，`ok = obs == obs` 再传 `condition=ok` 仍是自比。遇到 `UT_TEST_WEAK_ASSERTION`、`*_VACUOUS` 或摘要 `weak_assertions`，按文件和行号修复断言；被拦截节点的 PASS 不计入矩阵或契约。`UT_TEST_SWALLOWED_FAILURE` 表示用例捕获了失败的 `ut_check` 或 `ut_contract_check` 却正常返回，应保留并抛出原始失败。修复测试后复跑，不能把断言写法问题归为 RTL 缺陷。
 

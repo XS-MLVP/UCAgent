@@ -30,13 +30,13 @@ GSim 和 UVS 不支持此阶段。启用后必须有当前数据并复核可定�
 | 静态 Bug 分析 | `guide_doc/ut_static_review.md` 的逐文件 RTL 分析及候选 |
 | DUT 创建与 fixture | 创建阶段核对当前包和构建依据；fixture 阶段核对根注册、公开名称和声明的返回值。父阶段核对该入口与目标 DUT 包的关联。fixture 检查不证明实例已取得或释放；实际运行和专门自检另行核对 |
 | 覆盖组、覆盖点与批量检查 | 按 `guide_doc/ut_coverage.md` 核对有 planned 单元的已确认功能检查和引理 CK 与覆盖点或交叉的关联；父阶段核对采样接线，执行阶段核对实际计数 |
-| 环境及子阶段 | Bundle、唯一驱动、监视器、env 和有区分性的独立自检；Mock/人工审核依任务启用 |
+| 环境及子阶段 | Bundle、唯一驱动、监视器、env；按 `guide_doc/ut_environment.md` 用正例和单偏差反例自检实际比较器；Mock/人工审核依任务启用 |
 | 事务 API | 定义实际接受/完成而非 raw pins 的入口 |
 | 参考模型、模型 fixture（两个阶段） | 启用时实现独立答案或性质与模型自检，不照抄 RTL |
 | API 功能测试 | 带真实原生 DUT 注册的定向结果 |
 | 模板 | 每个 active 场景有测试入口，未实现模板不能意外 PASS |
 | 全面测试与分批实现 | 按 active 场景分批，在本任务 seed 下运行真实 DUT，逐场景核对所有 planned 单元的 `ut_check` 比较；父阶段再核对完整选择、归因和晚于全量的同条件定向结果 |
-| 用例复核 | 逐需求回查断言、合法域和实际执行；当前完整运行的功能覆盖按 `guide_doc/ut_coverage.md` 达标 |
+| 用例复核 | 逐 CK 回查实际断言、合法域和正负对照；当前完整运行的功能覆盖按 `guide_doc/ut_coverage.md` 达标 |
 | 静态候选动态验证 | 每个候选给当前证据、缺证据或反证，不把静态怀疑称作动态缺陷 |
 | 约束随机 | 每个声明场景给出已测节点或不适用理由，核对真实 DUT 和所用种子 |
 | 原生覆盖提升 | 用 `CoverageInfo` 审阅本轮原生覆盖；缺少行计数时排查采集 |
@@ -146,6 +146,11 @@ sources:
 kind: stage_evidence
 dut: Queue
 reviews:
+  refine_tests:
+    run: results/<actual-run-id>
+    source: ut_project/tests/test_resume.py#check_resume
+    observation: M-RESUME 在 test_order_after_backpressure 比较已接受序列与实测身份和载荷；test_resume_comparison 保持总量不变，交换、重复的首错分别为第 0、1 项的身份。完成时无未结事务。
+    next_action: 保留该对照，修改解码或匹配规则时复验两个节点。
   line_coverage:
     run: results/<actual-run-id>
     observation: 当前 native 报告的零命中路径已逐项归因
@@ -169,10 +174,12 @@ reviews:
 在 `reviews` 下为适用阶段分别填写 `env_spec_review`、`env_review`、`refine_tests`、`line_coverage`、`random` 或 `review` 条目。每条写明 `observation`、`source` 和 `next_action`。
 人工复核阶段默认跳过，只有明确启用才需真实人工反馈；不得仅写评语即声称人工已批准。
 `refine_tests`、`line_coverage` 和综合 `review` 使用当前运行记录的 `run`。`refine_tests` 的
-`observation` 记录逐场景断言与完成义务的复核结果。核对计数来自实际输入、独立预期、DUT 实测还是比较事件，引用能区分预期与实测的节点和字段。
+`observation` 记录逐场景断言与完成义务的复核结果。对功能和引理 CK，从矩阵项反查实际节点、触发和有效窗口、独立预期或前态、最终比较字段；区分已采样与已比较。对关键判据说明对应自检节点、仅扰动哪项观测、首错在哪里。相同判据可合并引用；后续变动在 `review` 复查受影响项。
 
 随机阶段的 `random` 条目对每个已声明场景（或按 `operation`、`hazard`、`tier` 分组）在 `strategies` 中登记：每项只填写 `scenario`、`operation`、`hazard` 或 `tier`（`L0`–`L3`）之一。`not-applicable` 需写出具体的输入域或 oracle 限制（不得仅因定向用例已失败就豁免随机补测），`tested` 需当前运行中带 `@pytest.mark.random` 的真实 DUT `nodeid`（分组策略须至少命中该组内的一个场景），且原生 fixture 的已声明 seed 与请求值一致。随机用例应优先覆盖核心/已定义操作与 active 状态/交互路径，不得仅测保留编码或非法默认输入；随机偏移与持续长度区间应包含 `0`、`1` 与周期/状态边界极值，不得为避开边沿歧义人为排除转移沿。显式 `scenario` 条目优先于分组条目；相互矛盾的分组须用显式 `scenario` 裁定。声明值仍不能独自证明 native argv 生效。
-用实际接受和比较记录核对 `random.observation`，写出相对定向用例新增的组合、未到达的范围及原因。固定种子不等于覆盖了边界；一次失败提前中止时，未执行的样本不能算已测。组合输入示例见 `guide_doc/ut_port_width_example.md`。
+随机用例按独立向量或完整交互序列参数化。可用 `@pytest.mark.parametrize("sample_id", range(n))`，在节点内用任务 seed 和 `sample_id` 初始化局部随机源，避免依赖收集或执行顺序。组合输入示例见 `guide_doc/ut_port_width_example.md`。
+
+用实际接受和比较记录核对 `random.observation`，写出相对定向用例新增的组合、未到达的范围及原因。首错中止后，已采样但没比较的输入不算已验证；若单跑与全量结果不同，先核对输入、初态和必要前序。
 随机反例与定向用例检查同一义务时，复用同一判据和对应的 `ut_check` 单元。独立的新行为另列，不能借用相近的 id。对定向判据放过的反例，提取最小输入历史补测，复核时引用两侧节点与首次偏差。
 随机和原生覆盖一起收尾时，先定向运行随机场景，`random` 条目省略 `run`，由当前 `nodeid`
 的适用运行对账；合批全量发布后复核实际节点和 seed。

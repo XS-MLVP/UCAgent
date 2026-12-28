@@ -205,6 +205,16 @@ def env(request):
     assert {node.split('[')[-1].rstrip(']'): c['phases']['call']['comparisons']['M-RESUME']
             for node, c in cases.items() if not c['selftest']} == {'fifo': 'PASS', 'reordered': 'FAIL', 'duplicate': 'FAIL'}
 
+    # Drop just the observed payload. Reordering still fails on identity, but the payload-only
+    # control must reject this comparator even though its normal FIFO scenario would still pass.
+    test.write_text(test.read_text().replace('item.uid, item.payload', 'item.uid, accepted[i][1]')
+                    .replace('for item in responses]', 'for i, item in enumerate(responses)]'))
+    control = test.relative_to(project / 'ut_project').as_posix() + '::test_resume_comparison'
+    result = run_tests(project, 'Block', targets=[control])
+    assert result['ok'] and result['tests'] == {'FAIL': 1}, result
+    failed = current_run(project, 'ut_project', nodeid=control)['cases']['cases'][control]
+    assert failed['selftest'] and 'DID NOT RAISE' in failed['phases']['call']['failure']
+
 
 def test_seeded_guide_exercises_both_orders_and_carry_boundaries(project):
     """Run the documented nodes with an asymmetric response stub, not a hardware verdict."""

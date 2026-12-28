@@ -78,6 +78,30 @@ def test_error(bad_cleanup):
     assert error["status"] == "ERROR" and error["phases"]["call"]["uncertain"]
 
 
+def test_scoreboard_history_is_local_to_the_node_and_matrix_cell(project):
+    """Check Toffee's own running counts across helpers, matrix cells and parameterized nodes."""
+    test = project / 'ut_project/testbenches/block/tests/test_contract.py'
+    test.write_text('''import pytest
+from toffee import ScoreboardMismatch
+
+@pytest.fixture
+def receive(ut_check):
+    return lambda value: ut_check('M1', expected=1, actual=value)
+
+@pytest.mark.selftest
+@pytest.mark.parametrize('wrong', [2, 3])
+def test_stream(ut_check, receive, wrong):
+    receive(1)
+    ut_check('M2', expected=0, actual=0)
+    with pytest.raises(ScoreboardMismatch) as rejected:
+        ut_check('M1', expected=1, actual=wrong)
+    status = rejected.value.status
+    assert (status.name, status.checked, status.passed, status.failed) == ('M1', 2, 1, 1)
+''')
+    result = run_tests(project, 'Block', workers=1)
+    assert result['ok'] and result['tests'] == {'PASS': 2}, result
+
+
 @pytest.mark.parametrize('workers', [1, 2])
 def test_managed_checks_never_publish_tautologies_as_success(project, workers):
     """Run actual pytest with parameterized IDs; reject weak passes and preserve earlier real mismatches."""

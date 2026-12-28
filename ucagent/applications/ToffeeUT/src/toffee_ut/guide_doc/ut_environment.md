@@ -43,17 +43,18 @@
 | 同步等待输入接受 | `await driver.send(request)`；接受不等于响应完成 |
 | 异步流水提交 | `AsyncDriver.submit(request)` 或 `scoreboard.submit(request)` 返回句柄；调用方定义响应义务 |
 | 快照观察 | `SamplingMonitor(trigger, capture=...)` 的 `capture` 同步读取不可变快照。把 DUT 写入和 Driver 提交留给驱动路径 |
-| 矩阵比较 | 在测试或 env fixture 中接收 `ut_check`，用 `ut_check("M-RESUME", expected=..., actual=...)` 执行 Toffee 比较并关联矩阵 id |
+| 矩阵比较 | 测试或 env fixture 接收 `ut_check`，用 `ut_check("M-RESUME", expected=..., actual=...)` 比较。同一 pytest 节点内每个矩阵 id 复用一个直接比较的 `Scoreboard`，不同节点或 id 分别计数 |
 | 关联与结束 | `Scoreboard.bind(execution, ...)` 显式指定 driver、monitor、时钟、匹配方式和响应预算。退出前 `await scoreboard.finish(timeout_cycles=..., observe_cycles=...)` 校验事务守恒 |
 | 功能覆盖 | 直接信号按相位绑定给 `Execution(coverage=[...])`；事务快照在唯一消费路径采样。见 `guide_doc/ut_coverage.md` |
 | 组件释放 | 独立组件可用 `Execution(backend, drivers=[...], monitors=[...])` 登记。每个组件只登记一次，已绑定的 Scoreboard 由 Execution 先关闭 |
 
-一个 Monitor 的响应流只由一个消费者管理。检查和覆盖使用同一份快照或明确的事务
-返回值，不能分别 recv 互相抢数据。输入、响应与模型更新所用相位必须一致。
+一个 Monitor 的响应流只由一个消费者管理。检查和覆盖使用同一次事务的响应快照，不能分别 recv 抢数据，也不能重新驱动相同输入代替原响应。输入、响应与模型更新所用相位必须一致。
 标准握手优先用 Toffee 的 Driver 和 `ReadyValidMonitor`。协议专用的接受条件、字段解码、
 多通道关联及独立 expected 由当前 DUT 的环境实现，复用框架的组件生命周期和超时检查。
 
 ## 原生 DUT 与 seed
+
+以能独立复现的场景为一个 pytest 节点。独立的定向或随机向量用 `@pytest.mark.parametrize` 分开，逐例建立 DUT、环境和模型初态。FIFO 顺序、流水线并发或历史无关性等检查把必要前序和目标操作放在同一节点，不能依赖其他节点留下的状态。例如验证历史无关性时，先后构造两种前序，分别采样同一目标输入的响应并直接比较；独立的数值正确性另例检查。
 
 在根 fixture 中使用本轮编译的包，每例创建 DUT，在复位或驱动前调用 `toffee_register_dut(dut)`，最后调用 `Finish()`。已有 fixture 若直接返回 DUT 或持有 DUT 的环境，工具可识别其中的实例；需要录制复位在内的完整窗口、或工厂会提前释放实例时，应在推进仿真前显式登记。每个真实用例关联自己的原生构建。
 
@@ -116,9 +117,13 @@ def test_resume_comparison(ut_check):
     first = SimpleNamespace(uid=0, payload=0x12)
     second = SimpleNamespace(uid=1, payload=0xA7)
     check_resume(ut_check, accepted, [first, second])
-    for wrong in ([second, first], [first, first]):
-        with pytest.raises(ScoreboardMismatch, match="M-RESUME"):
+    wrong_id = SimpleNamespace(uid=1, payload=first.payload)
+    wrong_data = SimpleNamespace(uid=second.uid, payload=first.payload)
+    for wrong, field in (([wrong_id, second], "[0][0]"), ([first, wrong_data], "[1][1]"),
+                         ([second, first], "[0][0]"), ([first, first], "[1][0]")):
+        with pytest.raises(ScoreboardMismatch, match="M-RESUME") as rejected:
             check_resume(ut_check, accepted, wrong)
+        assert rejected.value.differences[0].path == field
 
 
 @pytest.mark.scenario("Q-BACKPRESSURE")
@@ -144,6 +149,11 @@ async def test_order_after_backpressure(env, ut_check):
 
 先按规格独立核对合规样本的输入、响应内容和有效时刻。保留这份正例，用同一输入和观察窗口，从正例快照派生反例。两者都从功能测试的解码、过滤或汇总之前送入，先验证正例通过，再核对反例的首错位置，不能把 setup error 当成检出。
 按合同选择单一偏差：错字段、错身份、丢失、重复或接受后不完成。逐笔对应时可保持总数不变而交换归属；固定时刻返回时可保持内容不变而移动响应。零接受、允许的等待或乱序也按约定核对。
+
+关键功能和引理 CK 共用上述方法：固定输入和预期，复用实际比较器，核对拒绝反例的具体字段。不要直接改汇总布尔值或另写一个简化断言。环境阶段之后才实现的比较器随用例一起自检，同一判据可复用已有对照。
+
+例如要求立即保持时，事件前实际值为 0，恢复后应输出 1。让正例和反例只差暂停首拍：`0 → [0] → 1` 应通过，`0 → [1] → 1` 应在首拍保持检查处失败。正例被拒绝时查解码是否误把暂停拍当成下一笔数据；反例漏过时查跨沿比较是否进入断言。允许延迟生效时按合同窗口选样。
+
 自检使用 `@pytest.mark.selftest`，其结果不计入 DUT 功能覆盖；模块实现自检归其 tests，
 真正共享自检归 shared/tests。
 分阶段验收另按测试目标加标记：环境自检 `@pytest.mark.envcheck`，独立模型自检
