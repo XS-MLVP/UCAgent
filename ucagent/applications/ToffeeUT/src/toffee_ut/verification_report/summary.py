@@ -110,7 +110,7 @@ def unverified_refutations(workspace, dut, project, candidates, requirements, sc
                 break
         else:
             if non_verifying_cases(workspace, project, nodes) or weak_assertion_cases(
-                workspace, project, nodes, blocking_only=True
+                workspace, project, {node: checked['cases']['cases'][node] for node in nodes}
             ):
                 missing.append(row.get('id'))
     return missing
@@ -266,8 +266,8 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
     declared_groups = checked['manifest'].get('functional_groups')
     snapshot = None
     if functional_report:
-        path, _, revision = functional_report
-        snapshot = load_functional_snapshot(path, revision)
+        path, _, revision, nodes = functional_report
+        snapshot = load_functional_snapshot(path, revision, nodes)
         for key, point in checkpoints.items():
             point['coverage'] = snapshot['links'].get(key, [])
     functional_coverage = {'groups': [], **functional_verdict(snapshot, declared_groups, scope)}
@@ -276,7 +276,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
             coverage=snapshot['coverage'], manifest_groups=declared_groups,
             report=next((row['path'] for row in checked['manifest']['artifacts'] if row['kind'] == 'html'), str(path)),
             groups=[{key: group[key] for key in ('instance', 'samples', 'coverage', 'goal', 'covered',
-                                                  'has_illegal', 'collection_complete')} for group in snapshot['groups']])
+                                                   'case_goals_met', 'has_illegal', 'collection_complete')} for group in snapshot['groups']])
     missing_coverage = set(functional_coverage['missing_checkpoints'])
     missing_hazards = set(functional_coverage['missing_hazards'])
     outcomes = Counter(case["status"] for case in cases.values())

@@ -749,6 +749,7 @@ _PURE_EXPR_NODES = (
 )
 _ASSERT_EXC_NAMES = {"AssertionError", "ScoreboardMismatch", "Exception", "BaseException"}
 _COLLECTION_METHODS = {"append", "extend", "add", "update", "setdefault"}
+_MANAGED_CHECKS = {'ut_check', 'ut_contract_check'}
 
 
 def _is_pure_expr(node):
@@ -1230,7 +1231,8 @@ def _check_helpers(functions):
         if isinstance(stmt, ast.Return) and not _boolean_expression(stmt.value):
             continue
         params = [arg.arg for arg in (*func.args.posonlyargs, *func.args.args, *func.args.kwonlyargs)]
-        helpers[func.name] = (params, stmt)
+        free = {ref.id for ref in ast.walk(stmt) if isinstance(ref, ast.Name)} - set(params)
+        helpers[func.name] = (params, stmt, free)
     return helpers
 
 
@@ -1261,6 +1263,9 @@ class _CheckBindings(ast.NodeTransformer):
         """Record a definite value without expanding arbitrarily nested expression trees."""
         if not isinstance(target, ast.Name):
             return
+        if isinstance(value, ast.Attribute) and value.attr in _MANAGED_CHECKS and _is_pure_expr(value):
+            # A saved bound comparator keeps its identity even when the DUT advances.
+            value = ast.Name(id=value.attr, ctx=ast.Load())
         if not isinstance(value, ast.Constant) and _boolean_expression(value):
             if (truth := _predicate_truth(value)[0]) is not None:
                 value = _InferredPredicate(value=truth)
@@ -1276,7 +1281,7 @@ class _CheckBindings(ast.NodeTransformer):
         """Bind one helper call, keeping distinct evaluations separate and the original check location."""
         if not isinstance(call.func, ast.Name) or call.func.id not in self.helpers:
             return None
-        params, stmt = self.helpers[call.func.id]
+        params, stmt, _ = self.helpers[call.func.id]
         if predicate != isinstance(stmt, ast.Return) or any(isinstance(arg, ast.Starred) for arg in call.args):
             return None
         args = dict(zip(params, call.args))
@@ -1308,7 +1313,9 @@ class _CheckBindings(ast.NodeTransformer):
         if isinstance(node.value, ast.Call):
             stmt = self.specialize(node.value, predicate=False)
             if isinstance(stmt, ast.Assert) or (isinstance(stmt, ast.Expr)
-                                               and _reference_name(stmt.value.func) in {'ut_check', 'ut_contract_check'}):
+                                               and _reference_name(stmt.value.func) in _MANAGED_CHECKS):
+                # This finding depends on this invocation's arguments, not every use of the helper.
+                ast.copy_location(stmt if isinstance(stmt, ast.Assert) else stmt.value, node)
                 return stmt
         return node
 
@@ -1335,11 +1342,17 @@ class _CheckBindings(ast.NodeTransformer):
             writes.update(a.asname or a.name.split('.')[0] for a in node.names)
         # A pin, indexed field, length or empty collection can change between observations.
         # Keep only local identities and immutable constants across mutations and opaque calls.
-        if any(isinstance(n, (ast.Await, ast.Yield, ast.YieldFrom, ast.AugAssign))
-               or isinstance(n, (ast.Attribute, ast.Subscript)) and isinstance(n.ctx, (ast.Store, ast.Del))
-               or isinstance(n, ast.Call) and not (isinstance(n.func, ast.Name) and n.func.id in
-                    {'ut_check', 'ut_contract_check', 'len', 'bool', 'all', 'any', 'range'}) for n in nodes):
+        for n in nodes:
+            if isinstance(n, ast.Call):
+                callee = self.values.get(n.func.id, n.func) if isinstance(n.func, ast.Name) else n.func
+                if (isinstance(callee, (ast.Name, ast.Attribute)) and _reference_name(callee) in _MANAGED_CHECKS
+                        or isinstance(callee, ast.Name) and callee.id in {'len', 'bool', 'all', 'any', 'range'}):
+                    continue
+            elif not (isinstance(n, (ast.Await, ast.Yield, ast.YieldFrom, ast.AugAssign))
+                      or isinstance(n, (ast.Attribute, ast.Subscript)) and isinstance(n.ctx, (ast.Store, ast.Del))):
+                continue
             self.values = {k: v for k, v in self.values.items() if isinstance(v, (ast.Name, ast.Constant))}
+            break
         # Only an assignment has a single outgoing value. Invalidate both a rebinding and
         # aliases depending on it, so a saved sample cannot turn into a later observation.
         assignment = isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None
@@ -1563,7 +1576,9 @@ def _analyze_weak_assertions(path, *, project=None, tree=None):
         shadowed.update(n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
         shadowed.update(n.asname or n.name.split('.')[0] for n in ast.walk(node) if isinstance(n, ast.alias))
         declarations = {s.name for s in node.body if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
-        local = {key: value for key, value in helpers.items() if key not in declarations}
+        # A module helper resolves free names in its own globals, never in the caller's locals.
+        # Skip inlining when those scopes collide; the helper itself is still scanned below.
+        local = {key: value for key, value in helpers.items() if key not in declarations and not value[2] & shadowed}
         local.update(_check_helpers(node.body))
         direct[qname] = _scan_function_assertions(qname, node, {k: v for k, v in local.items() if k not in shadowed})
         targets = set()
@@ -1624,10 +1639,27 @@ def weak_assertion_issues(path, *, project=None, tree=None, include_selftest=Fal
     return findings
 
 
+def executed_helper_checks(root, filename, lines, cache):
+    """Check direct fixture callers in other project files without guessing an import graph."""
+    findings = []
+    for source, reached in lines.items():
+        name, line = source.rsplit(':', 1)
+        if name == filename or not reached:
+            continue
+        if name not in cache:
+            path = local_path(root, name)
+            cache[name] = {item['line']: item for item in weak_assertion_issues(path, project=root)
+                           if item['blocking'] and item['kind'].startswith(('ut_check_', 'ut_contract_check_'))}
+        if issue := cache[name].get(int(line)):
+            findings.append({'source': source, 'helper': issue['test'], 'kind': issue['kind'],
+                             'blocking': True, 'message': issue['message']})
+    return findings
+
+
 def weak_assertion_cases(workspace, project, nodeids, *, blocking_only=True, include_selftest=False):
-    """Map pytest nodeids to weak-assertion findings across each node and its same-file helpers."""
+    """Map IDs to static findings, narrowing by observed lines when given recorded cases."""
     root = local_path(workspace, project, allow_root=True)
-    cache = {}
+    cache, helper_cache = {}, {}
     matched = {}
     for nodeid in nodeids:
         filename, _, identity = nodeid.partition("::")
@@ -1646,7 +1678,11 @@ def weak_assertion_cases(workspace, project, nodeids, *, blocking_only=True, inc
         is_selftest = qname in selftest
         if is_selftest and not include_selftest:
             continue
-        hits = []
+        # An older or unobserved check still needs the full source audit. Only a specific
+        # negative observation from this exact node can rule out a sibling's branch.
+        case = nodeids[nodeid] if isinstance(nodeids, dict) else {}
+        lines = case.get('phases', {}).get('call', {}).get('check_lines', {})
+        hits = executed_helper_checks(root, filename, lines, helper_cache)
         seen = set()
         # A specialized call and its definition may identify the same source check.
         # Keep the helper's own diagnostic when it already fails independently of its caller.
@@ -1656,12 +1692,15 @@ def weak_assertion_cases(workspace, project, nodeids, *, blocking_only=True, inc
                     continue
                 if item["functional_only"] and is_selftest:
                     continue
+                source = f"{filename}:{item['line']}"
+                if lines.get(source) is False:
+                    continue
                 key = (item["line"], item["kind"])
                 if key in seen:
                     continue
                 seen.add(key)
                 hits.append({
-                    "source": f"{filename}:{item['line']}",
+                    "source": source,
                     "helper": target if target != qname else None,
                     "kind": item["kind"],
                     "blocking": item["blocking"],

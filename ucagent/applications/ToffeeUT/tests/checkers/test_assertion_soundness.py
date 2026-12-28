@@ -115,6 +115,10 @@ def test_full_predicate_has_one_verdict_for_each_check(tmp_path, expr, blocked):
     'ut_check("M1", expected=True, actual=same(obs))',
     'def agrees(x):\n        return x == x\n    assert agrees(obs)',
     'ref = obs.data\n    ut_check("M1", expected=ref, actual=obs.data)',
+    'ref = obs.data\n    obs.ut_check("M1", expected=ref, actual=obs.data)',
+    'samples = []\n    obs.ut_contract_check("ST-1", condition=all(v == 1 for v in samples))',
+    'compare = obs.ut_check\n    ref = obs.data\n    compare("M1", expected=ref, actual=obs.data)',
+    'check = obs.ut_contract_check\n    obs.step()\n    check("ST-1", condition=obs == obs)',
     'size = len(samples)\n    assert size == len(samples)',
     'ref = obs\n    try:\n        assert ref == obs\n    finally:\n        cleanup()',
     'snapshot = obs.data\n    ref = snapshot\n    tick()\n    assert ref == snapshot',
@@ -156,6 +160,9 @@ def test_indirect_checks_and_parametrized_nodes_cannot_claim_a_pass(project, che
 @pytest.mark.parametrize('body', [
     'pre = obs\n    obs = env.read()\n    assert pre == obs',
     'pre = env.output\n    env.step()\n    assert pre == env.output',
+    'pre = env.output\n    env.step()\n    env.ut_check("M1", expected=pre, actual=env.output)',
+    'samples = []\n    env.collect(samples)\n    env.ut_contract_check("ST-1", condition=all(samples))',
+    'pre = env.output\n    env.ut_check("M1", expected=pre, actual=env.read())',
     'expected = obs\n    if env.mode:\n        expected = env.expected()\n    assert expected == obs',
     'expected = obs\n    expected += 1\n    assert expected == obs',
     'ok = obs == obs\n    ok = obs == expected\n    ut_contract_check("ST-1", condition=ok)',
@@ -516,10 +523,12 @@ def test_pytest_plugin_runtime_guards_ut_check_and_ut_contract_check(tmp_path):
     doc = json.loads(cases_out.read_text(encoding="utf-8"))
     assert doc["cases"]["test_rt.py::test_ok"]["phases"]["call"]["comparisons"] == {"M-INT": "PASS", "M-LIST": "PASS"}
     assert doc["cases"]["test_rt.py::test_ok"]["phases"]["call"]["contract_checks"] == {"ST-OK": "PASS"}
-    # Even when ValueError was caught, the self-aliased comparison must stay FAIL (never PASS).
-    assert doc["cases"]["test_rt.py::test_alias_list"]["phases"]["call"]["comparisons"] == {"M-ALIAS": "FAIL"}
-    assert doc["cases"]["test_rt.py::test_alias_gen"]["phases"]["call"]["comparisons"] == {"M-GEN": "FAIL"}
+    # A caught invalid argument is evidence of a rejected call, never a compared cell.
+    for name, cell in [('list', 'M-ALIAS'), ('gen', 'M-GEN')]:
+        call = doc['cases'][f'test_rt.py::test_alias_{name}']['phases']['call']
+        assert 'comparisons' not in call and call['invalid_checks'] == [f'ut_check({cell!r})']
     assert doc["cases"]["test_rt.py::test_bool_false_contract"]["phases"]["call"]["contract_checks"] == {"ST-FALSE": "FAIL"}
     for key, row in doc["cases"].items():
         if "test_non_bool_contract" in key:
-            assert row["phases"]["call"]["contract_checks"] == {"ST-BAD": "FAIL"}, key
+            call = row['phases']['call']
+            assert 'contract_checks' not in call and call['invalid_checks'] == ["ut_contract_check('ST-BAD')"], key

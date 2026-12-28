@@ -30,9 +30,9 @@ def _attach_functional_report(checked_evidence, report, *, manifest_groups=None)
     return fc_path
 
 
-def _sample_report():
+def _sample_report(functional_report):
     """Generate a sealed Toffee report with excluded, diagnostic, illegal and paged cross bins."""
-    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase, CrossDef
+    from toffee import Bin, CoverGroupDef, CoverPointDef, CrossDef
 
     mode = CoverPointDef('mode', {'r': Bin.values(0)}, description='[C1] operation mode')
     met = CoverGroupDef('mode', (mode,)).instantiate('unit.met', capture=False)
@@ -49,12 +49,12 @@ def _sample_report():
         'unit.gaps', capture=False, illegal_policy='record', run_metadata={'detail': 'p' * 5000})
     for value in (0, 1, illegal):
         gaps.sample({'op': value, 'diag': 0, 'state': 0})
-    return CoverageDatabase([met, gaps]).report()
+    return functional_report([met, gaps])
 
 
-def test_functional_groups_points_bins_strip_provenance_and_paginate(project, checked_evidence, monkeypatch):
+def test_functional_groups_points_bins_strip_provenance_and_paginate(project, checked_evidence, monkeypatch, functional_report):
     """CoverageInfo exposes bounded functional views without provenance blobs."""
-    _attach_functional_report(checked_evidence, _sample_report())
+    _attach_functional_report(checked_evidence, _sample_report(functional_report))
     monkeypatch.setattr("toffee_ut.tools.coverage_info.current_run", lambda *args, **kwargs: checked_evidence)
     tool = CoverageInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({}))
     assert to_mcp_tool(tool).parameters["additionalProperties"] is False
@@ -102,10 +102,10 @@ def test_functional_groups_points_bins_strip_provenance_and_paginate(project, ch
     (100, 50, None, 'unmet_goals', 0), (100, 100, None, 'unmet_goals', 1),
     (50, 50, 'illegal', 'invalid_collection', 1), (50, 50, 'incomplete', 'invalid_collection', 0),
 ])
-def test_real_goals_are_independent_of_bin_paging(project, checked_evidence, monkeypatch,
+def test_real_goals_are_independent_of_bin_paging(project, checked_evidence, monkeypatch, functional_report,
                                                 group_goal, point_goal, fault, state, unmet_points):
     """Toffee owns target decisions; a legal residual bin remains inspectable at any goal."""
-    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+    from toffee import Bin, CoverGroupDef, CoverPointDef
     from toffee_ut.verification_report.summary import delivery_data
 
     definitions = {'idle': Bin.values(0), 'busy': Bin.values(1), 'bad': Bin.illegal(Bin.values(2))}
@@ -117,10 +117,7 @@ def test_real_goals_are_independent_of_bin_paging(project, checked_evidence, mon
         group.sample({'op': 2, 'debug': 0})
     elif fault == 'incomplete':
         group._collection_complete = False
-    artifact, = (a for a in checked_evidence['manifest']['artifacts'] if a['kind'] == 'functional')
-    path = Path(artifact['path'])
-    CoverageDatabase([group]).write_json(path)
-    artifact['sha256'] = digest(path)
+    _attach_functional_report(checked_evidence, functional_report([group]))
     monkeypatch.setattr('toffee_ut.tools.coverage_info.current_run', lambda *a, **kw: checked_evidence)
     tool = CoverageInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
     summary = delivery_data(project, 'Block', 'ut_project')['functional_coverage']
@@ -140,10 +137,10 @@ def test_real_goals_are_independent_of_bin_paging(project, checked_evidence, mon
     ('[C1=busy]', ['C1'], []), ('[C1=idle]', [], []), ('[C1]', [], []),
     ('[C10]', ['C1'], ['C10']), ('', ['C1'], []), ('[C1, UNKNOWN]', [], ['UNKNOWN']),
 ])
-def test_all_functional_views_require_actual_planned_hits(project, checked_evidence, monkeypatch,
+def test_all_functional_views_require_actual_planned_hits(project, checked_evidence, monkeypatch, functional_report,
                                                          description, expected_missing, unknown):
     """A met group goal cannot waive a specified bin, a missing CK or an unknown link."""
-    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+    from toffee import Bin, CoverGroupDef, CoverPointDef
     from toffee_ut.verification_report.summary import delivery_data
 
     point = CoverPointDef('op', {'idle': Bin.values(0), 'busy': Bin.values(1, at_least=2)},
@@ -152,7 +149,7 @@ def test_all_functional_views_require_actual_planned_hits(project, checked_evide
     group.sample({'op': 0})
     group.sample({'op': 1})
     assert group.covered
-    _attach_functional_report(checked_evidence, CoverageDatabase([group]).report())
+    _attach_functional_report(checked_evidence, functional_report([group]))
     monkeypatch.setattr('toffee_ut.tools.coverage_info.current_run', lambda *a, **kw: checked_evidence)
     tool = CoverageInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
     data = delivery_data(project, 'Block', 'ut_project')
@@ -167,9 +164,9 @@ def test_all_functional_views_require_actual_planned_hits(project, checked_evide
 
 
 def test_cached_measurements_cannot_hide_new_hazard_or_approve_a_partial_run(
-        project, checked_evidence, monkeypatch, contract_writer):
+        project, checked_evidence, monkeypatch, contract_writer, functional_report):
     """The scope is evaluated independently of cached bin pages and historical views."""
-    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase, CrossDef
+    from toffee import Bin, CoverGroupDef, CoverPointDef, CrossDef
     from toffee_ut.workspace.specifications import read_spec
     from toffee_ut.verification_report.summary import delivery_data
 
@@ -194,7 +191,7 @@ def test_cached_measurements_cannot_hide_new_hazard_or_approve_a_partial_run(
     for met in (False, True):
         group.sample({'op': 0, 'reset': 1})
         assert group.covered
-        _attach_functional_report(checked_evidence, CoverageDatabase([group]).report())
+        _attach_functional_report(checked_evidence, functional_report([group]))
         page = tool._run(metric='functional', view='bins', item='op')
         data = delivery_data(project, 'Block', 'ut_project')
         assert page['covered'] == data['functional_coverage']['covered'] == met
@@ -205,6 +202,137 @@ def test_cached_measurements_cannot_hide_new_hazard_or_approve_a_partial_run(
     partial = tool._run(metric='functional', view='groups', run=checked_evidence['record']['run'], only_unmet=False)
     assert partial['ok'] and not partial['covered'] and partial['state'] == 'partial_selection'
     assert partial['groups'][0]['covered']
+
+
+def test_hazard_needs_a_plan_even_when_its_bin_was_hit(
+        project, checked_evidence, monkeypatch, contract_writer, functional_report):
+    """A complete tagged database cannot substitute for a missing active Hazard disposition."""
+    from toffee import Bin, CoverGroupDef, CoverPointDef
+    from toffee_ut.checkers.project_audit import StageCheckContext, audit_project
+    from toffee_ut.checkers.rules.coverage_model import coverage_batch_items
+    from toffee_ut.verification_report.summary import summarize
+    from toffee_ut.workspace.specifications import read_spec
+
+    path = project / 'ut_project/docs/spec/design/Block.md'
+    design = read_spec(path, 'design', 'Block')
+    design['hazards'] = [{'id': 'HZ-1', 'requirements': ['R1'], 'rule': 'reset wins'},
+                         {'id': 'HZ-2', 'requirements': ['R1'], 'rule': 'unused', 'status': 'na', 'reason': 'not present'}]
+    point = CoverPointDef('op', {'reset': Bin.values(0)}, description='[C1, HZ-1]')
+    group = CoverGroupDef('bus', (point,)).instantiate('bus0', capture=False)
+    group.sample({'op': 0})
+    _attach_functional_report(checked_evidence, functional_report([group]))
+    monkeypatch.setattr('toffee_ut.tools.coverage_info.current_run', lambda *a, **kw: checked_evidence)
+    tool = CoverageInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
+    for linked in (False, True):
+        if linked:
+            design['checkpoints'][0]['hazards'] = ['HZ-1']
+        contract_writer(path, design)
+        ctx = StageCheckContext(str(project), 'ut_project', 'Block', 'final',
+                                enabled_stages=frozenset({'record_and_report_bugs'}))
+        missing = [] if linked else ['HZ-1']
+        assert audit_project(project, 'Block', phase='refine')['ok'] is linked
+        assert coverage_batch_items(ctx, model={'checkpoints': {'C1', 'HZ-1'}})['missing_hazards'] == missing
+        data = summarize(project, 'Block', 'ut_project')
+        page = tool.invoke({'metric': 'functional'})
+        assert page['covered'] is linked and page['missing_hazards'] == missing
+        assert data['status'] == ('PASS' if linked else 'INCOMPLETE')
+        assert ctx.check()['ok'] is linked
+
+
+@pytest.mark.parametrize('workers', [1, 2])
+def test_import_samples_cannot_satisfy_a_bin_across_workers(project, workers):
+    """Real worker imports and per-node deltas must not add up to a mandatory hit."""
+    from toffee_ut.simulation.pytest_runner import run_tests
+    from toffee_ut.verification_report.summary import delivery_data
+
+    test = project / 'ut_project/testbenches/block/tests/test_contract.py'
+    test.write_text('''from toffee import Bin, CoverGroupDef, CoverPointDef
+import pytest
+point = CoverPointDef('op', {'idle': Bin.values(0, at_least=2), 'busy': Bin.values(1, at_least=2)},
+                      description='[C1=busy]', goal=50)
+group = CoverGroupDef('bus', (point,), goal=50).instantiate('bus0')
+group.sample({'op': 1})
+
+@pytest.mark.scenario('S1')
+@pytest.mark.parametrize('obs', [0, 0])
+def test_value(obs, ut_check):
+    group.sample({'op': obs})
+    ut_check('M1', expected=0, actual=obs)
+''')
+    run = run_tests(project, 'Block', workers=workers, line_coverage_required=False, waveforms=False)
+    assert run['ok'] and run['tests'] == {'PASS': 2}, run
+    tool = CoverageInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
+    summary = delivery_data(project, 'Block', 'ut_project')['functional_coverage']
+    for view in ('groups', 'points', 'bins'):
+        page = tool.invoke({'metric': 'functional', 'view': view, 'only_unmet': False})
+        assert page['state'] == summary['state'] == 'missing_checkpoints'
+        assert page['missing_checkpoints'] == ['C1'] and not page['covered']
+    by_bin = {b['bin']: b for b in page['bins']}
+    assert by_bin['idle']['case_count'] == 2 and by_bin['idle']['status'] == 'hit'
+    assert by_bin['busy']['count'] == workers and by_bin['busy']['case_count'] == 0
+    assert by_bin['busy']['status'] == ('unattributed' if workers == 2 else 'unhit')
+
+
+@pytest.mark.parametrize('group_goal,point_goal,expected', [
+    (50, 50, 'complete'), (50, 100, 'unattributed_hits'), (100, 50, 'unattributed_hits'),
+])
+def test_only_measured_case_deltas_can_meet_goals(project, checked_evidence, monkeypatch, functional_report,
+                                                 group_goal, point_goal, expected):
+    """A partial contribution cannot borrow the remaining hits from unrelated or self-test nodes."""
+    from toffee import Bin, CoverGroupDef, CoverPointDef
+    from toffee_ut.checkers.rules.coverage_model import functional_coverage_blocker
+    from toffee_ut.verification_report.rendering import render_summary
+    from toffee_ut.verification_report.summary import delivery_data
+
+    point = CoverPointDef('op', {'idle': Bin.values(0), 'busy': Bin.values(1, at_least=2)},
+                          description='[C1]', goal=point_goal)
+    group = CoverGroupDef('bus', (point,), goal=group_goal).instantiate('bus0', capture=False)
+    for value in (0, 1, 1):
+        group.sample({'op': value})
+    report = functional_report([group])
+    busy = next(hit for hit in report['test_cases'][0]['hits'] if hit[3] == 'busy')
+    busy[4] = 1
+    other = report['test_cases'][0]['nodeid'] + '[other]'
+    report['test_cases'].append({'nodeid': other, 'hits': [busy]})
+    _attach_functional_report(checked_evidence, report)
+    monkeypatch.setattr('toffee_ut.tools.coverage_info.current_run', lambda *a, **kw: checked_evidence)
+    tool = CoverageInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
+    cases = checked_evidence['cases']['cases']
+    for selftest in (None, True, False):
+        if selftest is not None:
+            cases[other] = {**next(iter(cases.values())), 'selftest': selftest}
+        page = tool.invoke({'metric': 'functional', 'view': 'bins'})
+        data = delivery_data(project, 'Block', 'ut_project')
+        summary = data['functional_coverage']
+        assert page['state'] == summary['state'] == ('complete' if selftest is False else expected)
+        assert page['coverage'] == 100 and page['matched_total'] == int(selftest is not False)
+        if page['state'] == 'unattributed_hits':
+            issue = functional_coverage_blocker(data, 'ut_project', 'final')
+            assert 'case_count' in issue['next_action'] and issue['observed']['unmet_total'] == 1
+            assert '功能用例的命中不足以达标的覆盖组' in render_summary(data)
+    report.pop('test_cases')
+    _attach_functional_report(checked_evidence, report)
+    assert tool.invoke({'metric': 'functional'})['missing_checkpoints'] == ['C1']
+
+
+@pytest.mark.parametrize('damage', ['duplicate', 'overcount', 'boolean'])
+def test_invalid_per_node_hits_cannot_inflate_the_database(project, checked_evidence, monkeypatch, damage):
+    """Reject inconsistent attribution even if the group itself was sealed correctly."""
+    from toffee_ut.verification_report.summary import delivery_data
+
+    artifact, = (a for a in checked_evidence['manifest']['artifacts'] if a['kind'] == 'functional')
+    report = json.loads(Path(artifact['path']).read_bytes())
+    case, = report['test_cases']
+    if damage == 'duplicate':
+        report['test_cases'].append(case)
+    else:
+        case['hits'][0][-1] = 2 if damage == 'overcount' else True
+    _attach_functional_report(checked_evidence, report)
+    monkeypatch.setattr('toffee_ut.tools.coverage_info.current_run', lambda *a, **kw: checked_evidence)
+    tool = CoverageInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
+    assert tool.invoke({'metric': 'functional'})['error_code'] == 'UT_COVERAGE_INVALID'
+    with pytest.raises(ValueError, match='命中|重复'):
+        delivery_data(project, 'Block', 'ut_project')
 
 
 def test_only_published_full_with_a_valid_plan_can_claim_complete(project, checked_evidence, monkeypatch, publish_full):
@@ -242,11 +370,11 @@ def test_paging_and_summary_reject_invalid_manifest_counts(project, checked_evid
     assert not page['covered'] and not summary['covered']
 
 
-def test_tool_and_delivery_reject_a_changed_toffee_snapshot(project, checked_evidence, monkeypatch):
+def test_tool_and_delivery_reject_a_changed_toffee_snapshot(project, checked_evidence, monkeypatch, functional_report):
     """A new artifact hash does not validate edited fields inside a sealed coverage group."""
     from toffee_ut.verification_report.summary import delivery_data
 
-    report = _sample_report()
+    report = _sample_report(functional_report)
     report['groups'][0]['samples'] += 1
     _attach_functional_report(checked_evidence, report)
     monkeypatch.setattr('toffee_ut.tools.coverage_info.current_run', lambda *a, **kw: checked_evidence)
@@ -257,19 +385,20 @@ def test_tool_and_delivery_reject_a_changed_toffee_snapshot(project, checked_evi
         delivery_data(project, 'Block', 'ut_project')
 
 
-def test_functional_snapshot_cache_reuses_and_invalidates(project, checked_evidence, monkeypatch):
+def test_functional_snapshot_cache_reuses_and_invalidates(project, checked_evidence, monkeypatch, functional_report):
     """Repeated functional pages reuse the parsed snapshot until the artifact revision changes."""
-    report = _sample_report()
+    report = _sample_report(functional_report)
     _attach_functional_report(checked_evidence, report)
     monkeypatch.setattr("toffee_ut.tools.coverage_info.current_run", lambda *args, **kwargs: checked_evidence)
 
     calls = 0
     real_load = fc.load_functional_snapshot
 
-    def counting_load(path, revision):
+    def counting_load(path, revision, nodes):
+        """Count snapshot loads across pages of the same receipt."""
         nonlocal calls
         calls += 1
-        return real_load(path, revision)
+        return real_load(path, revision, nodes)
 
     monkeypatch.setattr("toffee_ut.tools.coverage_info.load_functional_snapshot", counting_load)
     tool = CoverageInfo(workspace=str(project), project="ut_project", dut="Block", cfg=Config({}))

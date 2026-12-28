@@ -125,7 +125,7 @@ def _case_state(ctx):
             continue
         cases[node] = (checked, case)
     if cases:
-        for node in weak_assertion_cases(ctx.workspace, ctx.project, list(cases), blocking_only=True):
+        for node in weak_assertion_cases(ctx.workspace, ctx.project, {k: case for k, (_, case) in cases.items()}):
             cases.pop(node, None)
     return names, cases
 
@@ -477,8 +477,7 @@ def api_tests(ctx):
             observed={"vacuous_nodes": vacuous[:12], "vacuous_total": len(vacuous)},
             expected={"body": "已执行事务与独立比较"},
         )
-    weak = weak_assertion_cases(ctx.workspace, ctx.project,
-                                [node for _, node, _ in matched], blocking_only=True)
+    weak = weak_assertion_cases(ctx.workspace, ctx.project, {node: case for _, node, case in matched})
     if weak:
         first_node, first_hits = next(iter(weak.items()))
         return ctx.failure(
