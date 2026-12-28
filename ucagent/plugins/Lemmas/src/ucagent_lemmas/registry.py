@@ -10,10 +10,13 @@ Lemmas are orthogonal constraints over behavior, NOT functional specs:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from importlib import metadata
 from pathlib import Path
 import re
+import warnings
 from typing import Iterable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -46,16 +49,18 @@ _SELF_JUSTIFY_PATTERNS = (
 class LemmaCard(BaseModel):
     """Structured, verifiable constraint card shared by Spec, TestPlan, and Bug reporting."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     id: str
     pack: str
     version: str
     title: str
-    applies_when: list[str] = Field(min_length=1)
+    applies_when: tuple[str, ...] = Field(min_length=1)
+    candidate_signals: tuple[str, ...] = ()
+    candidate_features: tuple[str, ...] = ()
     statement: str = Field(min_length=10)
     formal_hint: str | None = None
-    exceptions_and_waivers: list[str] = Field(min_length=1)
+    exceptions_and_waivers: tuple[str, ...] = Field(min_length=1)
     trigger_recipe: str = Field(min_length=10)
     observation_points: str = Field(min_length=5)
     classic_pitfall: str | None = None
@@ -89,7 +94,7 @@ class LemmaCard(BaseModel):
 class LemmaPackManifest(BaseModel):
     """Metadata describing a built-in or plugin-distributed lemma pack."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     pack_id: str
     version: str
@@ -98,9 +103,9 @@ class LemmaPackManifest(BaseModel):
     title: str
     description: str = ""
     license: str = "Apache-2.0"
-    tags: list[str] = Field(default_factory=list)
+    tags: tuple[str, ...] = ()
     lemmas_file: str = "lemmas.yaml"
-    auto_match_hints: list[str] = Field(default_factory=list)
+    auto_match_hints: tuple[str, ...] = ()
 
     @field_validator("pack_id")
     @classmethod
@@ -118,7 +123,7 @@ class LemmaPackManifest(BaseModel):
 
     @field_validator("auto_match_hints")
     @classmethod
-    def _check_hints(cls, value: list[str]) -> list[str]:
+    def _check_hints(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         for pattern in value:
             re.compile(pattern)
         return value
@@ -135,22 +140,28 @@ class LemmaPack:
 
 
 def _builtin_pack_dir() -> Path:
+    """Locate Tier 0 relative to this distribution."""
     return Path(__file__).resolve().parent / BUILTIN_PACK_ID
 
 
-def load_lemma_pack(pack_dir: Path | str, *, source: str = "path") -> LemmaPack:
-    """Load and validate a single lemma pack directory containing manifest + lemmas YAML."""
-    root = Path(pack_dir).resolve()
-    manifest_path = root / "manifest.yaml"
-    if not manifest_path.is_file():
-        raise ValueError(f"Lemma pack missing manifest.yaml: {root}")
-    raw_manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+def _revision(path: Path) -> tuple[int, ...]:
+    """Invalidate immutable parsed data on edits and atomic replacements, including local packs."""
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@lru_cache(maxsize=128)
+def _read_manifest(path: Path, revision: tuple[int, ...]) -> LemmaPackManifest:
+    """Read only discovery metadata; the revision is part of the bounded cache key."""
+    raw_manifest = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(raw_manifest, dict):
-        raise ValueError(f"Lemma pack manifest must be a YAML mapping: {manifest_path}")
-    manifest = LemmaPackManifest.model_validate(raw_manifest)
-    lemmas_path = (root / manifest.lemmas_file).resolve()
-    if not lemmas_path.is_relative_to(root) or not lemmas_path.is_file():
-        raise ValueError(f"Lemma pack lemmas_file missing or escapes pack root: {manifest.lemmas_file!r}")
+        raise ValueError(f"Lemma pack manifest must be a YAML mapping: {path}")
+    return LemmaPackManifest.model_validate(raw_manifest)
+
+
+@lru_cache(maxsize=64)
+def _read_cards(lemmas_path: Path, revision: tuple[int, ...], pack_id: str) -> tuple[LemmaCard, ...]:
+    """Cache validated, immutable cards only, never a task's selection or DUT-specific suggestions."""
     raw_lemmas = yaml.safe_load(lemmas_path.read_text(encoding="utf-8"))
     if not isinstance(raw_lemmas, dict) or not isinstance(raw_lemmas.get("lemmas"), list):
         raise ValueError(f"Lemma file must contain a 'lemmas' list: {lemmas_path}")
@@ -158,32 +169,94 @@ def load_lemma_pack(pack_dir: Path | str, *, source: str = "path") -> LemmaPack:
     seen_ids: set[str] = set()
     for item in raw_lemmas["lemmas"]:
         card = LemmaCard.model_validate(item)
-        if card.pack != manifest.pack_id:
-            raise ValueError(f"Lemma {card.id} declares pack={card.pack!r}, expected {manifest.pack_id!r}")
+        if card.pack != pack_id:
+            raise ValueError(f"Lemma {card.id} declares pack={card.pack!r}, expected {pack_id!r}")
         if card.id in seen_ids:
-            raise ValueError(f"Duplicate lemma id {card.id!r} in pack {manifest.pack_id!r}")
+            raise ValueError(f"Duplicate lemma id {card.id!r} in pack {pack_id!r}")
         seen_ids.add(card.id)
         cards.append(card)
     if not cards:
-        raise ValueError(f"Lemma pack {manifest.pack_id!r} contains no lemmas")
-    return LemmaPack(manifest=manifest, lemmas=tuple(cards), root=root, source=source)
+        raise ValueError(f"Lemma pack {pack_id!r} contains no lemmas")
+    return tuple(cards)
 
 
-def discover_lemma_packs(extra_paths: Iterable[Path | str] | None = None) -> dict[str, LemmaPack]:
-    """Return built-in Tier 0 plus discovered entry-point and explicit local lemma packs."""
-    packs: dict[str, LemmaPack] = {}
-    builtin = load_lemma_pack(_builtin_pack_dir(), source="builtin")
-    packs[builtin.manifest.pack_id] = builtin
+def _manifest(root: Path) -> LemmaPackManifest:
+    """Resolve a local manifest and provide a useful error for a missing file."""
+    path = root / 'manifest.yaml'
+    if not path.is_file():
+        raise ValueError(f'Lemma pack missing manifest.yaml: {root}')
+    return _read_manifest(path, _revision(path))
+
+
+def load_lemma_pack(pack_dir: Path | str, *, source: str = 'path') -> LemmaPack:
+    """Resolve both files afresh, reusing only unchanged validated YAML revisions."""
+    root = Path(pack_dir).resolve()
+    manifest = _manifest(root)
+    path = (root / manifest.lemmas_file).resolve()
+    if not path.is_relative_to(root) or not path.is_file():
+        raise ValueError(f'Lemma pack lemmas_file missing or escapes pack root: {manifest.lemmas_file!r}')
+    return LemmaPack(manifest, _read_cards(path, _revision(path), manifest.pack_id), root, source)
+
+
+class PackCatalog(Mapping[str, LemmaPack]):
+    """Index entry-point names without importing providers or reading unselected card files."""
+
+    def __init__(self):
+        """Each discovery has its own provider set; local paths never leak into another task."""
+        self.sources = {BUILTIN_PACK_ID: _builtin_pack_dir()}
+
+    def __iter__(self):
+        """Enumerate IDs without materializing providers."""
+        return iter(self.sources)
+
+    def __len__(self):
+        """Count registered IDs."""
+        return len(self.sources)
+
+    def __contains__(self, key):
+        """Keep selection checks lazy even for broken providers."""
+        return key in self.sources
+
+    def _resolve(self, key):
+        """Resolve the provider only for an explicit selection or a metadata hint."""
+        target = self.sources[key]
+        if isinstance(target, Path):
+            return target, 'builtin' if key == BUILTIN_PACK_ID else f'path:{target}'
+        provider = target.load()
+        value = provider() if callable(provider) else provider
+        return value if isinstance(value, LemmaPack) else Path(value).resolve(), f'entry_point:{key}'
+
+    def manifest(self, key):
+        """Allow suggestions to read metadata without touching any card YAML."""
+        target, _ = self._resolve(key)
+        return target.manifest if isinstance(target, LemmaPack) else _manifest(target)
+
+    def __getitem__(self, key):
+        """Validate an explicitly requested provider and fail loudly on a mismatched ID."""
+        if key not in self.sources:
+            raise KeyError(key)
+        try:
+            target, source = self._resolve(key)
+            pack = target if isinstance(target, LemmaPack) else load_lemma_pack(target, source=source)
+        except Exception as exc:
+            raise ValueError(f'Cannot load selected lemma pack {key!r}: {exc}') from exc
+        if key != BUILTIN_PACK_ID and pack.manifest.pack_id == BUILTIN_PACK_ID:
+            raise ValueError(f'Plugin entry point {key!r} may not override built-in pack {BUILTIN_PACK_ID!r}')
+        if pack.manifest.pack_id != key:
+            raise ValueError(f'Expected lemma pack {key!r}, found {pack.manifest.pack_id!r}')
+        return pack
+
+
+def discover_lemma_packs(extra_paths: Iterable[Path | str] | None = None) -> PackCatalog:
+    """Catalog installed IDs and local manifests, leaving card validation to selection."""
+    packs = PackCatalog()
 
     for ep in metadata.entry_points(group=ENTRY_POINT_GROUP):
-        provider = ep.load()
-        target = provider() if callable(provider) else provider
-        pack = target if isinstance(target, LemmaPack) else load_lemma_pack(target, source=f"entry_point:{ep.name}")
-        if pack.manifest.pack_id in packs and pack.manifest.pack_id != BUILTIN_PACK_ID:
-            raise ValueError(f"Duplicate lemma pack id {pack.manifest.pack_id!r} from entry point {ep.name!r}")
-        if pack.manifest.pack_id == BUILTIN_PACK_ID:
+        if ep.name == BUILTIN_PACK_ID:
             raise ValueError(f"Plugin entry point {ep.name!r} may not override built-in pack {BUILTIN_PACK_ID!r}")
-        packs[pack.manifest.pack_id] = pack
+        if ep.name in packs:
+            raise ValueError(f'Duplicate lemma pack id {ep.name!r} from entry point')
+        packs.sources[ep.name] = ep
 
     for raw_path in extra_paths or ():
         path = Path(raw_path)
@@ -191,12 +264,12 @@ def discover_lemma_packs(extra_paths: Iterable[Path | str] | None = None) -> dic
             child for child in path.iterdir() if child.is_dir() and (child / "manifest.yaml").is_file()
         ) if path.is_dir() else [path]
         for candidate in candidates:
-            pack = load_lemma_pack(candidate, source=f"path:{candidate}")
-            if pack.manifest.pack_id == BUILTIN_PACK_ID:
+            pack_id = _manifest(candidate.resolve()).pack_id
+            if pack_id == BUILTIN_PACK_ID:
                 raise ValueError(f"External pack at {candidate} may not override built-in {BUILTIN_PACK_ID!r}")
-            if pack.manifest.pack_id in packs:
-                raise ValueError(f"Duplicate lemma pack id {pack.manifest.pack_id!r} from {candidate}")
-            packs[pack.manifest.pack_id] = pack
+            if pack_id in packs:
+                raise ValueError(f"Duplicate lemma pack id {pack_id!r} from {candidate}")
+            packs.sources[pack_id] = candidate.resolve()
     return packs
 
 
@@ -204,7 +277,7 @@ def load_selected_lemmas(
     selected: Iterable[str] | None = None,
     *,
     extra_paths: Iterable[Path | str] | None = None,
-) -> tuple[list[LemmaPack], dict[str, LemmaPack]]:
+) -> tuple[list[LemmaPack], PackCatalog]:
     """Load Tier 0 plus explicitly selected Tier 1/2 packs, validating global lemma-id uniqueness."""
     available = discover_lemma_packs(extra_paths=extra_paths)
     requested: list[str] = [BUILTIN_PACK_ID]
@@ -232,7 +305,7 @@ def load_selected_lemmas(
 
 
 def suggest_lemma_packs(
-    available: dict[str, LemmaPack],
+    available: PackCatalog,
     *,
     already_loaded: Iterable[str],
     signal_text: str,
@@ -248,8 +321,14 @@ def suggest_lemma_packs(
     for pack_id in sorted(available):
         if pack_id in loaded_set:
             continue
-        pack = available[pack_id]
-        matched = [hint for hint in pack.manifest.auto_match_hints if re.search(hint, signal_text, re.I)]
+        try:
+            manifest = available.manifest(pack_id)
+            if manifest.pack_id != pack_id:
+                raise ValueError(f'manifest declares {manifest.pack_id!r}')
+        except Exception as exc:
+            warnings.warn(f'Skipping optional lemma hint {pack_id!r}: {exc}', RuntimeWarning, stacklevel=2)
+            continue
+        matched = [hint for hint in manifest.auto_match_hints if re.search(hint, signal_text, re.I)]
         if matched:
             suggestions.append((pack_id, matched))
     return suggestions
@@ -259,6 +338,7 @@ def render_lemma_index(
     packs: Iterable[LemmaPack],
     *,
     layers: Iterable[str] | None = None,
+    visible_ids: set[str] | None = None,
 ) -> str:
     """Render a compact 1-line-per-lemma index for progressive disclosure in Design Spec/TestPlan."""
     allowed = set(layers) if layers is not None else None
@@ -269,12 +349,76 @@ def render_lemma_index(
     for pack in packs:
         tag = f"{pack.manifest.pack_id}@{pack.manifest.version}"
         for card in pack.lemmas:
-            if allowed is not None and card.best_layer not in allowed:
+            if (allowed is not None and card.best_layer not in allowed) or (visible_ids is not None and card.id not in visible_ids):
                 continue
             applies = "; ".join(card.applies_when).replace("|", "/")
             title = card.title.replace("|", "/")
             lines.append(f"| `{card.id}` | `{tag}` | `{card.best_layer}` | {title} | {applies} |")
     return "\n".join(lines)
+
+
+def candidate_cards(cards: Iterable[LemmaCard], signal_text: str, profile: Mapping | None = None) -> list[LemmaCard]:
+    """Shortlist by positive RTL/profile clues only. Explicit domain packs and untagged cards stay visible."""
+    source = re.sub(r'//[^\n]*|/\*.*?\*/', ' ', signal_text, flags=re.S)
+    text = re.sub(r'(?<=[a-z0-9])(?=[A-Z])', '_', source).casefold()
+    # Match signal stems at identifier boundaries: `end`, `first` and `default` are not en/rst/fault.
+    words = set(re.findall('[a-z]+', text))
+    features = {k for k, v in profile.items() if v is True} if isinstance(profile, Mapping) else set()
+    candidates = []
+    for card in cards:
+        if (not text or card.pack != BUILTIN_PACK_ID or not (card.candidate_signals or card.candidate_features)
+                or features.intersection(card.candidate_features)):
+            candidates.append(card)
+            continue
+        for term in card.candidate_signals:
+            if not term.isalpha():
+                match = term in text
+            else:
+                match = term in words or (len(term) > 2 and any(word.startswith(term) for word in words))
+            if match:
+                candidates.append(card)
+                break
+    return candidates
+
+
+def query_lemmas(selected, *, extra_paths=None, lemma_ids=None, layers=None, signal_text='', profile=None,
+                 auto_hint=True, candidates=False, option='lemma_packs') -> dict:
+    """Serve the same index, filters, selections and expansion to both public tools."""
+    if layers is not None and (not isinstance(layers, list) or not layers or any(
+            layer not in ('ut', 'formal', 'static', 'it', 'system') for layer in layers)):
+        raise ValueError('layers must be a nonempty list of ut, formal, static, it or system')
+    loaded, available = load_selected_lemmas(selected, extra_paths=extra_paths)
+    tags = [f'{p.manifest.pack_id}@{p.manifest.version}' for p in loaded]
+    cards = {c.id: c for p in loaded for c in p.lemmas}
+    if lemma_ids is not None:
+        requested = list(dict.fromkeys(lemma_ids))
+        missing = [key for key in requested if key not in cards]
+        if missing:
+            # Unknown IDs must not trigger an eager scan of every optional pack.
+            unloaded = sorted(set(available) - {p.manifest.pack_id for p in loaded})
+            return {'ok': False, 'error_code': 'UT_LEMMA_NOT_FOUND' if option == 'ut_lemma_packs' else 'LEMMA_NOT_FOUND',
+                    'missing_ids': missing, 'available_ids': sorted(cards), 'unloaded_packs': unloaded,
+                    'error': f'Unknown or unloaded lemma IDs: {missing}.',
+                    'next_action': f'Check the loaded index or enable the relevant pack in runtime_options.{option}.'}
+        return {'ok': True, 'loaded_packs': tags, 'cards': [
+            {'id': c.id, 'pack': c.pack, 'version': c.version, 'title': c.title, 'best_layer': c.best_layer,
+             'violation_severity_hint': c.violation_severity_hint, 'markdown': render_lemma_card(c)}
+            for c in (cards[key] for key in requested)]}
+    visible = [c for c in cards.values() if layers is None or c.best_layer in layers]
+    extra = {}
+    if layers is not None:
+        extra.update(layers_filter=layers, deferred_count=len(cards)-len(visible))
+    if candidates:
+        shortlist = candidate_cards(visible, signal_text, profile)
+        extra['screened_out_count'] = len(visible)-len(shortlist)
+        visible = shortlist
+    ids = {c.id for c in visible}
+    suggestions = suggest_lemma_packs(available, already_loaded=[p.manifest.pack_id for p in loaded],
+                                      signal_text=signal_text) if auto_hint else []
+    return {'ok': True, 'loaded_packs': tags, 'lemma_ids': sorted(ids),
+            'index_markdown': render_lemma_index(loaded, visible_ids=ids),
+            'suggestions': [{'pack_id': pid, 'matched': hits} for pid, hits in suggestions],
+            'available_skills': sorted(discover_package_skills()), **extra}
 
 
 def render_lemma_card(card: LemmaCard) -> str:
@@ -336,6 +480,7 @@ def build_lemma_hint(
     auto_hint: bool = True,
     signal_text: str = "",
     layers: Iterable[str] | None = None,
+    profile: Mapping | None = None,
 ) -> tuple[str, list[LemmaPack], list[tuple[str, list[str]]]]:
     """Build compact prompt guidance covering loaded Tier 0/selected lemmas and optional hints."""
     loaded, available = load_selected_lemmas(selected, extra_paths=extra_paths)
@@ -347,21 +492,15 @@ def build_lemma_hint(
     allowed = set(layers) if layers is not None else None
     all_cards = [c for p in loaded for c in p.lemmas]
     shown_cards = [c for c in all_cards if allowed is None or c.best_layer in allowed]
-    deferred_cards = [c for c in all_cards if allowed is not None and c.best_layer not in allowed]
+    candidates = candidate_cards(shown_cards, signal_text, profile)
     pack_summary = ", ".join(f"{p.manifest.pack_id}@{p.manifest.version} ({len(p.lemmas)})" for p in loaded)
-    layer_note = (
-        f"按层级过滤仅展开 {sorted(allowed)}（{len(shown_cards)}/{len(all_cards)} 条；其余 {len(deferred_cards)} 条应诚实移交对应验证层而非强行造脆弱 UT）"
-        if allowed is not None
-        else "Layer 导引：`ut` 为单模块 UT 主攻；`formal` 建议辅以 BMC/SVA（UT 可做定向压测）；`it`/`system`/`static` 若超出当前单模块边界，可显式记录移交而非脑造脆弱 mock"
-    )
     lines = [
-        f"已加载约束引理包：{pack_summary}（横切底线约束，不放入 inputs/，不计入 FC/CK 的 confirmed 数量）。",
-        f"{layer_note}。",
-        "使用分工：Design Spec 中列《适用引理清单》（APPLIES / WAIVED / NOT_APPLICABLE；WAIVED 须附上游/协议/配置证据，不得写“当前 RTL 如此”）；"
-        "TestPlan 将 APPLIES 条目的 trigger_recipe 与 observation_points 展开进 invariant/CH-*:guarantee 检查项，禁止用当前 RTL 覆盖引理断言；"
-        "报 Bug 时引用 `id (pack@version)` 并要求修复或书面豁免。",
-        render_lemma_index(loaded, layers=layers),
+        f"已加载约束引理包：{pack_summary}。初筛 {len(candidates)} 条，层内 {len(shown_cards)} 条。"
+        "仅作候选；未列出不代表不适用。补测时可用 UTProject(action=\"lemmas\", lemma_view=\"all\") 复查全部已加载引理。",
+        *(f'{c.id} [{c.best_layer}] {c.title}' for c in candidates[:24]),
     ]
+    if len(candidates) > 24:
+        lines.append('其余候选请用 UTProject(action="lemmas", lemma_view="candidates") 查看。')
     if suggestions:
         hint_items = "; ".join(f"{pid}（命中：{', '.join(hits[:4])}）" for pid, hits in suggestions)
         lines.append(

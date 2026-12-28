@@ -1,5 +1,7 @@
 lemmas:
   - id: L-HS-HOLD-01
+    candidate_signals: [valid, ready, stall, handshake]
+    candidate_features: [backpressure]
     pack: core-rtl
     version: "0.1.0"
     title: 反压期间 valid 与载荷保持稳定
@@ -10,14 +12,16 @@ lemmas:
       abort/kill 生效，则第 T+1 拍采样沿前 valid 仍须为 1，且受 valid 门控的所有载荷字段
       与第 T 拍逐位相等；发射端严禁组合逻辑等待 `ready==1` 才拉高 `valid`（防范双向等待死锁）。
     formal_hint: |
-      (valid && !ready && !reset && !abort) |=> (valid && $stable(bits))
+      disable iff (reset || abort) (valid && !ready) |=> (valid && $stable(bits))
     exceptions_and_waivers:
       - 协议或上游消费契约明确允许撤回或重仲裁切换载荷（须附消费端/协议证据）
       - valid==0 拍载荷不受本引理约束
     trigger_recipe: |
       1. 驱动有效事务使目标输出 valid=1；
       2. 拉低 ready 至少 2 拍；
-      3. 停顿期间同时制造竞争（新请求入队、改配置、扰动其他通道）并逐拍采样。
+      3. 停顿期间同时制造竞争（新请求入队、改配置、扰动其他通道）并逐拍采样；
+      4. 对照无取消与停顿后取消。示例按异步终止义务处理；若只允许采样沿取消，在前后两拍分别判断，
+      仅按协议认可的 reset 或命中该事务的 abort/kill 免除保持义务。无取消接口时将 abort 绑低。
     observation_points: |
       逐拍记录 valid、ready、全部输出 bits（含高位与标志位）以及停顿期竞争输入。
     classic_pitfall: |
@@ -30,6 +34,8 @@ lemmas:
       请确认修复 RTL，或书面豁免 {id} 并说明下游消费端为何可容忍撤回/切换。
 
   - id: L-HS-EXACT-01
+    candidate_signals: [valid, ready, req, resp, push, pop, fifo, enq, deq]
+    candidate_features: [backpressure, multi_cycle]
     pack: core-rtl
     version: "0.1.0"
     title: 已接受事务不丢不重
@@ -56,6 +62,7 @@ lemmas:
       请确认修复 RTL，或书面豁免 {id} 并明确允许丢弃/合并的条件。
 
   - id: L-RST-CLEAN-01
+    candidate_signals: [reset, rst, areset, presetn]
     pack: core-rtl
     version: "0.1.0"
     title: 复位释放后控制有效态归零
@@ -85,6 +92,7 @@ lemmas:
       请确认补齐复位，或书面豁免 {id} 并说明外部最小复位/阻塞前提。
 
   - id: L-RST-UNINIT-01
+    candidate_signals: [reset, rst, areset, presetn, config, cfg, csr]
     pack: core-rtl
     version: "0.1.0"
     title: 复位后未写配置/寄存器不得污染首次功能行为
@@ -109,6 +117,7 @@ lemmas:
       请确认补复位，或书面豁免 {id} 并说明上层保证先写后使能。
 
   - id: L-ISO-DISABLE-01
+    candidate_signals: [enable, disable, bypass, gate, en, ena]
     pack: core-rtl
     version: "0.1.0"
     title: 功能关闭时不得产生可见输出或推进受控状态
@@ -118,7 +127,7 @@ lemmas:
       当声明关闭该功能的控制位生效（如 enable==0）时，受控通路不得发出新的有效输出，
       也不得静默推进仅服务于该功能的内部状态机、指针或计数（导致重新开启后输出陈旧状态）。
     formal_hint: |
-      (!enable && !reset) |-> (gated_out_valid == 0 && $stable(gated_state))
+      disable iff (reset) !enable |-> (!gated_out_valid ##1 $stable(gated_state))
     exceptions_and_waivers:
       - 文档/上游明确声明关闭后仍允许维护内部镜像状态或排空既有在途事务（须附证据）
     trigger_recipe: |
@@ -126,7 +135,8 @@ lemmas:
       2. 拉低 enable=0，注入原本会触发输出/状态更新的输入；
       3. 观察关闭期输出，再重新拉高 enable=1 探测状态是否已被偷偷修改。
     observation_points: |
-      关闭期间的输出 valid/载荷，以及重新开启后首拍可见状态/指针/预测结果。
+      示例按输出当拍屏蔽、状态沿后更新采样：第 T 拍禁用时核对本拍输出，在 T+1 比较状态与 T 相同，
+      即使 T+1 已重新使能。不要把 T-1 的合法更新误判为 T 拍偷跑；寄存输出按实际生效延迟比较。
     classic_pitfall: |
       只门控了最终出口或更新了部分阶段，预测输出或指针仍随 disable 期间的请求继续推进。
     violation_severity_hint: high
@@ -137,6 +147,8 @@ lemmas:
       请确认门控范围，或书面豁免 {id} 并说明关闭期间允许的状态副作用。
 
   - id: L-ISO-KILL-01
+    candidate_signals: [flush, kill, cancel, redirect, abort]
+    candidate_features: [flush_redirect]
     pack: core-rtl
     version: "0.1.0"
     title: 被取消/冲刷的事务不得产生后续副作用
@@ -164,6 +176,7 @@ lemmas:
       请确认补齐门控，或书面豁免 {id} 并说明该阶段已过不可取消点或由下游丢弃。
 
   - id: L-QUEUE-CONS-01
+    candidate_signals: [fifo, queue, push, pop, enq, deq, head, tail, slot]
     pack: core-rtl
     version: "0.1.0"
     title: 队列/缓冲容量与指针守恒
@@ -194,6 +207,7 @@ lemmas:
       请确认修复边界/指针更新，或书面豁免 {id} 并明确允许覆写/丢弃策略。
 
   - id: L-ENC-INDEX-01
+    candidate_signals: [index, idx, onehot, one_hot, sel, addr, ptr]
     pack: core-rtl
     version: "0.1.0"
     title: 索引边界与 one-hot 选择编码卫生
@@ -222,6 +236,8 @@ lemmas:
       请确认补齐边界检查或编码保护，或书面豁免 {id} 并说明上游合法域约束。
 
   - id: L-CONC-STALE-01
+    candidate_signals: [posedge, negedge, regen, always_ff, pipeline, latch]
+    candidate_features: [stateful, multi_cycle]
     pack: core-rtl
     version: "0.1.0"
     title: 条件寄存与伴随控制/载荷拍点对齐
@@ -248,6 +264,7 @@ lemmas:
       请确认修复更新门控或拍点对齐，或书面豁免 {id} 并注明不可达前提。
 
   - id: L-CDC-SYNC-01
+    candidate_signals: [async, cdc, sync, wclk, rclk, clk_, _clk]
     pack: core-rtl
     version: "0.1.0"
     title: 跨时钟域信号同步与脉冲握手不丢失不撕裂
@@ -276,6 +293,7 @@ lemmas:
       请确认修复 CDC 同步/握手，或书面豁免 {id} 并附时钟关系证据。
 
   - id: L-ARB-FAIR-01
+    candidate_signals: [arb, grant, winner, priority, req]
     pack: core-rtl
     version: "0.1.0"
     title: 多源仲裁伴随字段跟随赢家、停顿锁定且无永久饿死
@@ -286,7 +304,7 @@ lemmas:
       若输出受反压停顿，仲裁决定与输出载荷在握手前须保持锁定；持续合法竞争下不得使低优先/高编号源永久饿死。
     formal_hint: |
       (arb_winner == i) |-> (out_bundle == in_bundle[i]);
-      (out_valid && !out_ready) |=> $stable(arb_winner)
+      disable iff (reset || abort) (out_valid && !out_ready) |=> (out_valid && $stable(arb_winner))
     exceptions_and_waivers:
       - 明确声明为有界突发的固定优先级或无背压组合直通（须附上游突发界限与消费证据）
     trigger_recipe: |
@@ -305,6 +323,7 @@ lemmas:
       请确认统一赢家选通与保持逻辑，或书面豁免 {id}。
 
   - id: L-ERR-STICKY-01
+    candidate_signals: [err, alert, sticky, fault, irq, exception]
     pack: core-rtl
     version: "0.1.0"
     title: 并发或队列满边界下的错误事件须粘滞累积不得静默丢失
@@ -332,6 +351,8 @@ lemmas:
       请确认改为粘滞累积并补齐保留/反压，或书面豁免 {id}。
 
   - id: L-RTL-XPROP-CTRL-01
+    candidate_signals: [valid, poison, err, wake, ctrl, busy, state, irq, parity, "'bx", "'hx", "'x"]
+    candidate_features: [stateful]
     pack: core-rtl
     version: "0.1.0"
     title: 控制输出、响应错码与异步边界不得泄漏 X 态或未清零无关值
@@ -361,6 +382,7 @@ lemmas:
       请确认补齐复位/默认清零与控制门控，或书面豁免 {id}。
 
   - id: L-RST-SKEW-READY-01
+    candidate_signals: [reset, rst, areset, presetn]
     pack: core-rtl
     version: "0.1.0"
     title: 多级复位释放偏斜下末级不得提前接收或误锁存未稳信号
@@ -388,23 +410,26 @@ lemmas:
       请确认补齐跨界复位门控与释放握手，或书面豁免 {id}。
 
   - id: L-ISO-ENABLE-TRAN-01
+    candidate_signals: [enable, disable, bypass, gate, en, ena]
     pack: core-rtl
     version: "0.1.0"
     title: 使能动态切换边沿不得丢弃已承诺事务或复活关闭前旧状态
     applies_when:
       - 模块支持运行期动态翻转 enable/disable/bypass 控制位且存在在途流水或缓存状态
     statement: |
-      在存在在途事务时关闭使能，已接受但未完结的事务须按声明契约安全排空或干净作废；
+      在存在在途事务时关闭使能，已接受但未完结的事务须按声明契约暂停并续传、安全排空或干净作废；
       关闭期间内部控制状态不得被无关激励静默篡改，重新使能首拍亦不得复活关闭前的陈旧请求或标志。
     formal_hint: |
-      ($fell(enable) || $rose(enable)) |-> (safe_drain_or_abort && !stale_revived_on_reenable)
+      disable iff (reset) ((!$fell(enable) || contract_hold_drain_or_abort) &&
+                           (!$rose(enable) || (resume_as_specified && !stale_revived_on_reenable)))
     exceptions_and_waivers:
       - 规范明确要求软件先完成排空静止后方可切换使能（须附契约与静止断言）
     trigger_recipe: |
-      1. 在满流水/在途态动态拉低 enable 保持多拍并混入新输入；
-      2. 在不同相位重新拉高 enable，检查退出期输出与重开首拍状态无陈旧复活、无挂死。
+      1. 让相邻事务或分段的输出值不同，在边界前一拍、切换拍、后一拍分别拉低 enable，覆盖单拍和多拍；
+      2. 若要求暂停保持，保存暂停生效前最后的实际输出，对比首个暂停拍和后续每拍；不能以新分段的预期值替代保持基准；
+      3. 在不同相位重新拉高 enable，核对暂停续传、排空或作废是否符合约定，检查重开首拍无陈旧复活、无挂死。
     observation_points: |
-      关闭沿前后已接受事务终结结果、关闭期间输出静默性及重开首拍内部状态/输出。
+      关闭沿前后同一事务的身份、可见输出、状态和计数器，重开首拍的状态/输出及事务终结结果。
     classic_pitfall: |
       仅在复位和 `enable=0` 静态场景测试，漏测在途翻转边沿导致的半拉子状态滞留与重开复活。
     violation_severity_hint: high
@@ -415,6 +440,8 @@ lemmas:
       请确认补齐边沿排空/清零逻辑，或书面豁免 {id}。
 
   - id: L-HS-COMP-READY-01
+    candidate_signals: [ready, bypass, broadcast]
+    candidate_features: [backpressure]
     pack: core-rtl
     version: "0.1.0"
     title: 并行子单元汇总 ready 须完整聚合且旁路与缓冲切换不丢重
@@ -443,6 +470,7 @@ lemmas:
       请确认补齐完整 ready 聚合与切换互斥门控，或书面豁免 {id}。
 
   - id: L-QUEUE-ID-REUSE-01
+    candidate_signals: [queue, slot, tag, epoch, _id, tid, reorder]
     pack: core-rtl
     version: "0.1.0"
     title: 槽位/标签/ID 复用前须隔离或清除全部延迟异常与旧锁状态
@@ -472,6 +500,8 @@ lemmas:
       请确认补齐释放前清理或代次标签隔离，或书面豁免 {id}。
 
   - id: L-SKID-PIPE-01
+    candidate_signals: [skid, ready, stall]
+    candidate_features: [backpressure]
     pack: core-rtl
     version: "0.1.0"
     title: 寄存 ready 流水缓冲（Skid Buffer）防同拍收发重复与断续停顿丢拍
@@ -500,6 +530,7 @@ lemmas:
       请确认修复直通/暂存状态机与低功耗门控时机，或书面豁免 {id}。
 
   - id: L-CDC-GRAY-RECONV-01
+    candidate_signals: [gray, grey, cdc, async, wclk, rclk]
     pack: core-rtl
     version: "0.1.0"
     title: 跨时钟格雷码指针单比特跳变、禁重收敛解码且标志延迟有界
@@ -527,6 +558,7 @@ lemmas:
       请确认先寄存格雷码再同步并检查深度/重收敛，或书面豁免 {id}。
 
   - id: L-RST-DOMAIN-ISO-01
+    candidate_signals: [async, cdc, sync, clk_, _clk, wclk, rclk]
     pack: core-rtl
     version: "0.1.0"
     title: 多异步时钟域须各自独立异步断言/同步释放复位防亚稳态撤离
@@ -563,13 +595,14 @@ lemmas:
       状态机若因位翻转、复位偏斜或非法激励落入未编码/保留状态，必须在默认分支内回归安全空闲/错误态而非永久死锁；
       组合逻辑路径严禁存在零周期反馈环（combinational loop），且条件分支须全覆盖输出赋值防意外锁存旧值。
     formal_hint: |
-      (fsm_state_illegal) |=> (fsm_next_state == SAFE_IDLE_OR_ERR);
+      disable iff (reset) (fsm_state_illegal) |=> (fsm_state == SAFE_IDLE_OR_ERR);
       no_combinational_loop && no_unintended_latch
     exceptions_and_waivers:
       - 明确标为经 ECC 保护或不可达且依赖全局复位恢复的极简子状态机（须附不可达证明）
     trigger_recipe: |
       1. 对状态寄存器强制注入所有未定义编码（含全 1 与独热非法多热组合），观测下一拍是否安全回归或告警；
-      2. 检查 lint/综合无组合环与意外锁存，并对多条件 `case`/`when` 构造默认分支激励验证无残留旧值。
+      2. 检查 lint/综合无组合环与意外锁存；对多条件 `case`/`when` 的默认分支和比较相等边界，
+      用两组不同前序分别接同一组合法输入，核对组合输出与前序无关且符合独立判据。
     observation_points: |
       非法状态后 1–2 拍的状态转移、对外 valid 静默性与静态 lint 环路/锁存检查结果。
     classic_pitfall: |
