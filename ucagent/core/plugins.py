@@ -114,7 +114,6 @@ class PluginWorkflow:
     inputs: Mapping[str, str] = field(default_factory=dict)
     outputs: Mapping[str, str] = field(default_factory=dict)
     skill_packages: Mapping[str, str] = field(default_factory=dict)
-    skill_entry_point_groups: tuple[str, ...] = ()
     in_place_for: tuple[str, ...] = ()
     validate_launch_source: Callable | None = None
     launch_source_help: str = ""
@@ -124,6 +123,7 @@ class PluginWorkflow:
     validate_launch_settings: Callable | None = None
     manual_launch: bool = True
     resume_blocker: str = ""
+    skill_entry_point_groups: tuple[str, ...] = ()
 
     def __post_init__(self):
         """Normalize optional catalog metadata without registering any business tools."""
@@ -219,7 +219,6 @@ class Plugin:
     checkers: tuple[type[Any], ...] = ()
     guide_doc_paths: tuple[Path, ...] = ()
     skill_paths: tuple[Path, ...] = ()
-    skill_entry_point_groups: tuple[str, ...] = ()
     runtime_config_keys: tuple[str, ...] = ()
     manager_tools: tuple[type[Any], ...] = ()
     runtime_hooks: tuple[Callable[[], Any], ...] = ()
@@ -227,6 +226,7 @@ class Plugin:
     launch_hooks: PluginLaunchHooks = field(default_factory=PluginLaunchHooks)
     default_workflow: str | None = None
     config_sections: tuple[str, ...] = ()
+    skill_entry_point_groups: tuple[str, ...] = ()
 
     def __post_init__(self):
         """Validate explicitly owned business configuration namespaces."""

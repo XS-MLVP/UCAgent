@@ -119,7 +119,7 @@ error propagation, and cold imports.
 
 ## Co-located Bundled and Optional Plugins
 
-Co-located plugins are maintained under `ucagent/applications/` (the loader is `ucagent/core/plugins.py`). The framework wheel bundles ToffeeUT as package data, scoped by the `ucagent.applications` package-data key, `packages.find` excludes, and `MANIFEST.in` prunes. The remaining plugins are published as independent distributions on demand. Each plugin manages its own dependencies, entry points, configuration, resources, tests, and maintenance commands; it does not add plugin-specific entries to core dependencies, defaults, or Tool and Checker exports.
+The loader in `ucagent/core/plugins.py` discovers applications under `ucagent/applications/` and workflow-free capability plugins under `ucagent/plugins/`. The framework wheel bundles ToffeeUT and Lemmas as package data. Their standalone distributions require `UCAgent>=2.8.0,<4.0.0`. Each plugin manages its own dependencies, entry points, configuration, resources, tests, and maintenance commands; it does not add plugin-specific entries to core dependencies, defaults, or Tool and Checker exports.
 
 | Content | Maintenance Location |
 | :--- | :--- |
@@ -367,6 +367,7 @@ The required descriptor identity fields are `name`, `version`, `description`, an
 | `checkers` | Registers one or more `Checker` subclasses; does not depend on Tools or workflows |
 | `guide_doc_paths` | Includes runtime `guide_doc` files or directories when the plugin is activated |
 | `skill_paths` | Copies the Skill collection directory when the plugin is activated and Skill functionality is enabled |
+| `skill_entry_point_groups` | `Plugin` and `PluginWorkflow` accept a tuple of Skill entry-point groups, e.g. `("ucagent.skill_packages",)`. Providers return a directory of Skill subdirectories with `SKILL.md`. Targets must be unique within the plugin. |
 | `workflows` | Optional complete configuration entry points and workflow-specific resources |
 | `manager_tools` | Register `ManagerTool` subclasses that accept no constructor arguments; the framework attaches the task through `bind(manager)` |
 | `runtime_hooks` | Register [runtime hook](#runtime-hooks) factories for snapshots, stage entry, and handoff |

@@ -13,7 +13,7 @@ def get_plugin() -> Plugin:
     """Build the descriptor shared by manifest discovery and the installed entry point."""
     root = Path(__file__).resolve().parent
     bundled = Path(ucagent.__file__).resolve().parent / "plugins/Lemmas/src/ucagent_lemmas"
-    host_requirement = ">=2.6.0,<4.0.0"
+    host_requirement = ">=2.8.0,<4.0.0"
     if not ucagent.SOURCE_TREE_RUNTIME and root == bundled:
         host_requirement = f"=={ucagent.__version__}"
     return Plugin(
