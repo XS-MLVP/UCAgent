@@ -1009,6 +1009,17 @@ def test_workflow_skills_are_scoped_to_declared_distribution_files(tmp_path, mon
     assert collect_plugin_resources([loaded], selected) == ([], [])
 
 
+def test_skill_entry_groups_preserve_existing_positional_plugin_arguments(tmp_path):
+    """New opt-in fields must not silently capture plugin snapshots or workflow adoption rules."""
+    plugin = Plugin('demo', '1.0', 'Example.', tmp_path, (), (), '', (), (), (), 1, (), (), (),
+                    ('runtime_options.demo',))
+    workflow = PluginWorkflow('demo', tmp_path / 'demo.yaml', (), None, (), (), (), None, None,
+                              (), None, None, '', {}, {}, {}, ('ut',))
+    assert plugin.runtime_config_keys == ('runtime_options.demo',)
+    assert workflow.in_place_for == ('ut',)
+    assert plugin.skill_entry_point_groups == workflow.skill_entry_point_groups == ()
+
+
 def test_workflow_optional_entry_point_skills(tmp_path, monkeypatch):
     """Workflows opting into skill_entry_point_groups load non-symlink skill roots safely."""
     config = tmp_path / 'workflow.yaml'

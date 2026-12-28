@@ -9,7 +9,7 @@ description = "Cross-workflow orthogonal hardware constraint lemmas capability p
 license = "Apache-2.0"
 license-files = ["../../../LICENSE", "../../../NOTICE.md"]
 requires-python = ">=3.11"
-dependencies = ["UCAgent>=2.6.0,<4.0.0", "PyYAML>=6,<7", "pydantic>=2.7,<3"]
+dependencies = ["UCAgent>=2.8.0,<4.0.0", "PyYAML>=6,<7", "pydantic>=2.7,<3"]
 
 [project.entry-points."ucagent.plugins"]
 lemmas = "ucagent_lemmas.plugin:get_plugin"

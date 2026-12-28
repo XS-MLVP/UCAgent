@@ -124,10 +124,11 @@ def test_internal_plugin_dependencies_are_rejected(source):
     assert plugin_import_errors(source)
 
 
-def test_maintained_plugin_sources_use_supported_interfaces():
+@pytest.mark.parametrize('collection', ['applications', 'plugins'])
+def test_maintained_plugin_sources_use_supported_interfaces(collection):
     """Plugin implementations and copied scripts use the same public contract."""
     failures = []
-    folder = ROOT / "ucagent/applications"
+    folder = ROOT / 'ucagent' / collection
     for path in folder.rglob("*.py"):
         relative = path.relative_to(folder)
         if "tests" in relative.parts or path.is_symlink():

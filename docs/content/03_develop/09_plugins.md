@@ -102,7 +102,7 @@ print(loaded.plugin.name, [flow.name for flow in loaded.plugin.workflows])
 
 ## 同仓维护的内置与可选插件
 
-同仓插件维护在 `ucagent/applications/` 下（由 `ucagent/core/plugins.py` 加载）。框架 wheel 将 ToffeeUT 作为 package data 随框架发布（范围由 `pyproject.toml` 的 `ucagent.applications` package-data 键、`packages.find` 的 exclude 与 `MANIFEST.in` 的 prune 共同限定），其余插件则按需作为独立发行包发布。无论采用哪种发布形式，插件的日常开发都应限定在各自目录内：依赖、入口、配置、资源、测试和维护命令均由插件自行管理，不要向核心的依赖清单、默认配置或 Tool/Checker 导出表里写入插件专有内容。
+同仓应用维护在 `ucagent/applications/`，无工作流的能力插件维护在 `ucagent/plugins/`，由 `ucagent/core/plugins.py` 加载。框架 wheel 将 ToffeeUT 和 Lemmas 作为 package data 发布；二者的独立包要求 `UCAgent>=2.8.0,<4.0.0`。插件各自管理依赖、入口、配置、资源、测试和维护命令，不向核心的依赖清单、默认配置或 Tool/Checker 导出表写入插件专有内容。
 
 | 内容 | 维护位置 |
 | :--- | :--- |
@@ -366,6 +366,7 @@ def create_tools(context: PluginContext) -> list[AnalyzePPA]:
 | `checkers` | 注册一个或多个 `Checker` 子类；不依赖 Tool 或工作流 |
 | `guide_doc_paths` | 插件激活时合入 runtime `guide_doc` 的文件或目录 |
 | `skill_paths` | 插件激活且 Skill 功能开启时复制的 Skill 集合目录 |
+| `skill_entry_point_groups` | `Plugin` 或 `PluginWorkflow` 可声明技能入口组元组，如 `("ucagent.skill_packages",)`。提供者返回包含多个技能子目录的根路径，各子目录带 `SKILL.md`。同一插件内目标名不能冲突。 |
 | `workflows` | 可选择的完整配置入口及该工作流专属资源 |
 | `manager_tools` | 注册可无参实例化的 `ManagerTool` 子类，由框架调用 `bind(manager)` 绑定当前任务 |
 | `runtime_hooks` | 注册[运行期 hook](#runtime-hooks) 工厂，扩展快照、阶段入口和工作交接 |

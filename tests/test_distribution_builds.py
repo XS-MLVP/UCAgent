@@ -93,7 +93,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             runtime_roots = [source / "ucagent" / path for path in (
                 "core/backends/assets", "core/locales", "launcher/presets", "scripts",
                 "interfaces/server/static", "interfaces/server/templates", "interfaces/terminal/tui/styles",
-                "applications/ToffeeUT/src")]
+                "applications/ToffeeUT/src", "plugins/Lemmas/src")]
             for directory in runtime_roots:
                 for file in directory.rglob("*"):
                     if (not file.is_file() or metadata_dir in file.parents or "__pycache__" in file.parts
@@ -159,8 +159,9 @@ assert get_args(['toffee-ut', 'workspace', 'DUT']).applications == ['toffee-ut']
 def copy_plugin_project(tmp_path, name):
     """Recreate the checkout layout used to include root license notices."""
     repository = tmp_path / "repository"
-    project = repository / "ucagent/applications" / name
-    shutil.copytree(ROOT / "ucagent/applications" / name, project,
+    collection = 'ucagent/plugins' if name == 'Lemmas' else 'ucagent/applications'
+    project = repository / collection / name
+    shutil.copytree(ROOT / collection / name, project,
                     ignore=shutil.ignore_patterns("__pycache__", ".venv", "build", "*.egg-info"))
     (repository / "ucagent/__init__.py").touch()
     for policy in ("LICENSE", "NOTICE.md"):
@@ -168,7 +169,7 @@ def copy_plugin_project(tmp_path, name):
     return project
 
 
-@pytest.mark.parametrize("name", ["Formal", "ToffeeUT", "ACT4", "RTL2Spec", "DesignWithPPA"])
+@pytest.mark.parametrize("name", ["Formal", "ToffeeUT", "Lemmas", "ACT4", "RTL2Spec", "DesignWithPPA"])
 def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
     """pip must reject old hosts before an entry point constructs a new PluginWorkflow."""
     project = copy_plugin_project(tmp_path, name)
@@ -186,7 +187,8 @@ installed = Path(sys.argv[1])
 sys.path[:0] = sys.argv[1:]
 distribution, = distributions(path=[str(installed)])
 host, = (req for req in map(Requirement, distribution.requires) if req.name.lower() == 'ucagent')
-assert host == Requirement('UCAgent>=2.6.0,<4.0.0'), host
+minimum = '2.8.0' if distribution.name in ('ucagent-toffee-ut', 'ucagent-lemmas') else '2.6.0'
+assert host == Requirement(f'UCAgent>={minimum},<4.0.0'), host
 entry, = (ep for ep in distribution.entry_points if ep.group == 'ucagent.plugins')
 plugin = entry.load()()
 assert plugin.root.is_relative_to(installed)
