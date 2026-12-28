@@ -1,0 +1,12 @@
+pack_id: core-rtl
+version: "0.1.0"
+tier: 0
+kind: universal
+title: 通用同步数字 RTL 底线引理
+description: Domain-agnostic cross-cutting constraint lemmas applicable to synchronous digital RTL modules.
+license: Apache-2.0
+tags:
+  - rtl
+  - universal
+lemmas_file: lemmas.yaml
+auto_match_hints: []

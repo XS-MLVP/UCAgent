@@ -1,0 +1,582 @@
+lemmas:
+  - id: L-HS-HOLD-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 反压期间 valid 与载荷保持稳定
+    applies_when:
+      - 存在成对 valid/ready 握手口且未明确声明组合直通或可撤回例外
+    statement: |
+      若第 T 拍采样沿前 valid==1 且 ready==0，且 T→T+1 之间无 reset 或显式定义的
+      abort/kill 生效，则第 T+1 拍采样沿前 valid 仍须为 1，且受 valid 门控的所有载荷字段
+      与第 T 拍逐位相等；发射端严禁组合逻辑等待 `ready==1` 才拉高 `valid`（防范双向等待死锁）。
+    formal_hint: |
+      (valid && !ready && !reset && !abort) |=> (valid && $stable(bits))
+    exceptions_and_waivers:
+      - 协议或上游消费契约明确允许撤回或重仲裁切换载荷（须附消费端/协议证据）
+      - valid==0 拍载荷不受本引理约束
+    trigger_recipe: |
+      1. 驱动有效事务使目标输出 valid=1；
+      2. 拉低 ready 至少 2 拍；
+      3. 停顿期间同时制造竞争（新请求入队、改配置、扰动其他通道）并逐拍采样。
+    observation_points: |
+      逐拍记录 valid、ready、全部输出 bits（含高位与标志位）以及停顿期竞争输入。
+    classic_pitfall: |
+      停顿期间直接用组合逻辑重新选择仲裁赢家，导致新到达的低索引请求抢占在途载荷。
+    violation_severity_hint: high
+    best_layer: formal
+    source_ref: 通用同步握手机制
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；反压位置 {cycle}；变更字段 {fields}。
+      请确认修复 RTL，或书面豁免 {id} 并说明下游消费端为何可容忍撤回/切换。
+
+  - id: L-HS-EXACT-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 已接受事务不丢不重
+    applies_when:
+      - 模块接收可识别事务并向输出口或内部存储交付对应响应/结果
+    statement: |
+      在无 reset/flush/显式丢弃条件的前提下，每笔已完成输入握手的事务必须恰好产生一次
+      对应的下游交付（或留在可观测在途集合内）；不得静默吞没、重复输出或错配身份。
+    formal_hint: |
+      accepted_count == delivered_count + cancelled_count + inflight_count
+    exceptions_and_waivers:
+      - 规范明确声明背压/溢出/过滤丢弃且定义了丢弃条件（须附契约证据）
+    trigger_recipe: |
+      构造单笔、背靠背、混杂停顿与取消的事务流，排空后核对接收/取消/交付计数及身份序列。
+    observation_points: |
+      输入 fire 身份集合、取消事件、输出 fire 身份与载荷集合。
+    classic_pitfall: |
+      使能关闭或停顿拍误拉高 ready，导致上游认为已接受而内部丢弃请求。
+    violation_severity_hint: high
+    best_layer: formal
+    source_ref: 通用事务守恒公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；接收 {accepted}、取消 {cancelled}、交付 {delivered}、残余 {inflight}。
+      请确认修复 RTL，或书面豁免 {id} 并明确允许丢弃/合并的条件。
+
+  - id: L-RST-CLEAN-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 复位释放后控制有效态归零
+    applies_when:
+      - 存在显式同步或异步 reset 输入且包含控制 valid 或状态机输出
+    statement: |
+      在满足声明复位拍数的 reset 释放后（无新输入激励时），所有控制类 valid/req/resp
+      输出应为 0，模块应处于空闲/声明初态，不得发射复位前残留的在途事务。
+    formal_hint: |
+      ($fell(reset) && !in_valid) |-> (out_valid == 0)
+    exceptions_and_waivers:
+      - 明确声明为不复位数据阵列且由已复位控制位隔离的内部存储（须核对释放后无泄漏）
+      - 复位需多拍内部清零扫描且明确有 busy/not-ready 阻塞窗口
+    trigger_recipe: |
+      1. 在队列满/FSM 在途/输出 valid=1 时施加最小声明宽度的 reset；
+      2. 分别观察复位期间、释放后第 1–3 拍及无输入静默期；
+      3. 再发新事务确认无旧载荷串扰。
+    observation_points: |
+      reset 释放沿及随后多拍的所有控制 valid、状态输出与首笔新事务载荷。
+    classic_pitfall: |
+      子流水寄存器漏接 reset，短复位后延迟输出仍冒出旧 valid 或错误指针偏移。
+    violation_severity_hint: high
+    best_layer: ut
+    source_ref: 通用同步复位公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；复位宽度 {rst_cycles}；释放后第 {offset} 拍出现残留 {signals}。
+      请确认补齐复位，或书面豁免 {id} 并说明外部最小复位/阻塞前提。
+
+  - id: L-RST-UNINIT-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 复位后未写配置/寄存器不得污染首次功能行为
+    applies_when:
+      - 模块包含可配置使能/比较/掩码寄存器或复位后可被首次事务直接读取的控制槽
+    statement: |
+      复位释放后，若未经软件/上游显式初始化即直接使能或触发相关通路，模块行为不得因
+      未复位配置或残留内容而产生随机误触发、漏触发或越权副作用。
+    exceptions_and_waivers:
+      - 上游启动序列强制在使能前写入全部配置字段（须附启动/父级契约证据）
+    trigger_recipe: |
+      跳过常规初始化 helper，在复位释放后直接发起首次使能/匹配/查询操作，并与显式写 0 后对照。
+    observation_points: |
+      比较“未写配置直跑”与“显式清零后跑”两组的输出 valid、触发标志与异常位。
+    classic_pitfall: |
+      测试 helper 每次都先写配置寄存器再使能，完全遮盖了配置寄存器漏复位缺陷。
+    violation_severity_hint: medium
+    best_layer: ut
+    source_ref: 通用复位初始化公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；复位后未写 {regs} 直接触发时观察到 {actual}（清零对照为 {expected}）。
+      请确认补复位，或书面豁免 {id} 并说明上层保证先写后使能。
+
+  - id: L-ISO-DISABLE-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 功能关闭时不得产生可见输出或推进受控状态
+    applies_when:
+      - 存在 enable / gate / bypass / disable 控制信号用于关闭模块或子功能
+    statement: |
+      当声明关闭该功能的控制位生效（如 enable==0）时，受控通路不得发出新的有效输出，
+      也不得静默推进仅服务于该功能的内部状态机、指针或计数（导致重新开启后输出陈旧状态）。
+    formal_hint: |
+      (!enable && !reset) |-> (gated_out_valid == 0 && $stable(gated_state))
+    exceptions_and_waivers:
+      - 文档/上游明确声明关闭后仍允许维护内部镜像状态或排空既有在途事务（须附证据）
+    trigger_recipe: |
+      1. 先建立非零内部状态并记录；
+      2. 拉低 enable=0，注入原本会触发输出/状态更新的输入；
+      3. 观察关闭期输出，再重新拉高 enable=1 探测状态是否已被偷偷修改。
+    observation_points: |
+      关闭期间的输出 valid/载荷，以及重新开启后首拍可见状态/指针/预测结果。
+    classic_pitfall: |
+      只门控了最终出口或更新了部分阶段，预测输出或指针仍随 disable 期间的请求继续推进。
+    violation_severity_hint: high
+    best_layer: ut
+    source_ref: 通用控制门控公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；enable=0 期间 {stimulus} 导致 {actual}。
+      请确认门控范围，或书面豁免 {id} 并说明关闭期间允许的状态副作用。
+
+  - id: L-ISO-KILL-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 被取消/冲刷的事务不得产生后续副作用
+    applies_when:
+      - 存在 flush / kill / redirect / cancel 等取消信号且模块有在途流水或延迟输出
+    statement: |
+      在取消条件命中某笔在途事务后，该事务不得继续产生写回、状态提交、错误/异常上报、
+      下游请求或占位副作用；同拍既有非命中老事务或取消后的新事务不得被误伤。
+    formal_hint: |
+      killed(tx) |=> (!commit(tx) && !writeback(tx) && !delayed_side_effect(tx))
+    exceptions_and_waivers:
+      - 明确声明为“不可取消点（PoNR）”之后的事务或仅作用于特定通道/槽位（须附上游契约）
+    trigger_recipe: |
+      分别在事务接受拍、每个中间流水拍、响应输出拍及延迟副产物拍施加命中/不命中的 kill/flush/redirect，
+      随后继续观测至少完整流水深度 + 2 拍。
+    observation_points: |
+      全部输出通道（含延迟 error/evict/writeback/wake/resp）以及随后重新读取的内部状态。
+    classic_pitfall: |
+      kill 只清除了主 valid，漏门控延迟错误、writeback、状态写入或特定槽位子集（如仅清预取槽不清取指槽）。
+    violation_severity_hint: high
+    best_layer: formal
+    source_ref: 通用取消/冲刷隔离公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；在阶段 {stage} 施加 {kill_sig} 后仍观测到 {side_effect}。
+      请确认补齐门控，或书面豁免 {id} 并说明该阶段已过不可取消点或由下游丢弃。
+
+  - id: L-QUEUE-CONS-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 队列/缓冲容量与指针守恒
+    applies_when:
+      - 模块包含 FIFO、环形队列、固定槽位表或基于 head/tail/enq/deq 指针的缓冲
+    statement: |
+      队列占用数应始终满足 0 <= occ <= depth，且每拍更新等于 enq - deq - cancel；
+      满时不得静默覆写有效槽位，空时不得出队；同一项在同拍同时命中出队与取消时
+      只能扣除一次，不得造成双重计数或指针/valid 脱节；跟踪占用与预留量的计数器位宽须足以容纳 depth + max_reserved，
+      不得在合法满载叠加在途预留时溢出回绕。
+    formal_hint: |
+      occ_next == occ + enq_cnt - removed_unique_cnt && 0 <= occ_next && occ_next <= DEPTH
+    exceptions_and_waivers:
+      - 明确声明为“覆盖写最老项/固定最后槽”的统计缓冲或近似记录（须附独立规格/上游契约）
+    trigger_recipe: |
+      1. 填满至 depth 并再尝试写入第 depth+1 项（验证是否覆写既有有效槽）；
+      2. 空队列施加 pop/deq/free；
+      3. 在 occ==1 与 occ==depth 时构造同拍 enq+deq、cancel+deq 及指针回绕边界。
+    observation_points: |
+      出队有效位与载荷、全部槽位回读内容、full/empty/count 状态与指针差值。
+    classic_pitfall: |
+      firstEmpty 越界回退覆盖末槽；或同拍取消队头与出队握手各自移动指针导致 valid=1 但槽已空。
+    violation_severity_hint: high
+    best_layer: ut
+    source_ref: 通用队列/缓冲守恒公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；场景 {scenario} 下出现 {actual}（期望守恒 {expected}）。
+      请确认修复边界/指针更新，或书面豁免 {id} 并明确允许覆写/丢弃策略。
+
+  - id: L-ENC-INDEX-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 索引边界与 one-hot 选择编码卫生
+    applies_when:
+      - 模块使用索引/ID 寻址固定表项，或输出声明为 one-hot 的选择向量/匹配结果
+    statement: |
+      超出声明深度/范围的输入索引不得静默截断或回绕命中其他有效表项；在有效事务下，
+      声明为 one-hot 的选择向量不得退化为全 0 或未定义多热（多热转 binary 时不得静默按位 OR）。
+    formal_hint: |
+      (valid && is_onehot_port) |-> ($onehot(sel))
+    exceptions_and_waivers:
+      - 协议/上游保证索引绝不越界或绝不出现重复 key（须附上游不变量证据）
+      - 接口明确定义为 multi-hot 位图而非 one-hot 选择
+    trigger_recipe: |
+      1. 输入非法/越界 ID（如 depth、depth+1、全 1），观察是否误修改或命中低号有效槽；
+      2. 构造多路同时命中或全无空闲条件，检查 one-hot 向量及编码后的二进制索引。
+    observation_points: |
+      各槽位状态变化、one-hot 向量 popcount、二进制索引与 hit/multiHit 标志。
+    classic_pitfall: |
+      高位直接截断导致 ID=N+1 误操作槽 1；或回退逻辑与空掩码相交为空导致 one-hot 输出变成 0。
+    violation_severity_hint: medium
+    best_layer: ut
+    source_ref: 通用编码与边界公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；输入 {bad_input} 下出现 {actual}（越界回绕/全0/多热）。
+      请确认补齐边界检查或编码保护，或书面豁免 {id} 并说明上游合法域约束。
+
+  - id: L-CONC-STALE-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 条件寄存与伴随控制/载荷拍点对齐
+    applies_when:
+      - 模块存在仅在特定条件下更新的寄存器（如 RegEnable/if(cond)）或成组跨拍流水信号
+    statement: |
+      仅在某类事务（如模式 A）下更新的寄存器，在另一类事务（模式 B）消费时不得泄漏前序
+      事务的陈旧值；同一事务的 valid 与伴随 addr/bits/flag 必须经过一致的流水延迟拍数，
+      不得出现控制与载荷错拍或前后阶段混读不同快照。
+    exceptions_and_waivers:
+      - 上游/内部严格保证消费端仅在寄存器已刷新后的有效条件下读取（须附门控表达式证据）
+    trigger_recipe: |
+      1. 先用模式 A 把条件寄存器写成非默认/受限值，下一拍紧接发送模式 B（须同时覆盖命中与未命中/非分配读回退路径）验证是否被陈旧值污染；
+      2. 对伴随 valid 的脉冲/请求打单拍孤立激励与连续间隔激励，对比 valid 与 payload 的到达拍点。
+    observation_points: |
+      模式 B 消费拍的决策/输出与冷启动对照差异；valid 与 payload/flag 同拍对齐波形。
+    classic_pitfall: |
+      valid 用 RegNext 而 bits 用 RegEnable(bits, valid) 导致错拍；或条件寄存的掩码被后续非同类请求复用。
+    violation_severity_hint: high
+    best_layer: ut
+    source_ref: 通用跨拍对齐公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；前序事务 {prev_tx} 污染后续 {curr_tx}（或 valid 与 {field} 错拍 {delta} 拍）。
+      请确认修复更新门控或拍点对齐，或书面豁免 {id} 并注明不可达前提。
+
+  - id: L-CDC-SYNC-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 跨时钟域信号同步与脉冲握手不丢失不撕裂
+    applies_when:
+      - 模块包含 ≥2 个异步时钟域及跨时钟域控制/脉冲/多比特数据传递
+    statement: |
+      单比特控制/电平跨异步时钟域须经合规同步器；多比特数据跨时钟域须采用异步 FIFO、格雷码或有效握手
+      保持稳定（禁止直接对多比特总线做独立双触发器同步）；脉冲跨快慢/同频域不得在目标域漏采或重复采样；
+      跨异步边界输出信号须直接来自触发器寄存输出（避免组合毛刺），异步桥信用初值与归还总量必须守恒且在反压下不丢拍；
+      至少须覆盖慢→快、快→慢、近同频与互质时钟比（含拍频窗口）以及每域异步断言/同步释放复位。
+    formal_hint: |
+      (async_crossing(sig)) |-> (single_bit_synced || gray_coded || handshake_stable)
+    exceptions_and_waivers:
+      - 明确声明为同源同步分频时钟且时序收敛已覆盖（须附时钟拓扑与静态约束证据）
+    trigger_recipe: |
+      覆盖快→慢、慢→快、以及 1:1 / 2:2 相位偏移与背靠背脉冲序列（含复位异步释放），核对目标域收发计数与数据一致性。
+    observation_points: |
+      源域发送脉冲/载荷计数、目标域接收计数与载荷序列，以及跨时钟域复位释放期输出。
+    classic_pitfall: |
+      同频或相近频率比（如 2:2）下脉冲宽度不足或 toggle 翻转漏边沿造成丢脉冲；或复位不同步撤离产生伪脉冲。
+    violation_severity_hint: high
+    best_layer: static
+    source_ref: 通用跨时钟域同步公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；时钟比 {ratio} 下发送 {sent} 笔但目标域收到 {recv} 笔（或载荷撕裂）。
+      请确认修复 CDC 同步/握手，或书面豁免 {id} 并附时钟关系证据。
+
+  - id: L-ARB-FAIR-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 多源仲裁伴随字段跟随赢家、停顿锁定且无永久饿死
+    applies_when:
+      - 模块对 ≥2 个输入请求源进行仲裁并合并输出到共享资源或下游口
+    statement: |
+      仲裁输出的所有主载荷与伴随控制字段必须严格来自同一赢家源（禁止部分字段硬连默认源）；
+      若输出受反压停顿，仲裁决定与输出载荷在握手前须保持锁定；持续合法竞争下不得使低优先/高编号源永久饿死。
+    formal_hint: |
+      (arb_winner == i) |-> (out_bundle == in_bundle[i]);
+      (out_valid && !out_ready) |=> $stable(arb_winner)
+    exceptions_and_waivers:
+      - 明确声明为有界突发的固定优先级或无背压组合直通（须附上游突发界限与消费证据）
+    trigger_recipe: |
+      1. 给各通道写入全异哨兵值（含低频伴随标志），逐一让每个通道独自赢得仲裁并检查全部输出字段；
+      2. 在输出 ready=0 期间新注入更高/更低索引候选，确认赢家与载荷不跳变；
+      3. 持续打满默认高优通道，验证其他已发起通道在有限拍内得到服务。
+    observation_points: |
+      赢家索引、输出主载荷与全部伴随控制位、反压期稳定性以及各源最大等待拍数。
+    classic_pitfall: |
+      地址进了 mux 而副标志漏进 mux 固定取通道 0；或停顿期仍用组合 `lowestIndexFirst` 抢占在途载荷。
+    violation_severity_hint: high
+    best_layer: formal
+    source_ref: 通用多源仲裁公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；仲裁场景 {scenario} 出现字段串用/停顿切换/饿死（{actual}）。
+      请确认统一赢家选通与保持逻辑，或书面豁免 {id}。
+
+  - id: L-ERR-STICKY-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 并发或队列满边界下的错误事件须粘滞累积不得静默丢失
+    applies_when:
+      - 模块汇总多源错误/异常标志、多子模块告警或通过有限缓冲上报错误
+    statement: |
+      同一拍内多源并行置位错误或更新同一状态槽的错误标志时，错误语义须单调粘滞累积（OR 语义），
+      不得被排在后面的无错赋值覆盖；多源同拍上报或错误缓冲满时，须反压/保留重发或显式置溢出位，不得静默丢弃。
+    formal_hint: |
+      (prev_err || any_src_err_now) |=> (err_state || err_reported_or_overflow_flagged)
+    exceptions_and_waivers:
+      - 规格明确定义某非关键告警在饱和后可丢弃且提供可观测计数/溢出指示（须实测溢出位）
+    trigger_recipe: |
+      1. 同拍注入 ≥2 路不同源错误（以及一路有错一路无错并置），检查错误位不被覆盖且多源不丢事件；
+      2. 连续打满错误上报缓冲至 DEPTH+2，核对已上报总数、反压或溢出标志。
+    observation_points: |
+      错误标志粘滞性、并发上报总计数、缓冲接收 ready 以及溢出指示位。
+    classic_pitfall: |
+      HDL 并行 `when` 块 last-connect-wins 使后置无错事件覆写错误位；或优先级编码只选一路且丢弃同拍其余错误。
+    violation_severity_hint: high
+    best_layer: ut
+    source_ref: 通用错误事件守恒公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；并发/满边界场景 {scenario} 丢失错误事件或被覆盖（{actual}）。
+      请确认改为粘滞累积并补齐保留/反压，或书面豁免 {id}。
+
+  - id: L-RTL-XPROP-CTRL-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 控制输出、响应错码与异步边界不得泄漏 X 态或未清零无关值
+    applies_when:
+      - 模块在四态/X-prop 仿真下输出 valid、响应错码、poison/校验位、唤醒线或内部控制状态
+    statement: |
+      复位释放后、空闲拍、无效选择拍或异常输入期间，所有控制 valid、协议响应错码、数据毒化标志、
+      唤醒信号与追踪有效位均须输出确定 0/1 值，严禁由未初始化寄存器或未清零无关值（don't-care）
+      向控制面或下游状态机泄漏 X 态；须重点防范四态仿真 X-optimism（`if(X)` 静默落入 else 或 `case` 漏匹配）、
+      X-pessimism（同值多路选择假 X）以及仿真与综合对 don't-care 语义分歧。
+    formal_hint: |
+      (!reset) |-> (!$isunknown(ctrl_valid) && (ctrl_valid -> !$isunknown(ctrl_err_and_flags)))
+    exceptions_and_waivers:
+      - 明确标为 valid==0 时下游严禁采样的纯数据载荷总线（须确认 valid 本身与控制位无 X）
+    trigger_recipe: |
+      1. 开启四态仿真与寄存器/存储随机化，复位后跳过软件初始化直接运行空闲、异常与非法选择序列；
+      2. 在有效掩码外及分支默认路径注入 X 态，检查控制 valid、错码、poison、唤醒与 FSM 状态确定性。
+    observation_points: |
+      各输出控制 valid、错误/毒化标志、中断唤醒线及内部状态寄存器是否出现 X/Z。
+    classic_pitfall: |
+      在有效掩码外的载荷或默认分支赋值无关值，经组合归约或宽总线合并后把 X 泄漏进控制 valid 或 FSM。
+    violation_severity_hint: high
+    best_layer: static
+    source_ref: 通用数字 RTL 四态与 X 态卫生公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；场景 {scenario} 下信号 {signals} 出现 X 态传播。
+      请确认补齐复位/默认清零与控制门控，或书面豁免 {id}。
+
+  - id: L-RST-SKEW-READY-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 多级复位释放偏斜下末级不得提前接收或误锁存未稳信号
+    applies_when:
+      - 模块位于多级串联复位释放链或与邻域存在不同复位延迟的握手边界
+    statement: |
+      当上下游复位释放存在 1 至数拍偏斜时，先退出复位的末级或子模块不得因上游尚未退出复位而
+      提前拉高对外发射有效态、接收非法半复位输入或将过渡态信号锁存进有效队列。
+    formal_hint: |
+      (upstream_in_reset || downstream_in_reset) |-> (!spurious_cross_boundary_fire)
+    exceptions_and_waivers:
+      - 静态时序与复位架构明确保证上下游同拍同沿同步撤离（须附复位树拓扑证据）
+    trigger_recipe: |
+      在上下游复位分别错开 +1、+2、-1、-2 拍撤销的序列下驱动默认/非零边界信号，
+      观测跨边界 valid/ready、首笔握手计数与内部首拍锁存状态。
+    observation_points: |
+      偏斜窗口内的跨界 valid/ready、fire 计数以及复位全部完成后首笔正常事务响应。
+    classic_pitfall: |
+      末级退出复位后即默认置 `ready=1` 或采样未复位的上游 valid，导致提前吞入伪事务或卡死握手。
+    violation_severity_hint: high
+    best_layer: it
+    source_ref: 通用分级复位偏斜卫生公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；复位偏斜 {skew} 拍下发生提前握手或误锁存（{actual}）。
+      请确认补齐跨界复位门控与释放握手，或书面豁免 {id}。
+
+  - id: L-ISO-ENABLE-TRAN-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 使能动态切换边沿不得丢弃已承诺事务或复活关闭前旧状态
+    applies_when:
+      - 模块支持运行期动态翻转 enable/disable/bypass 控制位且存在在途流水或缓存状态
+    statement: |
+      在存在在途事务时关闭使能，已接受但未完结的事务须按声明契约安全排空或干净作废；
+      关闭期间内部控制状态不得被无关激励静默篡改，重新使能首拍亦不得复活关闭前的陈旧请求或标志。
+    formal_hint: |
+      ($fell(enable) || $rose(enable)) |-> (safe_drain_or_abort && !stale_revived_on_reenable)
+    exceptions_and_waivers:
+      - 规范明确要求软件先完成排空静止后方可切换使能（须附契约与静止断言）
+    trigger_recipe: |
+      1. 在满流水/在途态动态拉低 enable 保持多拍并混入新输入；
+      2. 在不同相位重新拉高 enable，检查退出期输出与重开首拍状态无陈旧复活、无挂死。
+    observation_points: |
+      关闭沿前后已接受事务终结结果、关闭期间输出静默性及重开首拍内部状态/输出。
+    classic_pitfall: |
+      仅在复位和 `enable=0` 静态场景测试，漏测在途翻转边沿导致的半拉子状态滞留与重开复活。
+    violation_severity_hint: high
+    best_layer: ut
+    source_ref: 通用运行期使能切换公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；enable 切换沿 {edge}（在途 {inflight}）出现丢失或旧状态复活（{actual}）。
+      请确认补齐边沿排空/清零逻辑，或书面豁免 {id}。
+
+  - id: L-HS-COMP-READY-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 并行子单元汇总 ready 须完整聚合且旁路与缓冲切换不丢重
+    applies_when:
+      - 模块将输入分发至 ≥2 个并行子单元并聚合其 ready，或在直通旁路与缓冲队列间动态切换
+    statement: |
+      当同一笔输入须同时被多个并行子单元接纳时，上游总 ready 必须为全部目标子单元 ready 的完整 AND 聚合；
+      直通旁路与缓冲队列之间的切换拍点须保证输入严格只进入一条路径且按序交付，不丢拍、不重复、不倒序。
+    formal_hint: |
+      (broadcast_to_all) |-> (in_ready == (&sub_ready_vec));
+      (bypass_to_buf_switch) |-> (accepted == delivered && order_preserved)
+    exceptions_and_waivers:
+      - 明确为任意一路接纳即可的竞争分发接口（须核实载荷只被唯一赢家消费）
+    trigger_recipe: |
+      1. 逐一单独拉低每个并行子单元 ready（其余保持为 1），核对总 ready 均同步拉低且已就绪子单元不提前误消费；
+      2. 在空队列直通→下游反压切入缓冲→解除反压切回直通的连续拍点发送递增序列，核对无丢重无乱序。
+    observation_points: |
+      总 ready、各子单元 fire 计数与 ID、以及旁路/缓冲切换序列的输出完整性与顺序。
+    classic_pitfall: |
+      汇总 ready 漏接某一路子单元导致该路满时静默丢包；或切入缓冲首拍同时触发直通输出与入队造成重复交付。
+    violation_severity_hint: high
+    best_layer: formal
+    source_ref: 通用复合握手与旁路缓冲切换公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；并行子单元/切换场景 {scenario} 出现漏聚合或丢重乱序（{actual}）。
+      请确认补齐完整 ready 聚合与切换互斥门控，或书面豁免 {id}。
+
+  - id: L-QUEUE-ID-REUSE-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 槽位/标签/ID 复用前须隔离或清除全部延迟异常与旧锁状态
+    applies_when:
+      - 模块复用有限槽位索引、标签或事务 ID 来接收异步/多拍延迟响应、异常回写或状态锁
+    statement: |
+      旧事务释放或取消并把其槽位索引/ID 重新分配给新事务前，必须确保所有与旧事务关联的延迟响应、
+      迟到异常或占有锁已被作废清除，或通过足够位宽的代次（epoch/generation）标签精确区分，
+      严禁将旧事务的异常/结果错施加于复用的新事务或留下死锁残留。
+    formal_hint: |
+      (slot_reused(id, new_tx) && late_event(id, old_tx)) |-> (!applies_to(new_tx) && !sticks_lock(id))
+    exceptions_and_waivers:
+      - 协议保证 ID 在全系统响应排空且绝对无迟到事件前永不复用（须附排空证据）
+    trigger_recipe: |
+      1. 分配 ID 发起会触发延迟响应/异常的旧事务并迅速完成/取消释放该 ID；
+      2. 立刻用同一 ID 分配无关新事务，并在新事务在途期回注旧事务迟到响应/异常；
+      3. 验证新事务不受污染且槽位在完成后可再次正常分配。
+    observation_points: |
+      新事务收到的数据/异常归属、代次匹配逻辑、以及槽位再次分配时的占用与锁状态。
+    classic_pitfall: |
+      仅用短槽位号比对延迟异常而缺少代次或取消屏蔽位，导致快退休+重分配竞态时旧异常打中无辜新指令。
+    violation_severity_hint: critical
+    best_layer: formal
+    source_ref: 通用标签复用与迟到事件隔离公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；ID={id_val} 复用后旧事务迟到事件污染新事务或锁死（{actual}）。
+      请确认补齐释放前清理或代次标签隔离，或书面豁免 {id}。
+
+  - id: L-SKID-PIPE-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 寄存 ready 流水缓冲（Skid Buffer）防同拍收发重复与断续停顿丢拍
+    applies_when:
+      - 模块使用寄存 `ready`（skid buffer / slice）断开上下游反压组合路径
+    statement: |
+      在直通与备用暂存槽切换、同拍到达与离开、以及连续断续反压（stuttering stall）边界下，
+      Skid Buffer 必须严格保持 FIFO 顺序且不丢拍不重复；若启用低功耗非有效拍清零优化，
+      清零不得早于握手完成拍点而误抹有效载荷。
+    formal_hint: |
+      (in_fire && out_fire && buf_full_transition) |-> (fifo_order_exact && !dup_or_drop)
+    exceptions_and_waivers:
+      - 无反压寄存、纯组合透传 `ready` 的单级直连口
+    trigger_recipe: |
+      注入满速→单拍反压→立即恢复→双拍反压交错序列（特别覆盖首/尾拍同拍收发与低功耗清零边界），
+      用递增哨兵序列逐拍校验收发计数与顺序。
+    observation_points: |
+      输入/输出 `valid`/`ready`/`data`、内部暂存有效位以及收发序列差值。
+    classic_pitfall: |
+      同拍到/离状态切换错位导致同一拍数据被发出两次；或低功耗清零提前一拍清掉暂存数据。
+    violation_severity_hint: high
+    best_layer: formal
+    source_ref: 通用寄存反压流水缓冲（Skid Buffer）形式验证原则
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；停顿切换序列 {seq} 出现重复/丢拍或早清零（{actual}）。
+      请确认修复直通/暂存状态机与低功耗门控时机，或书面豁免 {id}。
+
+  - id: L-CDC-GRAY-RECONV-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 跨时钟格雷码指针单比特跳变、禁重收敛解码且标志延迟有界
+    applies_when:
+      - 异步 FIFO 或跨时钟指针传递采用格雷码与多级触发器同步链
+    statement: |
+      跨异步时钟域的指针必须先转为格雷码并寄存后再送入 ≥2 级同步触发器（任意相邻拍至多 1 比特翻转）；
+      严禁在同步前组合解码或分拆多比特后再汇合（防重收敛毛刺）；同步后空/满标志须在有界目标域拍数内更新且不倒退。
+    formal_hint: |
+      (gray_ptr_tx != $past(gray_ptr_tx)) |-> $onehot(gray_ptr_tx ^ $past(gray_ptr_tx))
+    exceptions_and_waivers:
+      - 采用完整 REQ/ACK 握手保持稳态的多比特数据跨时钟总线（非格雷码计数）
+    trigger_recipe: |
+      在 4 组异步时钟比（快→慢、慢→快、互质比、近同频拍频）下持续满/空回绕压测，
+      检查格雷码相邻翻转汉明距离、指针单调性与标志延迟上界。
+    observation_points: |
+      源域格雷指针跳变汉明距、目标域同步指针值、空/满标志更新延迟及溢出/下溢计数。
+    classic_pitfall: |
+      直接对组合算出的格雷码送同步器引入毛刺；或异步深度非 2 的幂时误用未对齐格雷编码导致多比特同翻。
+    violation_severity_hint: high
+    best_layer: static
+    source_ref: 通用异步 FIFO 与格雷码 CDC 设计准则
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；时钟比 {ratio} 下指针多比特同翻或标志异常（{actual}）。
+      请确认先寄存格雷码再同步并检查深度/重收敛，或书面豁免 {id}。
+
+  - id: L-RST-DOMAIN-ISO-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 多异步时钟域须各自独立异步断言/同步释放复位防亚稳态撤离
+    applies_when:
+      - 设计包含 ≥2 个异步时钟域且共享全局异步复位输入
+    statement: |
+      每个异步时钟域必须配备由本域时钟驱动的独立复位同步释放链（异步断言、同步释放），
+      严禁将单一时钟域同步释放的复位或原始异步复位直接撤离至另一异步时钟域，防止恢复/移除违规导致局部状态撕裂。
+    formal_hint: |
+      (async_domain(d)) |-> (rst_deassert_synced_to(clk[d]))
+    exceptions_and_waivers:
+      - 单时钟域或静态时序证明同步同源时钟的模块
+    trigger_recipe: |
+      在各异步时钟非对齐相位处多次执行异步复位断言与撤离（覆盖读写指针与在途事务），
+      检查各域退出复位后空/满/valid 一致性与无指针错位。
+    observation_points: |
+      各时钟域独立复位释放沿、首拍控制态、以及复位后立即满速收发数据守恒。
+    classic_pitfall: |
+      异步 FIFO 仅在写时钟域同步复位而直接将该复位信号拉去复位读时钟域指针。
+    violation_severity_hint: high
+    best_layer: static
+    source_ref: 通用多时钟域复位同步释放准则
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；时钟域 {domain} 在异步复位撤离后出现局部状态撕裂（{actual}）。
+      请确认各时钟域独立配置异步断言/同步释放链，或书面豁免 {id}。
+
+  - id: L-FSM-SAFE-RECOV-01
+    pack: core-rtl
+    version: "0.1.0"
+    title: 状态机非法编码须安全恢复且禁组合反馈环或意外锁存器
+    applies_when:
+      - 模块包含有限状态机（FSM）、多路分支条件赋值或组合输出网络
+    statement: |
+      状态机若因位翻转、复位偏斜或非法激励落入未编码/保留状态，必须在默认分支内回归安全空闲/错误态而非永久死锁；
+      组合逻辑路径严禁存在零周期反馈环（combinational loop），且条件分支须全覆盖输出赋值防意外锁存旧值。
+    formal_hint: |
+      (fsm_state_illegal) |=> (fsm_next_state == SAFE_IDLE_OR_ERR);
+      no_combinational_loop && no_unintended_latch
+    exceptions_and_waivers:
+      - 明确标为经 ECC 保护或不可达且依赖全局复位恢复的极简子状态机（须附不可达证明）
+    trigger_recipe: |
+      1. 对状态寄存器强制注入所有未定义编码（含全 1 与独热非法多热组合），观测下一拍是否安全回归或告警；
+      2. 检查 lint/综合无组合环与意外锁存，并对多条件 `case`/`when` 构造默认分支激励验证无残留旧值。
+    observation_points: |
+      非法状态后 1–2 拍的状态转移、对外 valid 静默性与静态 lint 环路/锁存检查结果。
+    classic_pitfall: |
+      仅枚举合法状态且缺 `default` 分支导致落入保留编码后永久锁死；或分支漏赋值推断出锁存器。
+    violation_severity_hint: high
+    best_layer: static
+    source_ref: 通用有限状态机安全性与 RTL Lint 公理
+    bug_report_template: |
+      违背引理 {id} ({pack}@{version})；FSM/组合路径 {target} 出现非法态死锁、环路或意外锁存（{actual}）。
+      请确认补齐 default 安全恢复与全分支赋值，或书面豁免 {id}。
