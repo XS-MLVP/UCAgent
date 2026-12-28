@@ -3,6 +3,8 @@
 import reprlib
 
 from ..workspace.paths import file_revision, local_path
+from ..workspace.specifications import active_hazard_ids, coverage_targets, hazard_coverage_targets
+from ..workspace.testbench_analysis import checkpoint_links
 from .native_coverage import coverage_artifact_revision
 
 _PREVIEW = reprlib.Repr()
@@ -13,20 +15,42 @@ _ILLEGAL_PREVIEW_LIMIT = 20
 _DESCRIPTION_LIMIT = 240
 
 
-def functional_state(report, manifest_groups, *, missing_links=False):
-    """Use Toffee goal decisions for both paging and delivery, after checking collection integrity."""
-    groups = report['groups']
-    if not groups:
-        return 'empty_report'
-    if type(manifest_groups) is not int or manifest_groups != len(groups):
-        return 'group_count_mismatch'
-    if any(not group['collection_complete'] or group['has_illegal'] for group in groups):
-        return 'invalid_collection'
-    if missing_links:
-        return 'missing_checkpoints'
-    if not report['covered'] or any(not group['covered'] for group in groups):
-        return 'unmet_goals'
-    return 'complete'
+def functional_verdict(snapshot, manifest_groups, scope):
+    """Reconcile all measured links against the full plan before any view filters or paging."""
+    hazards = active_hazard_ids(scope.design)
+    targets = coverage_targets(scope.matrix, scope.requirements)
+    interactions = hazard_coverage_targets(scope.matrix, scope.requirements, scope.scenarios, scope.checkpoints, hazards)
+    links = snapshot['links'] if snapshot else {}
+    hits = {key for key, rows in links.items() if any(row['hit'] for row in rows)}
+    missing = sorted(targets - hits)
+    missing_hazards = sorted(interactions - hits)
+    unknown = sorted(links.keys() - scope.checkpoints.keys() - hazards)
+    if snapshot is None:
+        state = 'missing_report'
+    elif not snapshot['groups']:
+        state = 'empty_report'
+    elif type(manifest_groups) is not int or manifest_groups != len(snapshot['groups']):
+        state = 'group_count_mismatch'
+    elif any(not group['collection_complete'] or group['has_illegal'] for group in snapshot['groups']):
+        state = 'invalid_collection'
+    elif missing or missing_hazards or unknown:
+        state = 'missing_checkpoints'
+    elif not snapshot['covered'] or any(not group['covered'] for group in snapshot['groups']):
+        state = 'unmet_goals'
+    else:
+        state = 'complete'
+    return {'state': state, 'covered': state == 'complete', 'missing_checkpoints': missing,
+            'missing_hazards': missing_hazards, 'unknown_checkpoints': unknown}
+
+
+def functional_gaps(verdict):
+    """Bound the same plan-wide gap previews on coverage pages and in the summary tool."""
+    gaps = {}
+    for field in ('missing_checkpoints', 'missing_hazards', 'unknown_checkpoints'):
+        if field in verdict:
+            gaps[field] = verdict[field][:12]
+            gaps[field + '_total'] = len(verdict[field])
+    return gaps
 
 
 def _bound_value(value):
@@ -58,20 +82,6 @@ def functional_artifact(workspace, project, dut, checked):
     run_dir = local_path(root, record["run"])
     path, relative, revision = coverage_artifact_revision(run_dir, artifacts[0], record)
     return path, relative, revision
-
-
-def read_functional_report(path, revision):
-    """Reconstruct Toffee's verified report rather than trusting editable aggregate fields."""
-    from toffee import CoverageDatabase
-
-    try:
-        report = CoverageDatabase.read_json(path).report()
-    except (AttributeError, KeyError, TypeError, ValueError) as error:
-        raise ValueError(f"无法读取功能覆盖率数据：{path}；原始读取错误：{error}") from error
-    if file_revision(path) != revision:
-        raise ValueError(f"读取功能覆盖率期间文件发生了变化，登记摘要与当前内容不一致：{path}；"
-                         "请确认没有并发改写后重新查询。")
-    return report
 
 
 def _normalize_bins(kind, raw_item, schema_def):
@@ -111,9 +121,17 @@ def _normalize_bins(kind, raw_item, schema_def):
 
 
 def load_functional_snapshot(path, revision):
-    """Parse functional-coverage.json once and strip provenance/origins for cached paging."""
-    data = read_functional_report(path, revision)
-    groups = []
+    """Reconstruct Toffee's verified measurements and strip provenance/origins for paging."""
+    from toffee import CoverageDatabase
+
+    try:
+        data = CoverageDatabase.read_json(path).report()
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"无法读取功能覆盖率数据：{path}；原始读取错误：{error}") from error
+    if file_revision(path) != revision:
+        raise ValueError(f"读取功能覆盖率期间文件发生了变化，登记摘要与当前内容不一致：{path}；"
+                         "请确认没有并发改写后重新查询。")
+    groups, links = [], {}
     items = []
     for raw_group in data["groups"]:
         instance = raw_group['instance']
@@ -121,15 +139,23 @@ def load_functional_snapshot(path, revision):
         points_total = points_unmet = crosses_total = crosses_unmet = unhit_total = 0
 
         for kind, section in (("point", "points"), ("cross", "crosses")):
-            schema_map = {entry['name']: entry for entry in schema[section]}
-            for raw_item in raw_group[section]:
-                name = raw_item['name']
-                schema_def = schema_map[name]
+            # Use schema order for deterministic links even when instances sampled in a different order.
+            measured = {entry['name']: entry for entry in raw_group[section]}
+            for schema_def in schema[section]:
+                name = schema_def['name']
+                raw_item = measured[name]
                 weight = schema_def['weight']
                 description = schema_def.get("description") or ""
+                bins = _normalize_bins(kind, raw_item, schema_def)
+                # Keep exact IDs and bin thresholds in the cache, independent of the display excerpt.
+                if weight and (bindings := checkpoint_links(description)):
+                    hits = {row['bin'] for row in bins if row['status'] == 'hit'}
+                    for key, bucket in bindings:
+                        hit = raw_item['samples'] > 0 and (bool(hits) if bucket is None else bucket in hits)
+                        links.setdefault(key, []).append({'instance': instance, 'item': name, 'kind': section,
+                                                          'bin': bucket, 'hit': hit})
                 if len(description) > _DESCRIPTION_LIMIT:
                     description = description[:_DESCRIPTION_LIMIT] + "..."
-                bins = _normalize_bins(kind, raw_item, schema_def)
                 unhit_bins = [row for row in bins if row["status"] == "unhit"]
                 excluded_count = sum(1 for row in bins if row["status"] == "excluded")
                 illegal_hit_count = sum(1 for row in bins if row["status"] == "illegal_hit")
@@ -201,10 +227,11 @@ def load_functional_snapshot(path, revision):
         "covered": data['covered'],
         "groups": groups,
         "items": items,
+        "links": links,
     }
 
 
-def functional_page(snapshot, *, view, manifest_groups=None, group=None, item=None,
+def functional_page(snapshot, *, view, verdict, manifest_groups=None, group=None, item=None,
                     only_unmet=True, offset=0, limit=50):
     """Return one bounded page of functional groups, items, or individual bins."""
     all_groups = snapshot["groups"]
@@ -212,12 +239,10 @@ def functional_page(snapshot, *, view, manifest_groups=None, group=None, item=No
     has_illegal = any(entry["has_illegal"] for entry in all_groups)
     incomplete_groups = sum(1 for entry in all_groups if not entry["collection_complete"])
     unmet_groups = sum(1 for entry in all_groups if entry["unmet"])
-    state = functional_state(snapshot, manifest_groups)
-
     result = {
-        "state": state,
+        **verdict,
+        **functional_gaps(verdict),
         "coverage": snapshot["coverage"],
-        "covered": state == 'complete',
         "manifest_groups": manifest_groups,
         "groups_total": len(all_groups),
         "unmet_groups_total": unmet_groups,
@@ -227,7 +252,6 @@ def functional_page(snapshot, *, view, manifest_groups=None, group=None, item=No
         "only_unmet": only_unmet,
         "offset": offset,
     }
-
     if view == "groups":
         selected = [
             entry for entry in all_groups

@@ -1,4 +1,4 @@
-"""Record exact pytest identities and outcomes without changing test verdicts."""
+"""Record exact pytest identities and reject invalid functional evidence before publication."""
 
 from collections import Counter
 from pathlib import Path
@@ -9,9 +9,10 @@ import weakref
 
 import pytest
 from toffee import Scoreboard, ScoreboardMismatch
-from toffee.outcomes import case_status, phase_record
+from toffee.outcomes import case_status, phase_record, report_status
 
 from .workspace.paths import write_json
+from .workspace.testbench_analysis import weak_assertion_cases
 from .simulation.vendor_coverage import vcs_arguments
 
 
@@ -168,6 +169,7 @@ class CaseEvidence:
         self.worker = hasattr(config, "workerinput")
         self.distributed = self.worker or (not config.option.collectonly and bool(getattr(config.option, "numprocesses", 0)))
         self.collection = None
+        self.weak_checks = {}
         self.cases = {}
         self.errors = []
         self.deselected = []
@@ -338,9 +340,13 @@ class CaseEvidence:
         yield
 
     def pytest_collection_finish(self, session):
-        """Record actual selected nodes after deselection in serial execution."""
+        """Analyze selected Python sources once per worker, retaining exact parametrized IDs."""
         if not self.distributed:
             self.collection = [item.nodeid for item in session.items]
+        if not self.config.option.collectonly and (self.worker or not self.distributed):
+            nodes = [item.nodeid for item in session.items if isinstance(item, pytest.Function)
+                     and item.get_closest_marker('selftest') is None]
+            self.weak_checks = weak_assertion_cases(self.config.rootpath, '.', nodes)
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_xdist_node_collection_finished(self, node, ids):
@@ -388,17 +394,31 @@ class CaseEvidence:
 
             outcome.force_result(register)
 
-    @pytest.hookimpl(hookwrapper=True)
+    @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_runtest_makereport(self, item, call):
-        """Serialize scenario membership and evidence class for xdist transport."""
+        """Check the actual pytest outcome before the controller, Toffee and xdist consume it."""
         outcome = yield
         report = outcome.get_result()
         if call.when == 'call' and _COMPARISONS in item.stash:
-            report.toffee_ut_comparisons = item.stash[_COMPARISONS]
-            del item.stash[_COMPARISONS]
-        if call.when == 'call' and _CONTRACT_CHECKS in item.stash:
-            report.toffee_ut_contract_checks = item.stash[_CONTRACT_CHECKS]
-            del item.stash[_CONTRACT_CHECKS]
+            comparisons, contracts = item.stash[_COMPARISONS], item.stash[_CONTRACT_CHECKS]
+            status = report_status(report)
+            # The fixture receives an already evaluated value. Use the source verdict only
+            # on successful calls, after pytest has resolved conditional XFAIL/XPASS markers.
+            if status in {'PASS', 'UNCERTAIN'} and item.get_closest_marker('selftest') is None:
+                failed = [key for checks in (comparisons, contracts) for key, value in checks.items() if value == 'FAIL']
+                if failed:
+                    report.outcome = 'failed'
+                    report.longrepr = f'UT_TEST_SWALLOWED_FAILURE: preserve the original failing checks: {failed[:12]}'
+                elif item.nodeid in self.weak_checks:
+                    comparisons.clear()
+                    contracts.clear()
+                    if status == 'PASS':
+                        first = self.weak_checks[item.nodeid][0]
+                        report.outcome = 'failed'
+                        report.longrepr = f"UT_TEST_WEAK_ASSERTION: {first['source']} ({first['kind']}) {first['message']}"
+            report.toffee_ut_comparisons = comparisons
+            report.toffee_ut_contract_checks = contracts
+            del item.stash[_COMPARISONS], item.stash[_CONTRACT_CHECKS]
         scenario_ids = []
         for marker in item.iter_markers("scenario"):
             if marker.kwargs or not marker.args or any(not isinstance(value, str) or not value for value in marker.args):

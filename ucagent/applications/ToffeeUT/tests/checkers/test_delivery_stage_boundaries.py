@@ -468,43 +468,15 @@ def test_targeted_conflict_requires_current_same_source_build_and_seed(monkeypat
     assert audit.targeted_conflicts(tmp_path, 'Block', 'ut_project', full)[0]['status'] == 'FAIL'
 
 
-def test_delivery_data_surfaces_matrix_gaps_and_keeps_full_counts(monkeypatch, tmp_path):
+def test_delivery_data_surfaces_matrix_gaps_and_keeps_full_counts(project, checked_evidence):
     """Summary and review consume one status that cannot hide an active mandatory matrix gap."""
-    root = tmp_path / "ut_project"
-    write_contract(root / 'docs/spec/design/Block.md', {
-        'kind': 'design', 'dut': 'Block', 'behavior_groups': [{'id': 'G1', 'requirements': ['R1']}],
-        'checkpoints': [{'id': 'C1', 'requirement': 'R1', 'comparison': 'Check cancellation after reset'}]})
-    write_contract(root / "docs/spec/verification/Block.md", {
-        "kind": "verification", "dut": "Block",
-        "behavior_matrix": [{"id": "M1", "checkpoint": "C1", "scenario": "S1", "outcome": "reset cancel", "status": "gap",
-                             "reason": "Reset contract is not confirmed"}],
-        "scenarios": [{"id": "S1", "requirement": "R1"}],
-    })
-    write_contract(root / "docs/reviews/Block-static-review.md", {
-        "kind": "static_review", "dut": "Block", "candidates": []})
-    source = root / "dut/Block/__init__.py"
-    source.parent.mkdir(parents=True)
-    source.write_text('"""Synthetic native identity fixture."""\n')
-    full = checked()
-    full["manifest"]["artifacts"][0]["build"]["files"] = {str(source): "synthetic"}
-    full["cases"]["cases"][NODE]["native_duts"] = [{"class": "DUTBlock", "source": str(source)}]
-    requirements = {"R1": {"id": "R1", "basis": "confirmed", "source": "inputs/interface.md"}}
-    monkeypatch.setattr(audit, "contracts", lambda *args: (root, requirements))
-    monkeypatch.setattr(audit, "verification_plan",
-                        lambda *args: {"S1": {"id": "S1", "requirement": "R1", "status": "active"}})
-    monkeypatch.setattr(audit, "current_run", lambda *args, **kwargs: full)
-    monkeypatch.setattr(audit, "current_case_runs", lambda *args, **kwargs: [])
-    monkeypatch.setattr(audit, "scan_current_issues", lambda *args, **kwargs: ([], []))
-    monkeypatch.setattr(audit, "non_verifying_cases", lambda *args, **kwargs: [])
-    empty_native = {metric: {"state": "not_collected", "coverage": None, "hit": 0, "found": 0}
-                    for metric in ("line", "branch", "toggle")}
-    empty_native.update({"review": {"state": "missing"}, "targets": {
-        metric: {"threshold": None, "state": "not_collected", "effective_coverage": None,
-                 "justified_points": 0, "optional_points": 0}
-        for metric in ("line", "branch", "toggle")}})
-    monkeypatch.setattr("toffee_ut.simulation.native_coverage.coverage_data", lambda *args, **kwargs: deepcopy(empty_native))
-
-    data = audit.delivery_data(tmp_path, "Block", "ut_project")
+    path = project / 'ut_project/docs/spec/verification/Block.md'
+    plan = audit.read_spec(path, 'verification', 'Block')
+    plan['behavior_matrix'][0].update(outcome='reset cancel', status='gap', reason='Reset contract is not confirmed')
+    write_contract(path, plan)
+    checked_evidence['cases']['cases'][NODE]['phases']['call'].pop('comparisons')
+    data = audit.delivery_data(project, 'Block', 'ut_project')
+    assert not data['problems'] and data['functional_coverage']['covered']
     assert data["matrix_gaps"] == [{"id": "M1", "checkpoint": "C1", "status": "gap", "scenario": "S1", "outcome": "reset cancel",
                                     "reason": "Reset contract is not confirmed"}]
     assert data["tests"] == {"PASS": 1}

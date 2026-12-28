@@ -1,5 +1,6 @@
 """Cover universal weak-assertion detection across AST, stage gates and pytest runtime."""
 
+from html import unescape
 import json
 import subprocess
 import sys
@@ -95,6 +96,139 @@ def test_full_predicate_has_one_verdict_for_each_check(tmp_path, expr, blocked):
         assert any(item['blocking'] for item in findings) is blocked, (stmt, findings)
 
 
+@pytest.mark.parametrize('body', [
+    'ok = obs == obs\n    ut_contract_check("ST-1", condition=ok)',
+    'same = obs\n    expected = same\n    ut_check("M1", expected=expected, actual=obs)',
+    'same = obs\n    assert same == obs',
+    'ok: bool = len(samples) >= 0\n    assert ok',
+    'check = ut_contract_check\n    check("ST-1", condition=obs == obs)',
+    'ut_check("M1", expected=1, actual=obs == obs)',
+    'ut_check("M1", expected=len(samples), actual=len(samples))',
+    'ut_check("M1", expected=True, actual=all(v == v for v in samples))',
+    'ut_contract_check("ST-1", condition=all([]))',
+    'assert all(v == expected for v in [])',
+    'samples = []\n    assert all(v == expected for v in samples)',
+    'assert all(v == expected for v in range(3, 3))',
+    'assert not any(v == expected for v in samples if False)',
+    'assert same(obs)',
+    'ok = same(obs)\n    ut_contract_check("ST-1", condition=ok)',
+    'ut_check("M1", expected=True, actual=same(obs))',
+    'def agrees(x):\n        return x == x\n    assert agrees(obs)',
+    'ref = obs.data\n    ut_check("M1", expected=ref, actual=obs.data)',
+    'size = len(samples)\n    assert size == len(samples)',
+    'ref = obs\n    try:\n        assert ref == obs\n    finally:\n        cleanup()',
+    'snapshot = obs.data\n    ref = snapshot\n    tick()\n    assert ref == snapshot',
+    'try:\n        assert obs == expected\n    except AssertionError:\n        return',
+    'assert obs == expected or obs != expected',
+    'assert (ok := obs == obs)',
+    'result = (obs == expected, "mismatch")\n    assert result',
+    'checks = (v == expected for v in samples)\n    assert checks',
+    'ref, measured = obs, obs\n    ut_check("M1", expected=ref, actual=measured)',
+    'ref = measured = read()\n    ut_check("M1", expected=ref, actual=measured)',
+    'sample = obs.data\n    first = sample\n    second = first\n    assert second == obs.data',
+    'a = obs\n    b = obs\n    obs = read()\n    assert a == b',
+    'assert (obs == obs) is True',
+    'assert (obs == obs) or obs == expected',
+])
+def test_indirect_checks_and_parametrized_nodes_cannot_claim_a_pass(project, checked_evidence, body):
+    """Check the file gate and actual node lookup, including delimiters inside a pytest ID."""
+    path = project / 'ut_project/testbenches/block/tests/test_contract.py'
+    path.write_text('import pytest\ndef same(value):\n    return value == value\n@pytest.mark.scenario("S1")\n'
+                    '@pytest.mark.parametrize("obs", [1], ids=["sample::one"])\n'
+                    'def test_value(obs, samples, expected, ut_check, ut_contract_check):\n'
+                    f'    {body}\n')
+    cases = checked_evidence['cases']['cases']
+    name, case = cases.popitem()
+    node = name + '[sample::one]'
+    cases[node] = case
+    assert audit_project(project, 'Block', phase='tests').get('error_code') == 'UT_TEST_WEAK_ASSERTION'
+    assert node in weak_assertion_cases(project, 'ut_project', [node])
+    data = delivery_data(project, 'Block', 'ut_project')
+    assert data['status'] == 'INCOMPLETE' and 'weak_assertions' in data['problems']
+    assert data['progress']['cell_results'] == {'MISSING': 1}
+    case['status'] = 'FAIL'
+    case['phases']['call'].update(outcome='failed', comparisons={'M1': 'FAIL'})
+    failed = delivery_data(project, 'Block', 'ut_project')
+    assert failed['checkpoints']['C1']['status'] == 'FAIL'
+    assert failed['matrix']['M1']['comparisons'] == {node: 'FAIL'}
+
+
+@pytest.mark.parametrize('body', [
+    'pre = obs\n    obs = env.read()\n    assert pre == obs',
+    'pre = env.output\n    env.step()\n    assert pre == env.output',
+    'expected = obs\n    if env.mode:\n        expected = env.expected()\n    assert expected == obs',
+    'expected = obs\n    expected += 1\n    assert expected == obs',
+    'ok = obs == obs\n    ok = obs == expected\n    ut_contract_check("ST-1", condition=ok)',
+    'ok = obs == obs\n    assert ok and obs == expected',
+    'assert env.read() == expected or env.read() != expected',
+    'assert len(env.read()) == len(env.read())',
+    'assert 0 <= len(samples) <= 4',
+    'assert samples and all(v == expected for v in samples)',
+    'assert all(v == expected for v in samples)',
+    'samples = []\n    samples.append(obs)\n    assert all(v == expected for v in samples)',
+    'samples = []\n    env.collect(samples)\n    assert all(samples)',
+    'before = len(samples)\n    samples.clear()\n    assert before == len(samples)',
+    'ref = obs.data\n    obs.data = expected\n    assert ref == obs.data',
+    'ref = obs.data\n    obs = env.sample()\n    assert ref == obs.data',
+    'assert all(v == expected for v in range(0, 4))',
+    'assert same(obs)',
+    'same = env.check\n    assert same(obs)',
+    'def same(v):\n        return v == expected\n    assert same(obs)',
+    'ok = obs == obs\n    ut_check("M1", expected=False, actual=ok)',
+    'pre = obs\n    try:\n        obs = env.read()\n        assert pre == obs\n    finally:\n        env.cleanup()',
+    'assert all(env.sample() == obs for _ in range(2))',
+    'ref, obs = obs, env.read()\n    assert ref == obs',
+    'assert (ok := obs == expected)',
+    'checks = (v == expected for v in samples)\n    assert all(checks)',
+])
+def test_snapshot_checks_do_not_reuse_stale_aliases(tmp_path, body):
+    """Only stable local identities and provable truths block; a resample can differ."""
+    path = tmp_path / 'test_value.py'
+    path.write_text('def same(v):\n    return v == v\n'
+                    'def test_value(obs, env, samples, expected, ut_contract_check, same):\n'
+                    f'    {body}\n')
+    assert not any(x['blocking'] for x in weak_assertion_issues(path))
+
+
+def test_shadowing_and_mapping_guards_preserve_independent_observations(tmp_path):
+    """A local predicate overrides the module name, and a sized mapping guards its views."""
+    path = tmp_path / 'test_valid.py'
+    path.write_text('def agrees(v):\n    return v == v\n'
+                    'def test_value(obs, expected, results):\n'
+                    '    def agrees(v):\n        return v == expected\n'
+                    '    assert agrees(obs)\n'
+                    '    assert len(results) == 5 and all(results.values())\n'
+                    '    assert len(results) != 5 and all(results.values())\n'
+                    '    assert results is not None and all(results)\n')
+    assert [(hit['line'], hit['kind']) for hit in weak_assertion_issues(path)] == [
+        (8, 'unanchored_all_check'), (9, 'unanchored_all_check')]
+
+
+@pytest.mark.parametrize('call, blocked', [
+    ('compare(obs, obs, ut_check)', True), ('compare(obs, expected, ut_check)', False),
+    ('compare(env.read(), env.read(), ut_check)', False),
+    ('compare(a=obs, b=obs, ut_check=ut_check)', True),
+    ('require(obs == obs, ut_contract_check)', True), ('require(obs == expected, ut_contract_check)', False),
+    ('assert matches(obs, obs)', True), ('assert matches(obs, expected)', False),
+    ('assert matches(env.read(), env.read())', False),
+    ('assert matches(obs, obs) and obs == expected', False),
+    ('verify(obs, obs)', True), ('verify(obs, expected)', False),
+])
+def test_direct_helpers_bind_checks_at_the_call_site(tmp_path, call, blocked):
+    """Distinct tests sharing one helper must not inherit one another's argument identities."""
+    path = tmp_path / 'test_helper.py'
+    path.write_text('def compare(a, b, ut_check):\n    ut_check("M1", expected=a, actual=b)\n'
+                    'def require(ok, check):\n    check("ST-1", condition=ok)\n'
+                    'def matches(a, b):\n    return a == b\n'
+                    'def verify(a, b):\n    assert a == b\n'
+                    'def test_value(env, obs, expected, ut_check, ut_contract_check):\n'
+                    f'    {call}\n'
+                    'def test_control(env, expected, ut_check):\n    compare(expected, env.read(), ut_check)\n')
+    nodes = [f'{path.name}::{name}' for name in ('test_value', 'test_control')]
+    hits = weak_assertion_cases(tmp_path, '.', nodes)
+    assert set(hits) == ({nodes[0]} if blocked else set()), hits
+
+
 def test_matrix_checks_compare_values_instead_of_truthiness(tmp_path):
     """Python or can return a non-boolean operand, so a truthy value need not equal True."""
     path = tmp_path / 'test_value.py'
@@ -105,8 +239,16 @@ def test_matrix_checks_compare_values_instead_of_truthiness(tmp_path):
     assert not weak_assertion_issues(path)
 
 
-def test_self_comparison_cannot_supply_contract_or_matrix_credit(project, checked_evidence):
+def test_self_comparison_cannot_supply_contract_or_matrix_credit(project, checked_evidence, contract_writer):
     """Even a recorded native PASS cannot validate its own observation in a helper."""
+    from toffee_ut.verification_report.rendering import render_summary
+
+    design = project / 'ut_project/docs/spec/design/Block.md'
+    spec = read_spec(design, 'design', 'Block')
+    spec['objects_state'] = [{'id': 'ST-1', 'invariant': 'counter is in range', 'requirements': ['R1']}]
+    contract_writer(design, spec)
+    (node, case), = checked_evidence['cases']['cases'].items()
+    case['phases']['call']['contract_checks'] = {'ST-1': 'PASS'}
     path = project / 'ut_project/testbenches/block/tests/test_contract.py'
     path.write_text('import pytest\n'
                     'def verify(obs, ut_contract_check):\n'
@@ -115,10 +257,19 @@ def test_self_comparison_cannot_supply_contract_or_matrix_credit(project, checke
                     'def test_value(env, ut_check, ut_contract_check):\n'
                     '    verify(env.read(), ut_contract_check)\n'
                     '    ut_check("M1", expected=env.expected(), actual=env.read())\n')
-    assert audit_project(project, 'Block', phase='tests')['error_code'] == 'UT_TEST_WEAK_ASSERTION'
+    for phase in ('tests', 'case_batch', 'review', 'final'):
+        assert audit_project(project, 'Block', phase=phase)['error_code'] == 'UT_TEST_WEAK_ASSERTION'
     data = delivery_data(project, 'Block', 'ut_project')
     assert data['status'] == 'INCOMPLETE' and 'weak_assertions' in data['problems']
     assert data['progress']['cell_results'] == {'MISSING': 1}
+    assert data['contract_checks']['ST-1']['status'] == 'MISSING'
+    assert data['weak_assertions'][node][0]['helper'] == 'verify'
+    assert 'test_contract.py:3' in unescape(render_summary(data))
+    case['status'] = 'FAIL'
+    case['phases']['call'].update(outcome='failed', contract_checks={'ST-1': 'FAIL'})
+    failed = delivery_data(project, 'Block', 'ut_project')
+    assert failed['status'] == 'FAIL' and failed['contract_checks']['ST-1']['results'] == {node: 'FAIL'}
+    assert failed['matrix']['M1']['comparisons'] == {}
 
 
 def test_contract_conditions_require_real_boolean_scalars(tmp_path):
@@ -332,6 +483,7 @@ def test_pytest_plugin_runtime_guards_ut_check_and_ut_contract_check(tmp_path):
     test_file = tmp_path / "test_rt.py"
     test_file.write_text(
         "import pytest\n"
+        "pytestmark = pytest.mark.selftest\n"
         "def test_ok(ut_check, ut_contract_check):\n"
         "    ut_check('M-INT', expected=0, actual=0)\n"
         "    ut_check('M-LIST', expected=[1, 2], actual=[1, 2])\n"

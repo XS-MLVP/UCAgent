@@ -257,9 +257,14 @@ def render_summary(data):
         ("问题", "problems"), ("未覆盖场景", "missing_scenarios"),
         ("依据未确认的需求", "unconfirmed_requirements"), ("范围排除项", "scope_exclusions"),
         ("静态检查候选", "static_candidates")) if data[field]]
-    if coverage.get('missing_hazards'):
-        gaps.append(('未命中的必测 Hazard', coverage['missing_hazards']))
+    for field, title in (('missing_checkpoints', '未命中的必测 CK'), ('missing_hazards', '未命中的必测 Hazard'),
+                         ('unknown_checkpoints', '未声明的覆盖关联')):
+        if coverage.get(field):
+            gaps.append((title, coverage[field]))
     lines.extend(f"- {title}: {_text(value)}" for title, value in gaps)
+    for node, findings in sorted(data.get('weak_assertions', {}).items()):
+        first = findings[0]
+        lines.append(f"- {case_refs([node])} 不能作为通过证据：{_text(first['source'])}（{_text(first['kind'])}）。")
     for issue in data.get('specification_issues', ())[:12]:
         lines.append(f"- 规格来源：{_text(issue['error'])} {_text(issue['next_action'])}")
     if data.get("allowed_freedom_requirements"):

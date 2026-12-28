@@ -526,8 +526,9 @@ def test_ut_contract_check_fixture_records_pass_and_fail(tmp_path):
     test_file = tmp_path / "test_contract_hook.py"
     test_file.write_text(
         "def test_ok(ut_contract_check):\n"
-        "    ut_contract_check('ST-CNT', condition=True)\n"
-        "    ut_contract_check('CH-IN:guarantee', condition=True)\n\n"
+        "    observed = int('2')\n"
+        "    ut_contract_check('ST-CNT', condition=0 <= observed <= 4)\n"
+        "    ut_contract_check('CH-IN:guarantee', condition=observed == 2)\n\n"
         "def test_bad(ut_contract_check):\n"
         "    ut_contract_check('ST-CNT', condition=False, message='overflow')\n",
         encoding="utf-8",
