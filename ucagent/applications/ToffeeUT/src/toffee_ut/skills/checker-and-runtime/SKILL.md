@@ -35,6 +35,9 @@ metadata:
    启用。sample 只是 reached，checked 必须能找到实际执行的区分性比较。
 8. 受控自检错键、缺字段、错 expected/观察、未授权事务、零接受、接受后不完成、背压重复
    计数；应在承诺检查点失败而非被 setup error 挡住。标清注入层，selftest 不计 RTL 信用。
+   按 `guide_doc/ut_environment.md` 让引理及关键功能用例与自检共用从快照到 `ut_check` 的函数。
+   在同一 `selftest` + `envcheck` 节点固定 id 和预期，先过正例，再仅扰动观测，核对拒绝字段。
+   立即保持用首拍跳变、其后稳定的反例，另测单拍；只检查窗口内稳定会放过两者。
 
 ## 收尾、时间和身份的重点复核
 

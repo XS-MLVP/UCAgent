@@ -325,6 +325,13 @@ def test_model_free_agent_requires_real_stage_artifacts_with_or_without_skills(
         assert 'lemma_view="all"' in coverage_tasks
         assert 'lemma + target' in '\n'.join(stages['check_point_design'].task())
         assert 'lemma_view="all"' in '\n'.join(stages['refine_test_cases_based_on_functional_points'].task())
+        assert '解码前' in '\n'.join(stages['evaluate_env_fixture'].task())
+        assert '@pytest.mark.parametrize' in '\n'.join(stages['create_test_case_templates'].task())
+        batch = '\n'.join(stages['test_case_implementation_in_batch'].task())
+        assert '最终入参' in batch and '同一次响应快照' in batch
+        random_tasks = '\n'.join(stages['generate_random_test_cases'].task())
+        assert '独立随机向量' in random_tasks and '一例一条序列' in random_tasks
+        assert '单偏差反例' in '\n'.join(stages['refine_test_cases_based_on_functional_points'].task())
         assert "同类缺口合批" in coverage_tasks
         assert "划定涉及的构建和 RTL 行范围" in coverage_tasks
         assert "补用例默认用 RunToffee(targets=[精确节点])" in coverage_tasks
