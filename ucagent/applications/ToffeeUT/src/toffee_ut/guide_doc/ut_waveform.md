@@ -51,9 +51,51 @@
 }
 ```
 
-`cycle_origin` 是日志第 0 周期对应的边沿序号，从录制起点按真实边沿从 0 计数。容差按边沿数计算，默认 0。一起传 `events` 时只保留同一时间戳触发的候选。多个候选会提示 `insufficient_anchor`，唯一候选 `candidate_selected` 也要核对握手和事务。查稳定电平时直接查看窗口，不要用“进入该值”代替。
+`cycle_origin` 是日志第 0 周期对应的边沿序号，从录制起点按真实边沿从 0 计数。容差按边沿数计算，默认 0。一起传 `events` 时只保留同一时间戳触发的候选。多个候选会提示 `insufficient_anchor`，唯一候选 `candidate_selected` 也要核对握手和事务。
 
 定位后去掉 `events`、`cycle`，再用信号组和明确窗口取证。可传 `statistics=true` 查看窗口内变化次数及含 x/z 的状态数。
+
+## 逐拍查找握手
+
+用 `WaveInfo` 的 `cycle_search` 查同一采样点的联合条件。以下查询返回出队握手的每一拍，即使两个信号连续保持高电平。可附加 `signal_groups` 查看上下文，含时钟与条件引用合计最多 32 个不同信号。目录、事件、日志周期候选、时间窗口和统计另行查询。
+
+```json
+{
+  "test_case_name": "testbenches/queue/tests/test_response.py::test_order",
+  "run": "results/toy-wave",
+  "cycle_search": {
+    "clock_signal": "TOP.clk", "start_cycle": 8, "end_cycle": 13,
+    "where": {"logic": "all", "clauses": [
+      {"signal": "TOP.out_valid", "op": "equals", "value": "1"},
+      {"signal": "TOP.out_ready", "op": "equals", "value": "1"}
+    ]}
+  }
+}
+```
+
+周期号为边沿序号减去 `cycle_origin`，区间为 `[start_cycle, end_cycle)`。默认取上升沿（`rising`），下降沿用 `falling`。默认 `pre_edge` 取严格早于边沿的最后状态，缺初始值时调晚起始拍；`post_edge` 取该时间戳全部变化后的状态。按接口时序选择采样相位。
+
+`where` 可省略以查看每拍。`all`、`any` 可嵌套至 4 层，合计最多 16 个原子条件。`equals`、`not_equals` 用等宽 `01xz` 位串，`signal_eq`、`signal_neq` 用等宽 `other_signal`，逐位区分 x 和 z。`has_xz` 查含未知或高阻位，`known` 查全部已知。每页 `limit` 默认 64、最多 100；只需定位时可设 `include_total=false` 跳过总数统计。
+
+`match_mode` 默认用 `each_sample` 返回每个满足条件的周期，`enter` 仅返回每次条件变真的首拍，`change` 返回每次真假切换的周期并用 `matched` 标明切换后的真假，后两种模式需提供 `where`，均可用 `next_start_cycle` 连续分页。
+
+## 对齐两份录制
+
+先用 `WaveInfo` 核对两侧节点、时钟和信号路径，以复位释放或同一笔事务确定各自第 0 拍，再调用 `WaveDiff`。两侧分别按 `WaveInfo` 规则选择 `run` 和 `waveform`。时钟异名时填写 `target_clock_signal`，采样相位和周期区间与逐拍搜索相同。
+
+```json
+{
+  "baseline": {"test_case_name": "testbenches/queue/tests/test_response.py::test_order", "run": "results/control"},
+  "target": {"test_case_name": "testbenches/queue/tests/test_response.py::test_order", "run": "results/toy-wave"},
+  "clock_signal": "TOP.clk", "cycle_origin_baseline": 2, "cycle_origin_target": 3,
+  "signals": ["TOP.out_valid", {"baseline": "TOP.data", "target": "TOP.out_data"}, "TOP.read_ptr"],
+  "ignore_signals": ["TOP.read_ptr"], "context_cycles": 2
+}
+```
+
+`signals` 最多 32 项，配对信号须等宽。快照和 `ignore_signals` 使用基准侧名称，忽略项仍在快照中展示。默认从对齐后的第 0 拍比到末尾。`diverged` 时查看 `first_divergence` 和 `context_window`，按两侧各自的时间戳回查。`length_mismatch` 表示重叠部分未见差异，但两侧无法完整覆盖比较范围。`identical` 仅适用于所比较的信号和区间。
+
+两种查询都用 `next_start_cycle` 续填 `start_cycle`，为空时结束。命中与分歧只用于定位。取证时另调 `WaveInfo` 查询明确窗口，注意 `pre_edge` 的值应在边沿之前核对。
 
 ## 分析与工件
 

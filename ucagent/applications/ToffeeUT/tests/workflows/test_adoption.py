@@ -60,7 +60,7 @@ def test_adoption_accepts_unregistered_project_and_has_no_execution_tools(tmp_pa
     try:
         assert agent.stage_manager.get_current_stage().name == "adoption_task_scope"
         assert not agent.stage_manager.plugin_manager_tools
-        for name in ("UTProject", "BuildToffeeDUT", "RunToffee", "RunBashCommand", "WaveInfo", "CoverageInfo"):
+        for name in ("UTProject", "BuildToffeeDUT", "RunToffee", "RunBashCommand", "WaveInfo", "WaveDiff", "CoverageInfo"):
             assert agent.get_tool_by_name(name) is None
         assert (tmp_path / "guide_doc/ut_adoption.md").is_file()
         if not skills:

@@ -1,11 +1,13 @@
 """Query a caller-validated capture. No run selection, simulation or report side effects."""
 
+from contextlib import contextmanager
 import re
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..workspace.paths import file_revision
 from .events import CycleQuery, WaveEvent, find_events
+from .predicates import CycleSearchQuery, search_cycles
 from .readers import WaveformUnavailable, open_capture
 from .signals import SELECTION, Trace
 
@@ -21,18 +23,19 @@ class SignalGroups(BaseModel):
 
 
 class WaveQuery(BaseModel):
-    """Choose a signal catalog, transition search, or explicit bounded observation."""
+    """Choose a catalog, transition or cycle search, or a bounded observation."""
 
     model_config = ConfigDict(extra='forbid')
     signal_query: str = Field(default='**', description='Catalog pattern, exact signal, or declared HDL bit or slice.')
     signal_offset: int = Field(default=0, ge=0, description='Catalog result offset.')
     signal_limit: int = Field(default=100, ge=1, le=200, description='Maximum catalog entries.')
     signal_metadata: bool = Field(default=False, strict=True, description='Include available declaration details on this catalog page.')
-    signal_groups: SignalGroups | None = Field(default=None, description='Exact clocks, inputs, outputs and internal signals for observations or event context.')
+    signal_groups: SignalGroups | None = Field(default=None, description='Exact clocks, inputs, outputs and internal signals for observations or search context.')
     begin_time: int | None = Field(default=None, ge=0, strict=True, description='Inclusive timestamp, not a log cycle count.')
     end_time: int | None = Field(default=None, ge=1, strict=True, description='Exclusive timestamp; observations require an explicit window.')
     events: list[WaveEvent] | None = Field(default=None, min_length=1, max_length=32, description='Find any matching transition; omit for a final observation.')
     cycle: CycleQuery | None = Field(default=None, description='Find candidate clock edges, optionally requiring a matching event at that exact tick.')
+    cycle_search: CycleSearchQuery | None = Field(default=None, description='Search sampled levels by cycle. Add signal_groups for context. Use separate calls for catalog, events, cycle or timestamp windows.')
     event_limit: int = Field(default=64, ge=1, le=100, description='Maximum search timestamps; continue at next_begin_time.')
     statistics: bool = Field(default=False, strict=True, description='Include transition and X/Z state counts for an explicit observation window.')
 
@@ -72,27 +75,13 @@ def _signal_query(query):
         raise ValueError(f'signal_query 无法解析：{error}') from error
 
 
-def _decode(path, args, *, revision=None):
-    """Resolve exact identities once and project catalogs, event candidates or window rows."""
-    search = bool(args.events or args.cycle)
-    catalog = args.signal_groups is None and not search
-    if catalog and (args.begin_time is not None or args.end_time is not None):
-        raise ValueError('观察时间窗口需要 signal_groups；查找事件请提供 events 或 cycle。')
-    if not catalog and (args.signal_query != '**' or args.signal_offset or args.signal_limit != 100 or args.signal_metadata):
-        raise ValueError('请单独查询信号目录，再按精确路径查询事件或窗口。')
-    if args.statistics and (search or catalog):
-        raise ValueError('statistics 需要明确的 signal_groups 和时间窗口。')
-    groups = args.signal_groups.model_dump() if args.signal_groups else {}
-    group_names = [name for entries in groups.values() for name in entries]
-    names = dict.fromkeys(group_names)
-    names.update((event.signal, None) for event in args.events or ())
-    if args.cycle:
-        names[args.cycle.clock_signal] = None
-    if len(names) > 32 or len(set(group_names)) != len(group_names) or any(not name.strip() for name in names):
-        raise ValueError('最多选择 32 个精确信号路径，每个信号只归入一个角色。')
-    matches = _signal_query(args.signal_query) if catalog else names.__contains__
-    stem = re.split(r'[*/{]', args.signal_query, maxsplit=1)[0]
-    requests = [stem] if catalog and stem == args.signal_query else names
+@contextmanager
+def open_signals(path, names, *, revision, catalog_query=None):
+    """Resolve exact names and declared selections while their recording is open."""
+    catalog = catalog_query is not None
+    matches = _signal_query(catalog_query.signal_query) if catalog else names.__contains__
+    stem = re.split(r'[*/{]', catalog_query.signal_query, maxsplit=1)[0] if catalog else ''
+    requests = [stem] if catalog and stem == catalog_query.signal_query else names
     slices = {name: match for name in requests if (match := SELECTION.fullmatch(name)) and not match[1].endswith('.')}
     bases = {match[1] for match in slices.values()}
 
@@ -102,7 +91,7 @@ def _decode(path, args, *, revision=None):
             return scope.startswith(stem) or stem.startswith(scope)
         return any(name.startswith(scope) for name in names)
 
-    with open_capture(path, catalog=catalog, need_ranges=bool(slices or args.signal_metadata),
+    with open_capture(path, catalog=catalog, need_ranges=bool(slices or (catalog and catalog_query.signal_metadata)),
                       relevant=relevant, revision=revision) as (first, last, declarations, load):
         variables = {}
         for signal in declarations:
@@ -116,8 +105,58 @@ def _decode(path, args, *, revision=None):
                 raise ValueError(f'{name} 同时匹配信号与位片，无法唯一定位。')
             if base:
                 variables[name] = base.select(name, int(selection[2]), int(selection[3] or selection[2]))
+        if catalog and bases:
+            variables = {name: signal for name, signal in variables.items() if matches(name)}
+        yield first, last, variables, load
+
+
+def load_traces(names, variables, load, first, begin, end, cycle=None):
+    """Share each selected history across its distinct projections."""
+    if missing := names.keys() - variables.keys():
+        raise ValueError(f'波形中没有信号 {sorted(missing)[:3]}，请从信号目录复制精确名称。')
+    traces, histories, selections = {}, {}, set()
+    for name in names:
+        signal = variables[name]
+        key = id(signal.handle)
+        offset = signal.projection.start if signal.projection else 0
+        if (key, offset, signal.width) in selections:
+            raise ValueError(f'{name} 与已选信号重复，请只使用一个名称。')
+        selections.add((key, offset, signal.width))
+        if key not in histories:
+            # Include the predecessor even if there is a change exactly at begin.
+            start = first if cycle and signal.handle is variables[cycle.clock_signal].handle else max(first, begin - 1)
+            histories[key] = load(signal.handle, start, end)
+        traces[name] = Trace(signal, histories[key])
+    return traces
+
+
+def _decode(path, args, *, revision=None):
+    """Resolve exact identities once and project catalogs, event candidates or window rows."""
+    if args.cycle_search and (args.events or args.cycle or args.begin_time is not None or args.end_time is not None
+                              or args.statistics or args.event_limit != 64):
+        raise ValueError('使用 cycle_search 时可附加 signal_groups，请移除事件、时间窗口和统计参数。')
+    search = bool(args.events or args.cycle or args.cycle_search)
+    catalog = args.signal_groups is None and not search
+    if catalog and (args.begin_time is not None or args.end_time is not None):
+        raise ValueError('观察时间窗口需要 signal_groups；查找事件请提供 events 或 cycle。')
+    if not catalog and (args.signal_query != '**' or args.signal_offset or args.signal_limit != 100 or args.signal_metadata):
+        raise ValueError('请单独查询信号目录，再按精确路径查询事件或窗口。')
+    if args.statistics and (search or catalog):
+        raise ValueError('statistics 需要明确的 signal_groups 和时间窗口。')
+    groups = args.signal_groups.model_dump() if args.signal_groups else {}
+    group_names = [name for entries in groups.values() for name in entries]
+    names = dict.fromkeys(group_names)
+    names.update((event.signal, None) for event in args.events or ())
+    if args.cycle:
+        names[args.cycle.clock_signal] = None
+    if args.cycle_search:
+        names.update(dict.fromkeys(args.cycle_search.signal_names()))
+    if len(names) > 32 or len(set(group_names)) != len(group_names) or any(not name.strip() for name in names):
+        raise ValueError('最多选择 32 个精确信号路径，每个信号只归入一个角色。')
+    with open_signals(path, names, revision=revision, catalog_query=args if catalog else None) as selection:
+        first, last, variables, load = selection
         if catalog:
-            matched = sorted(name for name in variables if matches(name))
+            matched = sorted(variables)
             page = matched[args.signal_offset:args.signal_offset + args.signal_limit]
             return {'begin_time': first, 'end_time': last, 'total': len(matched),
                     'signals': [variables[name].describe(args.signal_metadata) for name in page],
@@ -131,21 +170,9 @@ def _decode(path, args, *, revision=None):
             raise ValueError('观察波形要求 begin_time 小于 end_time，并明确给出 signal_groups。')
         if begin < first or end > last + 1:
             raise ValueError(f'请求的时间窗口不在波形范围内：{first} 到 {last}。')
-        if missing := names.keys() - variables.keys():
-            raise ValueError(f'波形中没有信号 {sorted(missing)[:3]}，请从信号目录复制精确名称。')
-        traces, histories, selections = {}, {}, set()
-        for name in names:
-            signal = variables[name]
-            key = id(signal.handle)
-            offset = signal.projection.start if signal.projection else 0
-            if (key, offset, signal.width) in selections:
-                raise ValueError(f'{name} 与已选信号重复，请只使用一个名称。')
-            selections.add((key, offset, signal.width))
-            if key not in histories:
-                # Include the predecessor even if there is a change exactly at begin.
-                start = first if args.cycle and signal.handle is variables[args.cycle.clock_signal].handle else max(first, begin - 1)
-                histories[key] = load(signal.handle, start, end)
-            traces[name] = Trace(signal, histories[key])
+        traces = load_traces(names, variables, load, first, begin, end, args.cycle)
+        if args.cycle_search:
+            return search_cycles(traces, args.cycle_search, first=first, last=last)
         if search:
             return find_events(traces, begin, end, args.events or [], args.cycle, args.event_limit, first)
 
@@ -172,11 +199,12 @@ def _decode(path, args, *, revision=None):
                 'note': 'Justify the root-cause interpretation against the independent requirement.'}
 
 
-def read_waveform_capture(path, query, *, revision=None, cache_metadata=True):
+@contextmanager
+def verified_read(path, revision):
     """Reject concurrent replacement and translate native parse failures at the file boundary."""
     revision = file_revision(path) if revision is None else revision
     try:
-        result = _decode(path, query, revision=revision if cache_metadata else None)
+        yield revision
     except ImportError as error:
         raise WaveformUnavailable('当前环境无法分析波形，请让操作者修复波形工具的运行环境。') from error
     except BaseException as error:
@@ -188,4 +216,9 @@ def read_waveform_capture(path, query, *, revision=None, cache_metadata=True):
         raise
     if file_revision(path) != revision:
         raise ValueError('分析期间波形文件发生了变化，请等运行结束后重试。')
-    return result
+
+
+def read_waveform_capture(path, query, *, revision=None, cache_metadata=True):
+    """Read a single query against a stable capture revision."""
+    with verified_read(path, revision) as checked:
+        return _decode(path, query, revision=checked if cache_metadata else None)

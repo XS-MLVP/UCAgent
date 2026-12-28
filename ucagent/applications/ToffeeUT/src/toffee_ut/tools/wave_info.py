@@ -15,8 +15,9 @@ class WaveInfo(UCTool):
 
     name: str = "WaveInfo"
     description: str = ("Inspect the recording of an exact executed node. Discover signals, locate candidate transitions "
-                        "with events or cycle, then sample signal_groups in [begin_time, end_time). Add at_time to "
-                        "reference this signal window and cursor in export_case. Read-only; never runs tests or advances the DUT.")
+                        "with events or cycle, or find joint levels with cycle_search. Then sample signal_groups "
+                        "in [begin_time, end_time). Add at_time to reference this window and cursor in export_case. "
+                        "Read-only; never runs tests or advances the DUT.")
     args_schema: type[BaseModel] = WaveArgs
     workspace: str
     project: str
