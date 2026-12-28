@@ -27,8 +27,43 @@ runtime_options:
 | `ut_line_coverage` | `null` | Physical line review defaults to on for Verilator and VCS; unsupported on GSim and UVS. |
 | `ut_native_coverage_thresholds` | `default` | Defaults: 99% lines, 99% branches, and 90% toggles when collected. With line review on, set 0–100 percentages for `line`, `branch`, or `toggle`. |
 | `ut_waveform_readers` | `{}` | [Waveform reader settings](../../03_develop/10_waveform_analysis.md). |
+| `ut_lemma_packs` | `[]` | Explicit list of external constraint lemma pack IDs to opt into (e.g. `[cache]`, `[axi4, chi]`); when empty, only built-in Tier 0 `core-rtl@0.1.0` loads. |
+| `ut_lemma_pack_paths` | `null` | Optional local directories containing uninstalled lemma packs (for local development); unnecessary once `uca-lemma-soc` is installed. |
+| `ut_lemma_layers` | `null` | Optional `best_layer` filter (subset of `ut`, `formal`, `it`, `system`, `static`); `[ut, formal]` is recommended for UT runs while deferring other layers cleanly. |
+| `ut_lemma_auto_hint` | `true` | Scan the DUT name and RTL ports at startup to suggest matching unloaded packs without force-loading them. |
+| `ut_analysis_sources` | `null` | Workspace-relative paths to read-only quasi-spec analysis artifacts (comments, assertions, or 1-hop neighborhood JSON/Markdown); never promoted to `basis: confirmed`. |
 
 Remember that a custom `ut_native_coverage_thresholds` mapping replaces all defaults. Setting `{line: 95}` alone leaves branches and toggles unconstrained; to keep all three thresholds, write `{line: 95, branch: 99, toggle: 90}` and confirm the simulator actually collects each metric.
+
+## Constraint lemma plugins and external spec bundles {#lemmas}
+
+UCAgent ships a built-in capability plugin `lemmas` (`ucagent/plugins/Lemmas/`, visible in `ucagent --list-plugins` and distinct from standalone workflow applications) providing 21 universal synchronous-RTL Tier 0 lemmas (`core-rtl@0.1.0`) plus entry-point discovery for external packages:
+
+```bash
+# Optional clean-room SoC/CPU lemma packs (Apache-2.0, 19 packs / 227 lemmas) and official RISC-V PDFs (CC-BY-4.0)
+pip install uca-lemma-soc uca-lemma-riscv-spec
+```
+
+Enable domain packs and layer filtering for `toffee-ut:ut`:
+
+```yaml
+runtime_options:
+  ut_lemma_packs: [cache]
+  ut_lemma_layers: [ut, formal]
+```
+
+Or pass overrides on the CLI:
+
+```bash
+ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
+  --agent-mode single --backend opencode --no-embed-tools --use-skill --loop \
+  --override "runtime_options.ut_lemma_packs=['cache']" \
+  --override "runtime_options.ut_lemma_layers=['ut', 'formal']"
+```
+
+- **Trust boundary:** Lemmas and `ut_analysis_sources` clues stay orthogonal to functional specs—they are **never staged into `inputs/` and never counted toward `basis: confirmed` requirements**. For normative RISC-V PDFs (`basis: confirmed`), locate files with `uca-lemma-riscv-spec path <spec_id>` and stage them under `inputs/` or `ut_documents`.
+- **Runtime tools and skills:** Installed packages automatically expose their `SKILL.md` files to `ListSkill` via `ucagent.skill_packages`. Inside `toffee-ut`, agents can call `UTProject(action="lemmas")` for the index and pack suggestions, `UTProject(action="lemmas", lemma_ids=["L-..."])` to expand full trigger recipes and observation points, and `UTProject(action="lemmas", skill="uca-lemma-soc")` to read package skills. `lemma_dispositions` in the Design Spec rejects waivers justified solely from current RTL behavior.
+- **Cross-workflow reuse:** Other applications (`formal`, `rtl2spec`, etc.) can enable `plugin.selectors: [lemmas]` to attach the shared `QueryLemmas` tool and configure `runtime_options.lemma_packs` / `lemma_layers`.
 
 ## Current failures or historical cases? {#case-followup}
 

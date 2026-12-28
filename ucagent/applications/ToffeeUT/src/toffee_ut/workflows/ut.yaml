@@ -22,6 +22,11 @@ runtime_options:
   ut_native_coverage_thresholds: default
   ut_human_env_spec_review: false
   ut_human_env_review: false
+  ut_lemma_packs: []
+  ut_lemma_pack_paths: null
+  ut_lemma_auto_hint: true
+  ut_lemma_layers: null
+  ut_analysis_sources: null
 write_dirs: ['{OUT}', README.md]
 un_write_dirs: ['{GUIDE_DOC}', inputs, '{DUT}_RTL']
 tools:
@@ -66,11 +71,14 @@ mission:
       设计规格（docs/spec/design）与验证规格（TestPlan，docs/spec/verification）职责分离，保持 TestPlan 单向引用 Design Spec：前者按七个标准板块（边界与上下文、接口契约、对象与状态、业务操作、并发与例外矩阵、可观测事件与映射、语义状态与核验台账）描述模块契约，可参考“理想功能 → 时间与并发 → 边界与契约 → 实现映射与核验”四层渐进建模并按 profile 特征裁剪；后者维护检查点（CK）、分层场景（L0→L3）与结果矩阵（behavior_matrix），并承载风险、覆盖目标与退出条件。旧工程仍保留在 design.checkpoints 中的检查点继续兼容。问题记录保存在 docs/bugs/open 或 closed，运行结果保存在 results。
       本次资料模式为 {DOCUMENT_MODE}。先调用 UTProject(action="inspect") 盘点输入。已有文档时核对版本和缺项。语义确信度使用现有 basis 并配合可选 epistemic 字段区分四类标签：[设计要求]（basis=confirmed, epistemic=requirement；规范有明确硬约束而仅当前 RTL 违背且规范未挂起裁决时仍保持本类，可选附 sides: {spec, rtl} 或在 spec_ledger 记 conflict-open）、[实现事实-待确认]（basis=inferred, epistemic=impl-fact-pending；资料未明写但影响时序/相位/保留编码/输出掩码等行为的隐含细节须主动单列并安排探索实测，勿仅因文档未写就标 deferred 跳过）、[明确允许的自由]（epistemic=allowed-freedom；有独立启动来源支持且 basis=confirmed 时按允许集合/窗口校验且不阻塞）、[冲突/未知]（basis=open, epistemic=conflict|unknown；仅用于规范自身冲突/挂起待决或无独立依据，冲突须填 sides: {spec, rtl}）。标为 confirmed 的要求必须能查到任务启动时已提供且内容未变的独立资料，且不得将原文中标为待确认/冲突/未知的条目升格为 confirmed。只有 RTL、网址或本轮整理文字时，按依据标为 inferred 或 open 并在 next_action 写明缺失资料。运行期间新增的台账确认记录写入 docs/reviews/{DUT}-spec-ledger.md（UTBatchWrite kind=spec_ledger），避免改写 docs/spec 使回执失效。
       特征建议：{UT_PROFILE_HINT}
+      扩展分析线索：{UT_ANALYSIS_HINT}
+      约束引理（与功能规格正交）：{UT_LEMMA_HINT}
       设计阶段交付要求和检查办法。实现阶段交付测试环境、比较器和采样代码。执行阶段用真实 DUT 逐例验证，复核时按本次运行的记录下结论。还没运行的场景标明待测。
       使用 UTProject 盘点资料、建工程和汇总结果，使用 BuildToffeeDUT 编译，使用 RunToffee 运行测试。条目多时，按 guide_doc/ut_batch_writing.md 先用 UTBatchWrite 预览，再批量写入。coverage 参数可从当前证据列出所有未命中项的 selector。写入后用 Check 核对。测试代码只执行测试，文档和报告通过相应工具维护。
       可从 guide_doc/ut_methods.md 查找适合当前问题的方法。启用 Skill 时也可以使用相应说明，例如 ext/toffee-ut/artifact-batch-writing。两种方式的验收条件相同。需要扩大任务、调整覆盖目标、启用其他阶段或迁移工程时，先确认授权范围。
       首次写 Toffee 环境或覆盖前，若 ListSkill 可用且列出 ext/toffee-ut/toffee，先用 ReadTextFile 读其 SKILL.md。文中的相对链接指向安装包，按 UTProject(action="api") 的 sources 选 topic，不在工作区查找。也可直接按 guide_doc/ut_environment.md 和 guide_doc/ut_coverage.md 实现。示例按工程约定接入 env 和 fixture，用 RunToffee 验证。
       查签名用 UTProject(action="api", symbols=["Bundle.sample", "Scoreboard.check"])，每次最多 6 项。若 references 含 index，可用 UTProject(action="api", topic="index") 查看主题与原文路径。长指南先返回 sections，按标题或编号取一节；已有示例足够时直接复用，不重复读整页或写接口探针。
+      查约束引理用 UTProject(action="lemmas") 查看已加载索引与未加载插件包建议，用 UTProject(action="lemmas", lemma_ids=["L-..."]) 展开 APPLIES 引理的完整 trigger_recipe、observation_points 与 bug_report_template（引理不放入 inputs/，也不计入 FC/CK confirmed 数量）。
       用例描述实际事务，驱动、采样和比较优先复用 Toffee 的 Driver、Monitor、Scoreboard 和覆盖组件。每个用例要交代预期结果从哪里来、在哪一拍比较、何时结束。覆盖计数回答的是哪些情况出现过，断言和波形才能说明这些情况的结果是否正确。
       覆盖目标按本任务约定执行，不默认要求所有指标 100%；缺口要区分缺要求、缺用例、缺观察或有依据的不适用。不得靠删 bin、降低 goal、缩小交叉或扩大排除范围取得绿色结果；必要修订须说明依据和影响，涉及验收范围变化时请用户确认。
       已实现测试不得保留 assert False 占位或放宽断言掩盖失败。验证设施错误先修复；合法输入下真实设计失败保留 FAIL 并归因。已执行但依据不足可用 uncertain；未运行或不可观察的范围在规格中写明，不能冒充 PASS。
@@ -169,6 +177,7 @@ stage:
     - 将分散的逻辑收拢为可独立判定的业务操作卡片与并发例外矩阵，并完成每条要求的语义确信度标注，使后续验证能区分设计违约、待确认实现与允许自由度。
     - 在 {DESIGN_SPEC} 完善板块 4（结构化 operations 须写齐 initiator、accept、effective、read_at、effect、visible_at、default 七项字段，可选 api 与 touches 指定其触达的 objects_state ID）及板块 5（并发与例外矩阵：优先级序、同拍读写转发或旧值、冲刷/重定向取消边界、反压/停顿影响；若声明了 touches/states，Check 会返回 interaction_candidates 列表，键格式为 "OP-A x OP-B"（按字典序）与 "OP-A @ ST-X.phase"，须在 hazards[].interactions 中逐键处置；仅同一冲突机制与处置结论的少数键可合并，避免把数十个键塞进 1–2 个兜底 hazard；无此类特征且 profile 允许时将 hazards 显式标为 N/A）。
     - '据此逐条澄清 requirements（FC）的前提、可观察结果、时序、来源及板块 7 标签：basis=confirmed 配合 epistemic=requirement（固定语义；规范已有明确硬约束且未挂起裁决、仅 RTL 与之不符时仍保持本类并可选附 sides: {spec, rtl} 或记录 spec_ledger）或 allowed-freedom（须附独立启动来源及 allowed_set/latency_window）；资料未明写但影响时序/相位/保留编码/输出掩码等隐含实现细节须主动标 inferred/impl-fact-pending 并安排探索记录；仅在规范本身冲突/挂起待决或缺乏独立依据时标 open/conflict|unknown（冲突须填 sides: {spec, rtl}）并写明 next_action。'
+    - 在 {DESIGN_SPEC} 的可选 lemma_dispositions 列表中逐条登记已加载引理的处置（id、status=APPLIES/WAIVED/NOT_APPLICABLE、evidence）；WAIVED 须附上游/协议/配置证据，不得以“当前 RTL 如此”自证；NOT_APPLICABLE 须说明哪条 applies_when 不成立。
     - 端口名或已有用例不能代替操作与规则定义；具体激励与比较步骤留至检查点与测试计划阶段。
     skill_list:
     - ext/toffee-ut/requirements-boundary
@@ -187,6 +196,7 @@ stage:
     task:
     - 定义每条设计要求的可执行核验契约，明确激励前提、观察相位、独立比较规则与完成义务。
     - 在 {VERIFICATION_SPEC}（TestPlan）中维护带唯一 ID 的 checkpoints（CK-*），并通过 requirement 单向引用 {DESIGN_SPEC} 的 FC-*（可选引用 operations、hazards、events 或 related_requirements）；不在新工程中将 checkpoints 混写入 {DESIGN_SPEC}，旧工程保留在 design.checkpoints 时仍兼容。
+    - 若 {DESIGN_SPEC} 登记了 APPLIES 引理，先调用 UTProject(action="lemmas", lemma_ids=[...]) 展开完整卡片，将其 trigger_recipe 与 observation_points 落入对应 invariant / CH-*:guarantee 检查点与后续测试场景；禁止用当前 RTL 行为覆盖引理断言。
     - 对照真实端口与独立语义核查可观察性；无法观察或尚无独立判据的部分保留未决，在后续分层测试矩阵中安排缺口处置或说明范围，不得将检查方案视为已执行验证。
     skill_list:
     - ext/toffee-ut/observation-precision

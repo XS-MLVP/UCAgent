@@ -27,8 +27,43 @@ runtime_options:
 | `ut_line_coverage` | `null` | Verilator、VCS 默认开启物理行复盘；GSim、UVS 不支持开启。 |
 | `ut_native_coverage_thresholds` | `default` | 默认行 99%，已采集的分支 99%、翻转 90%。开启行复盘后可按 `line`、`branch`、`toggle` 设置 0–100 的百分比。 |
 | `ut_waveform_readers` | `{}` | [波形解码器设置](../../03_develop/10_waveform_analysis.md)。 |
+| `ut_lemma_packs` | `[]` | 显式启用的外部约束引理包 ID 列表（如 `[cache]`、`[axi4, chi]`）；留空时默认只加载内置 Tier 0 `core-rtl@0.1.0`。 |
+| `ut_lemma_pack_paths` | `null` | 未安装外部 wheel 时的本地引理包目录列表（开发调试用）；安装 `uca-lemma-soc` 等包后无需设置。 |
+| `ut_lemma_layers` | `null` | 按 `best_layer` 过滤展示的引理层级（可选子集 `ut`、`formal`、`it`、`system`、`static`）；UT 建议设为 `[ut, formal]`，其余层在提示中显式移交。 |
+| `ut_lemma_auto_hint` | `true` | 启动时扫描 DUT 名与 RTL 端口给出未加载领域引理包的建议（仅提示，不自动加载）。 |
+| `ut_analysis_sources` | `null` | 工作区相对路径列表，挂载外部只读准规格线索（如注释、断言或 1-hop 邻域切片 JSON/Markdown）；严禁直接升格为 `basis: confirmed`。 |
 
 注意，自定义 `ut_native_coverage_thresholds` 会整套替换默认阈值。比如只写 `{line: 95}` 时，分支和翻转率就不再设门槛；想同时保留三项要求，请完整写出 `{line: 95, branch: 99, toggle: 90}`，并确认仿真器实际采集了这三项指标。
+
+## 约束引理插件与外部规范包 {#lemmas}
+
+UCAgent 内置能力插件 `lemmas`（`ucagent/plugins/Lemmas/`，可通过 `ucagent --list-plugins` 查看，不属于独立 application）提供 Tier 0 通用同步 RTL 底线引理 `core-rtl@0.1.0`（21 条），并通过标准 Python entry points 发现外部可选扩展包：
+
+```bash
+# 按需安装洁净室 SoC/CPU 领域引理包（Apache-2.0，19 个包 / 227 条）与官方 RISC-V PDF 规范包（CC-BY-4.0）
+pip install uca-lemma-soc uca-lemma-riscv-spec
+```
+
+在 `toffee-ut:ut` 中按模块选包并过滤验证层：
+
+```yaml
+runtime_options:
+  ut_lemma_packs: [cache]
+  ut_lemma_layers: [ut, formal]
+```
+
+也可以通过命令行 `--override` 直接传入：
+
+```bash
+ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
+  --agent-mode single --backend opencode --no-embed-tools --use-skill --loop \
+  --override "runtime_options.ut_lemma_packs=['cache']" \
+  --override "runtime_options.ut_lemma_layers=['ut', 'formal']"
+```
+
+- **信任边界**：引理与 `ut_analysis_sources` 线索与功能规格正交，**不会放入 `inputs/`，也不计入 `FC/CK` 的 `confirmed` 数量**；需要官方规范原文作为 `basis: confirmed` 依据时，可用 `uca-lemma-riscv-spec path <spec_id>` 取得 PDF 路径后放入 `inputs/` 或 `ut_documents`。
+- **运行时工具与技能**：安装外部包后，其自带 `SKILL.md` 会通过 `ucagent.skill_packages` 自动挂载进 `ListSkill`；模型在流程中可调用 `UTProject(action="lemmas")` 查索引与建议、`UTProject(action="lemmas", lemma_ids=["L-..."])` 展开完整触发配方与观测点、`UTProject(action="lemmas", skill="uca-lemma-soc")` 读取扩展包技能。Design Spec 的 `lemma_dispositions` 禁止以“当前 RTL 如此”自证豁免。
+- **跨工作流复用**：在 `formal`、`rtl2spec` 等其他应用中使用时，可通过 `plugin.selectors: [lemmas]` 激活 `lemmas` 能力插件，直接调用共享工具 `QueryLemmas` 并配置 `runtime_options.lemma_packs` / `lemma_layers`。
 
 ## 跟进本轮失败还是指定历史 CASE？ {#case-followup}
 

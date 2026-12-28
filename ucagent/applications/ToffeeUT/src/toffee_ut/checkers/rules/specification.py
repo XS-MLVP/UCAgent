@@ -20,6 +20,7 @@ from ...workspace.specifications import (
     resolve_checkpoints,
     unmapped_hazards,
     validate_design_extensions,
+    validate_lemma_dispositions,
 )
 from ...workspace.source_review import reviewed_line_map, specification_inventory, specification_sources
 
@@ -196,12 +197,16 @@ def points(ctx):
     """Check classified functional points plus full operation cards and profile consistency when declared."""
     if failure := _group_failure(ctx, ctx.requirements):
         return failure
-    validate_design_extensions(ctx.design, ctx.requirements, strict_operations=True, strict_profile=True)
+    validate_design_extensions(ctx.design, ctx.requirements, strict_operations=True, strict_profile=True,
+                               valid_lemma_ids=ctx.valid_lemma_ids)
     counts = {}
     if isinstance(ctx.design.get("operations"), list):
         counts["operations"] = len(ctx.design["operations"])
     if isinstance(ctx.design.get("hazards"), list):
         counts["hazards"] = len(ctx.design["hazards"])
+    disp_counts = validate_lemma_dispositions(ctx.design, valid_lemma_ids=ctx.valid_lemma_ids)
+    if disp_counts is not None:
+        counts["lemma_dispositions"] = disp_counts
     interactions = expected_interactions(ctx.design)["all"]
     if interactions:
         counts["interactions"] = len(interactions)
@@ -214,12 +219,14 @@ def checkpoints(ctx):
     """Check that every requirement has a checkpoint in verification (preferred) or legacy design spec."""
     if failure := _group_failure(ctx, ctx.requirements):
         return failure
+    disp_counts = validate_lemma_dispositions(ctx.design, valid_lemma_ids=ctx.valid_lemma_ids)
     points, owner, failure = _checkpoint_failure(ctx)
     if failure:
         return failure
+    extra = {"lemma_dispositions": disp_counts} if disp_counts is not None else {}
     return ctx.success(design_spec=ctx.layout["design_spec"],
                        checkpoint_owner=owner,
-                       checkpoints=len(points), requirements=len(ctx.requirements))
+                       checkpoints=len(points), requirements=len(ctx.requirements), **extra)
 
 
 def line_map(ctx):
@@ -255,7 +262,9 @@ def specification_review(ctx):
         return ctx.failure(**failure)
     if failure := _group_failure(ctx, ctx.requirements):
         return failure
-    validate_design_extensions(ctx.design, ctx.requirements, strict_operations=True, strict_profile=True)
+    validate_design_extensions(ctx.design, ctx.requirements, strict_operations=True, strict_profile=True,
+                               valid_lemma_ids=ctx.valid_lemma_ids)
+    disp_counts = validate_lemma_dispositions(ctx.design, valid_lemma_ids=ctx.valid_lemma_ids)
     points, owner, failure = _checkpoint_failure(ctx)
     if failure:
         return failure
@@ -264,6 +273,8 @@ def specification_review(ctx):
                 "groups": len(ctx.design["behavior_groups"]),
                 "checkpoints": len(points),
                 "requirements": len(ctx.requirements)}
+    if disp_counts is not None:
+        evidence["lemma_dispositions"] = disp_counts
     if isinstance(ctx.design.get("operations"), list):
         ops = ctx.design["operations"]
         linked_ops = {op for row in points for op in (row.get("operations") or ())}

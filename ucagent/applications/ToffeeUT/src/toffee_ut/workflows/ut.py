@@ -6,7 +6,9 @@ from pathlib import Path
 
 from ucagent import PluginWorkflow
 
+from ..workspace.analysis_context import build_analysis_hint, configured_analysis_sources
 from ..workspace.launch_inputs import check_main_source, configured_inputs, validate_launch_source
+from ..lemmas import build_lemma_hint
 from ..workspace.layout import project_layout
 from ..workspace.paths import local_path
 from ..workspace.project_setup import check_layout, has_layout, inspect_inputs
@@ -37,6 +39,7 @@ def get_workflow(root):
         launch_source_help="Select the top RTL and one verification requirements document. Add RTL dependencies and supporting specifications as needed.",
         guide_doc_paths=(root / "guide_doc",), skill_paths=(root / "skills",),
         skill_packages={"uc-toffee": "toffee"},
+        skill_entry_point_groups=("ucagent.skill_packages",),
     )
 
 
@@ -45,6 +48,23 @@ def prepare_context(cfg, context):
     configured_readers(cfg)
     mode = cfg.get_value("runtime_options.ut_document_mode", "auto")
     documents, rtl_dirs = configured_inputs(cfg)
+    analysis_sources = configured_analysis_sources(cfg)
+    lemma_packs = cfg.get_value("runtime_options.ut_lemma_packs", None)
+    if lemma_packs is not None and (not isinstance(lemma_packs, list) or any(not isinstance(item, str) for item in lemma_packs)):
+        raise ValueError("runtime_options.ut_lemma_packs must be null or a list of pack IDs")
+    lemma_pack_paths = cfg.get_value("runtime_options.ut_lemma_pack_paths", None)
+    if lemma_pack_paths is not None and (not isinstance(lemma_pack_paths, list) or any(not isinstance(item, str) for item in lemma_pack_paths)):
+        raise ValueError("runtime_options.ut_lemma_pack_paths must be null or a list of pack directory paths")
+    lemma_auto_hint = cfg.get_value("runtime_options.ut_lemma_auto_hint", True)
+    if type(lemma_auto_hint) is not bool:
+        raise ValueError("runtime_options.ut_lemma_auto_hint must be true or false")
+    valid_layers = {"ut", "formal", "it", "system", "static"}
+    lemma_layers = cfg.get_value("runtime_options.ut_lemma_layers", None)
+    if lemma_layers is not None and (
+        not isinstance(lemma_layers, list) or not lemma_layers
+        or any(not isinstance(item, str) or item not in valid_layers for item in lemma_layers)
+    ):
+        raise ValueError(f"runtime_options.ut_lemma_layers must be null or a non-empty list from {sorted(valid_layers)}")
     for key, default in (("ut_workers", 1), ("ut_timeout", 1200)):
         value = cfg.get_value(f"runtime_options.{key}", default)
         if type(value) is not int or value < 1:
@@ -217,6 +237,22 @@ def prepare_context(cfg, context):
                     profile_hint = " ".join(recs)
         except (OSError, ValueError):
             pass
+    signal_chunks = [str(context["DUT"])]
+    for rel_rtl in sorted(inventory.get("rtl", {}))[:3]:
+        rtl_file = local_path(context["WORKSPACE"], rel_rtl)
+        if rtl_file.is_file():
+            try:
+                signal_chunks.append(rtl_file.read_text(encoding="utf-8", errors="ignore")[:32768])
+            except OSError:
+                pass
+    lemma_hint, _loaded_packs, _suggestions = build_lemma_hint(
+        lemma_packs,
+        extra_paths=lemma_pack_paths,
+        auto_hint=lemma_auto_hint,
+        signal_text="\n".join(signal_chunks),
+        layers=lemma_layers,
+    )
+    analysis_hint, _analysis_entries = build_analysis_hint(context["WORKSPACE"], analysis_sources)
     return {"TB": inventory["testbench"], "DOCUMENT_MODE": inventory["document_mode"],
             "UT_NATIVE_BUILD_GUIDANCE": (
                 "已登记构建配方。调用不带参数的 BuildToffeeDUT()，由工具构建或核验复用。" if recipe else
@@ -227,5 +263,7 @@ def prepare_context(cfg, context):
             "UT_TASK": task or "完成本次配置中已启用的验证工作",
             "UT_TASK_SCOPE": "本次启用的全部阶段" if selected is None else "、".join(selected),
             "UT_PROFILE_HINT": profile_hint,
+            "UT_LEMMA_HINT": lemma_hint,
+            "UT_ANALYSIS_HINT": analysis_hint,
             "DESIGN_SPEC": (Path(context["OUT"]) / inventory["design_spec"]).as_posix(),
             "VERIFICATION_SPEC": (Path(context["OUT"]) / inventory["verification_spec"]).as_posix()}

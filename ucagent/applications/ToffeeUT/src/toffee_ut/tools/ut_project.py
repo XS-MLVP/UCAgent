@@ -32,14 +32,20 @@ class ProjectArgs(BaseModel):
     """Select a deterministic operation on the active UT project."""
 
     model_config = ConfigDict(extra="forbid")
-    action: Literal["inspect", "scaffold", "audit", "summary", "runs", "export_case", "focus_wave", "api"] = Field(description="Inspect inputs, initialize a project, audit a phase, derive the summary, view runs, publish one CASE, focus the viewer, or query the installed Toffee API.")
+    action: Literal["inspect", "scaffold", "audit", "summary", "runs", "export_case", "focus_wave", "api", "lemmas"] = Field(description="Inspect inputs, initialize a project, audit a phase, derive the summary, view runs, publish one CASE, focus the viewer, query the installed Toffee API, or inspect constraint lemma cards.")
+    lemma_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = Field(
+        default=None, min_length=1, max_length=10,
+        description='For lemmas only: up to ten lemma IDs (such as ["L-HS-HOLD-01"]) to expand full structured cards. Omit for the loaded index and unloaded pack suggestions.')
+    skill: str | None = Field(
+        default=None, pattern='^[a-z][a-z0-9-]{0,63}$',
+        description='For lemmas only: read a bundled SKILL.md exposed by an installed lemma/spec extension package (such as "uca-lemma-soc" or "uca-lemma-riscv-spec").')
     symbols: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = Field(
         default=None, min_length=1, max_length=6,
         description='For api only: up to six public names such as ["Bundle.bind", "Bundle.sample"]. Omit for the topic index.')
     topic: str | None = Field(default=None, pattern='^[a-z][a-z0-9-]{0,47}$',
         description='For api only: select a name from references. Use index for the official Toffee skill and its source map, or ports for the Bundle guide. Omit both topic and symbols to list available references.')
     section: str | None = Field(default=None, min_length=1, max_length=160,
-        description='For api with a guide topic: use a heading or section ID from sections. Long guides return an outline by default.')
+        description='For api with a guide topic, or lemmas with a skill: use a heading or section ID from sections.')
     observation_id: str | None = Field(default=None, description='For focus_wave only: create a viewer link at this WaveInfo observation in the current task.')
     report: str | None = Field(default=None, description="For export_case: project-relative docs/bugs/open/BUG-…-CASE-…-description/report.md. For read-only rechecks, closed is also allowed; omit markdown.")
     markdown: str | None = Field(default=None, min_length=1, max_length=80000,
@@ -51,7 +57,7 @@ class UTProject(UCTool):
     """Create and inspect project artifacts without requiring a generation Skill."""
 
     name: str = "UTProject"
-    description: str = 'Query installed Toffee signatures, guides and examples (action="api"), inspect inputs, scaffold, audit, summarize, view runs or publish a CASE.'
+    description: str = 'Query installed Toffee signatures, guides and examples (action="api"), inspect constraint lemmas (action="lemmas"), inspect inputs, scaffold, audit, summarize, view runs or publish a CASE.'
     args_schema: type[BaseModel] = ProjectArgs
     workspace: str
     project: str
@@ -74,19 +80,127 @@ class UTProject(UCTool):
             self.workspace, self.dut, self.project, self.cfg.get_value("runtime_options.ut_documents", None))
 
     def _run(self, action, phase="tests", run_manager=None, report=None, markdown=None, observation_id=None,
-             symbols=None, topic=None, section=None):
+             symbols=None, topic=None, section=None, lemma_ids=None, skill=None):
         """Dispatch a fixed operation under the configured workspace write policy."""
         try:
             args = ProjectArgs(action=action, phase=phase, report=report, markdown=markdown, observation_id=observation_id,
-                               symbols=symbols, topic=topic, section=section)
-            if section is not None and (action != 'api' or not topic):
-                raise ValueError('Provide section only with action=api and a guide topic')
+                               symbols=symbols, topic=topic, section=section, lemma_ids=lemma_ids, skill=skill)
+            if section is not None and not ((action == 'api' and topic) or (action == 'lemmas' and skill)):
+                raise ValueError('Provide section only with action=api + topic or action=lemmas + skill')
             if (symbols is not None or topic is not None) and action != 'api':
                 raise ValueError('Provide symbols and topic only for action=api')
+            if (lemma_ids is not None or skill is not None) and action != 'lemmas':
+                raise ValueError('Provide lemma_ids or skill only for action=lemmas')
+            if lemma_ids is not None and skill is not None:
+                raise ValueError('Provide either lemma_ids or skill for action=lemmas, not both')
             if (args.report is not None) != (action == "export_case") or (args.markdown is not None and action != "export_case"):
                 raise ValueError("Provide report and optional markdown only for action=export_case")
             if (args.observation_id is not None) != (action == 'focus_wave'):
                 raise ValueError('Provide observation_id only for action=focus_wave')
+            if action == 'lemmas':
+                from ..lemmas import (discover_package_skills, load_selected_lemmas, query_package_skill,
+                                      render_lemma_card, render_lemma_index, suggest_lemma_packs)
+
+                if args.skill is not None:
+                    return query_package_skill(args.skill, section=args.section)
+
+                selected = self.cfg.get_value("runtime_options.ut_lemma_packs", None)
+                extra_paths = self.cfg.get_value("runtime_options.ut_lemma_pack_paths", None)
+                auto_hint = bool(self.cfg.get_value("runtime_options.ut_lemma_auto_hint", True))
+                lemma_layers = self.cfg.get_value("runtime_options.ut_lemma_layers", None)
+                loaded, available = load_selected_lemmas(selected, extra_paths=extra_paths)
+                pack_tags = [f"{p.manifest.pack_id}@{p.manifest.version}" for p in loaded]
+                card_map = {card.id: card for pack in loaded for card in pack.lemmas}
+                if args.lemma_ids is None:
+                    suggestions = []
+                    if auto_hint:
+                        chunks = [str(self.dut)]
+                        rtl_entries = self.cfg.get_value("runtime_options.ut_rtl_dirs", None) or []
+                        rtl_suffixes = {".v", ".sv", ".vh", ".svh", ".scala", ".fir"}
+                        seen_files: list[Path] = []
+                        for rel in rtl_entries:
+                            try:
+                                target = local_path(self.workspace, rel)
+                            except ValueError:
+                                continue
+                            if target.is_file() and target.suffix.lower() in rtl_suffixes:
+                                seen_files.append(target)
+                            elif target.is_dir():
+                                seen_files.extend(
+                                    sorted(p for p in target.iterdir()
+                                           if p.is_file() and p.suffix.lower() in rtl_suffixes)
+                                )
+                            if len(seen_files) >= 3:
+                                break
+                        for rtl_file in seen_files[:3]:
+                            try:
+                                chunks.append(rtl_file.read_text(encoding="utf-8", errors="ignore")[:32768])
+                            except OSError:
+                                pass
+                        suggestions = [
+                            {"pack_id": pid, "matched": hits}
+                            for pid, hits in suggest_lemma_packs(
+                                available,
+                                already_loaded=[p.manifest.pack_id for p in loaded],
+                                signal_text="\n".join(chunks),
+                            )
+                        ]
+                    allowed = set(lemma_layers) if lemma_layers is not None else None
+                    visible_ids = sorted(
+                        cid for cid, card in card_map.items()
+                        if allowed is None or card.best_layer in allowed
+                    )
+                    resp = {
+                        "ok": True,
+                        "loaded_packs": pack_tags,
+                        "lemma_ids": visible_ids,
+                        "index_markdown": render_lemma_index(loaded, layers=lemma_layers),
+                        "suggestions": suggestions,
+                        "available_skills": sorted(discover_package_skills()),
+                        "note": "约束引理与功能规格正交：不放入 inputs/，不计入 FC/CK 的 confirmed 数量；传 lemma_ids 可展开完整卡片，传 skill 可直接读取已安装扩展包技能。",
+                    }
+                    if lemma_layers is not None:
+                        resp["layers_filter"] = list(lemma_layers)
+                        resp["deferred_count"] = len(card_map) - len(visible_ids)
+                    return resp
+                requested = list(dict.fromkeys(args.lemma_ids))
+                missing = [cid for cid in requested if cid not in card_map]
+                if missing:
+                    unloaded_index = {
+                        card.id: pack.manifest.pack_id
+                        for pack_id, pack in available.items()
+                        if pack_id not in {p.manifest.pack_id for p in loaded}
+                        for card in pack.lemmas
+                    }
+                    unloaded_hits = {cid: unloaded_index[cid] for cid in missing if cid in unloaded_index}
+                    hint = (
+                        f"其中 {unloaded_hits} 属于未加载插件包，请通过 runtime_options.ut_lemma_packs 启用。"
+                        if unloaded_hits else "请核对已加载引理 ID，或省略 lemma_ids 查看完整索引。"
+                    )
+                    return {
+                        "ok": False,
+                        "error_code": "UT_LEMMA_NOT_FOUND",
+                        "missing_ids": missing,
+                        "unloaded_matches": unloaded_hits,
+                        "available_ids": sorted(card_map),
+                        "error": f"未找到已加载引理：{missing}。{hint}",
+                        "next_action": hint,
+                    }
+                return {
+                    "ok": True,
+                    "loaded_packs": pack_tags,
+                    "cards": [
+                        {
+                            "id": cid,
+                            "pack": card_map[cid].pack,
+                            "version": card_map[cid].version,
+                            "title": card_map[cid].title,
+                            "violation_severity_hint": card_map[cid].violation_severity_hint,
+                            "markdown": render_lemma_card(card_map[cid]),
+                        }
+                        for cid in requested
+                    ],
+                }
             if action == 'api':
                 from .toffee_api import query_api
                 return query_api(Path(self.workspace).resolve(), local_path(self.workspace, self.project, allow_root=True),
