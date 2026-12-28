@@ -166,8 +166,36 @@ def read_spec_ledger(root, dut):
     return {"path": f"docs/reviews/{dut}-spec-ledger.md", "entries": entries}
 
 
+def validate_lemma_dispositions(design, *, valid_lemma_ids=None):
+    """Validate optional ``lemma_dispositions`` entries while keeping legacy specs passing."""
+    dispositions = design.get("lemma_dispositions") if isinstance(design, dict) else None
+    if dispositions is None:
+        return None
+    if not isinstance(dispositions, list):
+        raise ValueError("设计规格的 lemma_dispositions 必须是对象列表。")
+    from ..lemmas import validate_lemma_disposition
+
+    seen = set()
+    counts = {"APPLIES": 0, "WAIVED": 0, "NOT_APPLICABLE": 0}
+    for index, entry in enumerate(dispositions, 1):
+        errors = validate_lemma_disposition(entry)
+        if errors:
+            raise ValueError(f"设计规格 lemma_dispositions 第 {index} 项无效：{'；'.join(errors)}")
+        lemma_id = entry["id"]
+        if lemma_id in seen:
+            raise ValueError(f"设计规格 lemma_dispositions 存在重复引理编号：{lemma_id!r}。")
+        seen.add(lemma_id)
+        if valid_lemma_ids is not None and lemma_id not in valid_lemma_ids:
+            raise ValueError(
+                f"设计规格 lemma_dispositions 引用了未加载或未知引理 {lemma_id!r}；"
+                f"当前已加载：{sorted(valid_lemma_ids)}。如需领域/协议包请配置 runtime_options.ut_lemma_packs。"
+            )
+        counts[entry["status"]] += 1
+    return counts
+
+
 def validate_design_extensions(design, requirements, *, strict_operations=False, strict_events=False,
-                               strict_profile=False):
+                               strict_profile=False, valid_lemma_ids=None):
     """Validate optional 7-section Design Spec metadata while keeping legacy specs untouched."""
     profile = design.get("profile")
     if profile is not None:
@@ -293,6 +321,7 @@ def validate_design_extensions(design, requirements, *, strict_operations=False,
                 if not isinstance(ops_section, list):
                     raise ValueError(f"设计规格 hazards.{row['id']} 引用了 operations，但设计规格尚未声明 operations 列表。")
                 _validate_id_list(row, f"hazards.{row['id']}", "operations", op_ids)
+    validate_lemma_dispositions(design, valid_lemma_ids=valid_lemma_ids)
 
 
 def expected_interactions(design):

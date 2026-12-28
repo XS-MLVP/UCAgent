@@ -30,6 +30,8 @@ class StageCheckContext:
     rtl_dirs: list[str] | None = None
     documents: list[str] | None = None
     document_mode: str | None = None
+    lemma_packs: tuple[str, ...] | None = None
+    lemma_pack_paths: tuple[str, ...] | None = None
 
     @classmethod
     def from_config(cls, workspace, project, dut, phase, cfg):
@@ -61,11 +63,26 @@ class StageCheckContext:
             from ..tools.build_toffee_dut import registered_build_options
 
             build_options = registered_build_options(cfg)
+        raw_lemma_packs = cfg.get_value("runtime_options.ut_lemma_packs", None)
+        lemma_packs = tuple(raw_lemma_packs) if raw_lemma_packs is not None else ()
+        raw_lemma_paths = cfg.get_value("runtime_options.ut_lemma_pack_paths", None)
+        lemma_pack_paths = tuple(raw_lemma_paths) if raw_lemma_paths is not None else None
         return cls(workspace, project, dut, phase, line_coverage_required=line_coverage, thresholds=thresholds,
                    seed=seed, random_required=needs_random, enabled_stages=enabled_stages, build_options=build_options,
                    wave_readers=configured_readers(cfg), rtl_dirs=cfg.get_value("runtime_options.ut_rtl_dirs", None),
                    documents=cfg.get_value("runtime_options.ut_documents", None),
-                   document_mode=cfg.get_value("runtime_options.ut_document_mode", None))
+                   document_mode=cfg.get_value("runtime_options.ut_document_mode", None),
+                   lemma_packs=lemma_packs, lemma_pack_paths=lemma_pack_paths)
+
+    @cached_property
+    def valid_lemma_ids(self):
+        """Return loaded lemma IDs when lemma packs are configured, else None for raw contexts."""
+        if self.lemma_packs is None:
+            return None
+        from ..lemmas import load_selected_lemmas
+
+        loaded, _ = load_selected_lemmas(self.lemma_packs, extra_paths=self.lemma_pack_paths)
+        return frozenset(card.id for pack in loaded for card in pack.lemmas)
 
     @cached_property
     def layout(self):

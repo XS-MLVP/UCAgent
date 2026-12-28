@@ -264,7 +264,19 @@ events:
     predicate: "in_valid && in_ready"
     rtl: "io_in_valid & io_in_ready"
     sample_at: "posedge clk"
+lemma_dispositions:
+  - id: L-HS-HOLD-01
+    status: APPLIES
+    evidence: "CH-ENQ 为 valid/ready 握手口，已在 TestPlan 展开为 CH-ENQ:assume 检查项"
+  - id: L-ARB-FAIR-01
+    status: NOT_APPLICABLE
+    evidence: "单入单出队列，不满足 >=2 并发请求源仲裁前提"
+  - id: L-RST-UNINIT-01
+    status: WAIVED
+    evidence: "上游复位控制器规范 §3.1 保证复位释放后 4 拍内完成配置写后再开放使能（不得写“当前 RTL 如此”自证）"
 ```
+
+> 说明：`lemma_dispositions` 为可选字段（旧工程未写保持兼容）。已加载的引理索引与未加载插件包建议可通过 `UTProject(action="lemmas")` 查看；对 `APPLIES` 条目调用 `UTProject(action="lemmas", lemma_ids=[...])` 展开完整 `trigger_recipe` / `observation_points` / `bug_report_template`，通过 `UTProject(action="lemmas", skill="...")` 可按节读取已安装扩展包自带的 `SKILL.md`。引理不放入 `inputs/`，也不计入 `basis: confirmed`。
 
 ```yaml
 kind: spec_ledger
