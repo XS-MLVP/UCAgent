@@ -68,10 +68,10 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 include = ["ucagent*"]
-# The bundled workflow-plugin projects under ucagent/applications/ carry their own
-# src layouts and must never be discovered as ucagent subpackages (their code
-# imports through the plugin manifest roots, not as ucagent.applications.<P>.src.*).
-exclude = ["ucagent.applications.*"]
+# The bundled application and capability-plugin projects under ucagent/applications/
+# and ucagent/plugins/ carry their own src layouts and must never be discovered as
+# ucagent subpackages (their code imports through their plugin manifest roots).
+exclude = ["ucagent.applications.*", "ucagent.plugins.*"]
 
 [tool.setuptools.package-data]
 ucagent = [
@@ -96,6 +96,10 @@ ucagent = [
 "ucagent.applications" = [
     "ToffeeUT/ucagent-plugin.toml",
     "ToffeeUT/src/**/*",
+]
+"ucagent.plugins" = [
+    "Lemmas/ucagent-plugin.toml",
+    "Lemmas/src/**/*",
 ]
 
 [tool.setuptools.exclude-package-data]
