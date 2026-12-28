@@ -62,6 +62,10 @@ def test_upsert_preserves_other_blocks_prose_crlf_and_is_idempotent(project, wri
 
 
 @pytest.mark.parametrize('kind,updates,section,expected', [
+    ('design', [{'section': 'lemma_dispositions', 'items': [{'id': 'L-HS-EXACT-01', 'status': 'APPLIES',
+                 'targets': ['Block'], 'evidence': 'Issued requests need one reply'}]}], 'lemma_dispositions', 1),
+    ('verification', [{'section': 'checkpoints', 'items': [{'id': 'C2', 'lemma': 'L-HS-EXACT-01', 'target': 'Block',
+                       'stimulus': 'Issue two requests', 'observation': 'Reply IDs', 'comparison': 'One per ID'}]}], 'checkpoints', 1),
     ('verification', [{'section': 'behavior_matrix', 'items': [{'id': 'M1', 'checkpoint': 'C1', 'scenario': 'S1', 'outcome': 'reply', 'status': 'planned'}]}], 'behavior_matrix', 1),
     ('line_map', [{'section': 'sources', 'items': [{'path': 'inputs/interface.md', 'lines': [{'start': 1, 'end': 3, 'checkpoint': 'C1'}]}]}], 'sources', 1),
     ('static_review', [{'section': 'sources', 'items': [{'path': 'inputs/Block.sv', 'review': 'Inspected fixture'}]}, {'section': 'candidates', 'items': []}], 'sources', 1),

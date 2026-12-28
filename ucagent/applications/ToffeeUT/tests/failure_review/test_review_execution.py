@@ -38,13 +38,29 @@ def test_native_review_binds_vendor_metadata_and_simulator(tmp_path, backend):
 
 
 @pytest.fixture
-def workspace(project):
+def workspace(project, request, contract_writer):
     """Create the hashed layout emitted by intake, including two names for the same RTL."""
     base = project / 'baseline'
     base.mkdir()
     for name in ('ut_project', 'inputs'):
         (project / name).rename(base / name)
     root = base / 'ut_project'
+    with_lemma = getattr(request, 'param', 'fc') == 'lemma'
+    if with_lemma:
+        from toffee_ut.lemmas import lemma_catalog
+        from toffee_ut.workspace.specifications import read_spec
+
+        design_path, plan_path = (root / f'docs/spec/{kind}/Block.md' for kind in ('design', 'verification'))
+        design = read_spec(design_path, 'design')
+        verification = read_spec(plan_path, 'verification')
+        key = 'L-HS-EXACT-01'
+        card = lemma_catalog()[key]
+        design['lemma_dispositions'] = [{'id': key, 'status': 'APPLIES', 'targets': ['Block'],
+                                         'evidence': 'Each accepted identity must be delivered once'}]
+        verification['checkpoints'] = design.pop('checkpoints')
+        verification['checkpoints'][0].update(lemma=key, target='Block')
+        contract_writer(design_path, design)
+        contract_writer(plan_path, verification)
     reader = (root / 'docs/bugs/issue_template.md').read_text().split('\n## 机器关联', 1)[0]
     rtl = base / RTL
     rtl.parent.mkdir(exist_ok=True)
@@ -109,6 +125,11 @@ def test_other():
                              'declared_native_seed': SEED, 'failure': 'original comparison: 1 != 2'}},
             'recipe': {'source_file': RTL, 'top': 'Block', 'filelist': [], 'include_dirs': [],
                        'rtl_defines': [], 'timing': False, 'jobs': 2}}
+    if with_lemma:
+        plan['lemma_cards'] = {key: card}
+        plan['nodes'][NODE]['rtl_lemma'] = {'checkpoint': 'C1', 'target': 'Block', 'lemma': key, 'cells': ['M1'],
+                                           'source': 'docs/spec/verification/Block.md', 'card_sha256': card['sha256'],
+                                           **{k: card[k] for k in ('pack', 'pack_version', 'version')}}
     write_json(project / 'review-plan.json', plan)
     return project
 
@@ -160,6 +181,8 @@ def synthetic(workspace, monkeypatch):
                  'call': {'outcome': {'PASS': 'passed', 'FAIL': 'failed', 'SKIP': 'skipped'}[status]}}
         if status == 'FAIL':
             phase['call']['failure'] = opts.get('first_error', 'original comparison: 1 != 2')
+        if 'lemma_cards' in plan:
+            phase['call']['comparisons'] = {opts.get('cell', 'M1'): status}
         ident = opts.get('node', NODE)
         run = 'results/run-' + attempt.name
         directory = root / run
@@ -191,6 +214,8 @@ def synthetic(workspace, monkeypatch):
                 'extra_inputs': plan['extra_inputs'], 'dut': 'Block', 'returncode': rc, 'seed': SEED, 'runtime': runtime_info(),
                 'run': run, 'selection': {'targets': [NODE], 'keyword': opts.get('keyword', ''), 'markers': ''},
                 'full_selection': False, 'line_coverage_required': False, 'waveforms': waves}
+        if 'lemma_cards' in plan:
+            data['lemma_cards'] = plan['lemma_cards']
         write_json(directory / 'receipt.json', data)
         write_json(attempt / 'response.json', {'ok': True, 'run': run})
         return run
@@ -302,6 +327,7 @@ def test_isolated_review_publishes_only_the_verified_replay_view(workspace, synt
     assert not review_publish(workspace)['ok']
 
 
+@pytest.mark.parametrize('workspace', ['fc', 'lemma'], indirect=True)
 def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthetic, monkeypatch, contract_writer):
     """Drive the tool against controlled native receipts, checking edit scope and reuse of old-DUT replay."""
     from toffee_ut.failure_review import project_followup as case_followup
@@ -315,8 +341,14 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     source = f'docs/bugs/open/{plan["nodes"][NODE]["case"]}/report.md'
     maintained = workspace / 'ut_project' / source
     original_report = maintained.read_bytes()
-    monkeypatch.setattr(case_followup, '_cases', lambda *a: ({'seed': SEED, 'source_after': plan['source_identity'], 'run': plan['original_run']},
-                                                           {NODE: {'path': source, 'report_sha256': digest(maintained)}}))
+    original = {'seed': SEED, 'source_after': plan['source_identity'], 'run': plan['original_run']}
+    row = {'path': source, 'report_sha256': digest(maintained)}
+    rule = {'requirement': 'R1', 'refs': ['baseline/inputs/interface.md', 'baseline/ut_project/' + NODE.partition('::')[0]]}
+    if 'lemma_cards' in plan:
+        original['lemma_cards'] = plan['lemma_cards']
+        row.update(checkpoint='C1', classification='rtl', rtl_lemma=plan['nodes'][NODE]['rtl_lemma'])
+        rule = {'checkpoint': 'C1', 'refs': ['baseline/ut_project/docs/spec/verification/Block.md']}
+    monkeypatch.setattr(case_followup, '_cases', lambda *a: (original, {NODE: row}))
     monkeypatch.setattr(case_followup, '_review_root', lambda *a: workspace)
     cfg = Config({'runtime_options': {'ut_case_followup': 'fix'}, 'write_dirs': ['ut_project']})
     tool = ReviewUTCase(workspace=str(workspace), project='ut_project', dut='Block', cfg=cfg)
@@ -326,7 +358,7 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     contract_writer(folder / 'reproduce.md', {'kind': 'review_decision', 'replay_run': replay['run'], 'cases': {NODE: {
         'verdict': 'rtl', 'same_failure': True, 'first_mismatch': 'Controlled witness', 'stimulus': 'Same control',
         'oracle': 'Same model', 'sampling': 'Call', 'next_action': 'Try a patch',
-        'requirement': 'R1', 'refs': ['baseline/inputs/interface.md', 'baseline/ut_project/' + NODE.partition('::')[0]],
+        **rule,
         'waveform_evidence': [{'nodeid': NODE, 'waveform': 'results/' + Path(replay['run']).name + '/sample.vcd',
                                'at_time': 5, 'signal_groups': {'clocks': ['TOP.clk'], 'inputs': ['TOP.valid'],
                                                               'outputs': ['TOP.data']},
@@ -372,6 +404,12 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     rejected = tool.invoke(args)
     assert not rejected['ok'] and '首个诊断' in rejected['error'], rejected
     del synthetic['first_error']
+    if 'lemma_cards' in plan:
+        synthetic['cell'] = 'M2'
+        other = review.execute_review(workspace, 'reproduce')
+        note.write_text(correct.replace(replay['run'], other['run']))
+        assert not tool.invoke(args)['ok']
+        del synthetic['cell']
     new_replay = review.execute_review(workspace, 'reproduce')
     observed = tool.invoke({'action': 'replay_wave', 'nodeid': NODE, 'wave': {
         'signal_groups': {'clocks': ['TOP.clk'], 'inputs': ['TOP.valid'], 'outputs': ['TOP.data']},
@@ -397,6 +435,9 @@ def test_followup_tool_can_only_rebuild_verified_candidate_rtl(workspace, synthe
     assert tool.invoke({'action': 'reproduce', 'nodeid': NODE})['reused']
     receipt = workspace / 'ut_project/results/case-reviews' / maintained.parent.name / 'reproduce.json'
     saved = receipt.read_bytes()
+    if 'lemma_cards' in plan:
+        proof = json.loads(saved)['execution']
+        assert proof['rtl_basis']['checkpoint'] == 'C1' and proof['lemma_comparisons'][NODE] == {'M1': 'FAIL'}
     for field in ('rtl_basis', 'report_sha256', 'seed'):
         changed = json.loads(saved)
         if field == 'report_sha256':

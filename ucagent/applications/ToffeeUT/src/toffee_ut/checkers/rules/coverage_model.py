@@ -84,7 +84,7 @@ def coverage_points(ctx, *, model=None):
                            observed={"missing_checkpoints": items["missing"][:12], "missing_total": len(items["missing"]),
                                      "unknown_checkpoints": items['unknown'][:12], "declared_checkpoints": len(items["source"]),
                                      "missing_hazards": hazards[:12], "missing_hazards_total": len(hazards)},
-                           expected={"checkpoint_links": "已确认且有 planned 单元的 CK 需显式关联正式覆盖点或交叉"})
+                           expected={"checkpoint_links": "有 planned 单元的已确认功能检查和引理 CK 需显式关联正式覆盖点或交叉"})
     if hazards:
         return ctx.failure("UT_COVERAGE_HAZARDS_MISSING",
                            f"以下并发/例外项（hazards）缺少矩阵处置或关联覆盖定义：{hazards[:12]}。",
@@ -135,6 +135,7 @@ def refine_tests(ctx):
     tests = collect_test_files(ctx.root, ctx.layout["tests"])
     names = {name for path in tests for name in collected_scenarios(path, project=ctx.root)}
     data = delivery_data(ctx.workspace, ctx.dut, ctx.project, seed=ctx.seed,
+                         lemma_catalog=ctx.lemma_catalog if ctx.lemma_packs else None,
                          documents=ctx.documents, rtl_dirs=ctx.rtl_dirs, document_mode=ctx.document_mode)
     # A collection hook may assign scenario membership at runtime; the recorded functional
     # nodeids are the authority, while the literal scan keeps the no-run check usable.

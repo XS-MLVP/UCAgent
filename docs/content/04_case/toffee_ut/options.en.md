@@ -29,9 +29,8 @@ runtime_options:
 | `ut_waveform_readers` | `{}` | [Waveform reader settings](../../03_develop/10_waveform_analysis.md). |
 | `ut_lemma_packs` | `[]` | Explicit list of external constraint lemma pack IDs to opt into (e.g. `[cache]`, `[axi4, chi]`); when empty, only built-in Tier 0 `core-rtl@0.1.0` loads. |
 | `ut_lemma_pack_paths` | `null` | Optional local directories containing uninstalled lemma packs (for local development); unnecessary once `uca-lemma-soc` is installed. |
-| `ut_lemma_layers` | `null` | Optional `best_layer` filter (subset of `ut`, `formal`, `it`, `system`, `static`); `[ut, formal]` is recommended for UT runs while deferring other layers cleanly. |
+| `ut_lemma_layers` | `null` | All layers by default. Select a nonempty subset of `ut`, `formal`, `static`, `it`, `system` by `best_layer`; `[ut, formal, static]` retains combinational logic, latch and CDC hints. |
 | `ut_lemma_auto_hint` | `true` | Scan the DUT name and RTL ports at startup to suggest matching unloaded packs without force-loading them. |
-| `ut_analysis_sources` | `null` | Workspace-relative paths to read-only quasi-spec analysis artifacts (comments, assertions, or 1-hop neighborhood JSON/Markdown); never promoted to `basis: confirmed`. |
 
 Remember that a custom `ut_native_coverage_thresholds` mapping replaces all defaults. Setting `{line: 95}` alone leaves branches and toggles unconstrained; to keep all three thresholds, write `{line: 95, branch: 99, toggle: 90}` and confirm the simulator actually collects each metric.
 
@@ -44,25 +43,26 @@ UCAgent ships a built-in capability plugin `lemmas` (`ucagent/plugins/Lemmas/`, 
 pip install uca-lemma-soc uca-lemma-riscv-spec
 ```
 
-Enable domain packs and layer filtering for `toffee-ut:ut`:
+`toffee-ut:ut` needs no extra `--plugin lemmas`. Start with the built-in pack for a FIFO or UART; select `fpu` for floating point or `cache` for a cache. Run `uca-lemma-soc packs` to list packs or `uca-lemma-soc show L-FPU-NAN-SIGNZERO-01` to inspect a card. For the single-precision ALU:
 
 ```yaml
 runtime_options:
-  ut_lemma_packs: [cache]
-  ut_lemma_layers: [ut, formal]
+  ut_lemma_packs: [fpu]
+  ut_lemma_layers: [ut, formal, static]
 ```
 
 Or pass overrides on the CLI:
 
 ```bash
-ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
-  --agent-mode single --backend opencode --no-embed-tools --use-skill --loop \
-  --override "runtime_options.ut_lemma_packs=['cache']" \
-  --override "runtime_options.ut_lemma_layers=['ut', 'formal']"
+ucagent toffee-ut "$(mktemp -d)" ALU754 --source examples/ALU754 \
+  --agent-mode single --backend opencode --no-embed-tools --use-skill --loop --exit-on-completion \
+  --override "runtime_options.ut_lemma_packs=['fpu']" \
+  --override "runtime_options.ut_lemma_layers=['ut', 'formal', 'static']"
 ```
 
-- **Trust boundary:** Lemmas and `ut_analysis_sources` clues stay orthogonal to functional specs—they are **never staged into `inputs/` and never counted toward `basis: confirmed` requirements**. For normative RISC-V PDFs (`basis: confirmed`), locate files with `uca-lemma-riscv-spec path <spec_id>` and stage them under `inputs/` or `ut_documents`.
-- **Runtime tools and skills:** Installed packages automatically expose their `SKILL.md` files to `ListSkill` via `ucagent.skill_packages`. Inside `toffee-ut`, agents can call `UTProject(action="lemmas")` for the index and pack suggestions, `UTProject(action="lemmas", lemma_ids=["L-..."])` to expand full trigger recipes and observation points, and `UTProject(action="lemmas", skill="uca-lemma-soc")` to read package skills. `lemma_dispositions` in the Design Spec rejects waivers justified solely from current RTL behavior.
+- **Screen and revisit:** The startup shortlist uses RTL and the existing profile. Omission does not mean inapplicability. Refresh it with `UTProject(action="lemmas", lemma_view="candidates")`. Omit `lemma_view` for the configured layers. During coverage improvement, use `lemma_view="all"` for every loaded layer, including `static`, without selecting more packs. With 0.1.0 packages, this example returns `core-rtl@0.1.0` and `fpu@0.1.0` in `loaded_packs`, 26 cards in the configured layers and 27 in all.
+- **Verify:** Expand `UTProject(action="lemmas", lemma_ids=["L-FPU-NAN-SIGNZERO-01"])` for stimuli and observation points. Record the evidence and `targets` for each `APPLIES` entry in `lemma_dispositions`. Add a TestPlan checkpoint per target with `lemma` and `target`, optionally alongside a functional `requirement`. An applicable lemma can independently establish an RTL defect with a failed comparison and waveform from the same node. Delivery `lemma_results` use current full-run evidence; handoffs do not count as passes. See runtime `guide_doc/ut_contracts.md`.
+- **Sources and skills:** For normative PDFs use `uca-lemma-riscv-spec path riscv-aia` and copy into the task workspace's `inputs/docs/` or list all documents in `ut_documents`. Use `ListSkill` when Skills are enabled; `UTProject(action="lemmas", skill="uca-lemma-soc")` reads the package guide directly.
 - **Cross-workflow reuse:** Other applications (`formal`, `rtl2spec`, etc.) can enable `plugin.selectors: [lemmas]` to attach the shared `QueryLemmas` tool and configure `runtime_options.lemma_packs` / `lemma_layers`.
 
 ## Current failures or historical cases? {#case-followup}

@@ -10,7 +10,7 @@ DUT 名称。共享文档可有其他 DUT 的块，但本 DUT 的同类块只能
 设计规格（Design Spec）与验证规格（TestPlan）职责分离，保持 **TestPlan 单向引用 Design Spec**：
 
 - **设计规格（`docs/spec/design/<DUT>.md`）**：按 7 个标准板块组织（**1. 边界与上下文 / 2. 接口契约 / 3. 对象与状态 / 4. 业务操作 / 5. 并发与例外矩阵 / 6. 可观测事件与映射 / 7. 语义状态与核验台账**），可参考“理想功能层 → 时间与并发行为层 → 边界与接口契约层 → 实现映射与核验层”四层渐进整理。`profile` 可选声明布尔特征（`stateful`、`multi_cycle`、`backpressure`、`flush_redirect`、`same_cycle_concurrency`、`nondeterminism`）；纯组合或固定延迟模块可将 `objects_state`、`hazards` 显式标为 `"N/A"`。`channels`、`objects_state`、`operations`、`hazards`、`events` 为可选锚点列表（每项带全局唯一的 `id`，可用 `requirement`/`requirements` 关联 `FC-*`）。
-- **验证规格 / TestPlan（`docs/spec/verification/<DUT>.md`）**：承载验证风险、覆盖目标与退出条件，并维护 `checkpoints`（`CK-*`，单向引用设计规格 `FC-*`）、`scenarios`（`S-*`）与 `behavior_matrix`（`M-*`）。旧工程仍保存在 `design.checkpoints` 中的检查点继续兼容，但不得在两份规格同时非空定义 `checkpoints`。
+- **验证规格 / TestPlan（`docs/spec/verification/<DUT>.md`）**：承载验证风险、覆盖目标与退出条件，维护 `checkpoints`（`CK-*`）、`scenarios`（`S-*`）与 `behavior_matrix`（`M-*`）。不得在两份规格同时非空定义 `checkpoints`。
 
 设计要求从适用规格、协议和上下游合同推导，再反查 RTL/端口遗漏；不能从已有测试
 名反推需求全集。每条要求写前提、行为、观察和时间关系；正文补充参数、单位、身份、
@@ -20,7 +20,13 @@ DUT 名称。共享文档可有其他 DUT 的块，但本 DUT 的同类块只能
 参数实例与运行判定分开；旧 ID 都有归属不证明应有行为已全。观察点同时对照独立语义、
 源码读写者和实际导出端口；消费者需要但端口装不下的字段保持未证明，关闭须有独立依据。
 
-按 **FG 功能组（业务操作或交互族）→ FC 功能点（可判定规则）→ CK 检查点（TestPlan）** 组织。`behavior_groups` 的 `requirements` 列出所属 FC，每个 FC 只归一组；`checkpoints` 用 `requirement` 单向指向所属 FC。新 ID 建议分别用 `FG-`、`FC-`、`CK-`（可选锚点用 `CH-`、`ST-`、`OP-`、`HZ-`、`EV-`），实际归属只看引用，不从场景名前缀推断。逐行映射见 `guide_doc/ut_stages.md`。
+**FC 是设计功能需求，Lemma 是可复用的验证需求模板，CK 是针对本 DUT 的一条原子验证需求（VR）。** 每个 FC 只归一个 `behavior_groups` 功能组（FG）。每条实测 CK 写 `id`、`stimulus`、`observation` 和 `comparison`，来源有三种：
+
+- 功能检查：`requirement: FC-*`，每个 FC 都须有 CK。
+- 引理检查：`lemma: L-*` 和 `target`。无需创建对应 FC，也不能借此确认设计需求。
+- 同一检查同时落实两者：在一个 CK 同时填以上三项，比较和覆盖只计一次。
+
+测试用例（TC）实现这些检查，只有本次真实 DUT 执行记录才是实测证据。按显式引用确定归属，逐行映射见 `guide_doc/ut_stages.md`。
 
 `basis` 只允许：
 
@@ -94,17 +100,11 @@ requirements:
     source: pending-owner-confirmation
     basis: open
     next_action: 向接口负责人确认复位生效沿和已接受条目的终态
-checkpoints:
-  - id: CK-ORDER
-    requirement: Q-ORDER
-    stimulus: 合法握手接受相互可区分的不同条目
-    observation: 在真实出队握手沿取得 payload、顺序与额外响应快照
-    comparison: 与独立输入 FIFO 逐身份比较，再核对所有在途条目已结清
-  - id: CK-RESET
-    requirement: Q-RESET
-    stimulus: 合同确认后在有在途条目的状态施加复位
-    observation: 待确认复位沿前后输出和新事务身份
-    comparison: 待接口负责人确认终态，当前不得算作已完成检查
+lemma_dispositions:
+  - id: L-HS-EXACT-01
+    status: APPLIES
+    targets: [Queue]
+    evidence: Q-ORDER 要求握手接受的条目恰好交付一次；仅检查无复位、冲刷、丢弃的窗口
 ```
 
 ## 可观察性与剩余范围
@@ -116,7 +116,7 @@ payload 可从实际输出端口完整观察。Q-RESET 未确认，不计入通�
 ## 场景与完成义务
 
 先按 **L0（最小功能单元）→ L1（边界与状态空间）→ L2（流控与例外）→ L3（并发与交互矩阵）** 划分场景与结果矩阵，再实现定向边界和有区分性的组合。
-每个场景有唯一 id 和一个已声明 requirement，写清合法 stimulus、独立 expected、
+每个场景有唯一 id，引用已声明的 `requirement` 或以 `checkpoint` 指向一条纯引理 CK，二选一。写清合法 stimulus、独立 expected、
 oracle 来源和 completion；可用可选 `tier`（`L0`–`L3`）标注层次，用 `purpose`（`contract` / `exploration` / `assume_check` / `invariant`）区分契约回归与探索性证伪用例；正文补充观察点、禁止副作用、checker/模型位置及覆盖 bin。
 跨操作交互可通过 `checkpoints`、`scenarios` 或 `behavior_matrix` 行上的可选 `operations`、`hazards`、`events` 或 `related_requirements` 关联（引用的设计锚点须已在 `design` 中声明且未标为 `"N/A"`）。当 `design.operations` 已声明时，建议在对应的 `behavior_matrix` 行回引 `operations: [OP-*]`，以便交付摘要的 `operation_summary` 统计各操作覆盖（未关联时 `refine` 会给出非阻塞 `unlinked_operations` 提示）。当满足以下任一条件时，`behavior_matrix` 允许跨 `FC` 关联场景与检查点：二者同属一个 `FC`、`related_requirements` 相互引用，或二者共享同一个 `hazard` 且矩阵行显式引用该 `hazard`。`design.hazards` 中每个非 `na`/`out-of-domain` 条目须至少被一个 `planned`/`gap` 矩阵行（或其 `active` 场景/对应检查点）承接。若在 `objects_state` 声明了可选抽象 `states`（建议 3–5 类关键状态或更新相位，如 `empty/partial/full/wrap` 或 `idle/enter/mid/exit`）且在 `operations` 声明了 `touches: [ST-*]`，检查器会自动按共享 `touches` 派生 `op_a x op_b` 与 `op @ st.phase` 候选交互清单（键的字面格式如 `"OP-DEQ x OP-ENQ"`（按字典序）与 `"OP-ENQ @ ST-FIFO.full"`，由 `points` 阶段 `interaction_candidates` 返回）；`refine` 阶段要求每个候选键均在 `design.hazards[].interactions` 中显式处置（仅同一冲突机制与处置结论的少数键可合并，避免把整个子模块或数十个键塞进 1–2 个兜底 `hazard`；不适用标 `na`/`out-of-domain` 并写 `reason`），避免漏掉并发或更新沿边界同时防止组合爆炸。对跨拍状态、流控、暂停、冲刷或配置切换，除内部稳态外应覆盖进入首拍（entry edge）、状态内部（mid）与退出/转移沿（exit edge）三类时间角点；触发进入沿/退出沿时，优先按可观察事件或状态条件触发，或参数化扫描估算边界的 `[边界-1, 边界, 边界+1]` 邻域，避免仅凭手算单一绝对拍号差一拍漏测。对于**所有断言**（`ut_check`、`ut_contract_check`、`assert`），都必须满足**独立、有基准、可证伪、非空洞**四项原则：比较对象须是独立预期或事件前一拍基准值 `pre`，禁止只做窗口内自洽（如 `len(set(window)) == 1`，单拍窗口会退化为永真式且跨沿跳变会被掩盖）；使用 `all(...)` / 过滤切片 / 累计比较时必须同时核验样本集非空或达到预期长度，防止空集合假通过；验证约束/门控/保持/优先级时激励应使错误实现与正确实现产生可观察差异（避免事件前后期望值恰好相同或被恒定编码掩蔽）；禁止 `assert (cond, "msg")` 元组断言、`assert (x for x in xs)` 生成器断言、恒真常量/自比（`assert True`、`assert x == x`、`assert len(x) >= 0`）、非布尔 `ut_contract_check(condition=...)`、共享同一可变对象的 `ut_check(expected=x, actual=x)`、`try ... except: pass` 静默吞错及 `first_error` 循环吞错。其中对保持/冻结/停顿/冲刷等跨沿检查，应一并观测并记录“事件前一拍 → 事件首拍”的跨沿变化；仅当独立规范明确了逐拍立即冻结或同拍生效时才断言跨沿相等，若规范未给出逐拍契约或可能为合法寄存输出（NBA），则将跨沿变化按 `impl-fact-pending` 记入 `spec_ledger`，不贸然判为 `rtl` 缺陷。需要多个主需求时拆成明确关联的场景，不使用含义不明的“其他”兜底。
 
@@ -125,7 +125,7 @@ oracle 来源和 completion；可用可选 `tier`（`L0`–`L3`）标注层次�
 矩阵逐格说明计划、缺口或不适用；gap 写缺什么与怎么补，na/出域写依据与承接，尚未分类的
 输入、字段和历史单列。结果域只取本合同适用项。实际 PASS/FAIL 留在 `docs/reviews/` 或交付报告，引用同轮 run/nodeid；写入 `docs/spec/` 会改变该运行的输入。
 先问哪两种实现可能在现有样本上表现相同，再选能区分它们的合法输入。可交换运算在边界两侧交换不相等的操作数，逐次核对独立答案；非交换运算分别求值。状态机对照持续有效与撤销后再次有效，配置型接口只改变一项设置，检查相应的数据、标志或持续时间。只选合同适用项。
-`behavior_matrix` 每行写唯一稳定的 `id`、`scenario`、`checkpoint`、`outcome` 和 `status`。场景和 CK 默认属于同一 FC，仅在 `related_requirements` 相互引用或二者共享同一个 active `hazard` 且矩阵行显式引用该 `hazard` 时允许跨 FC 关联；每个场景和 CK 都要有处置。同一场景、同一 CK 下不同必验结果分行，不重复 `outcome`。`planned` 仅用于 `active` 场景；`gap/na/out-of-domain` 要有 `reason`。比较器注错属于 `selftest`，不列为 DUT 结果。
+`behavior_matrix` 每行写唯一稳定的 `id`、`scenario`、`checkpoint`、`outcome` 和 `status`。纯引理场景只对应所引 CK；FC 场景可增加纯引理 CK，但不能用它替代功能检查。跨 FC 关联须符合上文的显式引用条件。每个场景和本层 CK 都要有处置。同一场景、同一 CK 下不同必验结果分行，不重复 `outcome`。`planned` 仅用于 `active` 场景；`gap/na/out-of-domain` 要有 `reason`。比较器注错属于 `selftest`，不列为 DUT 结果。
 `ut_check` 的第一个参数取预先列出的矩阵 `id`。同一结果可逐笔多次比较；拍号、运行时事务号放在观测或诊断里，不拼进 `id`。
 新增类别/结果域时，同步现有 coverage 实现和 tests 内的一致性自检；机械检查由代码完成，
 通过只证明资料关联一致，不证明 oracle、实际比较或行为全集正确。
@@ -156,6 +156,19 @@ expected 来自输入历史和接口 FIFO 合同，不读取 DUT 内部队列作
 ```yaml
 kind: verification
 dut: Queue
+checkpoints:
+  - id: CK-ORDER
+    requirement: Q-ORDER
+    lemma: L-HS-EXACT-01
+    target: Queue
+    stimulus: 合法握手接受相互可区分的不同条目
+    observation: 在真实出队握手沿取得 payload、顺序与额外响应快照
+    comparison: 与独立输入 FIFO 逐身份比较，再核对所有在途条目已结清
+  - id: CK-RESET
+    requirement: Q-RESET
+    stimulus: 合同确认后在有在途条目的状态施加复位
+    observation: 待确认复位沿前后输出和新事务身份
+    comparison: 待接口负责人确认终态，当前不得算作已完成检查
 behavior_matrix:
   - id: M-ONE
     scenario: Q-ONE
@@ -265,18 +278,45 @@ events:
     rtl: "io_in_valid & io_in_ready"
     sample_at: "posedge clk"
 lemma_dispositions:
-  - id: L-HS-HOLD-01
+  - id: L-QUEUE-CONS-01
     status: APPLIES
-    evidence: "CH-ENQ 为 valid/ready 握手口，已在 TestPlan 展开为 CH-ENQ:assume 检查项"
+    targets: [ST-FIFO]
+    evidence: "ST-FIFO 存在有限容量，须检查占用范围和收发守恒"
   - id: L-ARB-FAIR-01
     status: NOT_APPLICABLE
     evidence: "单入单出队列，不满足 >=2 并发请求源仲裁前提"
   - id: L-RST-UNINIT-01
     status: WAIVED
-    evidence: "上游复位控制器规范 §3.1 保证复位释放后 4 拍内完成配置写后再开放使能（不得写“当前 RTL 如此”自证）"
+    evidence: "上游复位控制器规范 §3.1 保证复位释放后 4 拍内完成配置写后再开放使能"
 ```
 
-> 说明：`lemma_dispositions` 为可选字段（旧工程未写保持兼容）。已加载的引理索引与未加载插件包建议可通过 `UTProject(action="lemmas")` 查看；对 `APPLIES` 条目调用 `UTProject(action="lemmas", lemma_ids=[...])` 展开完整 `trigger_recipe` / `observation_points` / `bug_report_template`，通过 `UTProject(action="lemmas", skill="...")` 可按节读取已安装扩展包自带的 `SKILL.md`。引理不放入 `inputs/`，也不计入 `basis: confirmed`。
+设计规格的 `lemma_dispositions` 可选。用 `UTProject(action="lemmas", lemma_view="candidates")` 按接口与当前 profile 初筛；省略 `lemma_view` 查看配置层的索引和外部包建议。用 `UTProject(action="lemmas", lemma_ids=["L-QUEUE-CONS-01"])` 展开触发与观测方法。只登记已作判断的条目；`NOT_APPLICABLE` 要说明不适用条件，`WAIVED` 要给出上游、配置或协议依据，不得用当前 RTL 自证。引理不放入 `inputs/`，不计入 `basis: confirmed`。
+
+每条 `APPLIES` 用 `targets` 列出适用的设计锚点（`CH/ST/OP/HZ/EV`）或整个 DUT 的名称。`evidence` 说明对应接口责任、触发条件和例外；信号同名不能证明适用。逐对象实例化为 CK，同一对象可按不同性质拆成多个 CK，每条实测 CK 至少一个 `planned` 单元。以下是 QueueExt 的纯引理片段：
+
+```yaml
+checkpoints:
+  - id: CK-COUNT
+    lemma: L-QUEUE-CONS-01
+    target: ST-FIFO
+    stimulus: 非空非满时同拍收发，不施加复位或冲刷
+    observation: 记录实际入队与出队握手以及更新后占用量
+    comparison: 更新后占用量等于独立历史计数加入队数减出队数
+scenarios:
+  - id: S-BOTH
+    checkpoint: CK-COUNT
+    stimulus: 先接受一个条目，再同时请求入队与出队
+    expected: 两侧握手后占用不变
+    oracle: 从复位起独立累计净入队数
+    completion: 两侧均握手且在更新后比较占用
+    status: active
+behavior_matrix:
+  - {id: M-BOTH, scenario: S-BOTH, checkpoint: CK-COUNT, outcome: 同拍收发守恒, status: planned}
+```
+
+若该对象整体交由其他层，在 `checkpoints` 改写为 `- {id: CK-COUNT, lemma: L-QUEUE-CONS-01, target: ST-FIFO, status: deferred, layer: formal, reason: 需无界证明所有并发序列的容量守恒}`；移交层可为 `formal/static/it/system`，该对象不再列入 UT 实测场景或矩阵。`DEFERRED` 不算 PASS。
+
+交付报告从当前全量的 `ut_check` 与覆盖证据逐 CK 汇总 `lemma_results`，所有适用对象都通过才算该引理通过。处置、自检和常驻契约检查不能代替矩阵实测。合法输入下违反适用引理可独立判错，按 `guide_doc/ut_results.md` 提交实测失败的 CK 和同节点波形。
 
 ```yaml
 kind: spec_ledger

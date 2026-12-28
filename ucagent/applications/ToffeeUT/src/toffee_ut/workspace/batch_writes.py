@@ -26,7 +26,7 @@ from ..simulation.pytest_runner import configured_seed, current_run
 COLLECTIONS = {
     'design': {'requirements': ('id',), 'behavior_groups': ('id',), 'checkpoints': ('id',),
                'channels': ('id',), 'objects_state': ('id',), 'operations': ('id',),
-               'hazards': ('id',), 'events': ('id',)},
+               'hazards': ('id',), 'events': ('id',), 'lemma_dispositions': ('id',)},
     'verification': {'checkpoints': ('id',), 'scenarios': ('id',), 'behavior_matrix': ('id',)},
     'line_map': {'sources': ('path',)},
     'static_review': {'sources': ('path',), 'candidates': ('id',)},

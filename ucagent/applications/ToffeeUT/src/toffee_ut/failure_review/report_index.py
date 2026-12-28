@@ -7,7 +7,7 @@ import yaml
 
 from ..workspace.layout import project_layout
 from ..workspace.paths import direct_path
-from ..workspace.specifications import read_spec
+from ..workspace.specifications import compared_cells, read_spec, verification_scope
 
 
 CASE_REPORT_PATTERN = re.compile(
@@ -49,14 +49,46 @@ def case_reports(directory):
 
 
 def validate_rtl_issue(workspace, dut, project, checked, requirements, issue, path):
-    """Require the same independent requirement, raw failures and replay for audit and export."""
+    """Validate an independent FC or the exact failed property, plus the original waveform."""
+    from ..simulation.build_receipts import matches_native_build, native_build_records, selected_wrapper
     from ..simulation.waveform import validate_waveform_evidence
-    if requirements.get(issue.get("requirement"), {}).get("basis") != "confirmed":
-        raise ValueError(f"RTL 归因需要一条已确认的独立要求作为依据；该要求尚未确认时请改标为 unconfirmed：{path}")
     nodes = issue["nodeids"]
-    if any(checked["cases"]["cases"][node]["status"] != "FAIL" for node in nodes):
+    cases = checked['cases']['cases']
+    if not nodes or any(cases.get(node, {}).get('status') != 'FAIL'
+                        or cases[node]['phases'].get('call', {}).get('outcome') != 'failed' for node in nodes):
         raise ValueError(f"RTL 归因要求所列节点确实发生断言失败；setup/teardown 错误或非 FAIL 结果不能据此定性：{path}")
+    basis = None
+    if 'checkpoint' in issue:
+        key = issue['checkpoint']
+        cards = checked['record'].get('lemma_cards', {})
+        if 'requirement' in issue or not isinstance(key, str) or not cards:
+            raise ValueError(f'{path}: 引理归因只填 checkpoint，需有同轮已加载的引理记录。')
+        scope = verification_scope(workspace, dut, project, valid_lemma_ids=cards)
+        ck = scope.checkpoints.get(key, {})
+        rule = cards.get(ck.get('lemma'))
+        if not rule or ck.get('status') == 'deferred':
+            raise ValueError(f'{path}: {key} 不是本轮已实例化的实测引理 CK。')
+        wrapper = selected_wrapper(scope.layout)
+        builds = native_build_records(checked['manifest'])
+        for node in nodes:
+            if not any(matches_native_build(identity, build, wrapper)
+                       for identity in cases[node]['native_duts'] for build in builds):
+                raise ValueError(f'{path}: {node} 缺少本 DUT 的原生构建证据。')
+            failed = sorted(cell for cell, value in compared_cells(scope.matrix, cases[node]).items()
+                            if value == 'FAIL' and scope.matrix[cell]['checkpoint'] == key)
+            if not failed:
+                raise ValueError(f'{path}: {node} 没有 {key} 对应的 ut_check FAIL，不能用同节点其他失败归因。')
+            # Static candidates may cover several nodes. Only single-node CASEs can be replayed.
+            if len(nodes) == 1:
+                basis = {'checkpoint': key, 'lemma': ck['lemma'], 'target': ck['target'], 'cells': failed,
+                         'source': scope.layout['verification_spec'], 'card_sha256': rule['sha256'],
+                         'pack': rule['pack'], 'pack_version': rule['pack_version'], 'version': rule['version']}
+        if 'rtl_lemma' in issue and issue['rtl_lemma'] != basis:
+            raise ValueError(f'{path}: 引理版本、目标或失败矩阵项与本轮记录不一致。')
+    elif requirements.get(issue.get('requirement'), {}).get('basis') != 'confirmed':
+        raise ValueError(f'RTL 归因需要已确认的 requirement 或实测失败的引理 checkpoint；缺证据时标 unconfirmed：{path}')
     validate_waveform_evidence(workspace, project, dut, checked, nodes, issue.get("waveform_evidence"))
+    return basis
 
 
 def scan_current_issues(workspace, dut, project, checked, requirements, *, nodeids=None, followup=False):

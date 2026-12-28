@@ -94,7 +94,9 @@ def specification_sources(workspace, layout, dut, inventory, design, requirement
         for key in requirements:
             owners.setdefault(key, set()).add(key)
         for point in points:
-            owners.setdefault(point['id'], set()).add(point['requirement'])
+            linked = owners.setdefault(point['id'], set())
+            if 'requirement' in point:
+                linked.add(point['requirement'])
         # Resolve every link, including conflicts outside the single document named by source.
         for row in review['document']['sources']:
             path = row['path']

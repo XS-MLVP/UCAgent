@@ -13,6 +13,7 @@ from ...workspace.specifications import (
     design_anchor_map,
     epistemic_ledger,
     expected_interactions,
+    checkpoint_sources,
     line_map_targets,
     matrix_cells,
     profile_recommendations,
@@ -84,29 +85,29 @@ def _checkpoint_failure(ctx):
         return [], owner, ctx.failure(
             "UT_CHECKPOINTS_INVALID",
             "尚未定义 checkpoints；没有检查点，用例作者无法确定激励、观察点与独立比较规则。",
-            f"在 {spec_path}（推荐写入 verification 规格，旧工程可保留在 design 规格）中为每条要求补齐检查点，"
-            "写清 id、requirement、stimulus、observation 和 comparison；格式见 guide_doc/ut_contracts.md。")
+            f"在 {spec_path} 中为每条 FC 和适用引理对象补齐检查点；格式见 guide_doc/ut_contracts.md。")
+    try:
+        validate_lemma_dispositions(ctx.design, valid_lemma_ids=ctx.valid_lemma_ids)
+        checkpoint_sources(ctx.design, ctx.verification_optional, points)
+    except ValueError as error:
+        return [], owner, ctx.failure(
+            'UT_CHECKPOINTS_INVALID', str(error),
+            '按 guide_doc/ut_contracts.md 在 TestPlan 中为每个 CK 填写 requirement 或 lemma + target，'
+            '每个适用对象须有实测 CK 或注明 layer 和 reason 的跨层移交。', artifact=spec_path)
     identifiers, covered = set(), set()
     anchors = design_anchor_map(ctx.design)
     for row in points:
-        if not isinstance(row, dict) or any(
-                not isinstance(row.get(key), str) or not row[key].strip()
-                for key in ("id", "requirement", "stimulus", "observation", "comparison")):
-            return [], owner, ctx.failure(
-                "UT_CHECKPOINTS_INVALID",
-                "checkpoints 中有条目缺少 id、requirement、stimulus、observation 或 comparison，无法据此设计"
-                "可执行的检查。",
-                f"在 {spec_path} 中补齐该检查点的 id、requirement、stimulus、observation、comparison 五个非空字段；"
-                "格式见 guide_doc/ut_contracts.md。")
-        if row["id"] in identifiers or row["id"] in anchors or row["requirement"] not in ctx.requirements:
+        if (row["id"] in identifiers or row["id"] in anchors or row['id'] in ctx.requirements
+                or ('requirement' in row and row['requirement'] not in ctx.requirements)):
             return [], owner, ctx.failure(
                 "UT_CHECKPOINTS_INVALID",
                 f"检查点 {row.get('id')} 的 id 与已有检查点或设计锚点重复，或它引用的要求 {row.get('requirement')} "
                 "不在设计契约中；这样该检查点无法对应到一条唯一已声明的要求。",
-                "使用唯一的检查点 id（不与设计规格锚点重名），并引用 design 规格 requirements 中已声明的要求编号。")
+                "使用唯一的检查点 id（不与设计规格锚点重名），如有 requirement 须引用已声明的 FC。")
         _validate_optional_links(row, f"checkpoint {row['id']}", ctx.requirements, ctx.design)
         identifiers.add(row["id"])
-        covered.add(row["requirement"])
+        if 'requirement' in row:
+            covered.add(row['requirement'])
     missing = sorted(set(ctx.requirements) - covered)
     if missing:
         return [], owner, ctx.failure(

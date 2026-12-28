@@ -58,7 +58,7 @@
 ## 分析与工件
 
 原始 FAIL 保留。先排除非法刺激、采样/完成、比较和独立 oracle 错误，再判断 DUT
-是否违反已确认要求。每个 `rtl` 节点在 `waveform_evidence` 中填写精确 `nodeid` 和 `waveform` 路径、
+是否违反已确认的功能要求或适用引理 CK。后者须把波形中的对象、触发条件和例外与失败矩阵项逐一核对。每个 `rtl` 节点在 `waveform_evidence` 中填写精确 `nodeid` 和 `waveform` 路径、
 实际 `signal_groups`、分析窗口 `begin_time`、`end_time` 和关键时刻 `at_time`。取 `timeline` 中时间不晚于该时刻的最后一行，将该行所有
 `values` 原样写为带引号的位串，保留前导零和 x/z。正文和 `analysis` 说明这些值为何违反独立要求。
 验收时直接从本轮登记的原始波形读回这些值；原件缺失、归属不符或值不同，就不能确认。

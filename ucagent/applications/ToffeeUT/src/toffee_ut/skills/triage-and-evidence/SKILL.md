@@ -41,7 +41,7 @@ metadata:
 
 | classification | 最低依据 |
 |---|---|
-| rtl | 合法输入下真实 DUT 的 call 阶段失败，违反已确认 requirement；`WaveInfo` 提供同一 run/nodeid 的原始波形取值，并结合独立 expected 解释首错 |
+| rtl | 合法输入下真实 DUT 的 call 阶段失败，违反已确认 `requirement` 或同节点实测失败的引理 `checkpoint`；用 `WaveInfo` 同 run/nodeid 的原始取值解释首错，核对引理前提与例外 |
 | verification | 激励、环境、oracle 或 checker 错误有明确证据，并需修后成对复验 |
 | unconfirmed | 证据不足；给缺项和下一实验 |
 | out-of-domain | 当前层不负责，给承接层；不称系统已排除 |

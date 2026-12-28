@@ -28,6 +28,7 @@ def _delivery(ctx):
     from ...verification_report.summary import delivery_data
 
     return delivery_data(ctx.workspace, ctx.dut, ctx.project,
+                         lemma_catalog=ctx.lemma_catalog if ctx.lemma_packs else None,
                          documents=ctx.documents, rtl_dirs=ctx.rtl_dirs, document_mode=ctx.document_mode,
                          line_coverage_required=ctx.line_coverage_required,
                          thresholds=ctx.thresholds, seed=ctx.seed)

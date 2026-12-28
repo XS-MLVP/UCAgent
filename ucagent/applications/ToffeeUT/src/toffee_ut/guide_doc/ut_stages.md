@@ -29,7 +29,7 @@ GSim 和 UVS 不支持此阶段。启用后必须有当前数据并复核可定�
 | 规格细化 | 验证规格中完整的类别 × 结果域矩阵与场景处置 |
 | 静态 Bug 分析 | `guide_doc/ut_static_review.md` 的逐文件 RTL 分析及候选 |
 | DUT 创建与 fixture | 创建阶段核对当前包和构建依据；fixture 阶段核对根注册、公开名称和声明的返回值。父阶段核对该入口与目标 DUT 包的关联。fixture 检查不证明实例已取得或释放；实际运行和专门自检另行核对 |
-| 覆盖组、覆盖点与批量检查 | 按 `guide_doc/ut_coverage.md` 核对已确认且有 planned 单元的 CK 与覆盖点或交叉的关联；父阶段核对采样接线，执行阶段核对实际计数 |
+| 覆盖组、覆盖点与批量检查 | 按 `guide_doc/ut_coverage.md` 核对有 planned 单元的已确认功能检查和引理 CK 与覆盖点或交叉的关联；父阶段核对采样接线，执行阶段核对实际计数 |
 | 环境及子阶段 | Bundle、唯一驱动、监视器、env 和有区分性的独立自检；Mock/人工审核依任务启用 |
 | 事务 API | 定义实际接受/完成而非 raw pins 的入口 |
 | 参考模型、模型 fixture（两个阶段） | 启用时实现独立答案或性质与模型自检，不照抄 RTL |
@@ -54,7 +54,7 @@ GSim 和 UVS 不支持此阶段。启用后必须有当前数据并复核可定�
 数据处理；明确不收集的辅助类、`__test__ = False` 类及已重绑定的错误 API 不按空模板误报。
 
 API 功能与随机阶段可接受 PASS，或保留经核验的原始 call 阶段 FAIL：节点须关联已声明
-场景及其 confirmed 要求，在当前运行的 `docs/bugs/open/` 中有对应 rtl 问题，并按
+场景，违反对应的 confirmed 要求或本节点实测失败的引理 CK，在当前运行的 `docs/bugs/open/` 中有对应 rtl 问题，并按
 `guide_doc/ut_results.md`、`guide_doc/ut_waveform.md` 为每个问题节点提供通过验证的
 可从原波形读回的信号取值及事件级分析。失败节点的实际 native class/source 还须匹配本 DUT 的
 manifest 构建身份；仅写 rtl 分类或登记其他 native DUT 不足以通过。角色、随机场景
@@ -67,7 +67,7 @@ manifest 构建身份；仅写 rtl 分类或登记其他 native DUT 不足以通
 
 ## 结构化设计规格
 
-在既有 `kind: design` 块中维护 `behavior_groups`、`requirements` 及可选 `profile` / `channels` / `objects_state` / `operations` / `hazards` / `events`；新工程将 `checkpoints`（`CK-*`）放入 `kind: verification` 块单向引用 `FC-*`（旧工程留在 `kind: design` 中仍兼容）。不要另建运行前计划：
+在 `kind: design` 块中维护 `behavior_groups`、`requirements` 及可选 `profile` / `channels` / `objects_state` / `operations` / `hazards` / `events` / `lemma_dispositions`。在 `kind: verification` 的 `checkpoints` 中用 `requirement` 引用 FC，或用 `lemma` 和 `target` 实例化引理，也可同时填写。不要另建运行前计划：
 
 ```yaml
 behavior_groups:

@@ -74,8 +74,8 @@ Markdown 正文就应能了解复现条件、指出首错、决定谁做什么�
 
 `selftest` 失败属于验证设施问题，须修复并复验通过，不能标成 RTL 缺陷或仅靠登记 CASE 交付。
 分类取 `rtl`、`verification`、`unconfirmed`、`out-of-domain` 或 `ruled-out`；没有足够
-证据时保留原失败和 `unconfirmed`，不能用分类代替根因确认。`rtl` 还须指向 confirmed
-`requirement`，按 `guide_doc/ut_waveform.md` 为**每个**失败节点引用同 run、同 DUT 的
+证据时保留原失败和 `unconfirmed`。`rtl` 选择一项判据：场景对应的 confirmed `requirement`，或该节点实际违反的适用引理 `checkpoint`。例如 `checkpoint: CK-COUNT` 要求该 CK 的 `planned` 单元在本节点 `ut_check` 记录 FAIL。说明具体目标、合法激励、引理前提与例外排除依据；同节点其他比较失败不算。
+按 `guide_doc/ut_waveform.md` 为**每个**失败节点引用同 run、同 DUT 的
 原始波形、关键事件的窗口、时间与信号取值及分析。发布工具自动在报告里添加定位链接，保留核对过的信号、窗口和游标，不手写查看链接。setup/teardown 设施错误不能分类为 RTL；已知验证
 错误必须修复并复验。复验记录不改原始判定、也不自动关闭。操作者确认关闭时保留整例原件，
 将整个 CASE 目录移到 `docs/bugs/closed/`；历史 closed 不抵当前失败。
@@ -224,7 +224,7 @@ FG / FC / CK 主表每个 CK 一行，展开看场景、必验项及实际比较
 
 每层的计划单元数等于 `PASS + FAIL + UNCERTAIN + MISSING`。同一单元有多个结果时，`FAIL` 优先于 `UNCERTAIN`，后者优先于 `PASS`。`UNCERTAIN` 计入已比较进度，不计为通过。若 `specification_issues` 列出依据升格或映射缺口，按 `guide_doc/ut_contracts.md` 复核；已有失败仍保留。
 
-只有 `na` 或 `out-of-domain` 的 CK 显示 `EXCLUDED`。其余 CK 中，实际比较失败优先；依据或比较未确认记 `UNCERTAIN`，缺比较、缺必需覆盖或仍有 `gap` 记 `INCOMPLETE`。若同一场景的原生功能用例在正文失败，却没有失败的矩阵单元，相关 CK 不能仅凭其他比较通过就判 PASS。按 `checkpoints_for_review` 查看表中链接和 `unmapped_failures`，核对逐笔判据及复现条件。场景关联只提示复核，不把该失败归给任一单元。
+只有 `na` 或 `out-of-domain` 的 CK 显示 `EXCLUDED`。实际比较失败优先；依据或比较未确认记 `UNCERTAIN`，缺比较、缺必需覆盖或仍有 `gap` 记 `INCOMPLETE`。引理 CK 另以 `MISSING` 标明缺实测比较，`DEFERRED` 表示跨层移交。`lemma_results` 按适用目标汇总各 CK，不增加功能需求数。若同一场景的原生功能用例在正文失败，却没有失败的矩阵单元，相关 CK 不能仅凭其他比较通过就判 PASS。按 `checkpoints_for_review` 查看表中链接和 `unmapped_failures`，核对逐笔判据及复现条件。场景关联只提示复核，不把该失败归给任一单元。
 
 核对失败清单：每个失败都能按 run/nodeid 找到问题正文，反向也能回到该节点的真实阶段
 和诊断。未归因、未执行和出域的项如实列出；未归因失败不因汇总或合并而消失。失败节点
@@ -272,7 +272,7 @@ FG：1；FC：1；CK：1 （UNCERTAIN: 1）。
 
 **已比较：1 / 1 个计划项（100.00%）** · PASS: 1。每个矩阵项只计一次，失败项仍计入。
 
-| FG | FC | CK | 检查内容 | 已比较 / 计划 | 结果 | Toffee 覆盖 | 失败 CASE |
+| FG | FC / 引理对象 | CK | 检查内容 | 已比较 / 计划 | 结果 | Toffee 覆盖 | 失败 CASE |
 |---|---|---|---|---:|---|---|---|
 | G1 | R1 | C1 | Compare with input | 1 / 1 | UNCERTAIN | — | — |
 

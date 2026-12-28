@@ -75,14 +75,18 @@ class StageCheckContext:
                    lemma_packs=lemma_packs, lemma_pack_paths=lemma_pack_paths)
 
     @cached_property
-    def valid_lemma_ids(self):
-        """Return loaded lemma IDs when lemma packs are configured, else None for raw contexts."""
-        if self.lemma_packs is None:
+    def lemma_catalog(self):
+        """Resolve the task's selected rules only when the design uses them."""
+        if not self.design.get('lemma_dispositions'):
             return None
-        from ..lemmas import load_selected_lemmas
+        from ..lemmas import lemma_catalog
 
-        loaded, _ = load_selected_lemmas(self.lemma_packs, extra_paths=self.lemma_pack_paths)
-        return frozenset(card.id for pack in loaded for card in pack.lemmas)
+        return lemma_catalog(self.lemma_packs, self.lemma_pack_paths)
+
+    @property
+    def valid_lemma_ids(self):
+        """Use all selected layers for validation, irrespective of initial screening."""
+        return self.lemma_catalog.keys() if self.lemma_catalog is not None else None
 
     @cached_property
     def layout(self):

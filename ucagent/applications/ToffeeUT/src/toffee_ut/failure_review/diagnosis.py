@@ -30,6 +30,9 @@ def diagnostic_changes(original, execution, node):
         changes.append('failed_phases')
     if not prior or prior != current:
         changes.append('first_failure')
+    if basis := original.get('rtl_lemma'):
+        if execution.get('lemma_comparisons', {}).get(node) != dict.fromkeys(basis['cells'], 'FAIL'):
+            changes.append('lemma_comparisons')
     other = execution.get('secondary_failures', {}).get(node, {})
     if any(not first_failure(other.get(p, '')) or first_failure(other[p]) !=
            first_failure(original['phases'][p]['failure']) for p in before[1:]):
@@ -38,7 +41,16 @@ def diagnostic_changes(original, execution, node):
 
 
 def rtl_review_basis(plan, node, decision, replay_run):
-    """Bind a diagnosis to a confirmed independent source and the observation's actual run."""
+    """Bind a diagnosis to its original independent rule and the observation's actual run."""
+    if 'checkpoint' in decision:
+        basis = plan['nodes'][node].get('rtl_lemma')
+        if (not basis or basis['checkpoint'] != decision['checkpoint']
+                or plan.get('lemma_cards', {}).get(basis['lemma'], {}).get('sha256') != basis['card_sha256']
+                or basis['source'] not in plan['source_identity']
+                or (Path('baseline') / plan['project'] / basis['source']).as_posix() not in decision['refs']):
+            raise ValueError(f'{node}：引理复核须对应原始失败 checkpoint 并在 refs 引用 baseline 中的 TestPlan。')
+        return {**basis, 'sha256': plan['source_identity'][basis['source']],
+                'wave_run': replay_run if decision.get('waveform_evidence') else plan['original_run']}
     requirement = decision.get('requirement')
     source = plan['confirmed_requirements'].get(requirement) if isinstance(requirement, str) else None
     if (not isinstance(source, str) or source not in plan['independent_sources']

@@ -37,11 +37,11 @@ GSim 试修只可编辑原构建记录绑定、且列在 `editable_rtl` 中的�
 
 `same_failure: true` 表示复跑状态、失败阶段和首错诊断与原件一致，不代表根因相同。每例按证据填写 `verdict`：
 
-- `rtl`：非自检用例使用原生原包和相同种子，setup、teardown 均通过，call 重现同一 FAIL；独立规格和实际观察排除了模型、监测和采样错误。填写已确认的 `requirement`，在 `refs` 中列出该要求的独立来源 `baseline/<source>`（去掉 `#` 及其后锚点）。只列测试文件或设计契约不够。只有已验收的 `rtl` 且 `same_failure: true` 才能用于授权试修。
+- `rtl`：非自检用例使用原生原包和相同种子，setup、teardown 均通过，call 重现同一 FAIL；独立判据和实际观察排除了模型、监测和采样错误。填写已确认的 `requirement`，在 `refs` 中列出独立来源 `baseline/<source>`（去掉 `#` 及其后锚点）；或填写原 CASE 的引理 `checkpoint`，在 `refs` 中引用 `baseline/<工程>/docs/spec/verification/<DUT>.md`，核对原引理版本、对象和失败矩阵项。只有已验收的 `rtl` 且 `same_failure: true` 才能用于授权试修。
 - `verification`：有具体证据定位到验证设施、模型、监测、fixture 或输入错误，写明位置和修复动作。
 - `inconclusive`：证据不足，保留原 FAIL，写明缺少的观察和下一步取证动作。未复现或先遇到其他错误时，如实记录本次结果。
 
-判为 `rtl` 时，原 CASE 必须已有本节点、同一要求下经核实的波形观察，否则需提交本次复跑的 `waveform_evidence`。`ReviewUTCase(action="reproduce", nodeid=...)` 新复跑返回的 `original_rtl_requirement` 标明可沿用的原件要求；为空或不同时，用 `replay_wave` 取得实际值。两轮的信号值和时间点不能混用。
+判为 `rtl` 时，原 CASE 必须已有本节点、同一判据下经核实的波形观察，否则需提交本次复跑的 `waveform_evidence`。`ReviewUTCase(action="reproduce", nodeid=...)` 新复跑返回的 `original_rtl_requirement` 或 `original_rtl_lemma` 标明可沿用的原件判据；用 `replay_wave` 取得复跑实际值。两轮的信号值和时间点不能混用。
 
 两个复核流程均可在本例节点下这样引用本次复跑的窗口。按 `guide_doc/ut_waveform.md` 选择覆盖触发前态、采样沿和首错后果的信号与时间范围，`at_time` 设为关键观察时刻。
 

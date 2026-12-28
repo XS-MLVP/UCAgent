@@ -326,7 +326,7 @@ def check_run_build(workspace, layout, build_options):
 def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="", markers="",
               workers=1, timeout=1200, seed=1, cancelled=lambda: False, progress=lambda message: None,
               python_paths=(), waveforms=True, line_coverage_required=None, expected_sources=None,
-              coverage_batch=None, thresholds=None, simulator=None, build_options=None):
+              coverage_batch=None, thresholds=None, simulator=None, build_options=None, lemma_catalog=None):
     """Execute selected real tests and retain partial logs on cancellation or timeout."""
     root = local_path(workspace, project, allow_root=True)
     results = local_path(workspace, (Path(project) / "results").as_posix())
@@ -342,8 +342,15 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
             line_coverage_required = simulator in LINE_COVERAGE_SIMULATORS
         elif line_coverage_required and simulator not in LINE_COVERAGE_SIMULATORS:
             raise ValueError(f'{simulator} has no physical-line gate')
-    from ..workspace.specifications import contracts
-    _, requirements = contracts(workspace, dut, project)
+    from ..workspace.specifications import _design_contract, validate_lemma_dispositions
+    _, design, requirements = _design_contract(workspace, dut, project)
+    rules = {}
+    if design.get('lemma_dispositions'):
+        if lemma_catalog is None:
+            from ..lemmas import lemma_catalog as builtin_catalog
+            lemma_catalog = builtin_catalog()
+        validate_lemma_dispositions(design, valid_lemma_ids=lemma_catalog)
+        rules = {row['id']: lemma_catalog[row['id']] for row in design['lemma_dispositions']}
     extra_inputs = sorted({row["source"].split("#", 1)[0] for row in requirements.values()
                            if row["basis"] != "open" and not urlsplit(row["source"]).scheme})
     runtime = runtime_info()
@@ -540,6 +547,8 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
                                   if (destination / name).is_file()],
                   "line_coverage_required": line_coverage_required, "waveforms": waves,
                   "coverage_revisions": coverage_revisions, "extra_inputs": extra_inputs, "source_after": after}
+        if rules:
+            record['lemma_cards'] = rules
         checked = validate_run(workspace, project, record, current=False)
         if expected_nodes is not None:
             if not record["full_selection"] or set(checked["cases"]["collection"]) != expected_nodes:
