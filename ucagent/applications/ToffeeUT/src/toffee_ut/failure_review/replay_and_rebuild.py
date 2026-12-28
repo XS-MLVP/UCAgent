@@ -170,6 +170,7 @@ def _run(work, plan, attempt, expected, timeout, cancelled, progress):
                          'simulator': next(iter(backends), None),
                          'expected_sources': expected, 'seed': plan['seed'], 'timeout': timeout,
                          'independent_sources': plan.get('independent_sources', {}),
+                         'lemma_catalog': plan.get('lemma_cards', {}),
                          'line_coverage_required': plan['line_coverage_required']})
     env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
     env.update(PYTHONNOUSERSITE='1', PYTHONDONTWRITEBYTECODE='1', PYTHONPYCACHEPREFIX=str(attempt / 'pycache'))
@@ -228,7 +229,7 @@ def _inspect(root, work, plan, run):
     except ImportError as error:
         raise ValueError('无法核实运行；请修复 ToffeeUT 运行环境后重试。') from error
     record, cases = checked['record'], checked['cases']
-    if (record['run'] != run or record['dut'] != plan['dut']
+    if (record['run'] != run or record['dut'] != plan['dut'] or record.get('lemma_cards', {}) != plan.get('lemma_cards', {})
             or record['extra_inputs'] != plan['extra_inputs'] or record['line_coverage_required'] != plan['line_coverage_required']
             or record['selection'] != {'targets': list(plan['nodes']), 'keyword': '', 'markers': ''}
             or type(cases['requested_seed']) is not int or type(record['seed']) is not int
@@ -242,10 +243,14 @@ def _inspect(root, work, plan, run):
     expected_class = 'DUT' + layout['export_name']
     builds = native_build_records(checked['manifest'])
     statuses, failures, phases, native_bound, native_seeds, secondary = {}, {}, {}, {}, {}, {}
+    lemma_comparisons = {}
     for node, row in cases['cases'].items():
         if row['selftest'] is not plan['nodes'][node]['selftest']:
             raise ValueError(f'复核改变了 {node} 的功能/自检角色。')
         statuses[node] = row['status']
+        if basis := plan['nodes'][node].get('rtl_lemma'):
+            comparisons = row['phases'].get('call', {}).get('comparisons', {})
+            lemma_comparisons[node] = {cell: comparisons.get(cell) for cell in basis['cells']}
         phases[node] = {p: data['outcome'] for p, data in row['phases'].items()}
         failed = [p for p in ('setup', 'call', 'teardown') if phases[node].get(p) == 'failed']
         if any(not isinstance(row['phases'][p].get('failure'), str) or not row['phases'][p]['failure'].strip() for p in failed):
@@ -261,13 +266,16 @@ def _inspect(root, work, plan, run):
         raise ValueError(f'pytest 退出码 {record["returncode"]} 与已选用例结果冲突：{run}。')
     return {'run': (work / project / run).relative_to(root).as_posix(), 'statuses': statuses,
             'failures': failures, 'phases': phases, 'native_bound': native_bound, 'native_seeds': native_seeds,
-            'secondary_failures': secondary, 'seed': seed}, record['source_after']
+            'secondary_failures': secondary, 'seed': seed, 'lemma_comparisons': lemma_comparisons}, record['source_after']
 
 
 def _require_native(plan, summary, *, baseline):
     """Distinguish real selected FAIL/PASS transitions from skips, selftests and harness errors."""
     for node, original in plan['nodes'].items():
         status = summary['statuses'][node]
+        if basis := original.get('rtl_lemma'):
+            if summary.get('lemma_comparisons', {}).get(node) != dict.fromkeys(basis['cells'], status):
+                raise ValueError(f"{node}：试修比较必须核对原引理 CK {basis['checkpoint']} 的同一矩阵项。")
         if (original['status'] != 'FAIL' or original['phase'] != 'call' or original['selftest'] is not False
                 or summary['seed'] != plan['seed'] or any(p != 'call' and data.get('outcome') == 'failed'
                                                         for p, data in original['phases'].items())

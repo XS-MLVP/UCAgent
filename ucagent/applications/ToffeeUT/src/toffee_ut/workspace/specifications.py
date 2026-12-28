@@ -167,16 +167,21 @@ def read_spec_ledger(root, dut):
 
 
 def validate_lemma_dispositions(design, *, valid_lemma_ids=None):
-    """Validate optional ``lemma_dispositions`` entries while keeping legacy specs passing."""
+    """Validate the scope of each selected property independently of functional requirements."""
     dispositions = design.get("lemma_dispositions") if isinstance(design, dict) else None
     if dispositions is None:
         return None
     if not isinstance(dispositions, list):
         raise ValueError("设计规格的 lemma_dispositions 必须是对象列表。")
+    counts = {"APPLIES": 0, "WAIVED": 0, "NOT_APPLICABLE": 0}
+    if not dispositions:
+        return counts
     from ..lemmas import validate_lemma_disposition
 
+    targets = set(design_anchor_map(design))
+    if design.get('dut'):
+        targets.add(design['dut'])
     seen = set()
-    counts = {"APPLIES": 0, "WAIVED": 0, "NOT_APPLICABLE": 0}
     for index, entry in enumerate(dispositions, 1):
         errors = validate_lemma_disposition(entry)
         if errors:
@@ -188,10 +193,55 @@ def validate_lemma_dispositions(design, *, valid_lemma_ids=None):
         if valid_lemma_ids is not None and lemma_id not in valid_lemma_ids:
             raise ValueError(
                 f"设计规格 lemma_dispositions 引用了未加载或未知引理 {lemma_id!r}；"
-                f"当前已加载：{sorted(valid_lemma_ids)}。如需领域/协议包请配置 runtime_options.ut_lemma_packs。"
+                '用 UTProject(action="lemmas", lemma_view="all") 核对 ID，领域包需配置 runtime_options.ut_lemma_packs。'
             )
+        if entry['status'] == 'APPLIES':
+            if not isinstance(entry.get('evidence'), str) or not entry['evidence'].strip():
+                raise ValueError(f'{lemma_id}: APPLIES 请在 evidence 说明适用条件及例外为何不成立。')
+            if not entry.get('targets'):
+                raise ValueError(f'{lemma_id}: APPLIES 需要 targets 列出适用对象（设计锚点或 DUT 名）。')
+            _validate_id_list(entry, lemma_id, 'targets', targets)
         counts[entry["status"]] += 1
     return counts
+
+
+def checkpoint_sources(design, plan, points):
+    """Check each atomic verification requirement and account for every applicable (lemma, target)."""
+    if any(str(key).startswith('lemma_') for key in plan or {}):
+        raise ValueError('请在设计规格中登记适用性，在 TestPlan 的 checkpoints 直接填写 lemma 和 target。')
+    expected = {(row['id'], target) for row in design.get('lemma_dispositions') or ()
+                if row['status'] == 'APPLIES' for target in row['targets']}
+    covered, deferred = set(), set()
+    for point in points:
+        if not isinstance(point, dict) or not isinstance(point.get('id'), str) or not point['id'].strip():
+            raise ValueError('checkpoints 每条验证需求必须有非空 id。')
+        key = point['id']
+        if 'requirement' in point and (not isinstance(point['requirement'], str) or not point['requirement'].strip()):
+            raise ValueError(f'{key}: requirement 必须是已声明的 FC；纯引理 CK 省略该字段。')
+        if 'lemma' in point:
+            pair = point['lemma'], point.get('target')
+            if (not all(isinstance(v, str) for v in pair) or pair not in expected
+                    or not (plan or {}).get('checkpoints')):
+                raise ValueError(f'{key}: 请在 TestPlan 直接引用 APPLIES 的 lemma 和已登记的 target：{pair!r}。')
+            if point.get('status') == 'deferred':
+                if (set(point) != {'id', 'lemma', 'target', 'status', 'layer', 'reason'}
+                        or point['layer'] not in ('formal', 'it', 'system', 'static')
+                        or not isinstance(point['reason'], str) or not point['reason'].strip() or pair in deferred):
+                    raise ValueError(f'{key}: 移交需唯一的引理对象、非 UT layer 及 reason，不能同时承接 FC。')
+                deferred.add(pair)
+                continue
+            covered.add(pair)
+        elif 'target' in point or 'requirement' not in point:
+            raise ValueError(f'{key}: CK 需要 requirement 或 lemma + target，可同时提供。')
+        if any(k in point for k in ('status', 'layer', 'reason')):
+            raise ValueError(f'{key}: 实测 CK 不填写处置或结果；跨层移交请使用独立的 deferred 引理 CK。')
+        if any(not isinstance(point.get(k), str) or not point[k].strip()
+               for k in ('stimulus', 'observation', 'comparison')):
+            raise ValueError(f'{key}: 请补齐 stimulus、observation 和独立 comparison。')
+    if conflict := covered & deferred:
+        raise ValueError(f'同一引理对象不能既实测又移交：{sorted(conflict)[:12]}。')
+    if missing := expected - covered - deferred:
+        raise ValueError(f'APPLIES 仍缺少 CK 或明确移交：{sorted(missing)[:12]}。')
 
 
 def validate_design_extensions(design, requirements, *, strict_operations=False, strict_events=False,
@@ -463,7 +513,7 @@ def _validate_optional_links(row, label, requirements, design):
         _validate_id_list(row, label, field, allowed)
 
 
-def _design_contract(workspace, dut, project):
+def _design_contract(workspace, dut, project, *, valid_lemma_ids=None):
     """Read the design and validate requirement identities, sources and extensions together."""
     layout = project_layout(workspace, dut, project)
     path = local_path(workspace, (Path(project) / layout["design_spec"]).as_posix())
@@ -523,7 +573,7 @@ def _design_contract(workspace, dut, project):
                              "没有下一步说明，无法知道该要求还缺什么依据、由谁确认。")
         _validate_requirement_epistemic(row)
         requirements[row["id"]] = row
-    validate_design_extensions(design, requirements)
+    validate_design_extensions(design, requirements, valid_lemma_ids=valid_lemma_ids)
     return layout, design, requirements
 
 
@@ -541,17 +591,23 @@ def verification_plan(root, dut, requirements, *, plan=None):
     if not isinstance(plan.get("scenarios"), list) or not plan["scenarios"]:
         raise ValueError(f"验证规格必须写明 DUT 为 {dut}，并包含至少一条 scenarios，当前不符合；"
                          "没有可核对的场景，后续无法判断哪些必测情况已被安排。")
+    standalone = {ck['id'] for ck in plan.get('checkpoints') or () if isinstance(ck, dict)
+                  and isinstance(ck.get('id'), str) and ck.get('lemma') and 'requirement' not in ck
+                  and ck.get('status') != 'deferred'}
     scenarios = {}
     for row in plan["scenarios"]:
         if not isinstance(row, dict):
             raise ValueError("scenarios 中有条目不是对象，无法按字段核对场景；请把每个场景写成带字段的对象。")
-        for field in ("id", "requirement", "stimulus", "expected", "oracle", "completion", "status"):
+        for field in ("id", "stimulus", "expected", "oracle", "completion", "status"):
             if not isinstance(row.get(field), str) or not row[field].strip():
                 raise ValueError(f"场景缺少非空字段 {field}（编号 {row.get('id')!r}）；"
                                  "字段缺失时无法确定激励、预期、判据或完成条件。")
-        if row["id"] in scenarios or row["requirement"] not in requirements:
-            raise ValueError(f"场景 {row['id']} 的编号重复，或它引用的要求 {row['requirement']} 不在设计契约中；"
-                             "这样该场景无法对应到一条已声明的要求。")
+        if ('checkpoint' in row) == ('requirement' in row):
+            raise ValueError(f"场景 {row['id']} 必须引用 requirement 或纯引理 checkpoint，二选一。")
+        ref = 'checkpoint' if 'checkpoint' in row else 'requirement'
+        allowed = standalone if ref == 'checkpoint' else requirements
+        if row['id'] in scenarios or not isinstance(row[ref], str) or row[ref] not in allowed:
+            raise ValueError(f"场景 {row['id']} 的编号重复，或 {ref}={row[ref]!r} 未声明或不可执行。")
         if row["status"] not in {"active", "deferred", "out-of-domain"}:
             raise ValueError(f"场景 {row['id']} 的状态 {row['status']!r} 无效，只能是 active、deferred 或 "
                              "out-of-domain。")
@@ -563,7 +619,7 @@ def verification_plan(root, dut, requirements, *, plan=None):
         if "purpose" in row and row["purpose"] is not None and row["purpose"] not in SCENARIO_PURPOSES:
             raise ValueError(f"场景 {row['id']} 的 purpose 必须是 {sorted(SCENARIO_PURPOSES)} 之一，当前为 {row['purpose']!r}。")
         scenarios[row["id"]] = row
-    missing = set(requirements) - {row["requirement"] for row in scenarios.values()}
+    missing = set(requirements) - {row.get('requirement') for row in scenarios.values()}
     if missing:
         raise ValueError(f"以下要求没有场景，也没有明确的范围处置：{sorted(missing)[:12]}；"
                          "未承接的要求不会被任何场景验证。")
@@ -574,7 +630,7 @@ def verification_plan(root, dut, requirements, *, plan=None):
 
 
 def matrix_cells(root, dut, scenarios, design, *, plan=None):
-    """Resolve each stable matrix ID to one FG/FC/CK path, never by parsing a scenario name."""
+    """Resolve every matrix cell to a CK and its declared FC and/or instantiated lemma."""
     if plan is None:
         layout = project_layout(root, dut, '.')
         plan = read_spec(root / layout['verification_spec'], 'verification', dut)
@@ -590,15 +646,18 @@ def matrix_cells(root, dut, scenarios, design, *, plan=None):
                 raise ValueError(f'behavior_groups: 功能点 {key} 只能归属一个 FG。')
             groups[key] = group['id']
     checkpoint_rows, _ = resolve_checkpoints(design, plan)
+    checkpoint_sources(design, plan, checkpoint_rows)
     anchors = design_anchor_map(design)
     active_hazards = active_hazard_ids(design)
     ck_by_id = {}
     for point in checkpoint_rows:
-        if point['id'] in points or point['id'] in anchors or point['requirement'] not in groups:
+        if (point['id'] in ck_by_id or point['id'] in anchors or point['id'] in req_ids
+                or ('requirement' in point and (point['requirement'] not in groups or point['requirement'] not in req_ids))):
             raise ValueError(f'checkpoints: {point["id"]} 重复、与设计锚点 ID 冲突，或缺少 FG / FC 归属。')
         _validate_optional_links(point, f"checkpoint {point['id']}", req_ids, design)
-        points[point['id']] = point['requirement']
         ck_by_id[point['id']] = point
+        if point.get('status') != 'deferred':
+            points[point['id']] = point.get('requirement')
     for name, scenario in scenarios.items():
         _validate_optional_links(scenario, f"scenario {name}", req_ids, design)
 
@@ -613,18 +672,24 @@ def matrix_cells(root, dut, scenarios, design, *, plan=None):
         key, scenario, point, status = (row[k] for k in ('id', 'scenario', 'checkpoint', 'status'))
         _validate_optional_links(row, f"matrix {key}", req_ids, design)
         if scenario not in scenarios or point not in points:
-            raise ValueError(f'{key}: {scenario} 与 {point} 必须已声明且属于同一 FC。')
+            raise ValueError(f'{key}: {scenario} 必须已声明，{point} 必须是本层检查点。')
         s_row, c_row = scenarios[scenario], ck_by_id[point]
-        s_req, c_req = s_row['requirement'], points[point]
+        s_req, c_req = s_row.get('requirement'), points[point]
         shared_hazards = (set(s_row.get('hazards') or ()) & set(c_row.get('hazards') or ())) & active_hazards
-        cross_linked = (
-            s_req == c_req
-            or s_req in (c_row.get('related_requirements') or ())
-            or c_req in (s_row.get('related_requirements') or ())
-            or bool(shared_hazards and shared_hazards.intersection(row.get('hazards') or ()))
-        )
+        if s_req is None:
+            cross_linked = s_row['checkpoint'] == point
+        elif c_req is None:
+            # An FC scenario can exercise an additional property without conferring FC credit on it.
+            cross_linked = True
+        else:
+            cross_linked = (
+                s_req == c_req
+                or s_req in (c_row.get('related_requirements') or ())
+                or c_req in (s_row.get('related_requirements') or ())
+                or bool(shared_hazards and shared_hazards.intersection(row.get('hazards') or ()))
+            )
         if not cross_linked:
-            raise ValueError(f'{key}: {scenario} 与 {point} 必须属于同一 FC，或通过 related_requirements / 共享 hazards 显式关联跨操作交互。')
+            raise ValueError(f'{key}: 纯引理场景只可检查所引 CK；{scenario} 与 {point} 若跨 FC，须通过 related_requirements / 共享 hazards 显式关联。')
         identity = (scenario, point, row['outcome'])
         if key in cells or identity in seen:
             raise ValueError(f'{key}: 矩阵 id 或同一场景、检查点下的 outcome 重复。')
@@ -633,7 +698,8 @@ def matrix_cells(root, dut, scenarios, design, *, plan=None):
             raise ValueError(f'{key}: planned 仅用于 active 场景，其余处置为 gap / na / out-of-domain。')
         if status != 'planned' and not (isinstance(row.get('reason'), str) and row['reason'].strip()):
             raise ValueError(f'{key}: {status} 需要非空 reason。')
-        cells[key] = {**row, 'group': groups[c_req], 'requirement': c_req, 'scenario_requirement': s_req}
+        cells[key] = {**row, 'group': groups.get(c_req), 'requirement': c_req, 'scenario_requirement': s_req,
+                      'lemma': c_row.get('lemma'), 'target': c_row.get('target')}
         seen.add(identity)
     missing = (set(scenarios) - {r['scenario'] for r in rows}) | (set(points) - {r['checkpoint'] for r in rows})
     if missing:
@@ -642,6 +708,10 @@ def matrix_cells(root, dut, scenarios, design, *, plan=None):
     unplanned = active - {row['scenario'] for row in rows if row['status'] in ('planned', 'gap')}
     if unplanned:
         raise ValueError(f'active 场景需要 planned 单元或明确的 gap：{sorted(unplanned)[:12]}。')
+    planned = {row['checkpoint'] for row in cells.values() if row['status'] == 'planned'}
+    missing = [ck for ck in points if ck_by_id[ck].get('lemma') and ck not in planned]
+    if missing:
+        raise ValueError(f'每条实测引理 CK 至少需要一个 planned 单元：{missing[:12]}。')
     return cells
 
 
@@ -656,28 +726,31 @@ class VerificationScope(NamedTuple):
     matrix: dict
 
 
-def verification_scope(workspace, dut, project):
+def verification_scope(workspace, dut, project, *, valid_lemma_ids=None):
     """Resolve a complete plan only when comparing measured evidence to planned obligations."""
-    layout, design, requirements = _design_contract(workspace, dut, project)
+    layout, design, requirements = _design_contract(workspace, dut, project, valid_lemma_ids=valid_lemma_ids)
     root = layout['root']
     plan = read_spec(root / layout['verification_spec'], 'verification', dut)
     scenarios = verification_plan(root, dut, requirements, plan=plan)
     points, _ = resolve_checkpoints(design, plan)
     matrix = matrix_cells(root, dut, scenarios, design, plan=plan)
-    return VerificationScope(layout, design, requirements, scenarios, {row['id']: row for row in points}, matrix)
+    checkpoints = {row['id']: row for row in points}
+    if missing := requirements.keys() - {row.get('requirement') for row in points}:
+        raise ValueError(f'以下功能需求缺少检查点：{sorted(missing)[:12]}。')
+    return VerificationScope(layout, design, requirements, scenarios, checkpoints, matrix)
 
 
-def _confirmed_cells(cells, requirements):
-    """A confirmed FC on either side of a planned interaction requires coverage evidence."""
+def _required_cells(cells, requirements):
+    """A planned lemma or a confirmed FC on either side requires coverage evidence."""
     for row in cells.values():
-        if row['status'] == 'planned' and any(requirements[key]['basis'] == 'confirmed'
-                                               for key in (row['requirement'], row['scenario_requirement'])):
+        if row['status'] == 'planned' and (row.get('lemma') or any(
+                requirements[key]['basis'] == 'confirmed' for key in (row['requirement'], row['scenario_requirement']))):
             yield row
 
 
 def coverage_targets(cells, requirements):
     """Return the CK links required at definition and runtime."""
-    return {row['checkpoint'] for row in _confirmed_cells(cells, requirements)}
+    return {row['checkpoint'] for row in _required_cells(cells, requirements)}
 
 
 def unmapped_hazards(cells, scenarios, checkpoints, hazard_ids):
@@ -693,7 +766,7 @@ def unmapped_hazards(cells, scenarios, checkpoints, hazard_ids):
 
 def hazard_coverage_targets(cells, requirements, scenarios, checkpoints, hazard_ids):
     """Resolve the same independent hazard obligations for declarations and actual hits."""
-    return {key for row in _confirmed_cells(cells, requirements)
+    return {key for row in _required_cells(cells, requirements)
             for key in cell_hazards(row, scenarios[row['scenario']], checkpoints[row['checkpoint']], hazard_ids)}
 
 
@@ -728,6 +801,8 @@ def contract_check_targets(design, *, requirements=None, matrix=None):
         planned_reqs = set()
         for row in matrix.values():
             if row.get("status") != "planned":
+                continue
+            if row.get('requirement') is None:
                 continue
             planned_reqs.add(row["requirement"])
             if row.get("scenario_requirement"):

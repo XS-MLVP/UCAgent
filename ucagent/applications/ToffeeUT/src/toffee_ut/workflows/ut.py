@@ -6,9 +6,8 @@ from pathlib import Path
 
 from ucagent import PluginWorkflow
 
-from ..workspace.analysis_context import build_analysis_hint, configured_analysis_sources
 from ..workspace.launch_inputs import check_main_source, configured_inputs, validate_launch_source
-from ..lemmas import build_lemma_hint
+from ..lemmas import build_lemma_hint, screening_inputs
 from ..workspace.layout import project_layout
 from ..workspace.paths import local_path
 from ..workspace.project_setup import check_layout, has_layout, inspect_inputs
@@ -48,7 +47,6 @@ def prepare_context(cfg, context):
     configured_readers(cfg)
     mode = cfg.get_value("runtime_options.ut_document_mode", "auto")
     documents, rtl_dirs = configured_inputs(cfg)
-    analysis_sources = configured_analysis_sources(cfg)
     lemma_packs = cfg.get_value("runtime_options.ut_lemma_packs", None)
     if lemma_packs is not None and (not isinstance(lemma_packs, list) or any(not isinstance(item, str) for item in lemma_packs)):
         raise ValueError("runtime_options.ut_lemma_packs must be null or a list of pack IDs")
@@ -225,34 +223,20 @@ def prepare_context(cfg, context):
                                      "conftest.py", "pytest.ini", "README.md", "workspace.json", "ucv.json", "requirements.txt"])
     cfg.freeze()
     profile_hint = "未在设计规格中声明 profile；按模块实际特征在阶段 1 补充并在必要时启用 ut_reference_model / ut_mock_components。"
-    design_file = root / inventory["design_spec"]
-    if design_file.is_file():
-        try:
-            text = design_file.read_text(encoding="utf-8")
-            if "<!-- toffee-ut:unfilled -->" not in text:
-                from ..workspace.specifications import profile_recommendations, read_spec
+    signal_text, design = screening_inputs(context['WORKSPACE'], context['DUT'], inventory)
+    if design:
+        from ..workspace.specifications import profile_recommendations
 
-                recs = profile_recommendations(read_spec(design_file, "design", context["DUT"], required=False))
-                if recs:
-                    profile_hint = " ".join(recs)
-        except (OSError, ValueError):
-            pass
-    signal_chunks = [str(context["DUT"])]
-    for rel_rtl in sorted(inventory.get("rtl", {}))[:3]:
-        rtl_file = local_path(context["WORKSPACE"], rel_rtl)
-        if rtl_file.is_file():
-            try:
-                signal_chunks.append(rtl_file.read_text(encoding="utf-8", errors="ignore")[:32768])
-            except OSError:
-                pass
+        if recs := profile_recommendations(design):
+            profile_hint = ' '.join(recs)
     lemma_hint, _loaded_packs, _suggestions = build_lemma_hint(
         lemma_packs,
         extra_paths=lemma_pack_paths,
         auto_hint=lemma_auto_hint,
-        signal_text="\n".join(signal_chunks),
+        signal_text=signal_text,
+        profile=design.get('profile'),
         layers=lemma_layers,
     )
-    analysis_hint, _analysis_entries = build_analysis_hint(context["WORKSPACE"], analysis_sources)
     return {"TB": inventory["testbench"], "DOCUMENT_MODE": inventory["document_mode"],
             "UT_NATIVE_BUILD_GUIDANCE": (
                 "已登记构建配方。调用不带参数的 BuildToffeeDUT()，由工具构建或核验复用。" if recipe else
@@ -264,6 +248,5 @@ def prepare_context(cfg, context):
             "UT_TASK_SCOPE": "本次启用的全部阶段" if selected is None else "、".join(selected),
             "UT_PROFILE_HINT": profile_hint,
             "UT_LEMMA_HINT": lemma_hint,
-            "UT_ANALYSIS_HINT": analysis_hint,
             "DESIGN_SPEC": (Path(context["OUT"]) / inventory["design_spec"]).as_posix(),
             "VERIFICATION_SPEC": (Path(context["OUT"]) / inventory["verification_spec"]).as_posix()}

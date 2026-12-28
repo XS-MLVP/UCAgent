@@ -29,9 +29,8 @@ runtime_options:
 | `ut_waveform_readers` | `{}` | [波形解码器设置](../../03_develop/10_waveform_analysis.md)。 |
 | `ut_lemma_packs` | `[]` | 显式启用的外部约束引理包 ID 列表（如 `[cache]`、`[axi4, chi]`）；留空时默认只加载内置 Tier 0 `core-rtl@0.1.0`。 |
 | `ut_lemma_pack_paths` | `null` | 未安装外部 wheel 时的本地引理包目录列表（开发调试用）；安装 `uca-lemma-soc` 等包后无需设置。 |
-| `ut_lemma_layers` | `null` | 按 `best_layer` 过滤展示的引理层级（可选子集 `ut`、`formal`、`it`、`system`、`static`）；UT 建议设为 `[ut, formal]`，其余层在提示中显式移交。 |
+| `ut_lemma_layers` | `null` | 默认保留全部层。可按 `best_layer` 选 `ut`、`formal`、`static`、`it`、`system` 的非空子集；例如 `[ut, formal, static]` 保留组合逻辑、锁存和 CDC 检查提示。 |
 | `ut_lemma_auto_hint` | `true` | 启动时扫描 DUT 名与 RTL 端口给出未加载领域引理包的建议（仅提示，不自动加载）。 |
-| `ut_analysis_sources` | `null` | 工作区相对路径列表，挂载外部只读准规格线索（如注释、断言或 1-hop 邻域切片 JSON/Markdown）；严禁直接升格为 `basis: confirmed`。 |
 
 注意，自定义 `ut_native_coverage_thresholds` 会整套替换默认阈值。比如只写 `{line: 95}` 时，分支和翻转率就不再设门槛；想同时保留三项要求，请完整写出 `{line: 95, branch: 99, toggle: 90}`，并确认仿真器实际采集了这三项指标。
 
@@ -44,25 +43,26 @@ UCAgent 内置能力插件 `lemmas`（`ucagent/plugins/Lemmas/`，可通过 `uca
 pip install uca-lemma-soc uca-lemma-riscv-spec
 ```
 
-在 `toffee-ut:ut` 中按模块选包并过滤验证层：
+在 `toffee-ut:ut` 中无需额外指定 `--plugin lemmas`。普通 FIFO、UART 先用内置包；浮点单元可选 `fpu`，缓存可选 `cache`。`uca-lemma-soc packs` 列出外部包，`uca-lemma-soc show L-FPU-NAN-SIGNZERO-01` 展示一张卡片。以单精度 ALU 为例：
 
 ```yaml
 runtime_options:
-  ut_lemma_packs: [cache]
-  ut_lemma_layers: [ut, formal]
+  ut_lemma_packs: [fpu]
+  ut_lemma_layers: [ut, formal, static]
 ```
 
 也可以通过命令行 `--override` 直接传入：
 
 ```bash
-ucagent toffee-ut /abs/workspace MyDUT --output ut_project \
-  --agent-mode single --backend opencode --no-embed-tools --use-skill --loop \
-  --override "runtime_options.ut_lemma_packs=['cache']" \
-  --override "runtime_options.ut_lemma_layers=['ut', 'formal']"
+ucagent toffee-ut "$(mktemp -d)" ALU754 --source examples/ALU754 \
+  --agent-mode single --backend opencode --no-embed-tools --use-skill --loop --exit-on-completion \
+  --override "runtime_options.ut_lemma_packs=['fpu']" \
+  --override "runtime_options.ut_lemma_layers=['ut', 'formal', 'static']"
 ```
 
-- **信任边界**：引理与 `ut_analysis_sources` 线索与功能规格正交，**不会放入 `inputs/`，也不计入 `FC/CK` 的 `confirmed` 数量**；需要官方规范原文作为 `basis: confirmed` 依据时，可用 `uca-lemma-riscv-spec path <spec_id>` 取得 PDF 路径后放入 `inputs/` 或 `ut_documents`。
-- **运行时工具与技能**：安装外部包后，其自带 `SKILL.md` 会通过 `ucagent.skill_packages` 自动挂载进 `ListSkill`；模型在流程中可调用 `UTProject(action="lemmas")` 查索引与建议、`UTProject(action="lemmas", lemma_ids=["L-..."])` 展开完整触发配方与观测点、`UTProject(action="lemmas", skill="uca-lemma-soc")` 读取扩展包技能。Design Spec 的 `lemma_dispositions` 禁止以“当前 RTL 如此”自证豁免。
+- **初筛与复查**：启动提示按 RTL 和已有 profile 推荐候选，未推荐不等于不适用；`UTProject(action="lemmas", lemma_view="candidates")` 可按最新 profile 刷新。省略 `lemma_view` 查看所选层索引。补测时用 `lemma_view="all"` 查看全部已加载层，包括 `static`，不会自动启用外部包。上例用 0.1.0 包时，`loaded_packs` 为 `core-rtl@0.1.0` 和 `fpu@0.1.0`，所选层 26 条，全量 27 条。
+- **落实验证**：用 `UTProject(action="lemmas", lemma_ids=["L-FPU-NAN-SIGNZERO-01"])` 获取激励和观察点。在 `lemma_dispositions` 记录 `APPLIES` 的依据和 `targets`，在 TestPlan 的 `checkpoints` 逐对象填 `lemma` 和 `target`，可同时引用功能需求 `requirement`。适用引理可凭同节点的失败比较和波形独立判错。`lemma_results` 汇总本轮全量证据，跨层移交不计通过。格式见运行时 `guide_doc/ut_contracts.md`。
+- **资料与技能**：正式规范可用 `uca-lemma-riscv-spec path riscv-aia` 定位并复制到任务工作区 `inputs/docs/`，或在 `ut_documents` 列全所需文档。启用 Skill 时用 `ListSkill` 查看挂载项，`UTProject(action="lemmas", skill="uca-lemma-soc")` 可直接读扩展包说明。
 - **跨工作流复用**：在 `formal`、`rtl2spec` 等其他应用中使用时，可通过 `plugin.selectors: [lemmas]` 激活 `lemmas` 能力插件，直接调用共享工具 `QueryLemmas` 并配置 `runtime_options.lemma_packs` / `lemma_layers`。
 
 ## 跟进本轮失败还是指定历史 CASE？ {#case-followup}

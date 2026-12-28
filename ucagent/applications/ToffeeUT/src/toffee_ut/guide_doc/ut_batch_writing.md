@@ -14,8 +14,8 @@
 
 | kind | updates 中的 section | 输入与记录身份 |
 |---|---|---|
-| design | requirements、behavior_groups、checkpoints（旧工程兼容）、channels、objects_state、operations、hazards、events | items 列表，按 id 更新完整记录 |
-| verification | checkpoints（新工程推荐）、scenarios | items 列表，按 id 更新完整记录 |
+| design | requirements、behavior_groups、checkpoints（旧工程兼容）、channels、objects_state、operations、hazards、events、lemma_dispositions | items 列表，按 id 更新完整记录 |
+| verification | checkpoints（含引理 CK）、scenarios | items 列表，按 id 更新完整记录 |
 | verification | behavior_matrix | items 列表，按单元 id 更新完整记录，含 scenario、checkpoint、outcome 和 status（若已声明 `design.operations`，建议一并回引 `operations: [OP-*]`） |
 | line_map | sources | items 列表，按 path 更新该文件完整 lines 数组 |
 | static_review | sources、candidates | items 列表，分别按 path、id 更新完整记录 |

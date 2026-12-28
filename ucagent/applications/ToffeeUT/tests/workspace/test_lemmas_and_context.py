@@ -1,4 +1,4 @@
-"""Tests for Tier 0/plugin constraint lemmas and quasi-spec analysis context."""
+"""Tests for built-in and optional constraint lemmas in the UT workflow."""
 
 from importlib import metadata
 import json
@@ -16,7 +16,6 @@ from toffee_ut.lemmas import (
     validate_lemma_disposition,
 )
 from toffee_ut.tools.ut_project import UTProject
-from toffee_ut.workspace.analysis_context import build_analysis_hint
 from toffee_ut.workspace.specifications import validate_design_extensions, validate_lemma_dispositions
 
 
@@ -97,8 +96,10 @@ def test_plugin_entry_point_discovery_and_no_override(tmp_path, monkeypatch):
             return lambda: override_dir
 
     monkeypatch.setattr(metadata, "entry_points", lambda group=None: [BadEP()] if group == ENTRY_POINT_GROUP else [])
+    # Discovery no longer imports an unselected provider, even one with a bad manifest.
+    assert load_selected_lemmas([])[0][0].source == 'builtin'
     with pytest.raises(ValueError, match="may not override built-in"):
-        load_selected_lemmas([])
+        load_selected_lemmas(['override'])
 
 
 def test_unknown_pack_and_duplicate_id_rejected(tmp_path):
@@ -122,29 +123,6 @@ def test_unknown_pack_and_duplicate_id_rejected(tmp_path):
 def test_validate_lemma_disposition_blocks_rtl_self_waiver(entry, expect_ok):
     errors = validate_lemma_disposition(entry)
     assert (not errors) is expect_ok, errors
-
-
-def test_analysis_context_keeps_clues_non_confirmed_and_bounded(tmp_path):
-    clue = tmp_path / "clues/sample.json"
-    clue.parent.mkdir(parents=True)
-    clue.write_text(json.dumps({
-        "trust": "quasi-spec-clue (NOT basis: confirmed)",
-        "source_commit": "0123456789abcdef0123456789abcdef01234567",
-        "comments": [{"line": 10, "text": "delay 1 cycle"}],
-        "assertions": [{"line": 20, "code": "assert(...)"}],
-        "conflicts": [],
-        "neighbors": [{"file": "UpstreamArb.scala"}],
-    }), encoding="utf-8")
-
-    hint, entries = build_analysis_hint(tmp_path, ["clues/sample.json"])
-    assert len(entries) == 1
-    assert "严禁直接作为 basis=confirmed" in hint
-    assert "commit=012345678" in hint and "comments=1" in hint and "neighbors=1" in hint
-
-    with pytest.raises(ValueError):
-        build_analysis_hint(tmp_path, ["../escape.json"])
-    with pytest.raises(ValueError, match="not found"):
-        build_analysis_hint(tmp_path, ["clues/missing.json"])
 
 
 class _FakeCfg:
@@ -183,7 +161,8 @@ def test_ut_project_lemmas_tool_progressive_disclosure(tmp_path):
     missing_unloaded = tool._run(action="lemmas", lemma_ids=["L-DEMO-CHECK-01"])
     assert missing_unloaded["ok"] is False
     assert missing_unloaded["error_code"] == "UT_LEMMA_NOT_FOUND"
-    assert missing_unloaded["unloaded_matches"] == {"L-DEMO-CHECK-01": "demo"}
+    assert 'demo' in missing_unloaded['unloaded_packs']
+    assert 'ut_lemma_packs' in missing_unloaded['next_action']
 
     wrong_action = tool._run(action="inspect", lemma_ids=["L-HS-HOLD-01"])
     assert wrong_action["ok"] is False
@@ -256,9 +235,10 @@ def test_validate_design_extensions_lemma_dispositions_backward_compatible():
 
     valid_ids = frozenset({"L-HS-HOLD-01", "L-RST-CLEAN-01"})
     good = {
+        'dut': 'Demo',
         "lemma_dispositions": [
             {"id": "L-HS-HOLD-01", "status": "WAIVED", "evidence": "Upstream spec §4.2 guarantees abort before stall release"},
-            {"id": "L-RST-CLEAN-01", "status": "APPLIES"},
+            {'id': 'L-RST-CLEAN-01', 'status': 'APPLIES', 'targets': ['Demo'], 'evidence': 'Reset clears in-flight work'},
         ]
     }
     assert validate_design_extensions(good, set(), valid_lemma_ids=valid_ids) is None
@@ -278,8 +258,9 @@ def test_validate_design_extensions_lemma_dispositions_backward_compatible():
 
     # Duplicate lemma IDs must be rejected.
     bad_dup = {
+        'dut': 'Demo',
         "lemma_dispositions": [
-            {"id": "L-HS-HOLD-01", "status": "APPLIES"},
+            {'id': 'L-HS-HOLD-01', 'status': 'APPLIES', 'targets': ['Demo'], 'evidence': 'Stalled valid must persist'},
             {"id": "L-HS-HOLD-01", "status": "NOT_APPLICABLE", "evidence": "no ready port"},
         ]
     }
@@ -292,12 +273,13 @@ def test_stage_check_context_validates_lemma_dispositions(tmp_path):
     from toffee_ut.checkers.rules import specification as spec_rules
 
     design = {
+        'dut': 'Demo',
         "behavior_groups": [{
             "id": "FG-1", "behavior": "basic", "source": "README.md",
             "responsibility": "DUT", "requirements": ["FC-1"],
         }],
         "lemma_dispositions": [
-            {"id": "L-HS-HOLD-01", "status": "APPLIES"},
+            {'id': 'L-HS-HOLD-01', 'status': 'APPLIES', 'targets': ['Demo'], 'evidence': 'Stalled valid must persist'},
             {"id": "L-RST-CLEAN-01", "status": "NOT_APPLICABLE", "evidence": "pure combinational block"},
         ],
     }
@@ -323,3 +305,92 @@ def test_stage_check_context_validates_lemma_dispositions(tmp_path):
     bad_ctx.__dict__["requirements"] = {"FC-1": {"id": "FC-1"}}
     with pytest.raises(ValueError, match="self-justify"):
         spec_rules.points(bad_ctx)
+
+
+def test_unselected_broken_provider_does_not_block_lookup_or_scan_cards(tmp_path, monkeypatch):
+    """A missing optional payload must affect only a task selecting that provider."""
+    root = _write_fake_pack(tmp_path, 'partial', 'L-PARTIAL-01', hints=['Sample'])
+    (root / 'lemmas.yaml').unlink()
+    calls = []
+
+    class Partial:
+        """Expose metadata for an incompletely installed optional package."""
+        name = 'partial'
+
+        def load(self):
+            """Record provider resolution independently of the broken card payload."""
+            calls.append(self.name)
+            return root
+
+    monkeypatch.setattr(metadata, 'entry_points', lambda group: [Partial()] if group == ENTRY_POINT_GROUP else [])
+    tool = UTProject(workspace=str(tmp_path), project='ut_project', dut='Sample', cfg=_FakeCfg({}))
+    assert tool._run(action='lemmas', lemma_ids=['L-HS-HOLD-01'])['ok']
+    assert tool._run(action='lemmas', lemma_ids=['L-NOT-FOUND'])['unloaded_packs'] == ['partial']
+    build_lemma_hint([], auto_hint=False)
+    assert not calls
+    assert tool._run(action='lemmas')['suggestions'][0]['pack_id'] == 'partial'
+    with pytest.raises(ValueError, match='partial.*lemmas_file'):
+        load_selected_lemmas(['partial'])
+
+
+def test_local_pack_refreshes_both_files_and_preserves_task_isolation(tmp_path, monkeypatch):
+    """Cached metadata/cards must track edits and cannot confer a selection on the next task."""
+    root = _write_fake_pack(tmp_path, 'local', 'L-LOCAL-01')
+    files = []
+    original = Path.read_text
+
+    def track(path, *args, **kwargs):
+        """Observe disk reads of the local YAML pair only."""
+        if path.parent == root:
+            files.append(path.name)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'read_text', track)
+    for _ in range(2):
+        assert load_selected_lemmas(['local'], extra_paths=[root])[0][1].lemmas[0].id == 'L-LOCAL-01'
+    assert files == ['manifest.yaml', 'lemmas.yaml']
+    assert 'local' not in load_selected_lemmas([])[1]
+    cards = root / 'lemmas.yaml'
+    cards.write_text(original(cards).replace('L-LOCAL-01', 'L-LOCAL-02'))
+    assert load_selected_lemmas(['local'], extra_paths=[root])[0][1].lemmas[0].id == 'L-LOCAL-02'
+    manifest = root / 'manifest.yaml'
+    manifest.write_text(original(manifest).replace('Fake local', 'Updated local'))
+    assert load_selected_lemmas(['local'], extra_paths=[root])[0][1].manifest.title == 'Updated local'
+
+
+@pytest.mark.parametrize('skills', [False, True])
+def test_candidates_and_coverage_recheck_use_discovered_rtl_and_current_profile(tmp_path, skills):
+    """A shortlist is never an exclusion, even when the initial layer filter hides static cards."""
+    from ucagent.core.tools.uctool import to_mcp_tool
+
+    folder = tmp_path / 'Demo/rtl'
+    folder.mkdir(parents=True)
+    (folder / 'Demo.v').write_text('module Demo(input clk, input fifoPush, input fpu_valid); // error\n'
+                                  'always_comb case (clk) default: first = 1; endcase endmodule\n')
+    pack = _write_fake_pack(tmp_path, 'extra', 'L-EXTRA-CHECK', hints=['fpu_valid'])
+    cfg = _FakeCfg({'runtime_options.ut_lemma_pack_paths':[str(pack)], 'skill.use_skill':skills,
+                    'runtime_options.ut_lemma_layers':['ut', 'formal']})
+    tool = UTProject(workspace=str(tmp_path), project='ut_project', dut='Demo', cfg=cfg)
+    assert 'lemma_view' in to_mcp_tool(tool).parameters['properties']
+    shortlist = tool._run(action='lemmas', lemma_view='candidates')
+    assert 'L-QUEUE-CONS-01' in shortlist['lemma_ids'] and 'L-ISO-KILL-01' not in shortlist['lemma_ids']
+    assert not {'L-ERR-STICKY-01', 'L-RST-CLEAN-01', 'L-ISO-DISABLE-01'}.intersection(shortlist['lemma_ids'])
+    assert any(s['pack_id'] == 'extra' for s in shortlist['suggestions'])
+    assert 'L-FSM-SAFE-RECOV-01' not in shortlist['lemma_ids']
+    design = tmp_path / 'ut_project/docs/spec/design/Demo.md'
+    design.parent.mkdir(parents=True)
+    design.write_text('```yaml\nkind: design\ndut: Demo\nprofile: {flush_redirect: true}\n```\n')
+    assert 'L-ISO-KILL-01' in tool._run(action='lemmas', lemma_view='candidates')['lemma_ids']
+    full = tool._run(action='lemmas', lemma_view='all')
+    assert len(full['lemma_ids']) == 21 and 'L-FSM-SAFE-RECOV-01' in full['lemma_ids']
+    assert 'L-EXTRA-CHECK' not in full['lemma_ids']
+    assert not tool._run(action='inspect', lemma_view='all')['ok']
+    assert not tool._run(action='lemmas', lemma_view='all', lemma_ids=['L-ISO-KILL-01'])['ok']
+
+
+def test_four_state_shortlist_uses_control_outputs_and_state_profile():
+    """Control-state leakage needs review even without a ready/valid interface or an explicit X literal."""
+    card = 'L-RTL-XPROP-CTRL-01'
+    assert card in build_lemma_hint([], signal_text='output wire tx_busy;', auto_hint=False)[0]
+    assert card in build_lemma_hint([], signal_text='Block', profile={'stateful': True}, auto_hint=False)[0]
+    assert card not in build_lemma_hint([], signal_text='Block', profile={'stateful': False}, auto_hint=False)[0]

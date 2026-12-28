@@ -107,9 +107,7 @@ def static(ctx):
 
 
 def static_validation(ctx):
-    """Require a written disposition for every candidate. An RTL claim also needs checked evidence
-    for a confirmed requirement and a waveform for each failing node in the cited DUT run.
-    """
+    """Require a disposition and, for RTL claims, a verified rule and per-node DUT waveforms."""
     review, failure = _StaticReview.read(ctx)
     if failure:
         return failure
@@ -143,11 +141,12 @@ def static_validation(ctx):
     if refutations:
         from ...verification_report.summary import unverified_refutations
 
-        missing = unverified_refutations(ctx.workspace, ctx.dut, ctx.project, refutations, ctx.requirements, ctx.scenarios)
+        missing = unverified_refutations(ctx.workspace, ctx.dut, ctx.project, refutations, ctx.requirements, ctx.scenarios,
+                                        lemma_catalog=ctx.lemma_catalog)
         if missing:
             return ctx.failure(
                 'UT_STATIC_REFUTATION_MISSING', f'候选 {missing[:12]} 缺少可核对的运行反证。',
-                '按 guide_doc/ut_static_review.md 填写已确认的 requirement、可区分假设的 active scenario、当前有效的 '
+                '按 guide_doc/ut_static_review.md 填写已确认的 requirement 或实测通过的引理 checkpoint、可区分假设的 active scenario、当前有效的 '
                 'run 和执行此场景的原生 PASS 用例 nodeids；在 evidence 中说明实际观察和独立比较。反证不足时保留 '
                 'unconfirmed，说明原因与下一实验。然后重新 Check。',
                 artifact=review_rel, observed={'candidates': missing[:12], 'total': len(missing)})
@@ -155,7 +154,8 @@ def static_validation(ctx):
     if not rtl_claims:
         return review.success(ctx)
     from ...simulation.pytest_runner import archived_run
-    from ...simulation.waveform import validate_waveform_evidence
+    from ...failure_review.report_index import validate_rtl_issue
+    from ...lemmas import verified_cards
 
     if any(not row.get('nodeids') for row in rtl_claims):
         return ctx.failure(
@@ -171,16 +171,17 @@ def static_validation(ctx):
         run = row.get('run')
         if run not in runs:
             runs[run] = archived_run(ctx.workspace, ctx.project, run)
+            verified_cards(ctx.design, runs[run]['record'], ctx.lemma_catalog)
         checked = runs[run]
         requirement = row.get('requirement')
-        if (checked['record']['dut'] != ctx.dut or requirement not in ctx.requirements
-                or ctx.requirements[requirement]['basis'] != 'confirmed'
+        if (checked['record']['dut'] != ctx.dut or ('checkpoint' not in row and
+                ctx.requirements.get(requirement, {}).get('basis') != 'confirmed')
                 or any(checked['cases']['cases'].get(node, {}).get('status') != 'FAIL' for node in nodes)):
             return ctx.failure(
                 "UT_STATIC_RTL_EVIDENCE_MISSING",
-                f"标记为 rtl 的候选 {row.get('id')} 缺少已确认要求，或它引用的运行、nodeid 不在当前回执中"
+                f"标记为 rtl 的候选 {row.get('id')} 缺少已确认要求或引理 CK，或它引用的运行、nodeid 不在当前回执中"
                 "真实 FAIL；这样的归因无法对应到本次运行的证据。",
-                "改用已确认的要求，并在当前运行中列出确实 FAIL 的节点，再为每个节点提供 "
+                "引用已确认的要求或实测失败的引理 CK，并在当前运行中列出确实 FAIL 的节点，再为每个节点提供 "
                 "guide_doc/ut_waveform.md 要求的证据。", artifact=review_rel, observed={'candidate': row.get('id')})
-        validate_waveform_evidence(ctx.workspace, ctx.project, ctx.dut, checked, nodes, row.get('waveform_evidence'))
+        validate_rtl_issue(ctx.workspace, ctx.dut, ctx.project, checked, ctx.requirements, row, review_rel)
     return review.success(ctx)

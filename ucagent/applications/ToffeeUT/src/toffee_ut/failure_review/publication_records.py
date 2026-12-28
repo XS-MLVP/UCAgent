@@ -273,6 +273,11 @@ def read_publication(workspace, project, original, row, node, action):
         phases[phase]['failure'] = diagnostic
     if not text.startswith(case_result(execution['run'], node, execution['seed'], status, phases) + '\n'):
         raise PublicationEvidenceError(error)
+    if row.get('rtl_lemma') and (action == 'fix' or decision.get('same_failure')):
+        cells = row['rtl_lemma'].get('cells')
+        if (not cells or not isinstance(cells, list) or not all(isinstance(c, str) for c in cells)
+                or execution.get('lemma_comparisons', {}).get(node) != dict.fromkeys(cells, status)):
+            raise PublicationEvidenceError(f'{row["path"]}：{node} 缺少原引理 CK 的同一矩阵项比较。')
     if action == 'reproduce':
         if (decision.keys() != CONFIRMED_RTL_DECISION.keys() or decision.get('verdict') not in ('verification', 'inconclusive', 'rtl')
                 or type(decision.get('same_failure')) is not bool
@@ -281,12 +286,21 @@ def read_publication(workspace, project, original, row, node, action):
             raise PublicationEvidenceError(error)
         if decision['verdict'] == 'rtl':
             basis = execution.get('rtl_basis')
-            if (not isinstance(basis, dict) or not all(isinstance(basis.get(key), str) and basis[key].strip()
-                    for key in ('requirement', 'source', 'sha256', 'wave_run'))
-                    or original['source_after'].get('workspace:' + basis['source']) != basis['sha256']
-                    or basis['wave_run'] not in (original['run'], execution['run'])
-                    or (basis['wave_run'] == original['run'] and
-                        (row.get('classification') != 'rtl' or row.get('requirement') != basis['requirement']))):
+            if not isinstance(basis, dict) or not all(isinstance(basis.get(key), str) and basis[key].strip()
+                    for key in ('source', 'sha256', 'wave_run')) or basis['wave_run'] not in (original['run'], execution['run']):
+                raise PublicationEvidenceError(f'{row["path"]}：{node} 的复核缺少判据来源或波形运行。')
+            if 'checkpoint' in basis:
+                rule = original.get('lemma_cards', {}).get(basis.get('lemma'))
+                valid = (rule and rule['sha256'] == basis.get('card_sha256') and row.get('classification') == 'rtl'
+                         and row.get('checkpoint') == basis['checkpoint'] and basis['checkpoint']
+                         and row.get('rtl_lemma') == {k: v for k, v in basis.items() if k not in ('sha256', 'wave_run')}
+                         and original['source_after'].get(basis['source']) == basis['sha256'])
+            else:
+                valid = (isinstance(basis.get('requirement'), str) and basis['requirement'].strip()
+                         and original['source_after'].get('workspace:' + basis['source']) == basis['sha256']
+                         and (basis['wave_run'] != original['run'] or
+                              (row.get('classification') == 'rtl' and row.get('requirement') == basis['requirement'])))
+            if not valid:
                 raise PublicationEvidenceError(f'{row["path"]}：{node} 的复核缺少与原始输入和运行一致的独立规格或波形依据，不能试修。')
     elif (decision.keys() != {'outcome', 'scope', 'expected'} or not isinstance(execution.get('build'), dict)
           or execution['build'].get('returncode') != 0 or status not in ('PASS', 'FAIL') or decision.get('outcome') != case_fix_outcome(status)

@@ -71,9 +71,12 @@ def targeted_conflicts(workspace, dut, project, checked):
     return sorted(conflicts, key=lambda row: (row["nodeid"], row["run"]))
 
 
-def unverified_refutations(workspace, dut, project, candidates, requirements, scenarios):
+def unverified_refutations(workspace, dut, project, candidates, requirements, scenarios, *, lemma_catalog=None):
     """Require a comparison and a current native PASS for the specific discriminating scenario."""
+    from ..lemmas import verified_cards
+
     runs, missing = {}, []
+    scope = None
     wrapper = selected_wrapper(project_layout(workspace, dut, project))
     for row in candidates:
         run, nodes, requirement = row.get('run'), row.get('nodeids'), row.get('requirement')
@@ -82,11 +85,20 @@ def unverified_refutations(workspace, dut, project, candidates, requirements, sc
         words = set(re.findall(r'[^\W_]+', evidence.casefold())) if isinstance(evidence, str) else set()
         if (not words.difference({'ok', 'pass', 'passed', 'fail', 'failed', 'ruled', 'out', 'success',
                                   '通过', '失败', '成功', '已通过', '已排除', '测试通过', '验证通过'})
-                or not isinstance(requirement, str) or requirements.get(requirement, {}).get('basis') != 'confirmed'
                 or not isinstance(scenario, str) or scenarios.get(scenario, {}).get('status') != 'active'
-                or scenarios[scenario]['requirement'] != requirement
+                or ('requirement' in row) == ('checkpoint' in row)
                 or not isinstance(run, str) or not isinstance(nodes, list) or not nodes
                 or not all(isinstance(node, str) for node in nodes) or len(set(nodes)) != len(nodes)):
+            missing.append(row.get('id'))
+            continue
+        if 'checkpoint' in row:
+            scope = scope or verification_scope(workspace, dut, project, valid_lemma_ids=lemma_catalog)
+            key = row['checkpoint']
+            if not isinstance(key, str) or not scope.checkpoints.get(key, {}).get('lemma'):
+                missing.append(row.get('id'))
+                continue
+        elif (not isinstance(requirement, str) or requirements.get(requirement, {}).get('basis') != 'confirmed'
+              or scenarios[scenario].get('requirement') != requirement):
             missing.append(row.get('id'))
             continue
         # A targeted experiment is valid too, provided its recorded inputs are still current.
@@ -100,12 +112,19 @@ def unverified_refutations(workspace, dut, project, candidates, requirements, sc
             missing.append(row.get('id'))
             continue
         builds = native_build_records(checked['manifest'])
+        if 'checkpoint' in row:
+            verified_cards(scope.design, checked['record'], lemma_catalog)
         for node in nodes:
             case = checked['cases']['cases'].get(node)
             if (not case or case['selftest'] or case['status'] != 'PASS'
                     or scenario not in case['scenarios']
                     or not any(matches_native_build(identity, build, wrapper)
                                for identity in case['native_duts'] for build in builds)):
+                missing.append(row.get('id'))
+                break
+            if 'checkpoint' in row and not any(
+                    scope.matrix[cell]['scenario'] == scenario and scope.matrix[cell]['checkpoint'] == key
+                    for cell in compared_cells(scope.matrix, case)):
                 missing.append(row.get('id'))
                 break
         else:
@@ -117,12 +136,15 @@ def unverified_refutations(workspace, dut, project, candidates, requirements, sc
 
 
 def delivery_data(workspace, dut, project, *, line_coverage_required=None, thresholds=None, seed=None,
-                  documents=None, rtl_dirs=None, document_mode=None):
+                  documents=None, rtl_dirs=None, document_mode=None, lemma_catalog=None):
     """Compute verdict, unproved scope and classified failures without changing raw results."""
-    scope = verification_scope(workspace, dut, project)
+    from ..lemmas import verified_cards
+
+    scope = verification_scope(workspace, dut, project, valid_lemma_ids=lemma_catalog)
     layout, design, requirements, scenarios, ck_by_id, matrix = scope
     root = layout['root']
     checked = current_run(workspace, project, dut, full=True, seed=seed)
+    cards = verified_cards(design, checked['record'], lemma_catalog)
     cases = checked["cases"]["cases"]
     functional = {node: row for node, row in cases.items() if not row["selftest"]}
     problems, missing = [], []
@@ -165,7 +187,8 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
         # A static RTL claim alone cannot establish a current measured failure or a clean result.
         candidates = static_review.get('candidates', [])
         refutations = [row for row in candidates if row.get('status') == 'ruled-out']
-        unresolved = unverified_refutations(workspace, dut, project, refutations, requirements, scenarios) if refutations else []
+        unresolved = unverified_refutations(workspace, dut, project, refutations, requirements, scenarios,
+                                            lemma_catalog=lemma_catalog) if refutations else []
         excluded.extend(f"static:{row.get('id')}" for row in candidates
                         if row.get('status') != 'ruled-out' or row.get('id') in unresolved)
     else:
@@ -199,8 +222,15 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
     if specification_issues:
         problems.extend(dict.fromkeys(issue['error_code'] for issue in specification_issues))
     hazard_defs = design.get("hazards") if isinstance(design.get("hazards"), list) else []
-    checkpoints = {point['id']: {'requirement': point['requirement'], 'comparison': point['comparison'],
-                                 'cells': [], 'coverage': []} for point in ck_by_id.values()}
+    checkpoints = {}
+    for key, point in ck_by_id.items():
+        entry = checkpoints[key] = {'requirement': point.get('requirement'), 'group': None,
+                                    'comparison': point.get('comparison'), 'cells': [], 'coverage': []}
+        if 'lemma' in point:
+            entry.update(lemma=point['lemma'], target=point['target'])
+        if point.get('status') == 'deferred':
+            entry.update(status='DEFERRED', layer=point['layer'], reason=point['reason'], planned=0,
+                         compared=0, results={}, cases=[], unmapped_failures=[])
     for row in matrix.values():
         row['comparisons'] = {}
         point = checkpoints[row['checkpoint']]
@@ -299,6 +329,8 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
             entry['scenarios'] += 1
     totals = Counter()
     for key, point in checkpoints.items():
+        if point.get('status') == 'DEFERRED':
+            continue
         rows = [matrix[cell] for cell in point['cells']]
         planned = [row for row in rows if row['status'] == 'planned']
         review_nodes = sorted({node for row in planned for node in unmapped.get(row['scenario'], ())})
@@ -315,10 +347,12 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
             verdict = 'FAIL'
         elif all(row['status'] in {'na', 'out-of-domain'} for row in rows):
             verdict = 'EXCLUDED'
-        elif (None in invalid_sources or point['requirement'] in invalid_sources
-              or any(row['scenario_requirement'] in invalid_sources for row in planned)):
+        elif point.get('lemma') and results['MISSING']:
+            verdict = 'MISSING'
+        elif not point.get('lemma') and (None in invalid_sources or point['requirement'] in invalid_sources
+                                         or any(row['scenario_requirement'] in invalid_sources for row in planned)):
             verdict = 'INCOMPLETE'
-        elif requirements[point['requirement']]['basis'] != 'confirmed' or results['UNCERTAIN']:
+        elif results['UNCERTAIN'] or (not point.get('lemma') and requirements[point['requirement']]['basis'] != 'confirmed'):
             verdict = 'UNCERTAIN'
         elif (review_nodes or results['MISSING'] or any(row['status'] == 'gap' for row in rows) or key in missing_coverage
               or any(cell_hazards(row, scenarios[row['scenario']], ck_by_id[key], missing_hazards) for row in planned)):
@@ -329,9 +363,27 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
                         if result == 'FAIL' and node in reports}
         point.update(status=verdict, planned=len(planned), compared=len(planned) - results['MISSING'],
                      results=dict(results), cases=sorted(failed_cases), unmapped_failures=review_nodes)
+    # Reuse only checks credited by the current full run. A disposition is never a result.
+    lemma_results = {}
+    for row in design.get('lemma_dispositions') or ():
+        key = row['id']
+        result = lemma_results[key] = {'disposition': row['status'], 'evidence': row.get('evidence')}
+        if row['status'] != 'APPLIES':
+            result['status'] = row['status']
+            continue
+        linked = {ck: point for ck, point in checkpoints.items() if point.get('lemma') == key}
+        states = {ck: point['status'] for ck, point in linked.items()}
+        nodes = {n for point in linked.values() for cell in point['cells'] for n in matrix[cell]['comparisons']}
+        result.update(card=cards[key], checkpoints=states, nodeids=sorted(nodes),
+                      targets={target: [ck for ck in linked if linked[ck]['target'] == target] for target in row['targets']},
+                      cases=sorted({case for point in linked.values() for case in point['cases']}),
+                      status=next((s for s in ('FAIL', 'MISSING', 'INCOMPLETE', 'UNCERTAIN', 'DEFERRED')
+                                   if s in states.values()), 'PASS'))
     count = sum(totals.values())
     compared = count - totals['MISSING']
     progress = {'groups': len(design['behavior_groups']), 'functions': len(requirements), 'checkpoints': len(checkpoints),
+                'lemma_instances': sum('lemma' in p for p in checkpoints.values()),
+                'lemma_results': dict(Counter(r['status'] for r in lemma_results.values())),
                 'checkpoint_results': dict(Counter(p['status'] for p in checkpoints.values())),
                 'planned': count, 'compared': compared, 'cell_results': dict(totals),
                 'percent': round(100 * compared / count, 2) if count else None}
@@ -340,6 +392,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
     if failures or any(gap['status'] == 'FAIL' for gap in contract_check_gaps):
         status = "FAIL"
     elif (problems or missing or unproved or excluded or matrix_gaps or contract_check_gaps or conflicts or issue_problems
+          or any(r['disposition'] == 'APPLIES' and r['status'] != 'PASS' for r in lemma_results.values())
           or not functional_coverage["covered"]
           or any(outcomes[key] for key in ("UNCERTAIN", "SKIP", "XFAIL"))):
         status = "INCOMPLETE"
@@ -401,6 +454,7 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
             "tier_summary": tier_summary,
             "operation_summary": operation_summary,
             "hazard_summary": hazard_summary,
+            "lemma_results": lemma_results,
              "contract_checks": contract_results,
              "contract_check_gaps": contract_check_gaps,
              "weak_assertions": weak_blocking,
@@ -425,10 +479,11 @@ def delivery_data(workspace, dut, project, *, line_coverage_required=None, thres
 
 
 def summarize(workspace, dut, project, *, line_coverage_required=None, thresholds=None, seed=None,
-              documents=None, rtl_dirs=None, document_mode=None):
+              documents=None, rtl_dirs=None, document_mode=None, lemma_catalog=None):
     """Publish the full machine projection and update only the owned block in the human report."""
     data = delivery_data(workspace, dut, project, line_coverage_required=line_coverage_required,
-                         thresholds=thresholds, seed=seed, documents=documents, rtl_dirs=rtl_dirs, document_mode=document_mode)
+                         thresholds=thresholds, seed=seed, documents=documents, rtl_dirs=rtl_dirs, document_mode=document_mode,
+                         lemma_catalog=lemma_catalog)
     path = local_path(workspace, (Path(project) / "docs/Report.md").as_posix())
     machine = local_path(workspace, (Path(project) / SUMMARY_JSON).as_posix())
     block = render_summary(data).encode("utf-8")

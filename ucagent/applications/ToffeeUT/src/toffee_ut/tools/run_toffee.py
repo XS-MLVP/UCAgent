@@ -114,6 +114,12 @@ class RunToffee(ManagerTool):
                 return {"ok": False, "error_code": "UT_INPUT_SELECTION_CHANGED", "error": str(error)[:2000],
                         "next_action": "核对输入，调用 UTProject(action='inspect') 重新盘点并复审受影响的内容。"}
             runtime = load_runtime_config(self.workspace)
+            from ..lemmas import lemma_catalog
+
+            catalog = None
+            selected = cfg.get_value('runtime_options.ut_lemma_packs', None)
+            if selected:
+                catalog = lemma_catalog(selected, cfg.get_value('runtime_options.ut_lemma_pack_paths', None))
             with ExitStack() as stack:
                 if full:
                     lock = direct_path(local_path(root, f"results/{self.dut}-coverage.lock"))
@@ -128,6 +134,10 @@ class RunToffee(ManagerTool):
                     try:
                         checked = current_run(self.workspace, self.project, self.dut, full=True, seed=requested_seed)
                         record = checked["record"]
+                        if rules := record.get('lemma_cards'):
+                            catalog = catalog or lemma_catalog()
+                            if any(catalog.get(key) != card for key, card in rules.items()):
+                                raise RunNotApplicable('The selected lemma rules changed')
                         missing = []
                         if simulator is not None:
                             wrapper = selected_wrapper(layout)
@@ -182,7 +192,7 @@ class RunToffee(ManagerTool):
                                    workers=cfg.get_value("runtime_options.ut_workers", 1),
                                    timeout=args.timeout or cfg.get_value("runtime_options.ut_timeout", 1200),
                                    seed=requested_seed, waveforms=args.waveforms, line_coverage_required=line_required,
-                                   simulator=simulator, build_options=build_options,
+                                   simulator=simulator, build_options=build_options, lemma_catalog=catalog,
                                    coverage_batch=args.coverage_batch,
                                    thresholds=thresholds,
                                    python_paths=[runtime["ucagent_python_path"], *runtime.get("plugin_python_paths", [])],

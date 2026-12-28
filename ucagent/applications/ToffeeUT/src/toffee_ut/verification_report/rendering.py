@@ -221,10 +221,10 @@ def render_summary(data):
                   f"（{_text(progress['checkpoint_results'])}）。", '',
                   f"**已比较：{progress['compared']} / {progress['planned']} 个计划项（{percent}）** · "
                   f"{_text(progress['cell_results'])}。每个矩阵项只计一次，失败项仍计入。", '',
-                  '| FG | FC | CK | 检查内容 | 已比较 / 计划 | 结果 | Toffee 覆盖 | 失败 CASE |',
+                  '| FG | FC / 引理对象 | CK | 检查内容 | 已比较 / 计划 | 结果 | Toffee 覆盖 | 失败 CASE |',
                   '|---|---|---|---|---:|---|---|---|'])
     details = []
-    for key, point in sorted(data['checkpoints'].items(), key=lambda p: (p[1]['group'], p[1]['requirement'], p[0])):
+    for key, point in sorted(data['checkpoints'].items(), key=lambda p: (p[1]['group'] or '', p[1]['requirement'] or '', p[0])):
         links = []
         for item in point['coverage']:
             label = f"{item['instance']} / {item['item']}"
@@ -238,8 +238,12 @@ def render_summary(data):
             review = '复核同场景中未归入失败矩阵项的失败用例：' + case_refs(point['unmapped_failures'])
             related = f'{related}；{review}' if related else review
         ratio = f"{point['compared']} / {point['planned']}" if point['planned'] else '—'
-        lines.append('| ' + ' | '.join((_text(point['group']), _text(point['requirement']), _text(key),
-                     _excerpt(point['comparison'], 160), ratio, point['status'], ', '.join(links) or '—',
+        basis = [point['requirement']] if point['requirement'] else []
+        if point.get('lemma'):
+            basis.append(f"{point['lemma']} @ {point['target']}")
+        description = point['comparison'] or f"{point['layer']}: {point['reason']}"
+        lines.append('| ' + ' | '.join((_text(point['group'] or '—'), _text(basis), _text(key),
+                      _excerpt(description, 160), ratio, point['status'], ', '.join(links) or '—',
                      related or '—')) + ' |')
         details.extend(['', f"<details><summary>{_text(key)} · {_text(point['results'])}</summary>", '',
                         '| 场景 | 矩阵项 | 检查内容 | 计划状态 | 比较结果 |', '|---|---|---|---|---|'])
@@ -325,12 +329,26 @@ def render_summary(data):
             nodes = case_refs(sorted(entry["results"])) if entry.get("results") else "—"
             required = "是" if entry.get("required") else "否"
             lines.append(f"| {_text(key)} | {_text(entry['kind'])} | {required} | {_text(entry['status'])} | {nodes} |")
+    lemmas = data.get('lemma_results', {})
+    if lemmas:
+        lines.extend(['', '### 约束引理核验', '', '| 引理 | 处置 | 本轮结果 | 目标或移交原因 | 节点 | 失败 CASE |',
+                      '|---|---|---|---|---|---|'])
+        for key, result in sorted(lemmas.items()):
+            detail = result.get('evidence') or '—'
+            if card := result.get('card'):
+                key = f"{key}@{card['version']} ({card['pack']}@{card['pack_version']})"
+                detail = {target: {ck: result['checkpoints'][ck] for ck in ids}
+                          for target, ids in result['targets'].items()}
+            nodes = case_refs(result['nodeids']) if result.get('nodeids') else '—'
+            related = ', '.join(report_link(data, reports[c], c) for c in result.get('cases', ()))
+            lines.append(f"| {_text(key)} | {result['disposition']} | {result['status']} | {_text(detail)} | {nodes} | {related or '—'} |")
     matrix_gaps = data.get("matrix_gaps", [])
     if matrix_gaps:
         lines.append("- 必须比较但仍缺失的矩阵项：" + _text(matrix_gaps))
     if data["unregistered_cases"]:
         lines.append("- 缺少原生 DUT 登记的用例：" + case_refs(data["unregistered_cases"]))
-    if not gaps and not matrix_gaps and not data["unregistered_cases"]:
+    if (not gaps and not matrix_gaps and not data["unregistered_cases"]
+            and not any(v['disposition'] == 'APPLIES' and v['status'] != 'PASS' for v in lemmas.values())):
         lines.append("未发现未覆盖场景、未解决的范围问题或登记问题。")
     native = data["native_coverage"]
     score = f"{coverage['coverage']:.2f}%" if coverage.get('coverage') is not None else '—'
@@ -361,13 +379,18 @@ def render_summary(data):
                   "|---|---|---|---|---|---|"])
     for scenario, contract in sorted(contracts["scenarios"].items()):
         observed = data["scenarios"][scenario]
-        requirement = contracts["requirements"][contract["requirement"]]
+        requirement = contracts['requirements'].get(contract.get('requirement'))
         scope = _text(contract["status"])
         if contract.get("reason"):
             scope += " / " + _text(contract["reason"])
-        basis = requirement["basis"] + (f" / {requirement['epistemic']}" if requirement.get("epistemic") else "")
-        lines.append("| " + " | ".join((_text(scenario), _text(contract["requirement"]) + " / "
-                     + _text(basis), report_link(data, requirement["source"], workspace=True), scope,
+        if requirement:
+            basis = requirement['basis'] + (f" / {requirement['epistemic']}" if requirement.get('epistemic') else '')
+            subject, source = contract['requirement'], report_link(data, requirement['source'], workspace=True)
+        else:
+            subject = contract['checkpoint']
+            point = data['checkpoints'][subject]
+            basis, source = point['lemma'], _text(point['target'])
+        lines.append("| " + " | ".join((_text(scenario), _text(subject) + " / " + _text(basis), source, scope,
                      case_refs(observed["nodeids"]) if observed["nodeids"] else "没有记录到匹配的 call 阶段候选用例",
                      _text(observed["outcomes"]))) + " |")
     lines.extend(["", "### Bug 与逐例问题记录", "",
@@ -380,7 +403,7 @@ def render_summary(data):
             identity = " / ".join(value for value in (issue.get("bug"), issue.get("case")) if value) or "—"
             lines.append("| " + " | ".join((report_link(data, issue["path"]), _text(identity),
                          _text(issue["classification"]), _text(issue["state"]),
-                         _text(issue.get("requirement")), case_refs(issue["nodeids"]))) + " |")
+                         _text(issue.get('checkpoint') or issue.get('requirement')), case_refs(issue["nodeids"]))) + " |")
     if issue_problems:
         lines.extend(["", "失败用例的问题报告诊断（分诊与交付验收仍受阻）：", ""])
         lines.extend("- " + _text(problem) for problem in issue_problems)
