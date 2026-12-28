@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import re
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import yaml
@@ -433,10 +434,9 @@ def _validate_optional_links(row, label, requirements, design):
         _validate_id_list(row, label, field, allowed)
 
 
-def contracts(workspace, dut, project):
-    """Validate requirement/scenario identities and require reasons for excluded work."""
+def _design_contract(workspace, dut, project):
+    """Read the design and validate requirement identities, sources and extensions together."""
     layout = project_layout(workspace, dut, project)
-    root = layout["root"]
     path = local_path(workspace, (Path(project) / layout["design_spec"]).as_posix())
     if "<!-- toffee-ut:unfilled -->" in path.read_text():
         raise ValueError("设计契约仍是未填充的骨架（<!-- toffee-ut:unfilled -->），要求与依据尚未确定；"
@@ -495,13 +495,20 @@ def contracts(workspace, dut, project):
         _validate_requirement_epistemic(row)
         requirements[row["id"]] = row
     validate_design_extensions(design, requirements)
-    return root, requirements
+    return layout, design, requirements
 
 
-def verification_plan(root, dut, requirements):
+def contracts(workspace, dut, project):
+    """Return the project root and requirements without requiring a verification plan."""
+    layout, _, requirements = _design_contract(workspace, dut, project)
+    return layout['root'], requirements
+
+
+def verification_plan(root, dut, requirements, *, plan=None):
     """Validate scenario obligations without mistaking planned tags for executed coverage."""
-    layout = project_layout(root, dut, ".")
-    plan = read_spec(root / layout["verification_spec"], "verification", dut)
+    if plan is None:
+        layout = project_layout(root, dut, ".")
+        plan = read_spec(root / layout["verification_spec"], "verification", dut)
     if not isinstance(plan.get("scenarios"), list) or not plan["scenarios"]:
         raise ValueError(f"验证规格必须写明 DUT 为 {dut}，并包含至少一条 scenarios，当前不符合；"
                          "没有可核对的场景，后续无法判断哪些必测情况已被安排。")
@@ -539,8 +546,8 @@ def verification_plan(root, dut, requirements):
 
 def matrix_cells(root, dut, scenarios, design, *, plan=None):
     """Resolve each stable matrix ID to one FG/FC/CK path, never by parsing a scenario name."""
-    layout = project_layout(root, dut, '.')
     if plan is None:
+        layout = project_layout(root, dut, '.')
         plan = read_spec(root / layout['verification_spec'], 'verification', dut)
     groups, points, group_ids = {}, {}, set()
     req_ids = {row["id"] for row in design.get("requirements", ())}
@@ -607,6 +614,28 @@ def matrix_cells(root, dut, scenarios, design, *, plan=None):
     if unplanned:
         raise ValueError(f'active 场景需要 planned 单元或明确的 gap：{sorted(unplanned)[:12]}。')
     return cells
+
+
+class VerificationScope(NamedTuple):
+    """The validated obligations shared by live coverage queries and the delivery report."""
+
+    layout: dict
+    design: dict
+    requirements: dict
+    scenarios: dict
+    checkpoints: dict
+    matrix: dict
+
+
+def verification_scope(workspace, dut, project):
+    """Resolve a complete plan only when comparing measured evidence to planned obligations."""
+    layout, design, requirements = _design_contract(workspace, dut, project)
+    root = layout['root']
+    plan = read_spec(root / layout['verification_spec'], 'verification', dut)
+    scenarios = verification_plan(root, dut, requirements, plan=plan)
+    points, _ = resolve_checkpoints(design, plan)
+    matrix = matrix_cells(root, dut, scenarios, design, plan=plan)
+    return VerificationScope(layout, design, requirements, scenarios, {row['id']: row for row in points}, matrix)
 
 
 def _confirmed_cells(cells, requirements):

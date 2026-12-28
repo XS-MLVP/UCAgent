@@ -401,6 +401,22 @@ def test_full_transition_preserves_gaps_until_actual_final_acceptance(project, l
     assert checker.do_check()[0] and checker.do_check(is_complete=True)[0]
 
 
+def test_full_rechecks_weak_pass_before_reusing_evidence(project, launch_gate, native_execution):
+    """An applicable receipt can still predate the assertion checks; rerun it instead of returning PASS."""
+    tool, calls, _, source, _ = launch_gate
+    source.write_text('def test_value(ut_check):\n    observed = int("42")\n    reference = observed\n'
+                      '    ut_check("M1", expected=reference, actual=observed)\n')
+    publish_run(project, OLD, {'known': 2}, full=True, line_counts={10: 1})
+    archive = project / 'ut_project' / OLD / 'cases.json'
+    original = archive.read_bytes()
+    result = tool.invoke({'waveforms': False})
+    assert result['ok'] and result['run'] != OLD and result['tests'] == {'FAIL': 1}, result
+    assert 'UT_TEST_WEAK_ASSERTION' in result['failures'][0]['phases']['call']['failure']
+    assert archive.read_bytes() == original
+    reused = tool.invoke({'waveforms': False})
+    assert reused['reused'] and reused['tests'] == {'FAIL': 1} and len(calls) == 1
+
+
 def test_full_retains_real_fail_outcomes_and_reuses_them(project, launch_gate, native_execution):
     """A complete failed pytest test remains FAIL in both fresh and reused full reports."""
     tool, calls, _, source, _ = launch_gate

@@ -136,6 +136,98 @@ def test_real_goals_are_independent_of_bin_paging(project, checked_evidence, mon
     assert {b['bin']: b['status'] for b in bins} == expected
 
 
+@pytest.mark.parametrize('description, expected_missing, unknown', [
+    ('[C1=busy]', ['C1'], []), ('[C1=idle]', [], []), ('[C1]', [], []),
+    ('[C10]', ['C1'], ['C10']), ('', ['C1'], []), ('[C1, UNKNOWN]', [], ['UNKNOWN']),
+])
+def test_all_functional_views_require_actual_planned_hits(project, checked_evidence, monkeypatch,
+                                                         description, expected_missing, unknown):
+    """A met group goal cannot waive a specified bin, a missing CK or an unknown link."""
+    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+    from toffee_ut.verification_report.summary import delivery_data
+
+    point = CoverPointDef('op', {'idle': Bin.values(0), 'busy': Bin.values(1, at_least=2)},
+                          goal=50, description=description)
+    group = CoverGroupDef('bus', (point,), goal=50).instantiate('bus0', capture=False)
+    group.sample({'op': 0})
+    group.sample({'op': 1})
+    assert group.covered
+    _attach_functional_report(checked_evidence, CoverageDatabase([group]).report())
+    monkeypatch.setattr('toffee_ut.tools.coverage_info.current_run', lambda *a, **kw: checked_evidence)
+    tool = CoverageInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
+    data = delivery_data(project, 'Block', 'ut_project')
+    met = not (expected_missing or unknown)
+    assert data['status'] == ('PASS' if met else 'INCOMPLETE')
+    for view in ('groups', 'points', 'bins'):
+        page = tool.invoke({'metric': 'functional', 'view': view, 'offset': 5, 'limit': 1})
+        assert page['ok'] and page['covered'] == data['functional_coverage']['covered'] == met
+        assert page['state'] == data['functional_coverage']['state']
+        assert page['missing_checkpoints'] == expected_missing and page['unknown_checkpoints'] == unknown
+        assert page['unmet_groups_total'] == 0 and page['matched_total'] == int(view == 'bins')
+
+
+def test_cached_measurements_cannot_hide_new_hazard_or_approve_a_partial_run(
+        project, checked_evidence, monkeypatch, contract_writer):
+    """The scope is evaluated independently of cached bin pages and historical views."""
+    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase, CrossDef
+    from toffee_ut.workspace.specifications import read_spec
+    from toffee_ut.verification_report.summary import delivery_data
+
+    monkeypatch.setattr('toffee_ut.tools.coverage_info.current_run', lambda *a, **kw: checked_evidence)
+    tool = CoverageInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
+    assert tool._run(metric='functional')['covered']
+    root = project / 'ut_project/docs/spec'
+    path = root / 'design/Block.md'
+    design = read_spec(path, 'design', 'Block')
+    design['hazards'] = [{'id': 'HZ-1', 'requirements': ['R1'], 'rule': 'reset wins'}]
+    design['checkpoints'][0]['hazards'] = ['HZ-1']
+    contract_writer(path, design)
+    data = delivery_data(project, 'Block', 'ut_project')
+    page = tool._run(metric='functional', view='groups', group='not-present')
+    assert page['state'] == data['functional_coverage']['state'] == 'missing_checkpoints'
+    assert not page['covered'] and page['missing_hazards'] == ['HZ-1'] and page['missing_hazards_total'] == 1
+    assert data['checkpoints']['C1']['status'] == 'INCOMPLETE'
+    points = (CoverPointDef('op', {'idle': Bin.values(0)}, description='[C1]'),
+              CoverPointDef('reset', {'asserted': Bin.values(1)}))
+    cross = CrossDef('pair', ('op', 'reset'), description='[HZ-1]', at_least=2, goal=0)
+    group = CoverGroupDef('bus', points, crosses=(cross,), goal=50).instantiate('bus0', capture=False)
+    for met in (False, True):
+        group.sample({'op': 0, 'reset': 1})
+        assert group.covered
+        _attach_functional_report(checked_evidence, CoverageDatabase([group]).report())
+        page = tool._run(metric='functional', view='bins', item='op')
+        data = delivery_data(project, 'Block', 'ut_project')
+        assert page['covered'] == data['functional_coverage']['covered'] == met
+        assert page['missing_hazards'] == ([] if met else ['HZ-1'])
+        assert data['checkpoints']['C1']['status'] == ('PASS' if met else 'INCOMPLETE')
+    checked_evidence['record']['full_selection'] = False
+    monkeypatch.setattr('toffee_ut.tools.coverage_info.archived_run', lambda *a, **kw: checked_evidence)
+    partial = tool._run(metric='functional', view='groups', run=checked_evidence['record']['run'], only_unmet=False)
+    assert partial['ok'] and not partial['covered'] and partial['state'] == 'partial_selection'
+    assert partial['groups'][0]['covered']
+
+
+def test_only_published_full_with_a_valid_plan_can_claim_complete(project, checked_evidence, monkeypatch, publish_full):
+    """An archived run may match all inputs even after a new full was published."""
+    record = checked_evidence['record']
+    publish_full(record)
+    monkeypatch.setattr('toffee_ut.tools.coverage_info.archived_run', lambda *a, **kw: checked_evidence)
+    tool = CoverageInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
+    args = {'metric': 'functional', 'run': record['run'], 'view': 'groups', 'only_unmet': False}
+    assert tool.invoke(args)['covered']
+    plan = project / 'ut_project/docs/spec/verification/Block.md'
+    content = plan.read_bytes()
+    plan.unlink()
+    unverified = tool.invoke(args)
+    assert unverified['ok'] and unverified['state'] == 'unverified_plan' and not unverified['covered']
+    assert unverified['groups'][0]['covered'] and 'Block.md' in unverified['plan_error']
+    plan.write_bytes(content)
+    publish_full({**record, 'run': 'results/later'})
+    archived = tool.invoke(args)
+    assert archived['comparison_baseline'] and archived['state'] == 'comparison_only' and not archived['covered']
+    assert archived['groups'][0]['covered']
+
+
 @pytest.mark.parametrize('count', [None, True, 2])
 def test_paging_and_summary_reject_invalid_manifest_counts(project, checked_evidence, monkeypatch, count):
     """An invalid group count cannot authorize a complete page over an otherwise covered report."""

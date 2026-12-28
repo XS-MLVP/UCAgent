@@ -3,8 +3,10 @@
 import ast
 import builtins
 from configparser import ConfigParser, Error as ConfigError
+from copy import deepcopy
 from fnmatch import fnmatchcase
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 import re
 import shlex
@@ -750,8 +752,8 @@ _COLLECTION_METHODS = {"append", "extend", "add", "update", "setdefault"}
 
 
 def _is_pure_expr(node):
-    """True when an AST expression has no calls, comprehensions, awaits, yields or walrus ops."""
-    return all(isinstance(item, _PURE_EXPR_NODES) for item in ast.walk(node))
+    """Compare stable reads, including len(seq), without collapsing two calls to a sampler."""
+    return all(isinstance(item, _PURE_EXPR_NODES) or _is_len_call(item) for item in ast.walk(node))
 
 
 def _eval_pure_literal(node):
@@ -878,7 +880,8 @@ def _eval_pure_literal(node):
 
 def _is_len_call(node):
     """Recognize a direct single-argument length call."""
-    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len" and len(node.args) == 1
+    return (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'len'
+            and len(node.args) == 1 and not node.keywords)
 
 
 def _literal_int(node):
@@ -889,13 +892,15 @@ def _literal_int(node):
 
 def _boolean_expression(node):
     """Distinguish a predicate's boolean value from arbitrary truthy/falsy Python operands."""
+    if isinstance(node, ast.NamedExpr):
+        return _boolean_expression(node.value)
     if isinstance(node, ast.BoolOp):
         return all(_boolean_expression(part) for part in node.values)
     if isinstance(node, ast.IfExp):
         return _boolean_expression(node.body) and _boolean_expression(node.orelse)
     return (isinstance(node, ast.Compare) or isinstance(node, ast.Constant) and type(node.value) is bool
             or isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not)
-            or isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'bool')
+            or isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {'bool', 'all', 'any'})
 
 
 def _comparison_truth(left, op, right):
@@ -907,10 +912,16 @@ def _comparison_truth(left, op, right):
             and ast.dump(left) == ast.dump(right)):
         if not isinstance(op, (ast.Is, ast.IsNot)) or isinstance(left, (ast.Name, ast.Attribute, ast.Subscript)):
             return not isinstance(op, ast.IsNot), 'self_comparison_assert'
-    if isinstance(op, (ast.Eq, ast.NotEq)) and _boolean_expression(left) and _boolean_expression(right):
-        a, b = _predicate_truth(left)[0], _predicate_truth(right)[0]
-        if a is not None and b is not None:
-            return (a == b) if isinstance(op, ast.Eq) else (a != b), 'always_truthy_constant'
+    if isinstance(op, (ast.Eq, ast.NotEq, ast.Is, ast.IsNot)):
+        # A boolean comparison can also equal 0 or 1. Never coerce arbitrary truthy objects to True.
+        operands = []
+        for operand in (left, right):
+            if _boolean_expression(operand) and (truth := _predicate_truth(operand)[0]) is not None:
+                operand = ast.Constant(value=truth)
+            operands.append(operand)
+        known, value = _eval_pure_literal(ast.Compare(left=operands[0], ops=[op], comparators=operands[1:]))
+        if known:
+            return value, 'always_truthy_constant'
     if _is_len_call(right):
         left, right = right, left
         op = {ast.Lt: ast.Gt, ast.LtE: ast.GtE, ast.Gt: ast.Lt, ast.GtE: ast.LtE}.get(type(op), type(op))()
@@ -925,8 +936,29 @@ def _comparison_truth(left, op, right):
 
 def _predicate_truth(node):
     """Infer the truth of a whole predicate, preserving unknowns and never executing user code."""
+    if isinstance(node, ast.NamedExpr):
+        return _predicate_truth(node.value)
     if isinstance(node, ast.Call) and _boolean_expression(node) and len(node.args) == 1 and not node.keywords:
-        return _predicate_truth(node.args[0])
+        arg = node.args[0]
+        if node.func.id == 'bool':
+            return _predicate_truth(arg)
+        # all(empty) and any(empty) have fixed identities. A tautological generator cannot
+        # disprove all(), even when its filter or iterable is only known at runtime.
+        identity = node.func.id == 'all'
+        if isinstance(arg, (ast.GeneratorExp, ast.ListComp, ast.SetComp)):
+            if (_predicate_truth(arg.elt)[0] is identity
+                    or any(_iterable_nonempty(g.iter) is False or any(_predicate_truth(test)[0] is False for test in g.ifs)
+                           for g in arg.generators)):
+                return identity, 'constant_reduction'
+        elif isinstance(arg, (ast.Tuple, ast.List, ast.Set)):
+            truths = [_predicate_truth(item)[0] for item in arg.elts]
+            if (not identity) in truths:
+                return not identity, 'constant_reduction'
+            if None not in truths:
+                return identity, 'constant_reduction'
+        if _iterable_nonempty(arg) is False:
+            return identity, 'constant_reduction'
+        return None, None
     if isinstance(node, ast.IfExp):
         condition, _ = _predicate_truth(node.test)
         if condition is not None:
@@ -963,6 +995,13 @@ def _predicate_truth(node):
                 negated = isinstance(part, ast.UnaryOp) and isinstance(part.op, ast.Not)
                 operand = part.operand if negated else part
                 if _is_pure_expr(operand):
+                    # Normalize complementary equality, identity and membership tests only.
+                    # Ordering comparisons are not complements in the presence of NaN.
+                    if isinstance(operand, ast.Compare) and len(operand.ops) == 1:
+                        inverse = {ast.NotEq: ast.Eq, ast.IsNot: ast.Is, ast.NotIn: ast.In}.get(type(operand.ops[0]))
+                        if inverse:
+                            negated = not negated
+                            operand = ast.Compare(left=operand.left, ops=[inverse()], comparators=operand.comparators)
                     (negative if negated else positive).add(ast.dump(operand))
         if positive & negative:
             return decisive, reason
@@ -976,6 +1015,7 @@ def _predicate_truth(node):
 
 
 _TAUTOLOGY_MESSAGES = {
+    'constant_reduction': 'all/any 对空样本或恒定条件的结果与观察无关；请核对样本数量并逐项比较独立预期。',
     'tuple_assert': 'assert (cond, msg) 元组在 Python 中恒为 True；去掉外层括号改为 assert cond, msg。',
     'generator_assert': '生成器对象恒为 True；改为检查样本非空及逐项结果。',
     'always_truthy_constant': '恒真断言无法验证 DUT 行为；改为比较独立 expected 与实际观察值。',
@@ -1034,35 +1074,37 @@ def _nonempty_guard_dumps(expr):
             left, op, right = part.left, part.ops[0], part.comparators[0]
             lv, rv = _literal_int(left), _literal_int(right)
             if _is_len_call(left) and (
-                (isinstance(op, (ast.Gt, ast.NotEq)) and rv is not None and rv >= 0)
+                (isinstance(op, ast.Gt) and rv is not None and rv >= 0)
+                or (isinstance(op, ast.NotEq) and rv == 0)
                 or (isinstance(op, (ast.GtE, ast.Eq)) and rv is not None and rv >= 1)
             ):
                 guards.add(ast.dump(left.args[0], include_attributes=False))
             elif _is_len_call(right) and (
-                (isinstance(op, (ast.Lt, ast.NotEq)) and lv is not None and lv >= 0)
+                (isinstance(op, ast.Lt) and lv is not None and lv >= 0)
+                or (isinstance(op, ast.NotEq) and lv == 0)
                 or (isinstance(op, (ast.LtE, ast.Eq)) and lv is not None and lv >= 1)
             ):
                 guards.add(ast.dump(right.args[0], include_attributes=False))
-            elif isinstance(op, ast.IsNot) and isinstance(right, ast.Constant) and right.value is None:
-                guards.add(ast.dump(left, include_attributes=False))
         elif _is_len_call(part):
             guards.add(ast.dump(part.args[0], include_attributes=False))
     return guards
 
 
-def _is_known_nonempty_iterable(node):
-    """True when a comprehension/all iterable is statically guaranteed non-empty."""
+def _iterable_nonempty(node):
+    """Classify literal and range iteration without materializing values; None means unknown."""
     if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
-        return bool(node.elts)
-    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-            and node.func.id == "range"):
+        if not node.elts or any(not isinstance(item, ast.Starred) for item in node.elts):
+            return bool(node.elts)
+    if isinstance(node, ast.Dict) and not node.keys:
+        return False
+    if isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+        return bool(node.value)
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'range'
+            and 1 <= len(node.args) <= 3 and not node.keywords):
         ints = [_literal_int(arg) for arg in node.args]
-        if all(v is not None for v in ints):
-            try:
-                return len(range(*ints)) > 0
-            except ValueError:
-                return False
-    return False
+        if all(v is not None for v in ints) and (len(ints) < 3 or ints[2]):
+            return bool(range(*ints))
+    return None
 
 
 def _catches_assertion_or_broad(handler):
@@ -1090,9 +1132,10 @@ def _body_has_check(stmts):
 
 
 def _handler_is_silent(handler):
-    """True when an except body only contains pass, continue or ellipsis."""
+    """Detect an empty handler or silent exit after a failed comparison."""
     return bool(handler.body) and all(
-        isinstance(st, (ast.Pass, ast.Continue))
+        isinstance(st, (ast.Pass, ast.Continue, ast.Break))
+        or (isinstance(st, ast.Return) and (st.value is None or isinstance(st.value, ast.Constant) and st.value.value is None))
         or (isinstance(st, ast.Expr) and isinstance(st.value, ast.Constant) and st.value.value is ...)
         for st in handler.body
     )
@@ -1168,7 +1211,188 @@ def _selftest_func_names(tree, patterns):
     return selftest
 
 
-def _scan_function_assertions(qname, func_node):
+class _InferredPredicate(ast.Constant):
+    """A predicate's inferred truth is not a literal vector (e.g. a negative NaN check)."""
+
+
+def _check_helpers(functions):
+    """Index simple local checks whose formal arguments can be bound without executing a call."""
+    helpers = {}
+    for func in functions:
+        if not isinstance(func, ast.FunctionDef) or func.decorator_list or func.args.vararg or func.args.kwarg:
+            continue
+        body = func.body[1:] if ast.get_docstring(func) is not None else func.body
+        if len(body) != 1 or not isinstance(body[0], (ast.Return, ast.Assert, ast.Expr)):
+            continue
+        stmt = body[0]
+        if isinstance(stmt, ast.Expr) and not isinstance(stmt.value, ast.Call):
+            continue
+        if isinstance(stmt, ast.Return) and not _boolean_expression(stmt.value):
+            continue
+        params = [arg.arg for arg in (*func.args.posonlyargs, *func.args.args, *func.args.kwonlyargs)]
+        helpers[func.name] = (params, stmt)
+    return helpers
+
+
+class _CheckBindings(ast.NodeTransformer):
+    """Follow local aliases and constant predicates only while their bindings remain definite."""
+
+    def __init__(self, helpers, values=None, *, arguments=None):
+        """Each branch gets an independent set of facts from its enclosing block."""
+        self.helpers = helpers
+        self.values = dict(values or {})
+        self.arguments = arguments or {}
+
+    def visit_Name(self, node):
+        """Substitute only loads, preserving the line of the check rather than its assignment."""
+        if not isinstance(node.ctx, ast.Load):
+            return node
+        if node.id in self.arguments:
+            # An actual argument is in the caller's scope, even when its name matches a formal.
+            return ast.copy_location(deepcopy(self.arguments[node.id]), node)
+        if node.id in self.values:
+            value = self.values[node.id]
+            while isinstance(value, ast.Name) and value.id in self.values:
+                value = self.values[value.id]
+            return ast.copy_location(deepcopy(value), node)
+        return node
+
+    def bind(self, target, value, writes):
+        """Record a definite value without expanding arbitrarily nested expression trees."""
+        if not isinstance(target, ast.Name):
+            return
+        if not isinstance(value, ast.Constant) and _boolean_expression(value):
+            if (truth := _predicate_truth(value)[0]) is not None:
+                value = _InferredPredicate(value=truth)
+        if (isinstance(value, (ast.Name, ast.Constant, ast.GeneratorExp, ast.Tuple))
+                or _iterable_nonempty(value) is False
+                or (isinstance(value, (ast.Attribute, ast.Subscript)) or _is_len_call(value)) and _is_pure_expr(value)):
+            # A tuple or indexed expression can double in size with each successive alias.
+            refs = list(islice(ast.walk(value), 65))
+            if len(refs) <= 64 and not any(isinstance(ref, ast.Name) and ref.id in writes for ref in refs):
+                self.values[target.id] = value
+
+    def specialize(self, call, *, predicate):
+        """Bind one helper call, keeping distinct evaluations separate and the original check location."""
+        if not isinstance(call.func, ast.Name) or call.func.id not in self.helpers:
+            return None
+        params, stmt = self.helpers[call.func.id]
+        if predicate != isinstance(stmt, ast.Return) or any(isinstance(arg, ast.Starred) for arg in call.args):
+            return None
+        args = dict(zip(params, call.args))
+        args.update((kw.arg, kw.value) for kw in call.keywords)
+        if args.keys() != set(params):
+            return None
+        bound = {}
+        for name, arg in args.items():
+            if _is_pure_expr(arg):
+                bound[name] = arg
+            elif _boolean_expression(arg) and (truth := _predicate_truth(arg)[0]) is not None:
+                bound[name] = _InferredPredicate(value=truth)
+            else:
+                # An opaque argument was evaluated once, even if the helper reads it twice.
+                bound[name] = ast.Name(id=f'@argument:{name}', ctx=ast.Load())
+        return _CheckBindings({}, arguments=bound).visit(deepcopy(stmt))
+
+    def visit_Call(self, node):
+        """Only fold predicates with a known result; other calls can resample the DUT."""
+        self.generic_visit(node)
+        result = self.specialize(node, predicate=True)
+        if result is not None and (truth := _predicate_truth(result.value)[0]) is not None:
+            return ast.copy_location(_InferredPredicate(value=truth), node)
+        return node
+
+    def visit_Expr(self, node):
+        """Inspect a directly forwarded check in its caller without executing arbitrary helpers."""
+        self.generic_visit(node)
+        if isinstance(node.value, ast.Call):
+            stmt = self.specialize(node.value, predicate=False)
+            if isinstance(stmt, ast.Assert) or (isinstance(stmt, ast.Expr)
+                                               and _reference_name(stmt.value.func) in {'ut_check', 'ut_contract_check'}):
+                return stmt
+        return node
+
+    def visit(self, node):
+        """Avoid leaking facts through loops, alternate branches and nested Python scopes."""
+        if isinstance(node, ast.Lambda):
+            return node
+        if isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.DictComp, ast.SetComp)):
+            # Only the first iterable is evaluated outside the comprehension's lexical scope.
+            first = node.generators[0]
+            first.iter = self.visit(first.iter)
+            return node
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            self.values.clear()
+            return _CheckBindings({}).generic_visit(node)
+        if not isinstance(node, ast.stmt):
+            return super().visit(node)
+        nodes = list(ast.walk(node))
+        # A comprehension's induction variables are local to it, not rebindings in the caller.
+        scoped = {ref for n in nodes if isinstance(n, ast.comprehension) for ref in ast.walk(n.target)}
+        writes = {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)) and n not in scoped}
+        writes.update(n.name for n in nodes if isinstance(n, ast.ExceptHandler) and n.name)
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            writes.update(a.asname or a.name.split('.')[0] for a in node.names)
+        # A pin, indexed field, length or empty collection can change between observations.
+        # Keep only local identities and immutable constants across mutations and opaque calls.
+        if any(isinstance(n, (ast.Await, ast.Yield, ast.YieldFrom, ast.AugAssign))
+               or isinstance(n, (ast.Attribute, ast.Subscript)) and isinstance(n.ctx, (ast.Store, ast.Del))
+               or isinstance(n, ast.Call) and not (isinstance(n.func, ast.Name) and n.func.id in
+                    {'ut_check', 'ut_contract_check', 'len', 'bool', 'all', 'any', 'range'}) for n in nodes):
+            self.values = {k: v for k, v in self.values.items() if isinstance(v, (ast.Name, ast.Constant))}
+        # Only an assignment has a single outgoing value. Invalidate both a rebinding and
+        # aliases depending on it, so a saved sample cannot turn into a later observation.
+        assignment = isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None
+        if assignment:
+            original = node.value
+            node.value = self.visit(node.value)
+        if writes:
+            # Retain the equivalence of two saved names when their common source is rebound.
+            saved = {}
+            for name, value in list(self.values.items()):
+                if name in writes:
+                    del self.values[name]
+                elif isinstance(value, ast.Name) and value.id in writes and value.id in saved:
+                    self.values[name] = ast.Name(id=saved[value.id], ctx=ast.Load())
+                elif any(isinstance(ref, ast.Name) and ref.id in writes for ref in ast.walk(value)):
+                    if isinstance(value, ast.Name):
+                        saved[value.id] = name
+                    del self.values[name]
+        if assignment:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value = node.value
+            if len(targets) == 1 and isinstance(targets[0], (ast.List, ast.Tuple)):
+                parts = targets[0].elts
+                if (isinstance(value, (ast.List, ast.Tuple)) and len(parts) == len(value.elts)
+                        and all(isinstance(t, ast.Name) for t in parts)
+                        and not any(isinstance(v, ast.Starred) for v in value.elts)):
+                    for target, part in zip(parts, value.elts):
+                        self.bind(target, part, writes)
+            elif all(isinstance(t, ast.Name) for t in targets):
+                # Two names for a saved sample stay aliases even after the pin changes.
+                if isinstance(original, ast.Name) and not isinstance(value, (ast.Name, ast.Constant)):
+                    value = original
+                self.bind(targets[0], value, writes)
+                # Chained targets bind one evaluation, including calls that would resample if repeated.
+                for target in targets[1:]:
+                    if target.id != targets[0].id:
+                        self.values[target.id] = ast.Name(id=targets[0].id, ctx=ast.Load())
+            return node
+        if isinstance(node, ast.Match):
+            # Pattern captures bind names outside Name(Store).
+            self.values.clear()
+        if isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.TryStar, ast.Match)):
+            for part in (node, *getattr(node, 'handlers', ()), *getattr(node, 'cases', ())):
+                for field in ('body', 'orelse', 'finalbody'):
+                    if block := getattr(part, field, None):
+                        nested = _CheckBindings(self.helpers, self.values)
+                        for i, stmt in enumerate(block):
+                            block[i] = nested.visit(stmt)
+            return node
+        return super().visit(node)
+
+
+def _scan_function_assertions(qname, func_node, helpers):
     """Scan one function body for universally weak or tautological assertion patterns."""
     issues = []
     set_vars = set()
@@ -1202,9 +1426,12 @@ def _scan_function_assertions(qname, func_node):
         if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "all" and len(expr.args) == 1:
             arg = expr.args[0]
             target_iter = arg.generators[0].iter if isinstance(arg, (ast.GeneratorExp, ast.ListComp)) and arg.generators else arg
-            if _is_known_nonempty_iterable(target_iter):
-                return
+            if (isinstance(target_iter, ast.Call) and isinstance(target_iter.func, ast.Attribute)
+                    and target_iter.func.attr in {'items', 'keys', 'values'} and not target_iter.args and not target_iter.keywords):
+                target_iter = target_iter.func.value
             has_filter = isinstance(arg, (ast.GeneratorExp, ast.ListComp)) and any(g.ifs for g in arg.generators)
+            if not has_filter and _iterable_nonempty(target_iter):
+                return
             if has_filter or ast.dump(target_iter, include_attributes=False) not in local_guards:
                 add(
                     expr.lineno, "unanchored_all_check", False,
@@ -1236,13 +1463,13 @@ def _scan_function_assertions(qname, func_node):
             for child in stmt.orelse:
                 walk_stmt(child, loop_depth, if_guards)
             return
-        elif isinstance(stmt, ast.Try):
+        elif isinstance(stmt, (ast.Try, ast.TryStar)):
             has_check = _body_has_check(stmt.body)
             for handler in stmt.handlers:
                 if has_check and _catches_assertion_or_broad(handler):
                     if _handler_is_silent(handler):
                         add(handler.lineno, "swallowed_assert_exception", True,
-                            "except 静默吞掉了断言或比较异常（pass/continue/...）；不得吞错，应保留失败或拆分为独立节点。")
+                            "except 静默吞掉了断言或比较异常；应保留失败或拆分为独立节点。")
                     elif loop_depth > 0 and _handler_swallows_first_error(handler):
                         add(handler.lineno, "first_error_swallow", False,
                             "循环内捕获断言/比较异常后只保存单个变量（类似 first_error），会遮盖后续独立缺陷；请拆分为参数化节点或收集全部失配。")
@@ -1272,7 +1499,7 @@ def _scan_function_assertions(qname, func_node):
                     exp, act = kw.get("expected"), kw.get("actual")
                     if exp is not None and act is not None:
                         same = ast.dump(exp, include_attributes=False) == ast.dump(act, include_attributes=False)
-                        if _eval_pure_literal(exp)[0] and _eval_pure_literal(act)[0]:
+                        if all(not isinstance(arg, _InferredPredicate) and _eval_pure_literal(arg)[0] for arg in (exp, act)):
                             add(node.lineno, "ut_check_literal_pair", True,
                                 "ut_check 的 expected 与 actual 均为常量字面量，未比较任何 DUT 观察值。",
                                 functional_only=True)
@@ -1304,8 +1531,9 @@ def _scan_function_assertions(qname, func_node):
                         else:
                             check_all_in_expr(cond, if_guards)
 
-    for stmt in func_node.body:
-        walk_stmt(stmt, 0, set())
+    bindings = _CheckBindings(helpers)
+    for stmt in deepcopy(func_node.body):
+        walk_stmt(bindings.visit(stmt), 0, set())
     # Deduplicate identical (line, kind) findings produced by walking nested expressions.
     seen, unique = set(), []
     for item in issues:
@@ -1327,15 +1555,23 @@ def _analyze_weak_assertions(path, *, project=None, tree=None):
         "::".join((*[parent.name for parent in parents], node.name))
         for node, parents in _collected_tests(tree, patterns)
     }
-    direct = {qname: _scan_function_assertions(qname, node) for qname, node in funcs.items()}
-    calls = {}
+    helpers = _check_helpers(tree.body)
+    direct, calls = {}, {}
     for qname, node in funcs.items():
         owner = qname.split("::", 1)[0] if "::" in qname else None
+        shadowed = {arg.arg for arg in ast.walk(node.args) if isinstance(arg, ast.arg)}
+        shadowed.update(n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
+        shadowed.update(n.asname or n.name.split('.')[0] for n in ast.walk(node) if isinstance(n, ast.alias))
+        declarations = {s.name for s in node.body if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+        local = {key: value for key, value in helpers.items() if key not in declarations}
+        local.update(_check_helpers(node.body))
+        direct[qname] = _scan_function_assertions(qname, node, {k: v for k, v in local.items() if k not in shadowed})
         targets = set()
         for sub in ast.walk(node):
             if not isinstance(sub, ast.Call):
                 continue
-            if isinstance(sub.func, ast.Name) and sub.func.id in funcs:
+            if (isinstance(sub.func, ast.Name) and sub.func.id in funcs
+                    and sub.func.id not in shadowed and sub.func.id not in declarations):
                 targets.add(sub.func.id)
             elif (owner and isinstance(sub.func, ast.Attribute) and isinstance(sub.func.value, ast.Name)
                   and sub.func.value.id in {"self", "cls"} and f"{owner}::{sub.func.attr}" in funcs):
@@ -1343,6 +1579,7 @@ def _analyze_weak_assertions(path, *, project=None, tree=None):
         calls[qname] = targets
 
     def reachable(start):
+        """Include each reachable helper once, even when helper calls form a cycle."""
         seen, stack = {start}, [start]
         while stack:
             cur = stack.pop()
@@ -1404,20 +1641,22 @@ def weak_assertion_cases(workspace, project, nodeids, *, blocking_only=True, inc
         if analyzed is None:
             continue
         direct, _, selftest, _, reachable = analyzed
-        base_parts = [part.split("[", 1)[0] for part in identity.split("::") if part]
-        qname = "::".join(base_parts)
+        # Parameter IDs can themselves contain '::'; they are opaque, not additional scopes.
+        qname = identity.partition('[')[0]
         is_selftest = qname in selftest
         if is_selftest and not include_selftest:
             continue
         hits = []
         seen = set()
-        for target in sorted(reachable(qname)):
+        # A specialized call and its definition may identify the same source check.
+        # Keep the helper's own diagnostic when it already fails independently of its caller.
+        for target in [*sorted(reachable(qname) - {qname}), qname]:
             for item in direct.get(target, ()):
                 if blocking_only and not item["blocking"]:
                     continue
                 if item["functional_only"] and is_selftest:
                     continue
-                key = (item["test"], item["line"], item["kind"])
+                key = (item["line"], item["kind"])
                 if key in seen:
                     continue
                 seen.add(key)

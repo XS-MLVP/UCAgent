@@ -78,6 +78,71 @@ def test_error(bad_cleanup):
     assert error["status"] == "ERROR" and error["phases"]["call"]["uncertain"]
 
 
+@pytest.mark.parametrize('workers', [1, 2])
+def test_managed_checks_never_publish_tautologies_as_success(project, workers):
+    """Run actual pytest with parameterized IDs; reject weak passes and preserve earlier real mismatches."""
+    test = project / 'ut_project/testbenches/block/tests/test_contract.py'
+    test.write_text('''import pytest
+
+@pytest.mark.scenario('S1')
+@pytest.mark.parametrize('obs', [42], ids=['first::lane'])
+def test_alias(ut_check, ut_contract_check, obs):
+    ok = obs == obs
+    ut_contract_check('ST-1', condition=ok)
+    expected = obs
+    ut_check('M1', expected=expected, actual=obs)
+
+def same(sample):
+    return sample == sample
+
+@pytest.mark.xfail(False, reason='inactive')
+def test_helper():
+    assert same(int('42'))
+
+@pytest.mark.scenario('S1')
+def test_contract(ut_contract_check):
+    obs = int('42')
+    ut_contract_check('ST-1', condition=obs == obs)
+
+@pytest.mark.scenario('S1')
+def test_mismatch(ut_check):
+    obs = int('42')
+    ut_check('M1', expected=0, actual=obs)
+    assert obs == obs
+
+@pytest.mark.scenario('S1')
+def test_caught(ut_check, ut_contract_check):
+    obs = int('42')
+    with pytest.raises(AssertionError):
+        ut_contract_check('ST-1', condition=obs == 0)
+    try:
+        ut_check('M1', expected=0, actual=obs)
+    except Exception as exc:
+        print(exc)
+    ut_check('M1', expected=42, actual=obs)
+
+@pytest.mark.scenario('S1')
+def test_valid(ut_check):
+    samples = list(range(3))
+    ut_check('M1', expected=True, actual=0 <= len(samples) <= 4)
+''')
+    result = run_tests(project, 'Block', workers=workers)
+    assert result['ok'] and result['tests'] == {'PASS': 1, 'FAIL': 5}, result
+    cases = current_run(project, 'ut_project')['cases']['cases']
+    for name, case in cases.items():
+        call = case['phases']['call']
+        if name.endswith('::test_valid'):
+            assert case['status'] == 'PASS' and call['comparisons'] == {'M1': 'PASS'}
+        elif name.endswith('::test_mismatch'):
+            assert call['comparisons'] == {'M1': 'FAIL'} and 'UT_TEST_WEAK_ASSERTION' not in call['failure']
+        elif name.endswith('::test_caught'):
+            assert 'UT_TEST_SWALLOWED_FAILURE' in call['failure']
+            assert call['comparisons'] == {'M1': 'FAIL'} and call['contract_checks'] == {'ST-1': 'FAIL'}
+        else:
+            assert 'UT_TEST_WEAK_ASSERTION' in call['failure']
+            assert not call.get('contract_checks') and not call.get('comparisons')
+
+
 def test_exit_zero_uncertain_is_not_a_pass_or_a_native_dut_run(project):
     """No native registration means no hardware credit, even with exit code zero."""
     test = project / "ut_project/testbenches/block/tests/test_contract.py"

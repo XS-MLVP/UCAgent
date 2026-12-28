@@ -1,6 +1,7 @@
 """The CoverageInfo tool and its bounded native-coverage arguments."""
 from typing import Annotated, Any, Literal
 
+import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, WithJsonSchema, model_validator
 
 from ucagent import UCTool
@@ -16,8 +17,9 @@ from ..simulation.native_coverage import (
     native_revisions,
 )
 from ..simulation.coverage_comparison import compare_native_counts, point_selector, unhit_dispositions
-from ..simulation.functional_coverage import functional_artifact, functional_page, load_functional_snapshot
+from ..simulation.functional_coverage import functional_artifact, functional_page, functional_verdict, load_functional_snapshot
 from ..workspace.paths import file_revision, local_path
+from ..workspace.specifications import verification_scope
 from ..simulation.run_state import read_run_state
 from ..simulation.pytest_runner import (
     RunCoveragePreflight,
@@ -126,7 +128,11 @@ class CoverageInfo(UCTool):
     """Inspect recorded simulator counters, functional coverage reports, and line-gap reviews."""
 
     name: str = "CoverageInfo"
-    description: str = "Read recorded line/branch/toggle coverage or functional coverage (metric='functional' with view='groups'|'points'|'bins', group/item/only_unmet filters, and bounded provenance-free pagination). Verilator supports exact targeted delta comparisons with the published full; VCS reports cumulative metrics. Supports exact build/source/line filters."
+    description: str = ("Read recorded line/branch/toggle coverage or functional coverage (metric='functional', "
+                        "view='groups'|'points'|'bins', group/item/only_unmet filters). Functional covered requires "
+                        "a current full, met goals and all mandatory CK/Hazard hits, independent of page filters. "
+                        "Verilator supports targeted delta comparisons; VCS reports cumulative metrics. "
+                        "Supports exact build/source/line filters.")
     args_schema: type[BaseModel] = CoverageArgs
     workspace: str
     project: str
@@ -249,37 +255,45 @@ class CoverageInfo(UCTool):
             record = checked["record"]
             if args.metric == "functional":
                 artifact = functional_artifact(self.workspace, self.project, self.dut, checked)
-                if artifact is None:
-                    result = {"ok": True, "run": record["run"], "full_selection": record["full_selection"],
-                              "explicit_archive": args.run is not None, "metric": "functional", "view": args.view,
-                              "state": "missing_report", "coverage": None, "covered": False,
-                              "groups_total": 0, "unmet_groups_total": 0, "matched_total": 0,
-                              "filters": {k: v for k, v in (("group", args.group), ("item", args.item)) if v is not None},
-                              "only_unmet": args.only_unmet, "offset": args.offset, "next_offset": None,
-                              ("groups" if args.view == "groups" else "items" if args.view == "points" else "bins"): []}
-                    if comparison:
-                        result["comparison_baseline"] = True
-                    return result
-                path, relative, revision = artifact
-                fn_key = (record["run"], str(path.resolve()), revision)
-                cached_fn = self._functional_cache
-                if cached_fn is None or cached_fn[0] != fn_key:
-                    snapshot = load_functional_snapshot(path, revision)
-                    cached_fn = (fn_key, snapshot)
-                    self._functional_cache = cached_fn
-                elif file_revision(path) != revision:
-                    raise ValueError("Coverage artifact changed while reading; retry CoverageInfo")
+                snapshot = None
+                if artifact:
+                    path, relative, revision = artifact
+                    fn_key = (record['run'], str(path.resolve()), revision)
+                    cached_fn = self._functional_cache
+                    if cached_fn is None or cached_fn[0] != fn_key:
+                        cached_fn = (fn_key, load_functional_snapshot(path, revision))
+                        self._functional_cache = cached_fn
+                    elif file_revision(path) != revision:
+                        raise ValueError('Coverage artifact changed while reading; retry CoverageInfo')
+                    snapshot = cached_fn[1]
+                # Cache measurements only. Filters and historical/partial runs cannot grant full-plan credit.
+                declared = checked['manifest'].get('functional_groups')
+                if args.run is not None and record['full_selection'] and not comparison:
+                    published = read_run_state(self.workspace, self.project, self.dut)['full']
+                    comparison = not published or published['run'] != record['run'] or published['order'] != record['order']
+                if comparison or not record['full_selection']:
+                    verdict = {'state': 'comparison_only' if comparison else 'partial_selection', 'covered': False}
+                else:
+                    try:
+                        scope = verification_scope(self.workspace, self.dut, self.project)
+                    except (ValueError, OSError, KeyError, TypeError, yaml.YAMLError) as error:
+                        verdict = {'state': 'unverified_plan' if snapshot else 'missing_report', 'covered': False,
+                                   'plan_error': str(error)[:600],
+                                   'next_action': '按 guide_doc/ut_contracts.md 核对设计规格、场景与矩阵后重新查询。'}
+                    else:
+                        verdict = functional_verdict(snapshot, declared, scope)
                 page = functional_page(
-                    cached_fn[1],
+                    snapshot or {'groups': [], 'items': [], 'coverage': None},
                     view=args.view,
-                    manifest_groups=checked["manifest"].get("functional_groups"),
+                    verdict=verdict,
+                    manifest_groups=declared,
                     group=args.group,
                     item=args.item,
                     only_unmet=args.only_unmet,
                     offset=args.offset,
                     limit=args.limit,
                 )
-                result = {"ok": True, "run": record["run"], "artifact": relative,
+                result = {"ok": True, "run": record["run"], **({'artifact': relative} if artifact else {}),
                           "full_selection": record["full_selection"], "explicit_archive": args.run is not None,
                           "metric": "functional", "view": args.view, **page}
                 if comparison:

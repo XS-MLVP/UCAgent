@@ -20,6 +20,7 @@ def scenario_project(project, contract_writer, monkeypatch):
     path = project / "ut_project/docs/spec/verification/Block.md"
     specification = read_spec(path, "verification", "Block")
     specification["scenarios"].append({**specification["scenarios"][0], "id": "S2"})
+    specification['behavior_matrix'].append({**specification['behavior_matrix'][0], 'id': 'M2', 'scenario': 'S2'})
     contract_writer(path, specification)
 
     def unexpected_run(*args, **kwargs):
