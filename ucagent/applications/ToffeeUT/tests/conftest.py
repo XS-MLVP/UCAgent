@@ -73,9 +73,26 @@ def project(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def checked_evidence(project, monkeypatch):
+def functional_report():
+    """Attach single-case hit deltas to synthetic Toffee groups sampled by that case."""
+    from toffee import CoverageDatabase
+
+    def report(groups, node='testbenches/block/tests/test_contract.py::test_value'):
+        """Model one worker's case checkpoint, including point and cross origins."""
+        data = CoverageDatabase(groups).report()
+        hits = [[origin, section, item['name'], bucket, stats['count']]
+                for group in data['groups'] for section in ('points', 'crosses') for item in group[section]
+                for bucket, origins in item['provenance'].items() for origin, stats in origins.items()]
+        data['test_cases'] = [{'nodeid': node, 'hits': hits}]
+        return data
+
+    return report
+
+
+@pytest.fixture
+def checked_evidence(project, monkeypatch, functional_report):
     """Inject typed audit input, not a runnable claim of real native execution."""
-    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+    from toffee import Bin, CoverGroupDef, CoverPointDef
     root = project / "ut_project"
     write_json(root / "results/input_inventory.json", inspect_inputs(
         project, "Block", documents=["inputs/interface.md"], rtl_dirs=["inputs/Block.sv"], mode="provided"))
@@ -101,8 +118,8 @@ def checked_evidence(project, monkeypatch):
     group = definition.instantiate("unit-audit-only", capture=False)
     group.sample({"result": 1})
     coverage = root / "results/unit-audit-only/functional-coverage.json"
-    CoverageDatabase([group]).write_json(coverage)
     node = "testbenches/block/tests/test_contract.py::test_value"
+    write_json(coverage, functional_report([group], node))
     phases = {phase: {"outcome": "passed", "duration": 0.01, "wasxfail": None}
                for phase in ("setup", "call", "teardown")}
     phases['call']['comparisons'] = {'M1': 'PASS'}

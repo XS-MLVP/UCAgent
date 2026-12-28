@@ -1,12 +1,13 @@
 """Check the functional-coverage model gates, their shared batch evidence and stage ordering."""
 
+import json
 from pathlib import Path
 
 import pytest
 
 from toffee_ut.workspace.specifications import read_spec
 from toffee_ut.workspace.testbench_analysis import coverage_implementation
-from toffee_ut.workspace.paths import digest
+from toffee_ut.workspace.paths import digest, write_json
 from toffee_ut.checkers.rules import coverage_model, line_coverage
 from toffee_ut.checkers.project_audit import StageCheckContext
 
@@ -535,6 +536,13 @@ def test_refine_tests_accepts_dynamic_scenario_membership_from_the_current_run(
         "next_action": "Keep the functional coverage and review current"}}}
     contract_writer(root / "docs/reviews/Block-stage-evidence.md", review)
     ctx = make_ctx(project, "refine_tests")
+    # Renaming the recorded node alone cannot transfer another node's coverage.
+    assert coverage_model.refine_tests(ctx)['error_code'] == 'UT_FUNCTIONAL_COVERAGE_INCOMPLETE'
+    artifact, = (a for a in checked_evidence['manifest']['artifacts'] if a['kind'] == 'functional')
+    report = json.loads(Path(artifact['path']).read_bytes())
+    report['test_cases'][0]['nodeid'] = node
+    write_json(artifact['path'], report)
+    artifact['sha256'] = digest(artifact['path'])
     assert coverage_model.refine_tests(ctx)["ok"]
 
     original["selftest"] = True

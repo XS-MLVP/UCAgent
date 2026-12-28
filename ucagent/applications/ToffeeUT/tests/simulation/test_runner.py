@@ -143,6 +143,123 @@ def test_valid(ut_check):
             assert not call.get('contract_checks') and not call.get('comparisons')
 
 
+@pytest.mark.parametrize('workers', [1, 2])
+def test_weak_branches_are_local_to_the_executed_node(project, workers, checked_evidence):
+    """A sibling's unused branch cannot erase a real comparison or manufacture a CASE."""
+    from toffee_ut.checkers.project_audit import audit_project
+    from toffee_ut.workspace.testbench_analysis import weak_assertion_cases
+
+    test = project / 'ut_project/testbenches/block/tests/test_contract.py'
+    test.write_text('''import pytest
+from types import SimpleNamespace
+
+reference = 42
+
+def verify(value, ut_check):
+    ut_check('M1', expected=reference, actual=value)
+
+def compare(a, b, ut_check):
+    ut_check('M1', expected=a, actual=b)
+
+@pytest.mark.scenario('S1')
+@pytest.mark.parametrize('reference', [42, 77])
+def test_scope(reference, ut_check):
+    verify(reference, ut_check)
+
+@pytest.mark.scenario('S1')
+@pytest.mark.parametrize('obs', [42, 77], ids=['good::lane', 'bad::lane'])
+def test_value(obs, ut_check):
+    env = SimpleNamespace(result=obs, ut_check=ut_check)
+    if obs == 77:
+        expected = env.result
+        env.ut_check('M1', expected=expected, actual=env.result)
+    else:
+        env.ut_check('M1', expected=42, actual=env.result)
+
+@pytest.mark.parametrize('obs', [42, 77])
+def test_assert(obs, ut_check):
+    if obs == 77:
+        assert obs == obs
+    else:
+        ut_check('M1', expected=42, actual=obs)
+
+@pytest.mark.parametrize('obs', [42, 77])
+def test_forward(obs, ut_check):
+    if obs == 77:
+        compare(obs, obs, ut_check)
+    else:
+        compare(42, obs, ut_check)
+''')
+    result = run_tests(project, 'Block', workers=workers, waveforms=False, line_coverage_required=False)
+    assert result['ok'] and result['tests'] == {'PASS': 4, 'FAIL': 4}, result
+    cases = current_run(project, 'ut_project')['cases']['cases']
+    weak = weak_assertion_cases(project, 'ut_project', cases)
+    assert len(weak) == 3
+    for node, case in cases.items():
+        call = case['phases']['call']
+        if node.endswith(('[42]', '[good::lane]')):
+            assert node not in weak and case['status'] == 'PASS' and call['comparisons'] == {'M1': 'PASS'}
+        elif node.endswith('test_scope[77]'):
+            assert node not in weak and call['comparisons'] == {'M1': 'FAIL'} and 'ScoreboardMismatch' in call['failure']
+        else:
+            assert node in weak and 'UT_TEST_WEAK_ASSERTION' in call['failure'] and not call.get('comparisons')
+    # The source gate still requires repairing the bad branch, even on a targeted good run.
+    assert audit_project(project, 'Block', phase='tests')['error_code'] == 'UT_TEST_WEAK_ASSERTION'
+    native = next(iter(checked_evidence['cases']['cases'].values()))['native_duts']
+    checked_evidence['cases']['cases'] = {node: {**case, 'native_duts': native} for node, case in cases.items()
+                                          if '::test_value[' in node}
+    summary = delivery_data(project, 'Block', 'ut_project')
+    good = next(node for node in cases if node.endswith('[good::lane]'))
+    assert summary['matrix']['M1']['comparisons'] == {good: 'PASS'}
+    assert list(summary['weak_assertions']) == summary['failing_nodes'] == [good.replace('good::', 'bad::')]
+
+
+def test_rejected_calls_never_publish_comparison_credit(project, checked_evidence, contract_writer):
+    """Test errors stay failures; only a reached mismatch can close a matrix/contract obligation."""
+    from toffee_ut.workspace.specifications import read_spec
+
+    root = project / 'ut_project'
+    path = root / 'docs/spec/design/Block.md'
+    design = read_spec(path, 'design', 'Block')
+    design['objects_state'] = [{'id': 'ST-1', 'requirements': ['R1'], 'invariant': 'within range'}]
+    contract_writer(path, design)
+    (root / 'testbenches/block/tests/test_contract.py').write_text('''import pytest
+
+@pytest.mark.scenario('S1')
+@pytest.mark.parametrize('mode', ['mutable', 'type', 'caught', 'mismatch', 'violation'])
+def test_value(mode, ut_check, ut_contract_check):
+    obs = int('42')
+    buf = [obs]
+    if mode == 'mutable':
+        ut_check('M1', expected=buf, actual=buf)
+    if mode == 'type':
+        ut_contract_check('ST-1', condition=obs)
+    if mode == 'caught':
+        with pytest.raises(TypeError):
+            ut_contract_check('ST-1', condition=obs)
+        ut_contract_check('ST-1', condition=obs == 42)
+    if mode == 'mismatch':
+        ut_check('M1', expected=0, actual=obs)
+    if mode == 'violation':
+        ut_contract_check('ST-1', condition=obs == 0)
+''')
+    result = run_tests(project, 'Block', workers=2, waveforms=False, line_coverage_required=False)
+    assert result['ok'] and result['tests'] == {'FAIL': 5}, result
+    native = next(iter(checked_evidence['cases']['cases'].values()))['native_duts']
+    for node, case in current_run(project, 'ut_project')['cases']['cases'].items():
+        call = case['phases']['call']
+        checked_evidence['cases']['cases'] = {node: {**case, 'native_duts': native}}
+        data = delivery_data(project, 'Block', 'ut_project')
+        assert data['status'] == 'FAIL' and data['failing_nodes'] == [node]
+        mismatch, violation = node.endswith('[mismatch]'), node.endswith('[violation]')
+        assert data['progress']['cell_results'] == ({'FAIL': 1} if mismatch else {'MISSING': 1})
+        assert data['progress']['percent'] == (100 if mismatch else 0)
+        assert data['contract_checks']['ST-1']['status'] == ('FAIL' if violation else 'MISSING')
+        assert bool(call.get('invalid_checks')) is not (mismatch or violation)
+        if node.endswith('[caught]'):
+            assert 'UT_TEST_SWALLOWED_FAILURE' in call['failure']
+
+
 def test_exit_zero_uncertain_is_not_a_pass_or_a_native_dut_run(project):
     """No native registration means no hardware credit, even with exit code zero."""
     test = project / "ut_project/testbenches/block/tests/test_contract.py"

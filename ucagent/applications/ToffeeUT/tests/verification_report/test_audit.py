@@ -48,9 +48,9 @@ def test_native_index_preserves_case_identity_and_backend(project, checked_evide
 
 
 @pytest.fixture
-def synthetic_report_evidence(project, contract_writer, monkeypatch):
+def synthetic_report_evidence(project, contract_writer, monkeypatch, functional_report):
     """Inject unvalidated projection input with a genuine coverage file but no RTL execution."""
-    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+    from toffee import Bin, CoverGroupDef, CoverPointDef
 
     root = project / "ut_project"
     design_path = root / "docs/spec/design/Block.md"
@@ -78,8 +78,9 @@ def synthetic_report_evidence(project, contract_writer, monkeypatch):
     definition = CoverGroupDef("checks", (CoverPointDef("value", {"one": Bin.values(1)}, description='[C1]'),))
     group = definition.instantiate("block.value", capture=False)
     group.sample({"value": 1})
-    coverage = CoverageDatabase([group]).write_json(native.parent.parent / "functional-coverage.json")
+    coverage = native.parent.parent / "functional-coverage.json"
     node = "testbenches/block/tests/test_contract.py::test_value"
+    write_json(coverage, functional_report([group], node))
     case = {"phases": {phase: {"outcome": "passed", "duration": 0.01, "wasxfail": None}
                        for phase in ("setup", "call", "teardown")},
             "status": "PASS", "selftest": False, "roles": ["api"], "declared_native_seed": 17,

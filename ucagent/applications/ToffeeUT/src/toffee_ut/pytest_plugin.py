@@ -12,12 +12,19 @@ from toffee import Scoreboard, ScoreboardMismatch
 from toffee.outcomes import case_status, phase_record, report_status
 
 from .workspace.paths import write_json
-from .workspace.testbench_analysis import weak_assertion_cases
+from .workspace.testbench_analysis import executed_helper_checks, weak_assertion_cases
 from .simulation.vendor_coverage import vcs_arguments
 
 
 _COMPARISONS = pytest.StashKey[dict[str, str]]()
 _CONTRACT_CHECKS = pytest.StashKey[dict[str, str]]()
+_CHECK_LINES = pytest.StashKey[dict[str, bool]]()
+_CHECK_SITES = pytest.StashKey[set[tuple[str, int]]]()
+
+
+def _record_check_site(item, caller):
+    """Retain one location per call site, never the caller's frame or observed data."""
+    item.stash[_CHECK_SITES].add((caller.f_code.co_filename, caller.f_lineno))
 
 
 @pytest.fixture
@@ -28,12 +35,14 @@ def ut_check(request):
         results = request.node.stash.get(_COMPARISONS, None)
         if results is None or not isinstance(cell, str) or not cell.strip():
             raise ValueError('Call ut_check with a behavior_matrix id during the test call')
+        _record_check_site(request.node, sys._getframe(1))
         if expected is actual and (
             (isinstance(expected, (list, dict, set, bytearray)) and len(expected) > 0)
             or inspect.isgenerator(expected)
             or hasattr(expected, '__next__')
         ):
-            results[cell] = 'FAIL'
+            if results.get(cell) != 'FAIL':
+                results[cell] = 'INVALID'
             raise ValueError(
                 f'ut_check({cell!r}) compared the same mutable object or iterator to itself; '
                 'pass independent expected and actual snapshots'
@@ -61,8 +70,10 @@ def ut_contract_check(request):
         results = request.node.stash.get(_CONTRACT_CHECKS, None)
         if results is None or not isinstance(identifier, str) or not identifier.strip():
             raise ValueError('Call ut_contract_check with an invariant/channel contract id during the test call')
+        _record_check_site(request.node, sys._getframe(1))
         if not _is_contract_bool(condition):
-            results[identifier] = 'FAIL'
+            if results.get(identifier) != 'FAIL':
+                results[identifier] = 'INVALID'
             raise TypeError(
                 f'ut_contract_check({identifier!r}) condition must be bool, got {type(condition).__name__}; '
                 'avoid passing strings, containers, tuples, generators, callables or counts'
@@ -170,6 +181,7 @@ class CaseEvidence:
         self.distributed = self.worker or (not config.option.collectonly and bool(getattr(config.option, "numprocesses", 0)))
         self.collection = None
         self.weak_checks = {}
+        self.helper_checks = {}
         self.cases = {}
         self.errors = []
         self.deselected = []
@@ -325,12 +337,39 @@ class CaseEvidence:
             if item.get_closest_marker("selftest") is not None:
                 item.add_marker(pytest.mark.toffee_functional_coverage(False), append=False)
 
+    @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_call(self, item):
-        """Inspect actual fixture resources for existing suites that register automatically."""
+        """Observe fixtures and resolve suspected weak lines for this execution only."""
         item.stash[_COMPARISONS] = {}
         item.stash[_CONTRACT_CHECKS] = {}
+        item.stash[_CHECK_SITES] = set()
         for name, value in item.funcargs.items():
             self.observe_native(item, value, fixture=name, definition=_definition_for(item, name))
+        findings = self.weak_checks.get(item.nodeid)
+        # Never replace an existing debugger/coverage hook. Clean tests need no tracing.
+        if not findings or sys.gettrace() is not None:
+            yield
+            return
+        filename = str(item.path)
+        lines = {int(hit['source'].rsplit(':', 1)[1]): hit['source'] for hit in findings}
+        observed = set()
+
+        def trace(frame, event, arg):
+            """Observe the selected test file, excluding simulator and framework frames."""
+            if frame.f_code.co_filename != filename:
+                return None
+            if event == 'line':
+                observed.add(frame.f_lineno)
+            return trace
+
+        sys.settrace(trace)
+        try:
+            yield
+        finally:
+            if sys.gettrace() is trace:
+                sys.settrace(None)
+                if observed:
+                    item.stash[_CHECK_LINES] = {source: line in observed for line, source in lines.items()}
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_runtest_teardown(self, item, nextitem):
@@ -402,23 +441,44 @@ class CaseEvidence:
         if call.when == 'call' and _COMPARISONS in item.stash:
             comparisons, contracts = item.stash[_COMPARISONS], item.stash[_CONTRACT_CHECKS]
             status = report_status(report)
+            lines = item.stash.get(_CHECK_LINES, {})
+            functional = item.get_closest_marker('selftest') is None
+            findings = []
+            if functional:
+                root = self.config.rootpath
+                for name, line in sorted(item.stash[_CHECK_SITES]):
+                    path = Path(name)
+                    if path.suffix == '.py' and path.is_relative_to(root):
+                        source = f'{path.relative_to(root).as_posix()}:{line}'
+                        if path != item.path or source in lines:
+                            lines[source] = True
+                findings = executed_helper_checks(root, item.nodeid.partition('::')[0], lines, self.helper_checks)
+                findings.extend(hit for hit in self.weak_checks.get(item.nodeid, ()) if lines.get(hit['source'], True))
+            report.toffee_ut_check_lines = lines
+            # Bad arguments fail the test, but never count as an executed mismatch.
+            invalid = []
+            for name, results in (('ut_check', comparisons), ('ut_contract_check', contracts)):
+                for key in [key for key, value in results.items() if value == 'INVALID']:
+                    invalid.append(f'{name}({key!r})')
+                    del results[key]
+            report.toffee_ut_invalid_checks = invalid
             # The fixture receives an already evaluated value. Use the source verdict only
             # on successful calls, after pytest has resolved conditional XFAIL/XPASS markers.
-            if status in {'PASS', 'UNCERTAIN'} and item.get_closest_marker('selftest') is None:
+            if status in {'PASS', 'UNCERTAIN'} and functional:
                 failed = [key for checks in (comparisons, contracts) for key, value in checks.items() if value == 'FAIL']
-                if failed:
+                if failed or invalid:
                     report.outcome = 'failed'
-                    report.longrepr = f'UT_TEST_SWALLOWED_FAILURE: preserve the original failing checks: {failed[:12]}'
-                elif item.nodeid in self.weak_checks:
+                    report.longrepr = f'UT_TEST_SWALLOWED_FAILURE: preserve the original failing checks: {(failed + invalid)[:12]}'
+                elif findings:
                     comparisons.clear()
                     contracts.clear()
                     if status == 'PASS':
-                        first = self.weak_checks[item.nodeid][0]
+                        first = findings[0]
                         report.outcome = 'failed'
                         report.longrepr = f"UT_TEST_WEAK_ASSERTION: {first['source']} ({first['kind']}) {first['message']}"
             report.toffee_ut_comparisons = comparisons
             report.toffee_ut_contract_checks = contracts
-            del item.stash[_COMPARISONS], item.stash[_CONTRACT_CHECKS]
+            del item.stash[_COMPARISONS], item.stash[_CONTRACT_CHECKS], item.stash[_CHECK_SITES]
         scenario_ids = []
         for marker in item.iter_markers("scenario"):
             if marker.kwargs or not marker.args or any(not isinstance(value, str) or not value for value in marker.args):
@@ -444,6 +504,10 @@ class CaseEvidence:
             phase['comparisons'] = report.toffee_ut_comparisons
         if report.when == 'call' and getattr(report, 'toffee_ut_contract_checks', None):
             phase['contract_checks'] = report.toffee_ut_contract_checks
+        if report.when == 'call' and getattr(report, 'toffee_ut_invalid_checks', None):
+            phase['invalid_checks'] = report.toffee_ut_invalid_checks
+        if report.when == 'call' and getattr(report, 'toffee_ut_check_lines', None):
+            phase['check_lines'] = report.toffee_ut_check_lines
         capture = {"unit": "unicode_characters", "retention": "head",
                    "limits": {"section_chars": 6000, "phase_chars": 12000, "sections": 12},
                    "sections": [], "omitted_sections": 0, "omitted_chars": 0}

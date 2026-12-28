@@ -257,10 +257,13 @@ def render_summary(data):
         ("问题", "problems"), ("未覆盖场景", "missing_scenarios"),
         ("依据未确认的需求", "unconfirmed_requirements"), ("范围排除项", "scope_exclusions"),
         ("静态检查候选", "static_candidates")) if data[field]]
-    for field, title in (('missing_checkpoints', '未命中的必测 CK'), ('missing_hazards', '未命中的必测 Hazard'),
+    for field, title in (('missing_checkpoints', '未命中的必测 CK'), ('missing_hazards', '未承接或未命中的必测 Hazard'),
                          ('unknown_checkpoints', '未声明的覆盖关联')):
         if coverage.get(field):
             gaps.append((title, coverage[field]))
+    if coverage['state'] == 'unattributed_hits':
+        gaps.append(('功能用例的命中不足以达标的覆盖组',
+                     [group['instance'] for group in coverage['groups'] if not group['case_goals_met']]))
     lines.extend(f"- {title}: {_text(value)}" for title, value in gaps)
     for node, findings in sorted(data.get('weak_assertions', {}).items()):
         first = findings[0]

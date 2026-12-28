@@ -10,7 +10,6 @@ from ...workspace.specifications import (
     HAZARD_EXCLUDED_STATUSES,
     _validate_optional_links,
     active_hazard_ids,
-    cell_hazards,
     design_anchor_map,
     epistemic_ledger,
     expected_interactions,
@@ -19,6 +18,7 @@ from ...workspace.specifications import (
     profile_recommendations,
     read_spec_ledger,
     resolve_checkpoints,
+    unmapped_hazards,
     validate_design_extensions,
 )
 from ...workspace.source_review import reviewed_line_map, specification_inventory, specification_sources
@@ -323,14 +323,7 @@ def refine(ctx):
     if isinstance(ctx.design.get("hazards"), list) and ctx.design["hazards"]:
         active_hazards = active_hazard_ids(ctx.design)
         ck_by_id = {row["id"]: row for row in ck_rows}
-        covered_hazards = set()
-        for cell in cells.values():
-            if cell.get("status") not in {"planned", "gap"}:
-                continue
-            scenario_row = scenarios.get(cell["scenario"])
-            active_sc = scenario_row if scenario_row and scenario_row.get("status") == "active" else None
-            covered_hazards.update(cell_hazards(cell, active_sc, ck_by_id.get(cell["checkpoint"]), active_hazards))
-        missing_hazards = sorted(active_hazards - covered_hazards)
+        missing_hazards = sorted(unmapped_hazards(cells, scenarios, ck_by_id, active_hazards))
         if missing_hazards:
             return ctx.failure(
                 "UT_REFINE_HAZARDS_UNCOVERED",

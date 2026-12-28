@@ -68,7 +68,7 @@ def report_data():
         "progress": {"groups": 0, "functions": 0, "checkpoints": 0, "checkpoint_results": {},
                                         "planned": 0, "compared": 0, "cell_results": {}, "percent": None},
         "scenarios": {"S1": {"scope": "active", "nodeids": [NODE], "outcomes": {"PASS": 1}}},
-        "functional_coverage": {"covered": True, "groups": []},
+        "functional_coverage": {"state": "complete", "covered": True, "groups": []},
         "native_coverage": {"required": False, "review": {"state": "missing"},
                             "targets": {metric: {"threshold": None, "state": "not_collected",
                                                  "effective_coverage": None, "justified_points": 0,

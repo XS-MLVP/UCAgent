@@ -651,6 +651,17 @@ def coverage_targets(cells, requirements):
     return {row['checkpoint'] for row in _confirmed_cells(cells, requirements)}
 
 
+def unmapped_hazards(cells, scenarios, checkpoints, hazard_ids):
+    """An active hazard needs a plan disposition even before it needs a measured bin."""
+    missing = set(hazard_ids)
+    for row in cells.values():
+        if row['status'] in {'planned', 'gap'}:
+            scenario = scenarios[row['scenario']]
+            missing.difference_update(cell_hazards(row, scenario if scenario['status'] == 'active' else None,
+                                                    checkpoints[row['checkpoint']]))
+    return missing
+
+
 def hazard_coverage_targets(cells, requirements, scenarios, checkpoints, hazard_ids):
     """Resolve the same independent hazard obligations for declarations and actual hits."""
     return {key for row in _confirmed_cells(cells, requirements)

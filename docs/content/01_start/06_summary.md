@@ -39,7 +39,7 @@
 ## 4. 核对覆盖目标和交付范围 {#验证质量与交付}
 
 - **规格来源**：即使只生成摘要或执行交付，也要核对 `specification_issues`。若原文标为待确认，不能把它当作已确认要求。按提示检查来源、行号和对应的需求或检查点。
-- **断言有效性**：`weak_assertions` 按用例列出无法作为通过证据的断言和源码位置。即使原始记录为 PASS，自比较也不能证明矩阵项或契约通过。先修复测试，再复跑。
-- **功能覆盖**：看 `delivery-summary.json` 的 `functional_coverage.covered` 或 `CoverageInfo(metric="functional")` 的顶层 `covered`。即使每组都达到了 `goal`，还要核对 `missing_checkpoints`、`missing_hazards` 和 `unknown_checkpoints`。例如目标为 50%，两个 bin 命中了一个，但必测的是另一个，功能覆盖仍未达标。用 `view="bins"` 查看未命中的 bin，完整数据见全量 `RunToffee()` 返回的 `coverage_reports.functional`（相对工程根目录）。
+- **断言有效性**：`weak_assertions` 按用例列出无法作为通过证据的断言和源码位置。自比较不能证明矩阵项或契约通过。参数无效的调用会使功能用例失败，但不算已比较，也不能据此认定 DUT 失配。先修复测试，再复跑。
+- **功能覆盖**：看 `delivery-summary.json` 的 `functional_coverage.covered` 或 `CoverageInfo(metric="functional")` 的顶层 `covered`。即使每组都达到了 `goal`，还要核对 `missing_checkpoints`、`missing_hazards` 和 `unknown_checkpoints`。例如目标为 50%，两个 bin 命中了一个，但必测的是另一个，功能覆盖仍未达标。用 `view="bins"` 对比累计值 `count` 和功能用例贡献的 `case_count`；模块导入时的采样不计入验收。完整数据见全量 `RunToffee()` 返回的 `coverage_reports.functional`（相对工程根目录）。
 - **原生代码覆盖**：启用行覆盖审阅时，查看 `CoverageInfo()` 的 `targets`，按[配置的阈值](../04_case/toffee_ut/options.md)复核缺口及排除项。
 - **交给下一位负责人**：写明规格版本、已验证和未验证范围、复跑命令、报告位置和已知缺陷。需要复跑时，一并提供对应的工程和运行记录。

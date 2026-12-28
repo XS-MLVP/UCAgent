@@ -160,10 +160,10 @@ class RunToffee(ManagerTool):
                                 and state["full"]["run"] == record["run"]):
                             # Matching source hashes alone cannot prove the recorded PASS met the
                             # current assertion rules. Re-execute rather than relabel a sealed run.
-                            passed = {node: case['phases']['call'] for node, case in checked['cases']['cases'].items()
+                            passed = {node: case for node, case in checked['cases']['cases'].items()
                                       if not case['selftest'] and case['status'] == 'PASS'}
                             if (weak_assertion_cases(self.workspace, self.project, passed)
-                                    or any('FAIL' in call.get(field, {}).values() for call in passed.values()
+                                    or any('FAIL' in case['phases']['call'].get(field, {}).values() for case in passed.values()
                                            for field in ('comparisons', 'contract_checks'))):
                                 raise RunNotApplicable('An invalid functional PASS requires a fresh run')
                             # Artifact reads may overlap edits; recheck current inputs before reuse.

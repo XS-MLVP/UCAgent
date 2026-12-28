@@ -21,6 +21,8 @@ teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网�
 
 按 `guide_doc/ut_environment.md` 用独立预期或事件前基准值 `pre` 检查。`expected = obs` 仍是同一观察，`ok = obs == obs` 再传 `condition=ok` 仍是自比。遇到 `UT_TEST_WEAK_ASSERTION`、`*_VACUOUS` 或摘要 `weak_assertions`，按文件和行号修复断言；被拦截节点的 PASS 不计入矩阵或契约。`UT_TEST_SWALLOWED_FAILURE` 表示用例捕获了失败的 `ut_check` 或 `ut_contract_check` 却正常返回，应保留并抛出原始失败。修复测试后复跑，不能把断言写法问题归为 RTL 缺陷。
 
+参数化用例按精确 nodeid 核对实际执行的分支；源码检查仍要求修复其他分支中的弱断言。`phases.call.invalid_checks` 表示参数无效，例如比较同一个可变对象或用计数代替布尔条件。此类调用不计入已比较进度，也不算契约失配；真实比较失败仍保留 FAIL。
+
 `all([])` 恒真；样本个数由运行时决定时，先检查非空或预期长度。对 `assertion_warnings` 提示的未守卫 `all(...)`、`len(set(...)) == 1` 和 `first_error` 逐项复核。`RunToffee()` 复用全量前会复核功能用例的 PASS，发现阻断性弱断言时重新执行。
 
 在 `cases.json` 的出错阶段查 `captured_diagnostics`，可看到该阶段捕获的 stdout、stderr 和日志。`original_chars`、`retained_chars`、`truncated` 表明该段是否截断，`omitted_sections`、`omitted_chars` 表明另有多少段和字符被省略。引用首错时写明看到的内容及缺口；日志中的预期值、完成提示或种子声明不能替代独立比较和观察。成功用例也可能有日志，没有输出不能推出没有行为。

@@ -307,7 +307,7 @@ def random(ctx):
                 expected={"case": "当前同 seed、非 selftest、带 native DUT 且覆盖剩余场景的随机用例"},
             )
 
-    all_nodes = [node for _, cases in cases_by_run.values() for node in cases]
+    all_nodes = {node: case for _, cases in cases_by_run.values() for node, case in cases.items()}
     vacuous = non_verifying_cases(ctx.workspace, ctx.project, all_nodes)
     if vacuous:
         return ctx.failure(

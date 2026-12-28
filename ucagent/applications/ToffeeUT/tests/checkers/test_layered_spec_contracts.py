@@ -8,7 +8,7 @@ import pytest
 import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+from toffee import Bin, CoverGroupDef, CoverPointDef
 from toffee_ut.checkers.project_audit import StageCheckContext
 from toffee_ut.tools import UTBatchWrite
 from toffee_ut.verification_report.rendering import render_summary
@@ -316,7 +316,7 @@ def test_static_events_api_alignment_and_hazard_coverage_checks(project, contrac
     assert bad_cov['observed']['missing_hazards'] == ['HZ-RW']
 
 
-def test_allowed_freedom_non_blocking_and_spec_ledger_does_not_stale_source_after(project, contract_writer):
+def test_allowed_freedom_non_blocking_and_spec_ledger_does_not_stale_source_after(project, contract_writer, functional_report):
     """Confirmed allowed-freedom yields PASS, and docs/reviews spec_ledger updates preserve source_after."""
     design, plan = _base_separated(project)
     design["requirements"][0].update(basis="confirmed", epistemic="allowed-freedom", latency_window="1..3 cycles")
@@ -343,7 +343,8 @@ def test_allowed_freedom_non_blocking_and_spec_ledger_does_not_stale_source_afte
     grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH, HZ-RW]"),)).instantiate(
         "ops.p", capture=False)
     grp.sample({"p": 1})
-    cov = CoverageDatabase([grp]).write_json(root / "results/r1/functional-coverage.json")
+    cov = root / "results/r1/functional-coverage.json"
+    write_json(cov, functional_report([grp]))
     before_identity = source_identity(root, project)
 
     # Write dynamic spec_ledger under docs/reviews/ via UTBatchWrite -> source_after stays identical!
@@ -392,7 +393,8 @@ def test_allowed_freedom_non_blocking_and_spec_ledger_does_not_stale_source_afte
         assert snippet in rendered, snippet
 
 
-def test_contract_checks_block_missing_invariant_or_guarantee_but_not_missing_assume(project, contract_writer, checked_evidence):
+def test_contract_checks_block_missing_invariant_or_guarantee_but_not_missing_assume(
+        project, contract_writer, checked_evidence, functional_report):
     """Standing ST-* invariants and CH-*:guarantee are required when declared; missing assume stays advisory."""
     design, plan = _base_separated(project)
     _write_separated_specs(project, contract_writer, design, plan)
@@ -413,7 +415,7 @@ def test_contract_checks_block_missing_invariant_or_guarantee_but_not_missing_as
     grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH, HZ-RW]"),)).instantiate(
         "ops.p", capture=False)
     grp.sample({"p": 1})
-    CoverageDatabase([grp]).write_json(func_art["path"])
+    write_json(func_art["path"], functional_report([grp]))
     func_art["sha256"] = digest(func_art["path"])
     checked_evidence["record"]["source_after"] = source_identity(root, project)
     for fname, payload in (("cases.json", checked_evidence["cases"]),
@@ -817,7 +819,8 @@ def test_deadlock_and_bypass_guards_d1_d2_b1_b4(project, contract_writer, checke
     assert _missing_contract_check_hint(ctx, [(checked_evidence, func_case)]) == {}
 
 
-def test_triage_sorts_blocking_contract_check_gaps_before_fail_and_allows_triaged_fail(project, contract_writer, checked_evidence):
+def test_triage_sorts_blocking_contract_check_gaps_before_fail_and_allows_triaged_fail(
+        project, contract_writer, checked_evidence, functional_report):
     """Non-FAIL contract check gaps sort ahead of FAILs, and a triaged FAIL does not deadlock delivery."""
     from toffee_ut.checkers.rules import delivery
 
@@ -838,7 +841,7 @@ def test_triage_sorts_blocking_contract_check_gaps_before_fail_and_allows_triage
     grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH, HZ-RW]"),)).instantiate(
         "ops.p", capture=False)
     grp.sample({"p": 1})
-    CoverageDatabase([grp]).write_json(func_art["path"])
+    write_json(func_art["path"], functional_report([grp]))
     func_art["sha256"] = digest(func_art["path"])
     checked_evidence["record"]["source_after"] = source_identity(root, project)
     for fname, payload in (("cases.json", checked_evidence["cases"]),
@@ -1083,7 +1086,7 @@ def test_cross_fc_preserves_scenario_requirement_and_contract_id_collision_fails
         contract_check_targets(design, requirements=reqs, matrix=cells)
 
 
-def test_uncertain_required_contract_check_blocks_delivery(project, contract_writer, checked_evidence):
+def test_uncertain_required_contract_check_blocks_delivery(project, contract_writer, checked_evidence, functional_report):
     """#3a: required contract checks with UNCERTAIN status appear in contract_check_gaps and block."""
     from toffee_ut.checkers.rules import delivery
     from toffee_ut.verification_report.summary import delivery_data
@@ -1109,7 +1112,7 @@ def test_uncertain_required_contract_check_blocks_delivery(project, contract_wri
     grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH, HZ-RW]"),)).instantiate(
         "ops.p", capture=False)
     grp.sample({"p": 1})
-    CoverageDatabase([grp]).write_json(func_art["path"])
+    write_json(func_art["path"], functional_report([grp]))
     func_art["sha256"] = digest(func_art["path"])
     checked_evidence["record"]["source_after"] = source_identity(root, project)
     for fname, payload in (("cases.json", checked_evidence["cases"]),
@@ -1164,7 +1167,8 @@ def test_random_revalidates_remaining_group_scenarios_after_explicit_override(pr
     assert res["observed"]["remaining_scenarios"] == ["S-PUSH-2"]
 
 
-def test_unified_hazard_resolution_and_stale_interactions_when_candidates_empty(project, contract_writer, checked_evidence):
+def test_unified_hazard_resolution_and_stale_interactions_when_candidates_empty(
+        project, contract_writer, checked_evidence, functional_report):
     """#5 & #6: checkpoint-only hazards bind coverage/random uniformly; stale interactions fail even if candidates empty."""
     from toffee_ut.checkers.rules import coverage_model, random_tests
     from toffee_ut.verification_report.summary import delivery_data
@@ -1214,7 +1218,7 @@ def test_unified_hazard_resolution_and_stale_interactions_when_candidates_empty(
     grp = CoverGroupDef("ops", (CoverPointDef("p", {"one": Bin.values(1)}, description="[CK-PUSH]"),)).instantiate(
         "ops.p", capture=False)
     grp.sample({"p": 1})
-    CoverageDatabase([grp]).write_json(func_art["path"])
+    write_json(func_art["path"], functional_report([grp]))
     func_art["sha256"] = digest(func_art["path"])
     checked_evidence["record"]["source_after"] = source_identity(root, project)
     for fname, payload in (("cases.json", checked_evidence["cases"]),

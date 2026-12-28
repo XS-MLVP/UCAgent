@@ -101,7 +101,7 @@ class CoverageArgs(BaseModel):
     end_line: int | None = Field(default=None, ge=0, description="Optional inclusive range end. Requires view=delta and a start line.")
     group: str | None = Field(default=None, min_length=1, description="Optional exact functional group instance filter (metric='functional' only).")
     item: str | None = Field(default=None, min_length=1, description="Optional exact functional point or cross name filter (metric='functional' only).")
-    only_unmet: bool = Field(default=True, description="For metric='functional', return only unmet groups/items and unhit or illegal-hit bins; set false to inspect all items and bins.")
+    only_unmet: bool = Field(default=True, description="For metric='functional', return only unmet groups/items and unhit, unattributed or illegal-hit bins; set false to inspect all items and bins.")
     offset: int = Field(default=0, ge=0, description="Offset into the selected rows.")
     limit: int = Field(default=50, ge=1, le=200, description="Maximum rows to return.")
     run: str | None = Field(default=None, min_length=1, description="For view=delta, provide a targeted results/<run-id> for current inputs. Other views also accept full_run or comparison_run from UTProject runs as a comparison baseline. Omit to read an applicable full.")
@@ -130,7 +130,7 @@ class CoverageInfo(UCTool):
     name: str = "CoverageInfo"
     description: str = ("Read recorded line/branch/toggle coverage or functional coverage (metric='functional', "
                         "view='groups'|'points'|'bins', group/item/only_unmet filters). Functional covered requires "
-                        "a current full, met goals and all mandatory CK/Hazard hits, independent of page filters. "
+                        "a current full, met goals and all mandatory CK/Hazard hits from functional tests, independent of page filters. "
                         "Verilator supports targeted delta comparisons; VCS reports cumulative metrics. "
                         "Supports exact build/source/line filters.")
     args_schema: type[BaseModel] = CoverageArgs
@@ -257,11 +257,11 @@ class CoverageInfo(UCTool):
                 artifact = functional_artifact(self.workspace, self.project, self.dut, checked)
                 snapshot = None
                 if artifact:
-                    path, relative, revision = artifact
-                    fn_key = (record['run'], str(path.resolve()), revision)
+                    path, relative, revision, nodes = artifact
+                    fn_key = (record['run'], str(path.resolve()), revision, nodes)
                     cached_fn = self._functional_cache
                     if cached_fn is None or cached_fn[0] != fn_key:
-                        cached_fn = (fn_key, load_functional_snapshot(path, revision))
+                        cached_fn = (fn_key, load_functional_snapshot(path, revision, nodes))
                         self._functional_cache = cached_fn
                     elif file_revision(path) != revision:
                         raise ValueError('Coverage artifact changed while reading; retry CoverageInfo')

@@ -68,8 +68,9 @@ env 进入这个 `Execution` 后，通过真实事务推进并独立比较输出
 从当前全量 `RunToffee` 结果取 `coverage_reports.functional`，或优先用 `CoverageInfo(metric="functional", view="groups" | "points" | "bins")`（支持 `group`、`item`、`only_unmet`、`offset`/`limit`，默认剥离大体积 `provenance`）分页查看未达目标的覆盖组、覆盖点/交叉与未命中 bin，避免直接用 `ReadTextFile` 整份读取 `functional-coverage.json`。
 默认目标是 100%；任务另有约定时按各组和覆盖项的 `goal` 核对。缺少报告或覆盖组、未达目标、
 报告采集不完整或有非法命中，都不能完成「按功能点补充测试」。综合复核和最终交付按届时最新的有效全量重查。
-`ok=true` 表示查询成功。看顶层 `state=complete`、`covered=true` 判断当前全量的功能覆盖是否达标。筛选、分页不改变这个结论。`groups` 和 `points` 默认只列未达标项；即使列表为空，也要看 `missing_checkpoints`、`missing_hazards` 和 `unknown_checkpoints`（各列前 12 项，总数见对应的 `_total`）。CK 命中不能代替 Hazard 命中。
+`ok=true` 表示查询成功。看顶层 `state=complete`、`covered=true` 判断当前全量的功能覆盖是否达标。筛选、分页不改变这个结论。`groups` 和 `points` 默认只列未达标项；即使列表为空，也要看 `missing_checkpoints`、`missing_hazards` 和 `unknown_checkpoints`（各列前 12 项，总数见对应的 `_total`）。对 `missing_hazards`，先核对 active Hazard 是否由 `planned` 或 `gap` 矩阵行承接，再核对必测项的独立命中。仅命中 CK 不能代替 Hazard 命中。
 例如覆盖目标为 50%，两个 bin 仅 `idle` 命中时，组可能已达标，但 `[CK-BUSY=busy]` 仍缺命中。用 `view="bins"` 查看剩余 bin；未命中的非必测 bin 不会单独否决已达标的自定义目标。
+`coverage` 和 bin 的 `count` 保留 Toffee 累计值；核对目标和必测命中时看功能用例贡献的 `case_count`。模块导入时的采样和 `selftest` 都不能补足 `at_least`。若 bin 显示 `unattributed`，或顶层为 `unattributed_hits`，将采样移到实际功能事务中再跑全量。功能用例在真实失配前的命中仍可证明到达，不能证明比较通过。
 `comparison_only` 是历史对照，`partial_selection` 是定向结果。遇到 `unverified_plan`，按 `plan_error` 核对规格和矩阵。三者都不能用作当前全量达标证据。
 核对 `manifest.json` 的 `functional_groups` 和报告组数。每个有独立确认依据且有 `planned` 单元的 CK 至少需要一项正式关联命中；待确认、仅有缺口或出域的 CK 保留其原有范围，不造命中。正式点或交叉需有普通 bin 达到 `at_least`，指定 bin 时只认该项。`weight=0`、仅有忽略值、默认值、未匹配值或仅设置 `goal=0` 都不能提供命中。汇总命中不能证明某个矩阵单元做过比较。
 若 `artifacts` 没有 `kind: functional`、报告为空或缺组，检查正式组的登记、实际采样和 `capture` 设置。

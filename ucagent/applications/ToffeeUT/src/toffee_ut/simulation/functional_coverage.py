@@ -1,9 +1,11 @@
 """Validate Toffee coverage evidence for delivery and bounded, provenance-free pagination."""
 
+from collections import Counter
+import json
 import reprlib
 
 from ..workspace.paths import file_revision, local_path
-from ..workspace.specifications import active_hazard_ids, coverage_targets, hazard_coverage_targets
+from ..workspace.specifications import active_hazard_ids, coverage_targets, hazard_coverage_targets, unmapped_hazards
 from ..workspace.testbench_analysis import checkpoint_links
 from .native_coverage import coverage_artifact_revision
 
@@ -23,7 +25,8 @@ def functional_verdict(snapshot, manifest_groups, scope):
     links = snapshot['links'] if snapshot else {}
     hits = {key for key, rows in links.items() if any(row['hit'] for row in rows)}
     missing = sorted(targets - hits)
-    missing_hazards = sorted(interactions - hits)
+    unmapped = unmapped_hazards(scope.matrix, scope.scenarios, scope.checkpoints, hazards)
+    missing_hazards = sorted(unmapped | (interactions - hits))
     unknown = sorted(links.keys() - scope.checkpoints.keys() - hazards)
     if snapshot is None:
         state = 'missing_report'
@@ -37,6 +40,8 @@ def functional_verdict(snapshot, manifest_groups, scope):
         state = 'missing_checkpoints'
     elif not snapshot['covered'] or any(not group['covered'] for group in snapshot['groups']):
         state = 'unmet_goals'
+    elif any(not group['case_goals_met'] for group in snapshot['groups']):
+        state = 'unattributed_hits'
     else:
         state = 'complete'
     return {'state': state, 'covered': state == 'complete', 'missing_checkpoints': missing,
@@ -63,7 +68,7 @@ def _bound_value(value):
 
 
 def functional_artifact(workspace, project, dut, checked):
-    """Validate and locate the run's single functional-coverage.json artifact."""
+    """Bind the single validated coverage artifact to this run's executed functional nodes."""
     record = checked["record"]
     if record["dut"] != dut:
         raise ValueError(
@@ -81,19 +86,23 @@ def functional_artifact(workspace, project, dut, checked):
     root = local_path(workspace, project, allow_root=True).resolve()
     run_dir = local_path(root, record["run"])
     path, relative, revision = coverage_artifact_revision(run_dir, artifacts[0], record)
-    return path, relative, revision
+    # FAIL and UNCERTAIN still measure reachability. Neither earns comparison PASS credit.
+    nodes = frozenset(node for node, case in checked['cases']['cases'].items()
+                      if not case['selftest'] and case['status'] in {'PASS', 'FAIL', 'UNCERTAIN'}
+                      and case['phases'].get('call', {}).get('outcome') in {'passed', 'failed'})
+    return path, relative, revision, nodes
 
 
-def _normalize_bins(kind, raw_item, schema_def):
+def _normalize_bins(section, raw_item, schema_def, hits):
     """Extract compact bin records without retaining bulky provenance or matcher metadata."""
-    definitions = (raw_item.get("bins") if kind == "cross" else None) or schema_def.get("bins") or ()
+    definitions = (raw_item.get("bins") if section == "crosses" else None) or schema_def.get("bins") or ()
     counts = raw_item.get("counts") or {}
     excluded = raw_item.get("excluded_bins") or {}
     rows = []
     for entry in definitions:
         if not isinstance(entry, dict):
             continue
-        key = entry.get("id") if kind == "cross" else entry.get("name")
+        key = entry.get("id") if section == "crosses" else entry.get("name")
         if key is None:
             key = entry.get("name")
         if key is None:
@@ -101,12 +110,20 @@ def _normalize_bins(kind, raw_item, schema_def):
         bin_kind = entry.get("kind", "normal")
         at_least = entry.get("at_least", 1)
         count = counts.get(key, 0)
+        case_count = 0
+        for origin, evidence in raw_item['provenance'].get(key, {}).items():
+            amount = hits[origin, section, raw_item['name'], key]
+            if amount > evidence['count']:
+                raise ValueError(f"功能用例命中超过本轮原始计数：{raw_item['name']}.{key}")
+            case_count += amount
         if key in excluded:
             status = "excluded"
         elif bin_kind == "illegal" and count > 0:
             status = "illegal_hit"
         elif bin_kind == "normal":
-            status = "hit" if count >= at_least else "unhit"
+            status = 'hit' if case_count >= at_least else 'unhit'
+            if case_count < at_least <= count:
+                status = 'unattributed'
         else:
             status = bin_kind
         rows.append({
@@ -115,17 +132,34 @@ def _normalize_bins(kind, raw_item, schema_def):
             "kind": bin_kind,
             "at_least": at_least,
             "count": count,
+            "case_count": case_count,
             "status": status,
         })
     return rows
 
 
-def load_functional_snapshot(path, revision):
+def load_functional_snapshot(path, revision, nodes):
     """Reconstruct Toffee's verified measurements and strip provenance/origins for paging."""
     from toffee import CoverageDatabase
 
     try:
-        data = CoverageDatabase.read_json(path).report()
+        # Toffee validates the sealed groups, but report() omits the per-test hit deltas.
+        # Module imports run once per worker and are present only in the raw counters.
+        raw = json.loads(path.read_bytes())
+        data = CoverageDatabase.from_dict(raw).report()
+        hits, seen = Counter(), set()
+        for case in raw.get('test_cases', ()):
+            node = case['nodeid']
+            if node not in nodes:
+                continue
+            if node in seen:
+                raise ValueError(f'重复的功能覆盖节点：{node}')
+            seen.add(node)
+            for origin, section, item, bucket, delta in case['hits']:
+                if type(delta) is not int or delta <= 0:
+                    raise ValueError(f'功能用例命中次数无效：{node}')
+                hits[origin, section, item, bucket] += delta
+        del raw
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise ValueError(f"无法读取功能覆盖率数据：{path}；原始读取错误：{error}") from error
     if file_revision(path) != revision:
@@ -137,6 +171,7 @@ def load_functional_snapshot(path, revision):
         instance = raw_group['instance']
         schema = raw_group['schema']
         points_total = points_unmet = crosses_total = crosses_unmet = unhit_total = 0
+        weighted = total_weight = 0
 
         for kind, section in (("point", "points"), ("cross", "crosses")):
             # Use schema order for deterministic links even when instances sampled in a different order.
@@ -146,22 +181,29 @@ def load_functional_snapshot(path, revision):
                 raw_item = measured[name]
                 weight = schema_def['weight']
                 description = schema_def.get("description") or ""
-                bins = _normalize_bins(kind, raw_item, schema_def)
+                bins = _normalize_bins(section, raw_item, schema_def, hits)
+                reached = {row['bin'] for row in bins if row['status'] == 'hit'}
                 # Keep exact IDs and bin thresholds in the cache, independent of the display excerpt.
                 if weight and (bindings := checkpoint_links(description)):
-                    hits = {row['bin'] for row in bins if row['status'] == 'hit'}
                     for key, bucket in bindings:
-                        hit = raw_item['samples'] > 0 and (bool(hits) if bucket is None else bucket in hits)
+                        hit = raw_item['samples'] > 0 and (bool(reached) if bucket is None else bucket in reached)
                         links.setdefault(key, []).append({'instance': instance, 'item': name, 'kind': section,
                                                           'bin': bucket, 'hit': hit})
                 if len(description) > _DESCRIPTION_LIMIT:
                     description = description[:_DESCRIPTION_LIMIT] + "..."
-                unhit_bins = [row for row in bins if row["status"] == "unhit"]
+                unhit_bins = [row for row in bins if row['status'] in {'unhit', 'unattributed'}]
                 excluded_count = sum(1 for row in bins if row["status"] == "excluded")
                 illegal_hit_count = sum(1 for row in bins if row["status"] == "illegal_hit")
                 goal_met = raw_item['goal_met']
-                # Residual bins are inspectable even when a custom goal has been met.
-                unmet = (bool(weight) and not goal_met) or bool(illegal_hit_count)
+                # Preserve Toffee's raw measurements. Check the same goals using only
+                # attributed hits, so optional bins may remain below their thresholds.
+                case_coverage = raw_item['coverage']
+                if weight and any(row['status'] == 'unattributed' for row in unhit_bins):
+                    case_coverage = 100.0 * len(reached) / (len(reached) + len(unhit_bins))
+                weighted += case_coverage * weight
+                total_weight += weight
+                case_goal_met = case_coverage + 1e-12 >= raw_item['goal']
+                unmet = (bool(weight) and not (goal_met and case_goal_met)) or bool(illegal_hit_count)
                 if kind == "point":
                     points_total += 1
                     points_unmet += int(unmet)
@@ -202,6 +244,7 @@ def load_functional_snapshot(path, revision):
         goal_met = raw_group['goal_met']
         has_illegal = raw_group['has_illegal']
         collection_complete = raw_group['collection_complete']
+        case_goals_met = not (points_unmet or crosses_unmet) and weighted / total_weight + 1e-12 >= raw_group['goal']
         groups.append({
             "instance": instance,
             "samples": raw_group.get("samples", 0),
@@ -209,10 +252,11 @@ def load_functional_snapshot(path, revision):
             "coverage": raw_group.get("coverage"),
             "goal": raw_group.get("goal"),
             "covered": covered,
+            "case_goals_met": case_goals_met,
             "goal_met": goal_met,
             "has_illegal": has_illegal,
             "collection_complete": collection_complete,
-            "unmet": not covered or has_illegal or not collection_complete,
+            "unmet": not covered or not case_goals_met,
             "points_total": points_total,
             "points_unmet": points_unmet,
             "crosses_total": crosses_total,
@@ -294,7 +338,7 @@ def functional_page(snapshot, *, view, verdict, manifest_groups=None, group=None
     bins = []
     for entry in selected_items:
         for row in entry["bins"]:
-            if only_unmet and row["status"] not in {"unhit", "illegal_hit"}:
+            if only_unmet and row["status"] not in {"unhit", "unattributed", "illegal_hit"}:
                 continue
             bins.append({
                 "group": entry["group"],
