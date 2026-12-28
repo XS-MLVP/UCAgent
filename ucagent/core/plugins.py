@@ -114,6 +114,7 @@ class PluginWorkflow:
     inputs: Mapping[str, str] = field(default_factory=dict)
     outputs: Mapping[str, str] = field(default_factory=dict)
     skill_packages: Mapping[str, str] = field(default_factory=dict)
+    skill_entry_point_groups: tuple[str, ...] = ()
     in_place_for: tuple[str, ...] = ()
     validate_launch_source: Callable | None = None
     launch_source_help: str = ""
@@ -136,6 +137,12 @@ class PluginWorkflow:
             for dist, package in self.skill_packages.items()
         ):
             raise PluginError("Workflow skill_packages must map distribution names to top-level package names")
+        if not isinstance(self.skill_entry_point_groups, tuple) or any(
+            not isinstance(group, str) or not group.strip()
+            or any(not part.isidentifier() for part in group.split("."))
+            for group in self.skill_entry_point_groups
+        ):
+            raise PluginError("Workflow skill_entry_point_groups must contain dotted entry-point group names")
         for name in ("inputs", "outputs"):
             value = getattr(self, name)
             if not isinstance(value, Mapping) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in value.items()):
@@ -212,6 +219,7 @@ class Plugin:
     checkers: tuple[type[Any], ...] = ()
     guide_doc_paths: tuple[Path, ...] = ()
     skill_paths: tuple[Path, ...] = ()
+    skill_entry_point_groups: tuple[str, ...] = ()
     runtime_config_keys: tuple[str, ...] = ()
     manager_tools: tuple[type[Any], ...] = ()
     runtime_hooks: tuple[Callable[[], Any], ...] = ()
@@ -227,6 +235,12 @@ class Plugin:
                        for name in self.config_sections)
                 or len(set(self.config_sections)) != len(self.config_sections)):
             raise PluginError("config_sections must be a tuple of unique business section names")
+        if not isinstance(self.skill_entry_point_groups, tuple) or any(
+            not isinstance(group, str) or not group.strip()
+            or any(not part.isidentifier() for part in group.split("."))
+            for group in self.skill_entry_point_groups
+        ):
+            raise PluginError("Plugin skill_entry_point_groups must contain dotted entry-point group names")
 
     @property
     def kind(self) -> str:
@@ -506,14 +520,18 @@ def _read_local_manifest(manifest_path: Path) -> dict[str, Any]:
     return manifest
 
 
+def _bundled_plugin_roots() -> tuple[Path, ...]:
+    """Return existing bundled extension roots (applications for workflows, plugins for capabilities)."""
+    base = Path(__file__).resolve().parents[1]
+    return tuple(candidate for candidate in (base / "applications", base / "plugins") if candidate.is_dir())
+
+
 def available_plugin_names(search_paths: Sequence[str | Path] = (), *, include_bundled: bool = False) -> list[str]:
     """List plugin IDs from the requested sources without importing providers."""
 
     names = set(installed_plugin_names())
     if include_bundled:
-        bundled = Path(__file__).resolve().parents[1] / "applications"
-        if bundled.is_dir():
-            search_paths = (*search_paths, bundled)
+        search_paths = (*search_paths, *_bundled_plugin_roots())
     for manifest_path in _local_plugin_manifests(search_paths):
         names.add(_read_local_manifest(manifest_path)["name"])
     return sorted(names)
@@ -900,7 +918,9 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                     _resolve_skill_root(root, Path(path), "workflow skill")
                     for path in workflow.skill_paths
                 ),
-                skill_packages=dict(workflow.skill_packages), in_place_for=workflow.in_place_for,
+                skill_packages=dict(workflow.skill_packages),
+                skill_entry_point_groups=tuple(workflow.skill_entry_point_groups),
+                in_place_for=workflow.in_place_for,
                 python_requirements=workflow_python_requirements,
                 command_requirements=workflow_command_requirements,
                 template_target=workflow.template_target,
@@ -953,6 +973,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
         launch_hooks=plugin.launch_hooks,
         guide_doc_paths=guide_doc_paths,
         skill_paths=skill_paths,
+        skill_entry_point_groups=tuple(plugin.skill_entry_point_groups),
         workflows=tuple(workflows),
         default_workflow=plugin.default_workflow,
         requires_ucagent=plugin.requires_ucagent,
@@ -1083,9 +1104,9 @@ def load_plugin(
         if _read_local_manifest(manifest)["name"] == selector
     ]
     if not matches and not local_matches:
-        bundled = Path(__file__).resolve().parents[1] / "applications"
-        if bundled.is_dir():
-            local_matches = [manifest for manifest in _local_plugin_manifests([bundled])
+        bundled_roots = _bundled_plugin_roots()
+        if bundled_roots:
+            local_matches = [manifest for manifest in _local_plugin_manifests(bundled_roots)
                              if _read_local_manifest(manifest)["name"] == selector]
     if matches and local_matches:
         installed_sources = [
@@ -1412,12 +1433,32 @@ def collect_plugin_resources(
                 seen_skills.add(item)
                 skills.append(item)
 
+    def append_entry_point_skills(plugin_name: str, groups: Sequence[str]) -> None:
+        for group in groups:
+            for ep in metadata.entry_points(group=group):
+                provider = ep.load()
+                raw_dir = provider() if callable(provider) else provider
+                directory = Path(raw_dir).resolve()
+                if not directory.is_dir():
+                    continue
+                if directory.is_symlink() or any(p.is_symlink() for p in directory.rglob('*')):
+                    raise PluginError(f"Unexpected symlink in entry-point Skill collection: {directory}")
+                if not any(child.is_dir() and (child / 'SKILL.md').is_file() for child in directory.iterdir()):
+                    continue
+                append_resources(
+                    plugin_name,
+                    (),
+                    (_resolve_skill_root(directory.parent, directory, f'entry-point skill ({ep.name})'),),
+                )
+
     for loaded in plugins:
         append_resources(
             loaded.plugin.name,
             loaded.plugin.guide_doc_paths,
             loaded.plugin.skill_paths,
         )
+        if include_package_skills and loaded.plugin.skill_entry_point_groups:
+            append_entry_point_skills(loaded.plugin.name, loaded.plugin.skill_entry_point_groups)
     if selected_workflow is not None:
         loaded, workflow = selected_workflow
         if all(item.plugin.name != loaded.plugin.name for item in plugins):
@@ -1449,6 +1490,7 @@ def collect_plugin_resources(
                 ):
                     raise PluginError(f"Unexpected resource in installed Skill collection: {directory}")
                 append_resources(loaded.plugin.name, (), (_resolve_skill_root(root, directory, 'package skill'),))
+            append_entry_point_skills(loaded.plugin.name, workflow.skill_entry_point_groups)
     return guide_docs, skills
 
 
@@ -1623,6 +1665,7 @@ def plugin_summary(loaded: LoadedPlugin) -> dict[str, Any]:
         "skills": [
             str(path.relative_to(plugin.root)) for path in plugin.skill_paths
         ],
+        "skill_entry_point_groups": list(plugin.skill_entry_point_groups),
         "workflows": [
             {
                 "name": workflow.name,
@@ -1644,6 +1687,7 @@ def plugin_summary(loaded: LoadedPlugin) -> dict[str, Any]:
                     str(path.relative_to(plugin.root)) for path in workflow.skill_paths
                 ],
                 "skill_packages": dict(workflow.skill_packages),
+                "skill_entry_point_groups": list(workflow.skill_entry_point_groups),
                 "python_requirements": list(workflow.python_requirements),
                 "command_requirements": [
                     {

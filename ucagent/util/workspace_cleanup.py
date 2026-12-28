@@ -133,7 +133,7 @@ def _clean_development_cache(root, *, plugin):
             directories.clear()
             continue
 
-        if not plugin and current.parent == root / 'ucagent/applications' and 'ucagent-plugin.toml' in files:
+        if not plugin and current.parent in {root / 'ucagent/applications', root / 'ucagent/plugins'} and 'ucagent-plugin.toml' in files:
             packages.add(current)
         package = current in packages
         package_src = current.name == 'src' and current.parent in packages

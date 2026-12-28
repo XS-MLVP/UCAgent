@@ -50,8 +50,16 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
     source.mkdir()
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "NOTICE.md", "README.en.md"):
         shutil.copy2(ROOT / name, source / name)
-    shutil.copytree(ROOT / "ucagent", source / "ucagent",
-                    ignore=shutil.ignore_patterns("__pycache__", ".venv", "build", "plugins", "*.egg-info"))
+    def _ignore_dev_artifacts(directory, names):
+        ignored = set(shutil.ignore_patterns("__pycache__", ".venv*", "build", "*.egg-info")(directory, names))
+        # Preserve bundled capability plugins (e.g. Lemmas) while excluding legacy pre-rename
+        # untracked directories that may remain in older developer checkouts under ucagent/plugins/.
+        if Path(directory).resolve() == (ROOT / "ucagent/plugins").resolve():
+            allowed = {"__init__.py", "Lemmas"}
+            ignored.update(name for name in names if name not in allowed)
+        return ignored
+
+    shutil.copytree(ROOT / "ucagent", source / "ucagent", ignore=_ignore_dev_artifacts)
     # A preceding standalone plugin build leaves setuptools metadata alongside its package.
     metadata_dir = source / 'ucagent/applications/ToffeeUT/src/ucagent_toffee_ut.egg-info'
     metadata_dir.mkdir()
@@ -126,6 +134,8 @@ plugin = load_plugin(str(root / 'applications/ToffeeUT'), check_dependencies=Fal
 assert plugin.plugin.name == 'toffee-ut'
 assert load_plugin('toffee-ut', check_dependencies=False).plugin.root == plugin.plugin.root
 assert any(entry.config_file.resolve() == workflow for entry in plugin.plugin.workflows)
+lemmas_plugin = load_plugin('lemmas', check_dependencies=False)
+assert lemmas_plugin.plugin.kind == 'plugin' and lemmas_plugin.plugin.workflows == ()
 workspace = Path.cwd() / 'workspace'
 workspace.mkdir()
 task = resolve_task_configuration(workspace, 'DUT')

@@ -63,7 +63,7 @@ jobs:
           echo 'UCAGENT_RUN_FILE_PREVIEW_BROWSER_TESTS=1' >> "$GITHUB_ENV"
 
       - name: Run framework tests
-        run: python -m pytest -q -ra -n 3 --dist=loadfile --durations=10 tests
+        run: python -m pytest -q -ra -n 3 --dist=loadfile --durations=10 tests ucagent/plugins/Lemmas/tests
 
       - name: Run JavaScript tests
         if: matrix.python-version == '3.12'
