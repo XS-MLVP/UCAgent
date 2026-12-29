@@ -50,7 +50,7 @@ Framework internals import their own modules directly, while plugins should rely
 
 The package root exports:
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `runtime_progress_path`, `stop_task_execution`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ExecutionRequest`, `ExecutionResult`, `LocalExecutor`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `ProcessDispatcher`, `ProcessExecutor`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `runtime_progress_path`, `stop_task_execution`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`.
 
 A dedicated application launcher can call `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` once to prepare a numbered Single. Keep the returned path. For a restart, resolve the saved identity with `task_directory(root, task_id, dut_name, workflow, task_name=None)` and check the mode, DUT, workflow and prepared state with `read_workspace_identity(path)`. Use `atomic_json(path, value)` for an application-owned binding and close each `DirectoryLease(lock_path)` after use.
 
@@ -394,6 +394,7 @@ The workflow must list a stage manager tool by name in YAML `manager_tools` to e
 | `un_write_dirs` | Tuple of final resolved non-writable directories |
 | `cfg` | Final resolved, frozen UCAgent configuration; must not be written to logs or reports in whole |
 | `plugin_root` | Absolute `Path` of the current plugin provider package directory |
+| `processes` | The Agent's `ProcessDispatcher`, shared with its authorized Sub tools |
 
 Tools must inherit `UCTool`, use a Pydantic `BaseModel` as `args_schema`, and follow workspace path and write policies. A factory may return a single tool, a list, or a tuple. UCAgent rejects non-`UCTool` instances and names that collide with other plugin, core, or external tools. The same `tools.ignore_tools` and `tools.selected_tools` filters apply to Agent and MCP tools.
 
@@ -402,6 +403,47 @@ Tools may declare files or directories owned by dedicated publication or repair 
 - **Protected scope**: Generic file tools block writes, moves, clearing, and deletions within these roots as well as deletion of ancestor directories, while reads, copying out, unrelated drafts, and creating ancestor directories remain allowed. Split file tasks cannot publish these paths as ordinary outputs.
 - **Permission boundaries**: `managed_artifacts` only restricts generic file tools; it grants no extra authority and does not constrain arbitrary shell, Skill, or external backend-native writes. The owning tool must still enforce workflow write policy and validate content. When a stage lists a managed file as an input, valid updates by the owning tool within the write policy remain acceptable.
 - **Intended use**: Only declare artifacts maintained through dedicated tools—do not list drafts the model must edit directly or use this mechanism to auto-delete damaged material.
+
+### Running processes from a plugin tool
+
+A tool factory can capture `context.processes` even when `RunBashCommand` is disabled. The plugin chooses a logical profile for each call. The Python host maps profiles to executors through `VerifyAgent(processes=...)`. Keep placement decisions out of model-facing arguments.
+
+```python
+from ucagent import ExecutionRequest
+
+request = ExecutionRequest(("iverilog", "-V"), cwd=str(context.workspace), timeout_s=10)
+result = context.processes.run(request, profile="compile")
+```
+
+- `LocalExecutor` passes `argv` literally without a shell. Set `cwd` explicitly to run in the workspace. Omitting it uses the host process's current directory. Each call inherits a fresh copy of the host environment and applies `env_overrides` only to that call.
+- A `ProcessExecutor` returns an `ExecutionResult` with `returncode`, `stdout` and `stderr` even for a nonzero exit. The tool decides whether the evidence is valid. Launch errors (`OSError`) and timeouts (`subprocess.TimeoutExpired`) propagate to the caller.
+- Omitting `profile` selects `default`. `ProcessDispatcher()` maps only `default` to a local executor. An explicit mapping replaces this mapping. An unknown profile raises `ValueError` before launch. The dispatcher never retries a failed call locally.
+
+Run this example from the repository root with `iverilog` and `vvp` on `PATH`. The tool in `examples/ProcessPlugin/src/process_demo.py` requires a fresh, nonempty image before simulation and checks for `PASS` in the output. The two local executors share the workspace, plugin files and temporary directory.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from ucagent import LocalExecutor, ProcessDispatcher, VerifyAgent
+
+processes = ProcessDispatcher({"compile": LocalExecutor(), "simulation": LocalExecutor()})
+with TemporaryDirectory() as workspace:
+    Path(workspace, "Adder").mkdir()
+    Path(workspace, "out").mkdir()
+    agent = VerifyAgent(
+        workspace, "Adder", "out", processes=processes, no_embed_tools=True, no_history=True,
+        cfg_override={
+            "applications": [],
+            "plugin.selectors": [str(Path("examples/ProcessPlugin").resolve())],
+            "common.agent.backend.key_name": "langchain",
+            "common.agent.langfuse.enable": False,
+            "skill.enabled": False,
+            "tools.ignore_tools": ["RunBashCommand"],
+            "stage": [{"name": "smoke", "desc": "Smoke test", "task": ["Check the adder"], "checker": []}],
+        },
+    )
+    print(agent.get_tool_by_name("RunIcarusSmoke").invoke({}))
+```
 
 ## Runtime hooks {#runtime-hooks}
 

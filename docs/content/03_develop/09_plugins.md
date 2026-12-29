@@ -50,7 +50,7 @@ plugin:
 
 根包公开以下接口：
 
-`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `runtime_progress_path`, `stop_task_execution`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
+`AgentBackendBase`, `Argument`, `BaseReadWrite`, `BatchTask`, `Checker`, `CommandRequirement`, `CommandSpec`, `Config`, `EmptyArgs`, `ExecutionRequest`, `ExecutionResult`, `LocalExecutor`, `ManagerTool`, `OperationCancelled`, `OperationFailure`, `PLUGIN_API_VERSION`, `Plugin`, `PluginContext`, `PluginError`, `PluginLaunchContext`, `PluginLaunchHooks`, `PluginWorkflow`, `PreparationOptions`, `ProcessDispatcher`, `ProcessExecutor`, `UCTool`, `VerifyAgent`, `WorkspacePreparation`, `load_runtime_config`, `prepare_new_task`, `read_workspace_identity`, `runtime_progress_path`, `stop_task_execution`, `task_directory`, `resolve_agent_config`, `explain_agent_config`, `to_mcp_tool`。
 
 应用专用启动器可调用一次 `prepare_new_task(workspace_root=..., source=..., dut=..., workflow_ref=..., workflow=...)` 准备编号 Single，保存返回的任务路径。续跑时用 `task_directory(root, task_id, dut_name, workflow, task_name=None)` 定位已创建的任务，通过 `read_workspace_identity(path)` 核对模式、DUT、工作流和准备状态。应用可用 `atomic_json(path, value)` 保存自己的绑定记录，用完 `DirectoryLease(lock_path)` 后须调用 `close()`。
 
@@ -392,6 +392,7 @@ def create_tools(context: PluginContext) -> list[AnalyzePPA]:
 | `un_write_dirs` | 最终解析的禁止写目录元组 |
 | `cfg` | 最终解析、已冻结的 UCAgent 配置；不得整体写入日志或报告 |
 | `plugin_root` | 当前插件 provider 包目录的绝对 `Path` |
+| `processes` | Agent 持有的 `ProcessDispatcher`，子 Agent 获准使用的插件工具共享此调度器 |
 
 工具必须继承 `UCTool`，使用 Pydantic `BaseModel` 作为 `args_schema`，并遵守 workspace 路径和读写策略。一个工厂可以返回单个工具、列表或元组；UCAgent 会拒绝非 `UCTool` 实例，以及与核心、外部或其他插件重名的工具。插件工具与普通工具走同一套过滤流程，因此 `tools.ignore_tools` 和 `tools.selected_tools` 同样适用。
 
@@ -400,6 +401,47 @@ def create_tools(context: PluginContext) -> list[AnalyzePPA]:
 - **保护范围**：通用文件工具禁止写入、移动、清空或删除受管路径及其祖先目录；读取、对外复制、编辑无关草稿和创建祖先目录仍正常放行。拆分出的文件任务也不能把这些路径作为普通输出直接发布。
 - **权限边界**：`managed_artifacts` 只约束通用文件工具，既不会额外授予写权限，也无法限制任意 shell、Skill 或外部后端的原生写入；托管工具自身仍须遵守用户读写策略并校验内容。当阶段将受管文件列为输入时，只要在用户写策略允许范围内，托管工具的合法更新仍可正常验收。
 - **适用对象**：只声明必须通过专用工具维护的产物，不要把需要模型直接编辑的草稿路径纳入其中，也不要借此机制自动删除已有损坏文件。
+
+### 在插件工具中执行进程
+
+工具工厂可以保存 `context.processes`，即使禁用了 `RunBashCommand` 也能直接调用它。插件为每次调用选择逻辑 profile，Python 宿主通过 `VerifyAgent(processes=...)` 将 profile 映射到执行器。执行位置由宿主决定，无需向模型暴露相关参数。
+
+```python
+from ucagent import ExecutionRequest
+
+request = ExecutionRequest(("iverilog", "-V"), cwd=str(context.workspace), timeout_s=10)
+result = context.processes.run(request, profile="compile")
+```
+
+- `LocalExecutor` 按原样传递 `argv`，不会自动启动 shell。要在工作区内执行，须显式设置 `cwd`。省略时沿用宿主进程的当前目录。每次调用都会复制宿主环境，`env_overrides` 只对本次调用生效。
+- 即使命令以非零状态退出，`ProcessExecutor` 也会返回包含 `returncode`、`stdout` 和 `stderr` 的 `ExecutionResult`。工具负责判断验证证据是否有效。启动失败（`OSError`）和超时（`subprocess.TimeoutExpired`）会向调用方抛出异常。
+- 省略 `profile` 时使用 `default`。`ProcessDispatcher()` 只将 `default` 映射到本地执行器。显式传入的映射会替换默认映射。未注册的 profile 会在启动进程前触发 `ValueError`。执行失败时，调度器不会自动转到本地重试。
+
+确保 `PATH` 中有 `iverilog` 和 `vvp`，在仓库根目录运行以下示例。`examples/ProcessPlugin/src/process_demo.py` 中的工具会检查本次编译是否生成了非空文件，确认后才启动仿真并检查输出是否为 `PASS`。两个本地执行器共享工作区、插件文件和临时目录。
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from ucagent import LocalExecutor, ProcessDispatcher, VerifyAgent
+
+processes = ProcessDispatcher({"compile": LocalExecutor(), "simulation": LocalExecutor()})
+with TemporaryDirectory() as workspace:
+    Path(workspace, "Adder").mkdir()
+    Path(workspace, "out").mkdir()
+    agent = VerifyAgent(
+        workspace, "Adder", "out", processes=processes, no_embed_tools=True, no_history=True,
+        cfg_override={
+            "applications": [],
+            "plugin.selectors": [str(Path("examples/ProcessPlugin").resolve())],
+            "common.agent.backend.key_name": "langchain",
+            "common.agent.langfuse.enable": False,
+            "skill.enabled": False,
+            "tools.ignore_tools": ["RunBashCommand"],
+            "stage": [{"name": "smoke", "desc": "Smoke test", "task": ["Check the adder"], "checker": []}],
+        },
+    )
+    print(agent.get_tool_by_name("RunIcarusSmoke").invoke({}))
+```
 
 ## 运行期 hook {#runtime-hooks}
 

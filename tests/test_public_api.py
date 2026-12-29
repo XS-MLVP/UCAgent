@@ -90,7 +90,8 @@ def test_root_api_contains_only_declared_extension_types_and_metadata():
     expected = {
         "VerifyAgent", "AgentBackendBase", "Argument", "BaseReadWrite",
         "BatchTask", "Checker", "CommandRequirement", "CommandSpec", "Config",
-        "EmptyArgs", "ManagerTool", "OperationCancelled", "OperationFailure",
+        "EmptyArgs", "ExecutionRequest", "ExecutionResult", "LocalExecutor",
+        "ManagerTool", "OperationCancelled", "OperationFailure", "ProcessDispatcher", "ProcessExecutor",
         "PLUGIN_API_VERSION", "Plugin", "PluginContext", "PluginError", "PluginWorkflow",
         "PluginLaunchContext", "PluginLaunchHooks",
         "PreparationOptions", "UCTool", "WorkspacePreparation", "load_runtime_config", "to_mcp_tool",

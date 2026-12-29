@@ -477,6 +477,79 @@ def test_agent_dispatches_bash_through_supplied_executor(tmp_path):
         agent._startup_cleanup.close()
 
 
+@pytest.fixture
+def process_plugin(tmp_path):
+    """Load the example through normal startup with Bash disabled and no local executor."""
+    from ucagent import ExecutionResult, ProcessDispatcher, ProcessExecutor, VerifyAgent
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.preparation import prepare_launch
+
+    plugin = Path(__file__).resolve().parents[1] / "examples" / "ProcessPlugin"
+    args = manual_launch_args(tmp_path, "--plugin", str(plugin), "--override", 'tools.ignore_tools=["RunBashCommand"]')
+    _, _, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
+    compiler, simulator = mock.Mock(spec=ProcessExecutor), mock.Mock(spec=ProcessExecutor)
+
+    def compile_image(request):
+        """Stand in for iverilog so no simulator installation is needed."""
+        assert Path(request.argv[-1]) == plugin / "src" / "smoke.sv"
+        image = Path(request.argv[request.argv.index("-o") + 1])
+        image.write_text("compiled")
+        return ExecutionResult(0, "", "")
+
+    compiler.run.side_effect = compile_image
+    simulator.run.return_value = ExecutionResult(0, "PASS\n", "")
+    processes = ProcessDispatcher({"compile": compiler, "simulation": simulator})
+    agent = VerifyAgent(**options, processes=processes)
+    try:
+        assert agent.get_tool_by_name("RunBashCommand") is None
+        yield agent.get_tool_by_name("RunIcarusSmoke"), compiler, simulator, agent.workspace
+    finally:
+        agent._startup_cleanup.close()
+
+
+def test_plugin_dispatches_compile_and_simulation_without_bash(process_plugin):
+    """One tool can use two host executors without exposing placement to the model."""
+    from ucagent import to_mcp_tool
+
+    tool, compiler, simulator, workspace = process_plugin
+    assert to_mcp_tool(tool).parameters["properties"] == {}
+    assert tool.invoke({}) == "PASS"
+    compiler.run.assert_called_once()
+    simulator.run.assert_called_once()
+    build = compiler.run.call_args.args[0]
+    run = simulator.run.call_args.args[0]
+    assert build.cwd == run.cwd == str(workspace)
+    assert build.argv[0] == "iverilog"
+    assert run.argv == ("vvp", build.argv[build.argv.index("-o") + 1])
+    assert not Path(run.argv[1]).exists()
+
+
+def test_plugin_stops_before_simulation_on_invalid_build(process_plugin):
+    """Neither a missing image nor a compiler failure can start a simulation."""
+    from ucagent import ExecutionResult
+
+    tool, compiler, simulator, _ = process_plugin
+    compiler.run.side_effect = None
+    compiler.run.return_value = ExecutionResult(0, "", "")
+    assert "no image" in tool.invoke({})
+    compiler.run.return_value = ExecutionResult(1, "", "syntax error")
+    assert "syntax error" in tool.invoke({})
+    compiler.run.side_effect = OSError("compiler unavailable")
+    with pytest.raises(OSError, match="compiler unavailable"):
+        tool.invoke({})
+    simulator.run.assert_not_called()
+
+
+@pytest.mark.parametrize("code, stdout", [(0, "FAIL"), (1, "PASS")])
+def test_plugin_requires_success_and_simulation_evidence(process_plugin, code, stdout):
+    """A valid result needs both a zero exit code and the expected output."""
+    from ucagent import ExecutionResult
+
+    tool, _, simulator, _ = process_plugin
+    simulator.run.return_value = ExecutionResult(code, stdout, "")
+    assert "Simulation failed" in tool.invoke({})
+
+
 @pytest.mark.parametrize("boundary", ["tools", "backend", "stage"])
 def test_component_failure_restores_prepared_permissions(tmp_path, boundary):
     """Failures after resource preparation restore input modes and close created backends."""
