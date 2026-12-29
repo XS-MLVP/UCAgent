@@ -230,6 +230,7 @@ stage:
     desc: "冻结原生测试计划、规范原文和规范规则"
     task:
       - '先调用 Check(stage_args={"action":"discover"})，再用 ACT4Resources list/read 阅读候选规范。带 manual_files 再 discover 可发现其引用和扩展依赖。核对完整 native_plans，包括共享说明和各子计划；不能只选 common，也不要为缺同名文件而另造聚合计划。'
+      - "对照计划和各成员的 coverpoints/norm 映射核实候选中的 referenced_rules，包括共享表格和跨章节定义。不能排除已发布规则的全部定义。按 rule_sources 补齐文件后重试原操作；核实 unlocated_rules 和 unreadable_rule_inputs，不以引用代替定义。"
       - "调用 action=prepare、manual_files 和完整 plan_paths 捕获原文与计划；未选候选文件必须在 manual_exclusions 中逐项解释。Complete 前发现遗漏，用 action=extend 添加原文或计划，保留原有范围与规则来源。缺标签或公开索引时按 guide_doc/act4_generation_guide.md section 2 用 bind_rules 绑定逐字原文，再 Complete。"
       - "捕获原生计划、配套 priv CSV、规范源码和可用规则。没有计划、标签或生成器时进入补全任务，不标记不支持。公开规则与手册版本独立；待发布规则明确标识，不伪造已发布 ID、上游提案或执行收据。"
     reference_files: ["guide_doc/act4_checker_guide/act4_generation_inputs_checker.md"]

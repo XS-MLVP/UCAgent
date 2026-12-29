@@ -16,7 +16,7 @@ import yaml
 from jsonschema import Draft202012Validator
 
 from .checkers.act4_asset_consistency import missing_request_waivers, parse_mapping_targets, scan_systemverilog
-from .generation_inputs import load_rules, native_plan_path
+from .generation_inputs import load_rules, native_plan_path, native_yaml_rows
 from .native_ctp import uses_ctpgen
 from .test_headers import inspect_test_header
 from .xiangshan_bundle import safe_path
@@ -54,22 +54,35 @@ def declared_generation_sources(root: Path, contract: dict) -> list[str]:
     return sources
 
 
-def _yaml_rows(root: Path | None, relative: str, field: str) -> list[dict]:
-    """Load structured native rows from one explicit source tree."""
-    if root is None:
-        return []
-    path = safe_path(root, relative)
-    if not path.is_file():
-        return []
-    document = yaml.safe_load(path.read_bytes())
-    rows = document.get(field) if isinstance(document, dict) else None
-    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+class NativeRuleError(ValueError):
+    """Locate an invalid native rule reference and distinguish its recovery path."""
+
+    def __init__(self, artifact: str, location: str, code: str, message: str, next_action: str):
+        """Expose the original plan or mapping rather than a derived asset contract."""
+        super().__init__(f"{artifact}: {location} {message}")
+        self.artifact, self.code, self.next_action = artifact, code, next_action
+
+
+def _validate_rule_names(names, rules: dict, artifact: str, location: str, mapped=()) -> None:
+    """Require distinct captured rule names within a request or across an entire mapping."""
+    if not isinstance(names, list) or not names or any(not isinstance(name, str) or not name for name in names):
+        raise NativeRuleError(artifact, location, "act4_invalid_rule_names", "must reference distinct captured normative rules",
+                              "Supply nonempty rule names from inputs/norm-rules.json for the indicated entry.")
+    repeated = sorted(name for name, count in Counter(names).items() if count > 1 or name in mapped)
+    if repeated:
+        raise NativeRuleError(artifact, location, "act4_duplicate_rules", f"repeats normative rules: {repeated[:20]}",
+                              "Consolidate duplicate references without dropping coverage targets, then Check.")
+    missing = sorted(set(names) - rules.keys())
+    if missing:
+        raise NativeRuleError(artifact, location, "act4_uncaptured_rules", f"references rules absent from inputs/norm-rules.json: {missing[:20]}",
+                              "Check the rule IDs against the pinned ISA. Correct erroneous references; if a required definition "
+                              "was not captured, report the missing source and start a new run. Never edit frozen inputs.")
 
 
 def _mapped_plan_rules(root: Path, suite: str, plans: list[str]) -> dict[tuple[str, str], list[str]]:
     """Index the native norm table for plans whose pinned schema forbids inline rules."""
     path = safe_path(root, f'coverpoints/norm/{suite}.yaml')
-    rows = _yaml_rows(root, f'coverpoints/norm/{suite}.yaml', 'normative_rule_definitions')
+    rows = native_yaml_rows(root, f'coverpoints/norm/{suite}.yaml', 'normative_rule_definitions')
     if not rows:
         raise ValueError(f'{path}: map each planned point to captured rules in normative_rule_definitions')
     rules = {}
@@ -257,7 +270,7 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
         current = plan_records(plan, kind, plan.stem, inputs / "testplan.schema.json" if kind == "privileged" else None,
                                allow_empty=native_path in source_plans and not captured,
                                occurrences=final_rows.setdefault(native_path, {}), changed=changed,
-                               baseline_rows=_yaml_rows(baseline, native_path, 'coverpoints'))
+                               baseline_rows=native_yaml_rows(baseline, native_path, 'coverpoints'))
         if changed is not None:
             inherited_requests.update(f'{native_path}#{name}' for name in current.keys() - changed)
         for name, record in captured.items():
@@ -295,9 +308,8 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
             if identity in inherited_requests:
                 continue
             selected = record.get("rules")
-            if (not isinstance(selected, list) or not selected or any(not isinstance(rule, str) for rule in selected)
-                    or len(selected) != len(set(selected)) or set(selected) - rules.keys()):
-                raise ValueError(f"{native_path}: {name} must reference distinct captured normative rules")
+            artifact = f"coverpoints/norm/{suite}.yaml" if table is not None else native_path
+            _validate_rule_names(selected, rules, artifact, f"{native_path}: {name}" if table is not None else name)
             source_items = [old for old in original if identity in request_map.get(old, [old])]
             scopes = {deferred_scope(identity, str(item.get("status", "")).strip()) for item in final_rows[native_path][name]}
             disposition = "coverpoint"
@@ -353,19 +365,16 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
     if not isinstance(mapping, dict) or not isinstance(mapping.get("normative_rule_definitions"), list):
         raise ValueError(f"{mapping_path}: require native normative_rule_definitions")
     mapped_rules, target_points = set(), set()
-    prior_mapping = _yaml_rows(baseline, f'coverpoints/norm/{suite}.yaml', 'normative_rule_definitions')
+    prior_mapping = native_yaml_rows(baseline, f'coverpoints/norm/{suite}.yaml', 'normative_rule_definitions')
     prior_rules = {name for row in prior_mapping if isinstance(row.get('names', []), list)
                    for name in row.get('names', [row.get('name')]) if isinstance(name, str)}
     prior_targets = {target['coverpoint'] for row in prior_mapping for target in parse_mapping_targets(row.get('coverpoint'))[0]}
     rule_waivers = {}
-    for entry in mapping["normative_rule_definitions"]:
+    for index, entry in enumerate(mapping["normative_rule_definitions"]):
         if not isinstance(entry, dict) or set(entry) not in ({"name", "coverpoint"}, {"names", "coverpoint"}):
             raise ValueError(f"{mapping_path}: use native name/names and coverpoint entries")
         names = entry.get("names", [entry.get("name")])
-        if (not isinstance(names, list) or not names or any(not isinstance(name, str) for name in names)
-                or len(set(names)) != len(names)
-                or set(names) - rules.keys() or mapped_rules.intersection(names)):
-            raise ValueError(f"{mapping_path}: unknown or repeated normative rules")
+        _validate_rule_names(names, rules, f"coverpoints/norm/{suite}.yaml", f"normative_rule_definitions[{index}]", mapped_rules)
         targets = entry["coverpoint"]
         if (not isinstance(targets, list) or not targets
                 or any(not isinstance(target, str) or (not target.strip() and entry not in prior_mapping) for target in targets)):
@@ -406,7 +415,7 @@ def validate_native_assets(root: Path, inputs: Path, suite: str, kind: str, cont
         entries = parameter_data["parameter_definitions"]
         if not isinstance(entries, list) or not entries:
             raise ValueError(f"{param_file}: parameter mappings must not be empty")
-        prior_parameters = _yaml_rows(baseline, f'coverpoints/param/{suite}.yaml', 'parameter_definitions')
+        prior_parameters = native_yaml_rows(baseline, f'coverpoints/param/{suite}.yaml', 'parameter_definitions')
         seen = set()
         for entry in entries:
             if (not isinstance(entry, dict) or set(entry) != {"name", "coverpoint", "effect"}

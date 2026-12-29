@@ -10,11 +10,35 @@ from urllib.request import urlopen
 from urllib.error import URLError
 from urllib.parse import urlsplit
 
+import yaml
+
 from .resources import git_text
 from .xiangshan_bundle import safe_path, sha256, write_json
 
 
 RULES_URL = "https://riscv.github.io/riscv-isa-manual/snapshot/norm-rules/norm-rules.json"
+RULE_DEFINITION = re.compile(r"\[(?:\[|#)norm:([\w.-]+)\]")
+
+
+class MissingRuleSources(ValueError):
+    """Identify published rules for which all pinned definitions were excluded."""
+
+    def __init__(self, sources: dict[str, list[str]]):
+        """Keep alternate definition locations grouped by rule for the caller."""
+        self.sources = sources
+        super().__init__(f"Missing ISA definitions for {len(sources)} published native rules: {sorted(sources)[:20]}")
+
+
+def native_yaml_rows(root: Path | None, relative: str, field: str) -> list[dict]:
+    """Load structured native rows from one explicit source tree."""
+    if root is None:
+        return []
+    path = safe_path(root, relative)
+    if not path.is_file():
+        return []
+    document = yaml.safe_load(path.read_bytes())
+    rows = document.get(field) if isinstance(document, dict) else None
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
 
 def _rules_url(act4: Path, head: str) -> str:
@@ -82,6 +106,22 @@ def discover_generation_inputs(act4: Path, manual: Path, suite: str, kind: str,
     if len(suite) <= 2:
         mentions = re.compile(r'["`]' + re.escape(suite) + r'["`]|\b' + re.escape(suite) + r' extension\b', re.I)
     plan_references = set(re.findall(r"norm:([\w.-]+)", context))
+    members = {suite, *(Path(plan).stem for plan in plans)}
+    mappings = {f"coverpoints/norm/{member}.yaml" for member in members} & tracked
+    rule_inputs = {name: "normative_rule_definitions" for name in sorted(mappings)}
+    if kind == "privileged":
+        rule_inputs.update(dict.fromkeys(sources, "coverpoints"))
+    unreadable = []
+    for name, field in rule_inputs.items():
+        try:
+            rows = native_yaml_rows(act4, name, field)
+        except yaml.YAMLError:
+            unreadable.append(name)
+            continue
+        for row in rows:
+            names = row.get("rules") if field == "coverpoints" else row.get("names", [row.get("name")])
+            if isinstance(names, list):
+                plan_references.update(rule for rule in names if isinstance(rule, str) and re.fullmatch(r"[\w.-]+", rule))
     manual_head = git_text(manual, "rev-parse", "HEAD")
     if git_text(manual, "status", "--porcelain", "--untracked-files=no"):
         raise ValueError("ISA source has tracked modifications; use a clean pinned manual checkout")
@@ -102,6 +142,7 @@ def discover_generation_inputs(act4: Path, manual: Path, suite: str, kind: str,
     references = set(re.findall(r"(?:<<|xref:)([\w.:-]+)", context))
     dependencies = {token.lower() for token in re.findall(r"\b(?:S[msv]|Z)[A-Za-z0-9]+\b", context)}
     candidates = {}
+    located = set()
     for name in git_text(manual, "ls-tree", "-r", "--name-only", manual_head).splitlines():
         if Path(name).suffix not in {".adoc", ".md", ".rst"}:
             continue
@@ -113,12 +154,15 @@ def discover_generation_inputs(act4: Path, manual: Path, suite: str, kind: str,
         anchors = set(re.findall(r"\[(?:\[|#)([\w.:-]+)\]", text))
         hits = [{"line": number, "text": line[:200]} for number, line in enumerate(text.splitlines(), 1) if mentions.search(line)]
         referenced = sorted(anchors & references)
+        defined = plan_references.intersection(RULE_DEFINITION.findall(text))
+        located.update(defined)
         dependency = Path(name).stem.lower() in dependencies
-        if hits or referenced or dependency:
+        if hits or referenced or dependency or defined:
             candidates[name] = {"mentions": hits[:3], "referenced_anchors": referenced[:20],
-                                "extension_dependency": dependency}
+                                "extension_dependency": dependency, "referenced_rules": sorted(defined)}
     return {"native_plans": plans, "source_plans": sources, "new_suite": not sources,
-            "manual_candidates": candidates}
+            "manual_candidates": candidates, "unlocated_rules": sorted(plan_references - located),
+            "unreadable_rule_inputs": unreadable}
 
 
 def read_generation_inputs(directory: Path, get_value) -> dict:
@@ -185,7 +229,7 @@ def prepare_generation_inputs(directory: Path, act4: Path, manual: Path, suite: 
         files[target.relative_to(directory).as_posix()] = sha256(target)
         manual_sources[name] = sha256(source)
         for number, line in enumerate(content.decode("utf-8").splitlines(), 1):
-            for tag in set(re.findall(r"\[(?:\[|#)norm:([\w.-]+)\]", line)):
+            for tag in set(RULE_DEFINITION.findall(line)):
                 tags.add(tag)
                 locations.setdefault(tag, []).append({"file": target.relative_to(directory).as_posix(), "line": number})
     index_status = previous[1]["index_status"] if previous else "downloaded"
@@ -208,6 +252,13 @@ def prepare_generation_inputs(directory: Path, act4: Path, manual: Path, suite: 
     published = directory / "published-norm-rules.json"
     published.write_bytes(content)
     rules = load_rules(published, allow_empty=True)
+    missing_sources = {}
+    for path, candidate in scope["manual_candidates"].items():
+        for rule in candidate["referenced_rules"]:
+            if rule in rules and rule not in tags:
+                missing_sources.setdefault(rule, []).append(path)
+    if missing_sources:
+        raise MissingRuleSources(missing_sources)
     selected = sorted(tags & rules.keys())
     write_json(directory / "norm-rules.json", {"normative_rules": [rules[name] for name in selected]})
     files[published.name] = sha256(published)

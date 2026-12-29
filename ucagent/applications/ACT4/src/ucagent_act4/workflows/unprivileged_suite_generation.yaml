@@ -82,6 +82,7 @@ stage:
     desc: 冻结 ISA 规则和原生指令计划
     task:
       - '先 Check(stage_args={"action":"discover"})，用 ACT4Resources list/read 阅读候选规范；带 manual_files 再 discover 核对引用及依赖。用 action=prepare、manual_files、完整 plan_paths 捕获原文和全部原生计划，未选候选文件在 manual_exclusions 中解释。Complete 前遗漏用 action=extend 增补，不缩减已有范围。'
+      - "核对本套件和所选计划的 coverpoints/norm 映射与候选中的 referenced_rules。即使 CSV 未列规则，也要采集共享指令编码表等定义原文。不能排除已发布规则的全部定义。按 rule_sources 补齐文件后重试原操作；核实 unlocated_rules 和 unreadable_rule_inputs，不以引用代替定义。"
       - "缺规则标签或索引时按 guide_doc/act4_generation_guide.md section 2 用 bind_rules 绑定逐字原文及待补标签跟踪，再 Complete；缺现成资产是补全任务，不构成不支持。"
     reference_files: ["guide_doc/act4_checker_guide/act4_generation_inputs_checker.md"]
     checker:

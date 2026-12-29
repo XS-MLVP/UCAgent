@@ -7,7 +7,7 @@ import yaml
 
 from ucagent import Checker
 
-from ..generation_assets import validate_native_assets
+from ..generation_assets import NativeRuleError, validate_native_assets
 from ..generation_inputs import native_plan_path, read_generation_inputs
 from ..xiangshan_bundle import safe_path, write_json
 
@@ -54,6 +54,9 @@ class ACT4NativeAssetsChecker(Checker):
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 write_json(destination, result)
             return True, result
+        except NativeRuleError as error:
+            return False, {"error_code": error.code, "error": str(error)[:2000],
+                           "artifact": f"{self.act4_root}/{error.artifact}", "next_action": error.next_action}
         except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError, SchemaError, ValidationError) as error:
             return False, {"error_code": "act4_native_assets", "error": str(error)[:2000],
                            "artifact": self.contract_file if self.phase == "assets" else self.input_dir + "/receipt.json",

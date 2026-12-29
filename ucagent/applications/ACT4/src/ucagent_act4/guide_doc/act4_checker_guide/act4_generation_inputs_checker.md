@@ -34,6 +34,9 @@ name、source、start_line、end_line、text、upstream，完整示例见
 discover 不冻结也不完成输入；返回全部 native_plans 与需要阅读的规范候选。prepare 中的
 manual_files 必须包含相关原文，其余候选通过 manual_exclusions 逐项说明。plan_paths 必须
 保留全部已发现族成员，不能只选 common。规范引用不是规则定义，不得用引用位置冒充条款来源。
+核对每个候选的 `referenced_rules`，包括共享编码表。若返回 `act4_missing_rule_sources`，按
+`rule_sources` 为每条规则选取至少一份定义原文，加入 `manual_files` 并从 `manual_exclusions`
+移除对应路径，带完整范围重试刚才的 prepare 或 extend。已发布规则不能用 bind_rules 补造。
 Complete 前遗漏可用 extend 增补完整文件/计划列表；失败保留原输入，成功保留原规则索引与绑定。
 Complete 后不再修改范围。完整调用及分组映射格式见 `guide_doc/act4_generation_guide.md section 2`
 和 `guide_doc/act4_generation_guide.md section 3`。

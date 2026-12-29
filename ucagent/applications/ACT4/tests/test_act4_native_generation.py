@@ -1051,6 +1051,17 @@ def test_native_asset_checker_returns_actionable_error(assets, monkeypatch):
     monkeypatch.setattr("ucagent_act4.checkers.act4_native_assets_checker.read_generation_inputs",
                         lambda directory, get_value: {"suite": "Example", "kind": assets.kind, "act4": {"path": str(assets.root)},
                                                       "native_plans": json.loads((assets.inputs / "receipt.json").read_text())["native_plans"]})
+    mapping = "coverpoints/norm/Example.yaml"
+    for names, code, rule in [(["unknown_enc"], "act4_uncaptured_rules", "unknown_enc"),
+                              (["test_rule", "test_rule"], "act4_duplicate_rules", "test_rule"),
+                              (["test_rule"], "act4_duplicate_rules", "test_rule")]:
+        rows = [{"names": names, "coverpoint": ["cp_rd"]}]
+        if names == ["test_rule"]:
+            rows.append({"name": "test_rule", "coverpoint": ["cp_rd"]})
+        write(assets.root, mapping, yaml.safe_dump({"normative_rule_definitions": rows}))
+        passed, report = checker.do_check()
+        assert not passed and report["error_code"] == code and rule in report["error"]
+        assert report["artifact"] == "riscv-arch-test/" + mapping and report["next_action"]
     assets.path.write_text("schema_version: 99\n")
     passed, report = checker.do_check()
     assert not passed and report["artifact"] == "out/asset_contract.yaml" and report["next_action"]

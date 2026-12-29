@@ -23,5 +23,7 @@
 
 修改原生源文件后调用 `Check`，再调用 `Complete`；需要调整调用预算时，可以使用正整数 `timeout`（秒）。不要修改派生 CSV/Markdown；场景型派生视图在 `{OUT}/intermediate/{DUT}/`。
 错误会给出具体文件和字段；修复缺项或引用，而不是删除源请求、编造 rule 或乱写不适用。
+`act4_duplicate_rules` 要求合并重复引用并保留全部覆盖目标。遇到 `act4_uncaptured_rules`，
+先核对原文和规则名；若引用正确而冻结输入漏采，报告缺失的定义文件并请求新开运行，不手改输入。
 存在某类文件不能证明语义正确；必须继续核对设计并执行原生消费者，完整验证要求见
 `guide_doc/act4_checker_guide/act4_native_validation_checker.md`。

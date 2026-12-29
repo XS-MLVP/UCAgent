@@ -398,6 +398,82 @@ def test_rule_references_are_not_definition_evidence(inputs, tmp_path):
     assert "foreign_rule" not in receipt["rule_locations"]
 
 
+@pytest.mark.parametrize("kind,suite", [("privileged", "Sstc"), ("unprivileged", "I")])
+def test_mapping_definitions_must_be_captured_before_freezing(inputs, tmp_path, kind, suite):
+    """Find shared encoding tables by native names, not extension mentions or cross-references."""
+    factory, published, act, manual = inputs
+    mappings = act / "coverpoints/norm"
+    mappings.mkdir(parents=True)
+    (mappings / f"{suite}.yaml").write_text(
+        "normative_rule_definitions:\n- name: timer_rule\n- names: [insn_enc, other_enc, stale_alias]\n")
+    (mappings / "Unrelated.yaml").write_text("normative_rule_definitions: [{name: external_rule}]\n")
+    main = "src/priv/sstc.adoc"
+    table = "encoding.adoc"
+    (manual / main).write_text((manual / main).read_text() + "See <<norm:insn_enc>> and [norm:other_enc].\n")
+    (manual / table).write_text("[#norm:insn_enc]#OP#\n[[norm:other_enc]]\n")
+    (manual / "external.adoc").write_text("[#norm:external_rule]#Not selected.#\n")
+    commit(act)
+    commit(manual)
+    published["normative_rules"].extend({"name": name, "text": ""} for name in ("insn_enc", "other_enc", "external_rule"))
+    checker = factory(kind, suite)
+    passed, scope = checker.do_check(action="discover")
+    assert passed and scope["unlocated_rules"] == ["stale_alias"]
+    assert scope["manual_candidates"][table]["referenced_rules"] == ["insn_enc", "other_enc"]
+    assert scope["manual_candidates"][main]["referenced_rules"] == ["timer_rule"]
+    assert "external.adoc" not in scope["manual_candidates"]
+    passed, error = checker.do_check(action="prepare", manual_files=[main], manual_exclusions={table: "only encodings"})
+    assert not passed and error["error_code"] == "act4_missing_rule_sources"
+    assert error["rule_sources"] == {"insn_enc": [table], "other_enc": [table]}
+    assert 'action="prepare"' in error["next_action"]
+    assert not (tmp_path / "out/inputs/receipt.json").exists() and not checker.do_check(is_complete=True)[0]
+    passed, report = checker.do_check(action="prepare", manual_files=[main, table])
+    assert passed and report["non_text_rules"] == ["insn_enc", "other_enc"]
+    assert checker.do_check(is_complete=True)[0]
+    assert set(generation_inputs.load_rules(tmp_path / "out/inputs/norm-rules.json")) == {"timer_rule", "insn_enc", "other_enc"}
+
+
+def test_extension_requires_selected_plan_rules_without_losing_prepared_inputs(inputs, tmp_path):
+    """A failed scope expansion preserves the receipt; one real definition per published ID suffices."""
+    factory, published, act, manual = inputs
+    mapping = act / "coverpoints/norm/Child.yaml"
+    mapping.parent.mkdir(parents=True)
+    mapping.write_text("normative_rule_definitions: [{name: mapped}]\n")
+    child = "testplans/priv/Child.yaml"
+    (act / child).write_text("coverpoints: [{name: cp_child, rules: [inline, pending]}]\n")
+    (manual / "first.adoc").write_text("[#norm:mapped]#Mapping#\n[#norm:inline]#Plan#\n")
+    (manual / "second.adoc").write_text("[[norm:mapped]]\n[#norm:pending]#Draft#\n")
+    commit(act)
+    commit(manual)
+    published["normative_rules"].extend({"name": name, "text": name} for name in ("mapped", "inline"))
+    checker = factory()
+    files = ["src/priv/sstc.adoc"]
+    assert checker.do_check(action="prepare", manual_files=files)[0]
+    receipt = tmp_path / "out/inputs/receipt.json"
+    original = receipt.read_bytes()
+    plans = ["testplans/priv/Sstc.yaml", child]
+    passed, error = checker.do_check(action="extend", manual_files=files, plan_paths=plans,
+                                    manual_exclusions={"first.adoc": "omit", "second.adoc": "omit"})
+    assert not passed and 'action="extend"' in error["next_action"]
+    assert error["rule_sources"] == {"mapped": ["first.adoc", "second.adoc"], "inline": ["first.adoc"]}
+    assert receipt.read_bytes() == original
+    passed, report = checker.do_check(action="extend", manual_files=files + ["first.adoc"], plan_paths=plans,
+                                     manual_exclusions={"second.adoc": "duplicate and draft"})
+    assert passed and report["rule_count"] == 3 and checker.do_check(is_complete=True)[0]
+
+
+def test_invalid_native_mapping_does_not_prevent_repair(inputs):
+    """Surface broken upstream YAML for review without treating it as authenticated rule evidence."""
+    factory, _, act, _ = inputs
+    mapping = act / "coverpoints/norm/Sstc.yaml"
+    mapping.parent.mkdir(parents=True)
+    mapping.write_text("normative_rule_definitions: [\n")
+    commit(act)
+    checker = factory()
+    passed, report = checker.do_check(action="discover")
+    assert passed and report["unreadable_rule_inputs"] == ["coverpoints/norm/Sstc.yaml"]
+    assert checker.do_check(action="prepare", manual_files=["src/priv/sstc.adoc"])[0]
+
+
 def test_discovery_ignores_unselected_symlinks_but_never_captures_them(inputs):
     """Documentation aliases must not break discovery or allow source snapshots to follow links."""
     factory, _, _, manual = inputs
