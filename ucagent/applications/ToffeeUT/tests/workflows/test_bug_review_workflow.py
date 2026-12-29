@@ -10,6 +10,7 @@ from toffee_ut.failure_review.report_documents import review_note_title
 from toffee_ut.plugin import get_plugin
 from toffee_ut.tools import create_tools
 from toffee_ut.workflows.bug_review import prepare_context as prepare_bug_review
+from ucagent import ProcessDispatcher
 from ucagent.core.agent.configuration import resolve_task_configuration
 from ucagent.core.plugins import LoadedPlugin
 from ucagent.util.file_policy import is_file_writeable
@@ -62,7 +63,7 @@ def test_isolated_review_sub_can_run_only_review_actions(tmp_path, monkeypatch):
                                      cfg_override=[{'agent_run.agent_role': 'super', 'runtime_options.agent_mode': 'multi', 'skill.enabled': False,
                                                     'runtime_options.ut_review_session': True}]).cfg
     profile = SubProfile.model_validate(cfg.get_value('multi.sub.profiles.toffee_bug_reviewer').as_dict())
-    parent = SimpleNamespace(plugins=[loaded], test_tools=create_tools(SimpleNamespace(
+    parent = SimpleNamespace(plugins=[loaded], processes=ProcessDispatcher({}), test_tools=create_tools(SimpleNamespace(
         workspace=tmp_path, output_dir='review', dut_name='Queue', cfg=cfg)), managed_artifacts={},
         output_dir=str(tmp_path / 'review'), dut_name='Queue', multi_agent_business_names={'ReviewCase', 'RunToffee', 'ReadTextFile', 'EditTextFile'})
     sub = SubSession.__new__(SubSession)
