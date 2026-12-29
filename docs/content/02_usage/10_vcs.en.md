@@ -67,7 +67,7 @@ Open `http://localhost:8800`. For remote deployment and authentication, see the 
 
 ### Select VCS for a ToffeeUT task
 
-On [Launch](07_web_master.md), choose `toffee-ut:ut`, enter the DUT name and tag **Main RTL** and **Verification Needs**. In **Advanced task options**, set **Workflow settings** to `{"runtime_options.ut_simulator":"vcs"}`. Preview and submit the task.
+On [Launch](07_web_master.md), choose `toffee-ut:ut`, enter the DUT name and tag **Main RTL** and **Verification Needs**. In **Advanced options**, set **Workflow settings** to `{"runtime_options.ut_simulator":"vcs"}`. Preview and submit the task.
 
 During the build stage, `BuildToffeeDUT` invokes Picker in the task environment. Check the build output there to confirm the simulator and recording settings.
 

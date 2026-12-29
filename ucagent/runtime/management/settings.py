@@ -172,7 +172,12 @@ def effective_settings(resolved, names):
     backend = resolved.get_value("agent.backend.key_name")
     if backend not in names:
         raise ValueError(f"Unknown backend {backend!r}. Select a backend declared in the task configuration.")
-    return {"backend": backend,
+    return child_choices(resolved)
+
+
+def child_choices(resolved):
+    """Public defaults for the child form, including a backend that may still need correction."""
+    return {"backend": resolved.get_value("agent.backend.key_name"),
             "agent_model_enabled": resolved.get_value("runtime_options.agent_model_enabled", True),
             "output": resolved.get_value("output") or "output",
             "use_skill": skills_enabled(resolved)}

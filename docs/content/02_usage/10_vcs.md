@@ -67,7 +67,7 @@ ucagent master ./workspace
 
 ### 为 ToffeeUT 任务选择 VCS
 
-在 [Launch](07_web_master.md) 选择 `toffee-ut:ut`，填写 DUT 名，标记 **Main RTL** 和 **Verification Needs**。展开 **Advanced task options**，将 **Workflow settings** 设置为 `{"runtime_options.ut_simulator":"vcs"}`，预览并提交任务。
+在 [Launch](07_web_master.md) 选择 `toffee-ut:ut`，填写 DUT 名，标记 **Main RTL** 和 **Verification Needs**。展开 **Advanced options**，将 **Workflow settings** 设置为 `{"runtime_options.ut_simulator":"vcs"}`，预览并提交任务。
 
 进入构建阶段后，`BuildToffeeDUT` 在任务环境中调用 Picker。请从该阶段的构建输出核对仿真器和录制设置。
 

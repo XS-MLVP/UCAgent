@@ -31,7 +31,7 @@ Pass `--report` multiple times for multiple cases. If attribution is still uncle
 
 Check that `/abs/reviews/bug-001` contains `review-plan.json`, `baseline/`, `candidate/`, and `handoff/`. Use this handoff directory as the source. UCAgent prepares a numbered task under `/abs/review-tasks` and runs it with the required output name `review`.
 
-In Web Master, choose `toffee-ut:bug_review` in **Launch**. Use **Select DUT Directory** at the handoff root. Select `review-plan.json` and all files under `baseline/`, `candidate/` and `handoff/`. You can tag all of them **Other Source**. Enter the DUT recorded in the plan and set **Output Directory** to `review`.
+In Web Master, choose `toffee-ut:bug_review` in **Launch**. At the handoff root, choose **Directory actions → Select DUT Directory** on the right of the file table header. Select `review-plan.json` and all files under `baseline/`, `candidate/` and `handoff/`. You can tag all of them **Other Source**. Enter the DUT recorded in the plan and set **Output Directory** to `review`.
 
 ```bash
 python -m ucagent run /abs/reviews/bug-001 --root /abs/review-tasks --dut MyDUT \

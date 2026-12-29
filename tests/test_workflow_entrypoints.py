@@ -435,6 +435,7 @@ def test_browser_launch_named_and_resume_once(offline_project, mode):
                     expect(page.locator("#launch")).to_be_enabled(timeout=10000)
                 except AssertionError as error:
                     raise AssertionError(page.locator("#launch-readiness").inner_text()) from error
+                page.locator("#service-options summary").click()
                 terminal = page.locator('[data-launch-key="web_terminal"]')
                 terminal.select_option("true")
                 expect(page.locator("#launch-address-web_terminal")).to_be_visible()
@@ -443,25 +444,33 @@ def test_browser_launch_named_and_resume_once(offline_project, mode):
                 expect(page.locator("#launch")).to_be_enabled()
                 if mode == "single":
                     # The offline Single must run unattended, including after a restart.
+                    page.locator("#agent-options summary").click()
                     for key in ("loop", "exit_on_completion"):
                         choice = page.locator(f'[data-launch-key="{key}"]')
-                        expect(choice.locator("option").first).to_contain_text("Inherit (off,")
+                        expect(choice.locator("option").first).to_have_text("Off")
                         choice.select_option("true")
                     expect(page.locator("#launch")).to_be_enabled()
                 assert not writes and not list(client.tasks())
                 page.locator("#launch").click()
-                expect(page.locator("#result")).to_contain_text("task-1")
-                progress = page.locator("#launch-progress")
-                expect(progress).to_contain_text("task-1")
+                expect(page.locator("#submitted-id")).to_have_text("task-1")
+                expect(page.locator("#launch-draft")).to_be_hidden()
+                progress = page.locator("#task-status")
                 initial = wait_for_evidence(client, "task-1")
                 assert not initial["terminal_api"]["enabled"]
-                expect(progress).to_contain_text(initial["client_id"])
+                expect(page.locator("#task-receipt")).to_contain_text(initial["client_id"])
                 expect(progress).to_contain_text("Verified", timeout=15000)
                 assert len(writes) == 1
                 assert initial["task_outcome"] == "succeeded" and initial["evidence_status"] == "accepted"
                 expect(page.locator("#launch")).to_be_disabled()
                 assert not preview_errors and initial["workspace_dir"].endswith("@browser")
-                page.locator("#result a").click()
+                page.reload()
+                expect(page.locator("#submitted-id")).to_have_text("task-1")
+                expect(page.locator("#submitted-inputs")).to_contain_text("DUT.v")
+                expect(page.locator("#submitted-inputs")).to_contain_text("README.md")
+                expect(page.locator("#open-task")).to_have_attribute(
+                    "href", "/task/?task_id=task-1&expected_client_id=" + initial["client_id"])
+                assert len(writes) == 1
+                page.locator("#open-task").click()
                 initial_receipt = page.url
                 page.get_by_role("link", name="Resume task in Launch").click()
                 expect(page.locator("#existing-submit")).to_be_enabled()
@@ -503,7 +512,8 @@ def test_browser_launch_named_and_resume_once(offline_project, mode):
                 page.locator("#existing-result a").click()
                 expect(page.locator("#task-detail")).to_contain_text(finished["client_id"])
                 page.goto(web.url() + "/launch/")
-                expect(progress).to_contain_text(initial["client_id"])
+                expect(page.locator("#task-receipt")).to_contain_text(initial["client_id"])
+                progress = page.locator("#launch-progress")
                 expect(progress).to_contain_text(finished["client_id"])
                 expect(progress).to_contain_text("Earlier execution", timeout=15000)
                 expect(progress.locator("[data-rows] > div").filter(has_text=finished["client_id"])).to_contain_text("Verified")

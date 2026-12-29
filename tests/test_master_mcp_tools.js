@@ -5,7 +5,7 @@ const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-const script = ['launch-progress.js','launch.js'].map(file => fs.readFileSync(
+const script = ['launch-progress.js','launch-files.js','launch-receipt.js','launch.js'].map(file => fs.readFileSync(
   path.join(__dirname, '../ucagent/interfaces/server/static/share',file), 'utf8')).join('\n');
 
 /** Run the production form with minimal DOM controls and captured HTTP submissions. */
@@ -15,31 +15,32 @@ function launchPage(backend = 'langchain', disabled = false) {
     selector === '[data-launch-key]' || selector === '[data-launch-type="' + field.dataset.launchType + '"]');
   const getElementById = id => {
     if (!elements.has(id)) {
-      const element = {id, value: '', textContent: '', disabled: false, options: [], files: [], classList: {toggle() {}},
+      const element = {id, dataset:{}, setAttribute() {}, value: '', textContent: '', disabled: false, options: [], files: [], classList: {toggle() {}},
         querySelector(selector) {return getElementById(selector);},
         append(option) {
+          if(id==='file-gate-status')this.textContent+=option.innerHTML;
           this.options.push(option);
           option.remove=()=>{this.options=this.options.filter(entry=>entry!==option);};
         },
         listeners: {},
         addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
         dispatch(type, target) { for (const handler of this.listeners[type] || []) handler({target}); },
-        closest() { return {hidden: false}; },
+        closest() { return {hidden: false,toggleAttribute(){}}; },
         querySelectorAll(selector) { return id === 'dynamic-launch-settings' ? controls(selector) : []; },
-        replaceChildren() { this.options = []; this.value = ''; }};
+        replaceChildren() { this.options = []; this.value = ''; this.textContent=''; }};
       let markup = '';
       Object.defineProperty(element, 'innerHTML', {
         get() { return markup; },
         set(value) {
           markup = value;
-          if (id !== 'dynamic-launch-settings') return;
-          fields.clear();
+          if (!['execution-fields','service-fields','advanced-fields'].includes(id)) return;
+          if (id === 'execution-fields') fields.clear();
           for (const [, tag, attributes, content] of value.matchAll(/<(input|textarea|select)\b([^>]*data-launch-key="[^"]+"[^>]*)>([^<]*)/g)) {
             const key = attributes.match(/data-launch-key="([^"]+)"/)[1];
             fields.set(key, {
               dataset: {launchKey: key,
                 launchType: attributes.match(/data-launch-type="([^"]+)"/)[1]},
-              tagName: tag.toUpperCase(), closest: () => ({}),
+              tagName: tag.toUpperCase(), closest: () => ({toggleAttribute(){}}),
               options: tag === 'select' ? [{textContent: markup.match(new RegExp(
                 'data-launch-key="' + key + '"[^>]*><option value="">([^<]*)'))[1]}] : [],
               checked: /\bchecked\b/.test(attributes),
@@ -83,6 +84,7 @@ function launchPage(backend = 'langchain', disabled = false) {
     assert.equal(getElementById('launch').disabled,false,getElementById('launch-preview').textContent);
   };
   const submit = async () => {
+    if(evaluate('!!state.receipt'))evaluate('createAnotherTask()');
     evaluate('updatePreview()');
     await checkPreview();
     await evaluate('launchTask()');
@@ -96,7 +98,7 @@ for (const backend of ['codex', 'opencode', 'claude', 'langchain']) {
       const page = launchPage(backend, disabled);
       const flag = page.fields.get('mcp_server_no_file_tools');
       assert.equal(flag.value, '');
-      assert.equal(flag.options[0].textContent, disabled ? 'Inherit (on, Web)' : 'Inherit (off, Web)');
+      assert.equal(flag.options[0].textContent, disabled ? 'On' : 'Off');
       assert.deepEqual({...page.evaluate('collectLaunchSettings()')}, {});
       for (const choice of [!disabled, disabled]) {
         flag.value = String(choice);
@@ -118,14 +120,14 @@ for (const key of ['web_terminal', 'web_console']) {
     const page = launchPage();
     page.evaluate(`renderDynamicLaunchSettings({${key}:'127.0.0.1:9000'}, ['${key}'])`);
     const choice = page.fields.get(key);
-    assert.equal(choice.options[0].textContent, 'Inherit (on, Web)');
+    assert.equal(choice.options[0].textContent, 'On');
     const settings = () => ({...page.evaluate('collectLaunchSettings()')});
     assert.deepEqual(settings(), {});
     page.getElementById('launch-address-' + key).value = '127.0.0.1:9010';
     for (const value of ['true', 'false', '']) {
       choice.value = value;
       page.getElementById('dynamic-launch-settings').dispatch('input', choice);
-      assert.equal(page.getElementById('address-field-' + key).hidden, value !== 'true');
+      assert.equal(page.getElementById('address-field-' + key).hidden, value === 'false');
       assert.deepEqual(settings(), value ? {[key]: value === 'true' ? '127.0.0.1:9010' : false} : {});
     }
   });
@@ -153,11 +155,12 @@ test('task preferences reset between previews and only Single submits TODO setti
   const page = launchPage();
   const skill = page.fields.get('use_skill'), todo = page.fields.get('force_todo');
   page.evaluate("showTaskPreferences({use_skill:{value:true,source:'task.yaml'}})");
-  assert.equal(skill.options[0].textContent, 'Inherit (on, task.yaml)');
+  assert.equal(skill.options[0].textContent, 'On');
+  assert.match(skill.title,/task.yaml/);
   todo.value = 'true';
   page.getElementById('dynamic-launch-settings').dispatch('input', todo);
   page.getElementById('dynamic-launch-settings').dispatch('input', page.fields.get('extra_skill_path'));
-  assert.equal(skill.options[0].textContent, 'Inherit (task)');
+  assert.equal(skill.options[0].textContent, '');
   assert.deepEqual({...page.evaluate('collectLaunchSettings()')}, {force_todo:true});
   page.getElementById('agent-mode-multi').checked = true;
   page.evaluate('updateMode()');
@@ -679,6 +682,7 @@ test('YAML mode and workflow reset to the pre-import form and unsupported roles 
   page.evaluate(`state.workflows.push({workflow:'demo:test',source_categories:{misc:'Other Source'},required_source_categories:[]});
     byId('launch-mode').value='docker';applyYamlFields({agent_mode:'multi',workflow:'demo:test'})`);
   assert.equal(page.evaluate('selectedAgentMode()'),'multi');
+  page.getElementById('selected-toggle').onclick();
   assert.match(page.getElementById('selected-files-table').innerHTML,/Unsupported role/);
   assert.ok(page.evaluate('missingRequirements()').includes('correct unsupported file roles'));
   page.evaluate('resetYamlFields()');
@@ -700,6 +704,8 @@ test('changing Output or DUT refreshes the same file selectors used by preview',
 
 test('lost launch receipt retries the same submission, acknowledged launches get a new key', async () => {
   const page=launchPage(), keys=[];
+  page.getElementById('task-name').value='First';
+  page.getElementById('output').value='my-output';
   const api=page.context.api;
   page.context.api=async (path,opts)=>{
     if(path==='/api/launch/start'){
@@ -711,10 +717,24 @@ test('lost launch receipt retries the same submission, acknowledged launches get
   };
   await page.submit();
   assert.match(page.getElementById('result').textContent,/Connection lost/);
+  assert.equal(page.getElementById('launch-label').textContent,'Retry submission');
+  assert.equal(page.getElementById('launch').disabled,false);
   await page.evaluate('launchTask()');
   assert.match(page.getElementById('result').textContent,/Missing task receipt/);
   await page.evaluate('launchTask()');
+  page.evaluate('updatePreview()');
+  await page.evaluate('launchTask()');
+  assert.equal(keys.length,3);
+  assert.equal(page.getElementById('launch').disabled,true);
+  assert.equal(page.getElementById('open-task').href,'/task/?task_id=task-1&expected_client_id=run-1');
+  page.getElementById('create-another').onclick();
+  assert.equal(page.getElementById('task-name').value,'');
+  assert.equal(page.getElementById('output').value,'my-output');
+  assert.equal(page.getElementById('launch-draft').hidden,false);
+  assert.equal(page.getElementById('task-details').hidden,true);
+  assert.deepEqual(JSON.parse(page.evaluate('sourceFields().source_files')),['DUT.v','README.md']);
   await page.submit();
+  assert.equal(keys.length,4);
   assert.match(keys[0],/^[a-f0-9]{32}$/);
   assert.equal(keys[0],keys[1]);
   assert.equal(keys[1],keys[2]);

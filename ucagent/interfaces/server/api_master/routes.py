@@ -753,6 +753,8 @@ class RoutesMixin:
                 raise HTTPException(status_code=400, detail=str(error)) from error
             return {"status": "ok", "root": root, "roots": self._launch_roots}
 
+        from .manual_launch import FORM_OPTIONS, launch_defaults, launch_summary
+
         def launch_catalog():
             """Use the same initial workflow on the form and in its default backend list."""
             from ucagent.core.plugins import PluginError, resolve_application_selection
@@ -780,10 +782,11 @@ class RoutesMixin:
         def launch_backends(body: Dict[str, Any] = Body(...)):
             try:
                 catalog, entry, target = self._manual_launch_target(body, require_source=False)
-                names, _ = self._manual_child_settings(catalog, entry, target)
+                names, resolved = self._manual_child_settings(catalog, entry, target)
             except (KeyError, ValueError, OSError, RuntimeError) as error:
                 raise HTTPException(status_code=400, detail=str(error)) from error
-            return {"status": "ok", "backend_options": [{"name": name, "value": name} for name in names]}
+            return {"status": "ok", "defaults": launch_defaults(resolved, target),
+                    "backend_options": [{"name": name, "value": name} for name in names]}
 
         @app.post("/api/launch/preview", summary="Preview the task command", dependencies=[Depends(_check_password)])
         def launch_preview(body: Dict[str, Any] = Body(...)):
@@ -808,16 +811,16 @@ class RoutesMixin:
         @app.get("/api/launch/config", summary="Get launch default configuration", dependencies=[Depends(_check_password)])
         def launch_config():
             """Expose launch defaults and configured executor availability."""
-            from .manual_launch import FORM_OPTIONS
             default_args = web_options(self.cfg)
             try:
                 catalog, _, _, workflow = launch_catalog()
-                target = {"agent_role": "single", "config": self._manual_default_config()}
-                names, _ = self._manual_child_settings(catalog, catalog.entries.get(workflow), target)
+                target = {"agent_role": "single", "config": self._manual_default_config(workflow=workflow)}
+                names, resolved = self._manual_child_settings(catalog, catalog.entries.get(workflow), target)
+                defaults = launch_defaults(resolved, target)
             except (KeyError, ValueError, OSError, RuntimeError):
                 # Keep the form usable so the operator can select a different configuration.
                 warning("Cannot list child backends from the default configuration. Check the Launch configuration.")
-                names = []
+                names, defaults = [], {}
             launch_modes = self._launch_mode_options()
             configured = [item["value"] for item in launch_modes if item["configured"]]
             default_args["launch_mode"] = configured
@@ -826,6 +829,7 @@ class RoutesMixin:
                 "status": "ok",
                 "management_root": os.path.realpath(self.workspace),
                 "default_args": default_args,
+                "defaults": defaults,
                 "task_options": sorted(FORM_OPTIONS),
                 "backend_options": [{"name": name, "value": name} for name in names],
                 "launch_modes": launch_modes,
@@ -1334,13 +1338,15 @@ class RoutesMixin:
         )
 
         @app.get("/api/task/{task_id}", summary="Managed task detail", dependencies=[Depends(_check_password)])
-        def get_task(task_id: str, include_logs: bool = True):
+        def get_task(task_id: str, include_logs: bool = True, include_launch: bool = False):
             try:
                 task = self._get_task(task_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail=str(exc)) from exc
             data = self._task_public(task, include_logs=include_logs)
             data["actions"] = task_actions(data, detail=True)
+            if include_launch and task.get("submission_source") == "web":
+                data["launch_summary"] = launch_summary(task["cli_args_structured"])
             if str(data.get("process_status") or "") == WAITING_TASK_STATUS:
                 data["queue_position"] = self.store.queue_position(task)
             return {"status": "ok", "task": data}

@@ -29,9 +29,9 @@ Find your Single or Super under the same management root, including tasks submit
 
 ### Launch
 
-1. In **Launch → New Task → Workflow**, choose `toffee-ut:ut` and **Single** or **Multi**.
-2. In **Source files**, choose `Adder.v` and `README.md` under `examples/Adder/` or upload [local inputs](first_verification.md#adder-input). Check the file roles, DUT name `Adder`, backend and required environment variables.
-3. Check **Resolved Command Preview**, click **Launch Task** and open the task link in the response. If preparation fails, correct the cause, select the task under **Launch → Resume Task** and click **Retry preparation**. See the [Web Master guide](../02_usage/07_web_master.md) for details.
+1. In **Launch → New Task → Workflow**, choose `toffee-ut:ut` and **Single** or **Multi**. Choose a profile for Multi.
+2. In **Source files**, open `examples/Adder/` and click **Apply YAML** on the `launch.yaml` row. Check that `Adder.v` is **Main RTL**, `README.md` is **Verification Needs**, the DUT is `Adder` and the output directory is `ut_project`. You can also select the two inputs manually or use **Upload files** for [local inputs](first_verification.md#adder-input).
+3. Check the backend and required environment variables in **Launch Settings**, then expand **Launch preview** to review the command. Click **Launch Task**. When the receipt arrives, click **Open Task** to inspect that execution. If preparation fails, correct the cause, select the task under **Launch → Resume Task** and click **Retry preparation**. See the [Web Master guide](../02_usage/07_web_master.md) for details.
 
 ## 3. Monitor and review {#monitor-master}
 

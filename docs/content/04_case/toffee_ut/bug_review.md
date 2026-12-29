@@ -31,7 +31,7 @@ toffee-ut prepare-review /abs/workspace MyDUT --project ut_project \
 
 确认交接目录 `/abs/reviews/bug-001` 中有 `review-plan.json`、`baseline/`、`candidate/` 和 `handoff/`。将交接目录作为来源，在管理根 `/abs/review-tasks` 下创建编号任务并执行。该工作流要求输出目录名为 `review`。
 
-使用 Web Master 时，在 **Launch** 选择 `toffee-ut:bug_review`，进入交接目录并点击 **Select DUT Directory**。勾选 `review-plan.json` 以及 `baseline/`、`candidate/`、`handoff/` 下的全部文件，均可标记为 **Other Source**。填写计划中记录的 DUT 名，将 **Output Directory** 设为 `review`。
+使用 Web Master 时，在 **Launch** 选择 `toffee-ut:bug_review`，进入交接目录，在文件表头右侧打开 **Directory actions → Select DUT Directory**。勾选 `review-plan.json` 以及 `baseline/`、`candidate/`、`handoff/` 下的全部文件，均可标记为 **Other Source**。填写计划中记录的 DUT 名，将 **Output Directory** 设为 `review`。
 
 ```bash
 python -m ucagent run /abs/reviews/bug-001 --root /abs/review-tasks --dut MyDUT \

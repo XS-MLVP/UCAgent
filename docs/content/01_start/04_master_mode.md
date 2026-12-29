@@ -29,9 +29,9 @@ ucagent master ./web_management --cmd-api
 
 ### Launch
 
-1. 在 **Launch → New Task → Workflow** 选择 `toffee-ut:ut` 和 **Single** 或 **Multi**。
-2. 在 **Source files** 选择 `examples/Adder/` 下的 `Adder.v` 和 `README.md`，或上传[本地输入文件](first_verification.md#adder-input)。确认文件标签、DUT 名 `Adder`、后端和必填环境变量。
-3. 核对 **Resolved Command Preview**，点击 **Launch Task**，通过回执中的链接打开任务。准备失败时，修复原因后在 **Launch → Resume Task** 选择原任务，点击 **Retry preparation**。详见 [Web Master 使用指南](../02_usage/07_web_master.md)。
+1. 在 **Launch → New Task → Workflow** 选择 `toffee-ut:ut` 和 **Single** 或 **Multi**。使用 Multi 时需选择配置档。
+2. 在 **Source files** 打开 `examples/Adder/`，点击 `launch.yaml` 行的 **Apply YAML**。核对 `Adder.v` 为 **Main RTL**、`README.md` 为 **Verification Needs**，DUT 名为 `Adder`，输出目录为 `ut_project`。也可手动勾选这两个输入文件，或用 **Upload files** 上传[本地输入文件](first_verification.md#adder-input)。
+3. 在 **Launch Settings** 核对后端和必填环境变量，展开 **Launch preview** 检查命令。点击 **Launch Task**，收到回执后点击 **Open Task** 查看该次执行。准备失败时，修复原因后在 **Launch → Resume Task** 选择原任务，点击 **Retry preparation**。详见 [Web Master 使用指南](../02_usage/07_web_master.md)。
 
 ## 3. 监控和复盘 {#monitor-master}
 

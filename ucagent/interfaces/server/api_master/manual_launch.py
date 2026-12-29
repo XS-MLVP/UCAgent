@@ -22,7 +22,7 @@ from ucagent.core.task.profiles import ManagementPolicy, WorkflowLaunchProfile, 
 from ucagent.interfaces.server.api_master.common import _plain_config_value, validate_task_arguments
 from ucagent.runtime.task_contracts import WorkflowSelection
 from ucagent.util.config import flatten_config_values
-from ucagent.runtime.management.settings import effective_settings, resolve_child_settings
+from ucagent.runtime.management.settings import child_choices, effective_settings, resolve_child_settings
 
 
 LAUNCH_TEXT_FIELDS = {
@@ -51,6 +51,38 @@ def task_preferences(cfg, role):
     return {key: {"value": cfg.get_value(path, False),
                   "source": Path(origins.get(path, "schema default")).name}
             for key, path in paths.items()}
+
+
+def launch_defaults(cfg, target):
+    """Project only non-secret values needed by the untouched child controls."""
+    from ucagent.core.agent.settings import DirectSettings, launch_settings
+
+    role = target["agent_role"]
+    defaults = {
+        **{key: item["value"] for key, item in task_preferences(cfg, role).items()},
+        **child_choices(cfg),
+        "config": target.get("config"),
+        "embed_tools": launch_settings(cfg).embed_tools,
+        "extra_skill_path": cfg.get_value("skill.extra_path"),
+    }
+    if role == "single":
+        defaults["interaction_mode"] = cfg.get_value("single.direct.interaction_mode", DirectSettings().interaction_mode)
+    return defaults
+
+
+def launch_summary(request):
+    """Rebuild a Web receipt from admitted metadata without rereading a mutable or consumed source."""
+    submitted = request.get("submission_request", request)
+    manifest = request.get("source_manifest", {})
+    categories = submitted.get("source_categories", {})
+    effective = request.get("effective_settings", {})
+    return {
+        "backend": effective.get("backend"),
+        "output": effective.get("output"),
+        "config": submitted.get("source_config") or submitted.get("config"),
+        "files": [{"path": path, "name": PurePosixPath(path).name, "category": categories.get(path),
+                   "size": manifest.get(path, {}).get("size")} for path in submitted.get("source_files", [])],
+    }
 
 
 class ManualOptions(StrictContract):

@@ -7,18 +7,19 @@ const source = fs.readFileSync(require.resolve('../ucagent/interfaces/server/sta
 const create = vm.runInNewContext(source + '\ncreateLaunchProgress', {AbortController, URLSearchParams});
 
 function fixture(get, saved=new Map()){
-  const timers=new Map(), requests=[], events={};
+  const timers=new Map(), requests=[], events={}, details=[];
   const node=()=>({children:[], append(...items){this.children.push(...items);},
     replaceChildren(){this.children=[];},textContent:''});
   const content=node(), note=node();
   const panel={querySelector:name=>name==='[data-rows]'?content:note};
   const page={hidden:false,createElement:node,addEventListener:(name,handler)=>events[name]=handler};
   const tracker=create({panel,document:page,linkFor:t=>t.task_id+'/'+t.client_id,
+    onFocus:(row,status,href)=>details.push([row.id,row.client,status,href]),
     storage:{getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)},
     schedule:(callback,ms)=>{timers.set(callback,ms);return callback;},unschedule:callback=>timers.delete(callback),
     get:(path,options)=>{assert.equal(options.method,undefined);assert.equal(options.cache,'no-store');
       requests.push(path);return get(path,options);}});
-  return {tracker,requests,timers,saved,note,content,
+  return {tracker,panel,details,requests,timers,saved,note,content,
     show(visible){page.hidden=!visible;events.visibilitychange();},
     text(){return content.children.map(row=>row.children.filter(s=>typeof s==='string').join('')).join('\n');},
     async tick(){
@@ -101,5 +102,54 @@ test('batch takes a watermark, bounded snapshots and ordered changes through fin
   assert.match(f.text(),/Verified/);
   assert.equal(f.requests.filter(path=>path.includes('include_logs=false')).length,12);
   f.tracker.clear(true);
+  assert.equal(f.timers.size,0);
+});
+
+test('task details persist only the selected execution and reopen its history after resume',async()=>{
+  const first=fixture(()=>assert.fail());
+  first.tracker.restore('/root');
+  first.tracker.track({...task('t1','first','queued'),launch_summary:{files:[{name:'private.v'}]},
+    resolved_command:['ucagent','run']},false,true);
+  assert.equal(first.panel.hidden,true);
+  assert.deepEqual(first.details.at(-1),['t1','first','Queued','t1/first']);
+  assert.deepEqual(JSON.parse(first.saved.get('ucagent.launch.receipts')),
+    {root:'/root',focus:['t1','first'],receipts:[['t1','first']]});
+
+  const other=fixture(()=>assert.fail(),first.saved);
+  other.tracker.restore('/other');
+  assert.equal(other.details.length,0);
+  assert.equal(other.timers.size,0);
+  const restored=fixture(path=>({task:path.includes('/execution/')?
+    task('t1','first','failed',true):task('t1','next','accepted',true)}),first.saved);
+  restored.tracker.restore('/root');
+  await restored.tick();
+  assert.deepEqual(restored.requests,[
+    '/api/task/t1?include_logs=false&include_launch=true','/api/task/t1/execution/first']);
+  assert.deepEqual(restored.details.at(-1),['t1','first','Failed','/task/history/?task=t1&client=first']);
+  assert.equal(restored.timers.size,0);
+});
+
+test('dismiss keeps the open receipt polling until the operator creates another task',async()=>{
+  const f=fixture(()=>({task:task('t1','c','accepted',true)}));
+  f.tracker.restore('/root');
+  f.tracker.track(task('t1','c','queued'),false,true);
+  f.tracker.track(task('t2','b','queued'),true);
+  f.tracker.track(task('t3','r','running'));
+  assert.equal(f.panel.hidden,false);
+  f.tracker.clear(true);
+  assert.equal(f.content.children.length,2);
+  f.tracker.clear();
+  assert.equal(f.panel.hidden,true);
+  assert.deepEqual(JSON.parse(f.saved.get('ucagent.launch.receipts')),
+    {root:'/root',focus:['t1','c'],receipts:[['t1','c']]});
+  f.tracker.unfocus();
+  assert.equal(f.panel.hidden,false);
+  assert.deepEqual(JSON.parse(f.saved.get('ucagent.launch.receipts')),
+    {root:'/root',receipts:[['t1','c']]});
+  const count=f.details.length;
+  await f.tick();
+  assert.equal(f.details.length,count);
+  assert.deepEqual(f.requests,['/api/task/t1?include_logs=false']);
+  assert.match(f.text(),/Verified/);
   assert.equal(f.timers.size,0);
 });

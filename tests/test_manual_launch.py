@@ -1778,3 +1778,78 @@ def test_web_restart_log_switch_round_trip(manual, monkeypatch, mode):
         task.update(process_status="stopped", task_outcome="cancelled", evidence_status="missing", resume_ready=True)
         server.management.close_task_runtime(key)
         server._save_db()
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_launch_defaults_follow_child_and_only_receipt_metadata_is_restored(manual, mode):
+    """Read the configured task file before picking sources and compare it to the real admission."""
+    server, client, source, _, config = manual
+    server.cfg.set_value("management.target_configs", {"multi-evidence:verify": str(config)})
+    fields = dict(agent_mode=mode, workflow="multi-evidence:verify")
+    initial = client.get("/api/launch/config").json()["defaults"]
+    choices = client.post("/api/launch/backends", json=fields).json()["defaults"]
+    assert choices["config"] == str(config)
+    assert ("interaction_mode" in choices) is (mode == "single")
+    if mode == "single":
+        assert choices == initial
+    fields.update(dut_name="DUT", source_root=server._add_launch_root(str(source))["id"],
+                  source_files=["DUT.v", "README.md"],
+                  source_categories={"DUT.v": "main_verilog", "README.md": "requirement"})
+    preview = client.post("/api/launch/preview", json=fields).json()
+    for key in ("backend", "output", "use_skill", "agent_model_enabled"):
+        assert choices[key] == preview["effective"][key]
+    for key, pref in preview["preferences"].items():
+        assert choices[key] == pref["value"]
+    task = submit(client, mode, env=json.dumps({"JOB": "not-for-the-receipt"}))
+    path = "/api/task/" + task["task_id"]
+    assert "launch_summary" not in client.get(path).json()["task"]
+    (source / "DUT.v").write_text("changed after admission")
+    summary = client.get(path, params={"include_launch": True}).json()["task"]["launch_summary"]
+    assert summary == {
+        "backend": choices["backend"], "output": choices["output"], "config": str(config),
+        "files": [{"name": "DUT.v", "path": "DUT.v", "category": "main_verilog", "size": len("module DUT; endmodule")},
+                  {"name": "README.md", "path": "README.md", "category": "requirement", "size": len("DUT requirements")}],
+    }
+
+
+@pytest.mark.parametrize("locale", ["", ".en"])
+def test_web_master_guide_launch_manifest(manual, locale):
+    """Load the published Adder manifest and check the receipt against the prepared configuration."""
+    from ucagent.core.agent.configuration import resolve_task_configuration
+
+    server, client, source, *_ = manual
+    server.cfg.set_value("management.catalog.application_selectors", ["toffee-ut"])
+    server.cfg.set_value("management.catalog.allowed_workflows", ["toffee-ut:ut"])
+    repo = Path(__file__).resolve().parents[1]
+    guide = (repo / f"docs/content/02_usage/07_web_master{locale}.md").read_text()
+    manifest, = (block.split("\n```")[0] for block in guide.split("```yaml\n")[1:]
+                 if block.startswith("workflow: toffee-ut:ut\n"))
+    for name in ("Adder.v", "README.md"):
+        (source / name).write_bytes((repo / "examples/Adder" / name).read_bytes())
+    (source / "defaults.yaml").write_text("seed: 42\n")
+    (source / "knobs.yaml").write_text('runtime_options: {ut_run_seed: "$(ref: defaults.yaml::seed)"}\n')
+    (source / "launch.yaml").write_text(manifest)
+    root = server._add_launch_root(str(source))
+    response = client.post("/api/launch/apply-yaml", json={"root_id": root["id"], "path": "launch.yaml"})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    roles = {"Adder.v": "main_verilog", "README.md": "requirement", "knobs.yaml": "config", "defaults.yaml": "config"}
+    assert data["source_categories"] == roles
+    fields = dict(data["fields"], source_root=root["id"], source_path=data["source_path"],
+                  source_files=json.dumps(data["source_files"]), source_categories=json.dumps(roles),
+                  workflow_settings=json.dumps({"runtime_options.agent_model_enabled": False}),
+                  launch_options=json.dumps(dict(loop=False, exit_on_completion=False, tui=False, mcp_server=False)))
+    preview = client.post("/api/launch/preview", json=fields)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["effective"]["agent_model_enabled"] is False
+    start = client.post("/api/launch/start", data=fields)
+    assert start.status_code == 200, start.text
+    task = start.json()["task"]
+    workspace = finish_preparation(server, task)
+    config = server._get_task(task["task_id"])["waiting_request"]["config"]
+    resolved = resolve_task_configuration(str(workspace), "Adder", config_file=config, applications=["toffee-ut:ut"])
+    assert resolved.cfg.runtime_options.ut_run_seed == 42
+    detail = client.get("/api/task/" + task["task_id"], params={"include_logs": False, "include_launch": True})
+    summary = detail.json()["task"]["launch_summary"]
+    assert summary["config"] == "knobs.yaml"
+    assert {item["path"]: item["category"] for item in summary["files"]} == roles

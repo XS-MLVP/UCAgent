@@ -1,7 +1,7 @@
 /** Read-only tracking for confirmed executions. One scheduler per Launch tab. */
 'use strict';
 
-function createLaunchProgress({get, panel, linkFor, storage, document:page, schedule=setTimeout, unschedule=clearTimeout}){
+function createLaunchProgress({get, panel, linkFor, storage, onFocus, document:page, schedule=setTimeout, unschedule=clearTimeout}){
   const labels={accepted:'Verified',verifying:'Execution ended · awaiting verification',
     preparation_failed:'Preparation failed',verification_failed:'Verification failed',
     queued:'Queued',preparing:'Preparing',starting:'Starting',pending:'Pending',
@@ -10,15 +10,15 @@ function createLaunchProgress({get, panel, linkFor, storage, document:page, sche
     unavailable:'Execution record unavailable'};
   const key='ucagent.launch.receipts';
   const rows=new Map();
-  let root, timer, controller, cursor=null, delay=3500, paused=false, warning='', rotation=0;
+  let root, focus, timer, controller, cursor=null, delay=3500, paused=false, warning='', rotation=0;
   function save(){
     if(!root)return;
     try{
-      storage.setItem(key,JSON.stringify({root,receipts:Array.from(rows.values(),r=>[r.id,r.client])}));
+      storage.setItem(key,JSON.stringify({root,focus,receipts:Array.from(rows.values(),r=>[r.id,r.client])}));
     }catch{/* Private browsing may disable session storage. */}
   }
   function render(){
-    panel.hidden=!rows.size&&!warning;
+    panel.hidden=rows.size===(focus?1:0)&&!warning;
     const content=panel.querySelector('[data-rows]');
     panel.querySelector('[data-note]').textContent=warning;
     content.replaceChildren();
@@ -26,9 +26,13 @@ function createLaunchProgress({get, panel, linkFor, storage, document:page, sche
       const item=page.createElement('div'), link=page.createElement('a');
       const t=row.task||{}, progress=t.progress||{}, status=progress.state||t.process_status;
       const stage=t.stage_index??t.runtime_snapshot?.stage_index;
-      link.href=row.historical
+      const href=row.historical
         ?'/task/history/?'+new URLSearchParams({task:row.id,client:row.client})
         :linkFor({task_id:row.id,client_id:row.client});
+      if(focus&&row.id===focus[0]&&row.client===focus[1]){
+        onFocus(row,labels[status]||status||'Submitted',href);
+      }
+      link.href=href;
       link.textContent=row.id+' · '+row.client;
       const summary=[t.workflow,t.agent_mode,labels[status]||status||'Submitted',
         t.queue_position?'Queue #'+t.queue_position:'',
@@ -75,7 +79,10 @@ function createLaunchProgress({get, panel, linkFor, storage, document:page, sche
       const path='/api/task/'+encodeURIComponent(row.id);
       try{
         let task;
-        if(!row.historical)task=(await read(path+'?include_logs=false')).task;
+        if(!row.historical){
+          const summary=focus&&row.id===focus[0]&&row.client===focus[1]?'&include_launch=true':'';
+          task=(await read(path+'?include_logs=false'+summary)).task;
+        }
         if(!task||task.client_id!==row.client){
           row.historical=true;
           task=(await read(path+'/execution/'+encodeURIComponent(row.client))).task;
@@ -128,17 +135,18 @@ function createLaunchProgress({get, panel, linkFor, storage, document:page, sche
       }
     }
   }
-  function track(task,batch=false){
+  function track(task,batch=false,showDetails=false){
     if(!task?.task_id||!task.client_id)throw Error('Missing execution identity. Inspect Tasks.');
     if(!root&&task.management_root)restore(task.management_root);
     const row={id:task.task_id,client:task.client_id,batch};
     apply(row,task);
+    if(showDetails)focus=[row.id,row.client];
     rows.set(row.id+'/'+row.client,row);
     save();render();start();
   }
   function restore(workspace){
     if(root===workspace&&root)return;
-    if(root&&root!==workspace){stop();rows.clear();cursor=null;}
+    if(root&&root!==workspace){stop();rows.clear();focus=undefined;cursor=null;}
     root=workspace;
     if(!root){warning='Refresh recovery unavailable. Open Tasks to inspect earlier submissions.';render();return;}
     let saved;
@@ -147,18 +155,26 @@ function createLaunchProgress({get, panel, linkFor, storage, document:page, sche
     for(const pair of saved.receipts){
       if(!Array.isArray(pair)||pair.length!==2||!pair.every(value=>typeof value==='string'&&value))continue;
       const [id,client]=pair;
+      if(onFocus&&saved.focus?.[0]===id&&saved.focus?.[1]===client)focus=pair;
       if(!rows.has(id+'/'+client))rows.set(id+'/'+client,{id,client});
     }
     render();start();
   }
   function clear(batchOnly=false){
     stop();
-    for(const [key,row] of rows)if(!batchOnly||row.batch)rows.delete(key);
+    for(const [key,row] of rows){
+      if(focus&&row.id===focus[0]&&row.client===focus[1])continue;
+      if(!batchOnly||row.batch)rows.delete(key);
+    }
     cursor=null;warning='';paused=false;
     save();render();start();
   }
   page.addEventListener('visibilitychange',()=>page.hidden?stop():start());
   page.defaultView?.addEventListener('pagehide',stop);
   page.defaultView?.addEventListener('pageshow',()=>start());
-  return {track,restore,clear,refresh,stop};
+  function unfocus(){
+    focus=undefined;
+    save();render();
+  }
+  return {track,restore,clear,refresh,stop,unfocus};
 }

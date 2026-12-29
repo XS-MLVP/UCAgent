@@ -5,106 +5,61 @@
 <title>Launch Task · UCAgent</title>
 <link rel="icon" type="image/svg+xml" href="/static/share/ucagent-favicon.svg">
 <link rel="stylesheet" href="/static/share/ucagent-shell.css">
-<style>
-[hidden]{display:none!important}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,sans-serif}
-header{display:flex;align-items:center;gap:16px;padding:14px 24px;background:var(--surface);border-bottom:1px solid var(--border)}
-header .spacer{flex:1}
-main{max-width:1600px;margin:0 auto;padding:22px 24px 30px;display:grid;gap:18px}
-.section{min-width:0;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px;display:grid;grid-template-columns:minmax(0,1fr);gap:15px;align-content:start}
-.section-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
-.section h2{margin:0;font-size:16px;font-weight:650}
-.fields{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px}
-.fields .span2{grid-column:span 2}
-label{display:grid;gap:6px;color:var(--text-dim);font-size:12px;min-width:0}
-input,select,textarea{width:100%;min-width:0;padding:8px 11px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font:inherit}
-input[readonly]{opacity:.85}
-input[type=checkbox],input[type=radio]{width:14px;height:14px;margin:0;accent-color:var(--accent)}
-textarea{min-height:72px;resize:vertical}
-button,.button{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:8px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface2);color:var(--text);font:inherit;text-decoration:none;cursor:pointer}
-button:hover,.button:hover{border-color:var(--accent);color:var(--accent)}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-button.primary:hover{background:var(--accent-hover);color:#fff}
-[hidden]{display:none!important}
-button.danger{color:var(--err)}
-button:disabled{opacity:.5;cursor:not-allowed}
-.actions,.inline,.mode-picker{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mode-picker{gap:13px;padding:4px 0}
-.mode-picker .caption{color:var(--text-dim);font-size:12px}
-.mode-picker label,.check-label{display:inline-flex;align-items:center;gap:6px;color:var(--text);font-size:13px;cursor:pointer}
-.mode-picker label{min-height:34px}
-.mode-picker input{flex:0 0 auto}
-.source-path-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}
-.help{color:var(--text-dim);font-size:12px}
-.browser{display:grid;gap:14px;border:1px solid var(--border);border-radius:10px;padding:12px;background:var(--surface2)}
-.browser-controls,.browser-content{display:grid;gap:10px;align-content:start;min-width:0}
-.browser-list{display:grid;gap:5px}
-.browser-entries{display:grid;gap:8px;max-height:280px;overflow:auto}
-.browser-list button{justify-content:flex-start;text-align:left}
-.file-choice{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
-.file-choice input{width:14px}
-.file-choice span{overflow-wrap:anywhere}
-.status{min-width:0;padding:10px 12px;border:1px solid var(--border);border-radius:9px;background:var(--surface2);overflow-wrap:anywhere}
-.status.success{border-color:var(--online);color:var(--online)}
-.status.failure{border-color:var(--offline);color:var(--offline)}
-.status.warn{border-color:var(--warn);color:var(--warn)}
-.readiness{font-weight:700;color:var(--warn)}
-.readiness.ready{color:var(--online)}
-.file-table-wrap{max-width:100%;overflow:auto;border:1px solid var(--border);border-radius:9px}
-.file-table{min-width:620px}
-.file-table select{padding:5px 7px;font-size:12px}
-.file-table button{padding:5px 8px;font-size:12px}
-#selected-directory,#browse-path{overflow-wrap:anywhere}
-.muted{color:var(--text-dim)}
-.small{font-size:12px}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.stack{display:grid;gap:12px;align-content:start}
-.dynamic-settings{display:grid;gap:13px}
-.dynamic-settings .grid{align-items:start;grid-template-columns:repeat(4,minmax(0,1fr))}
-.chips{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.chips .pill{display:inline-flex;align-items:center;gap:7px;padding:5px 9px;border:1px solid var(--border);border-radius:999px;background:var(--surface2);color:var(--text);font-size:12px}
-.chips input{flex:0 0 auto}
-details{border-top:1px solid var(--border);padding-top:11px}
-summary{color:var(--text-dim);cursor:pointer;font-size:13px}
-.advanced-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:13px}
-.bottom-grid{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:18px;align-items:start}
-.table-wrap{max-width:100%;overflow-x:auto;border:1px solid var(--border);border-radius:9px}
-table{width:100%;border-collapse:collapse;font-size:12px;text-align:left}
-th,td{padding:8px 9px;border-bottom:1px solid var(--border);vertical-align:middle;overflow-wrap:anywhere}
-th{background:var(--surface2);color:var(--text-dim);font-weight:500}
-tbody tr:last-child td{border-bottom:0}
-.env-table{table-layout:fixed}
-.env-table th:nth-child(1){width:34%}.env-table th:nth-child(2){width:29%}.env-table th:nth-child(3){width:18%}.env-table th:nth-child(4){width:19%}
-.env-table input{padding:5px 7px;font-size:12px}.env-table button,.env-actions button{padding:5px 8px;font-size:12px}
-.env-table td code{overflow-wrap:anywhere}
-.preview{margin:0;padding:12px;border:1px solid var(--border);border-radius:9px;background:var(--surface2);color:var(--text);font:12px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto}
-.launch-footer{display:flex;align-items:center;gap:12px}
-.launch-footer .status{flex:1}
-#new-task{min-width:0;gap:18px}
-#existing-summary{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 18px;margin:0}
-#existing-summary dt{color:var(--text-dim)}
-#existing-summary dd{margin:0;overflow-wrap:anywhere}
-#launch-progress a,#existing-result a,#batch-queue a{color:var(--accent);overflow-wrap:anywhere}
-footer.uc-shell-footer{margin-top:0}
-@media(max-width:1050px){.fields{grid-template-columns:repeat(2,minmax(0,1fr))}.dynamic-settings .grid{grid-template-columns:repeat(2,minmax(0,1fr))}.bottom-grid{grid-template-columns:1fr}}
-@media(max-width:650px){header{padding:12px 14px;flex-wrap:wrap}header .spacer{flex:1}main{padding:14px 12px 22px;gap:12px}.section{padding:13px}.source-path-actions,.fields,.advanced-grid,.grid,.dynamic-settings .grid,.browser{grid-template-columns:1fr}.fields .span2{grid-column:auto}.launch-footer{align-items:stretch;flex-direction:column}.table-wrap table{min-width:500px}.env-table{min-width:430px}}
-@media(pointer:coarse){button,.button,.mode-picker label{min-height:42px}input:not([type=checkbox]):not([type=radio]),select,textarea{font-size:16px}}
-</style>
+<link rel="stylesheet" href="/static/share/launch.css">
 </head>
 <body>
+<svg hidden aria-hidden="true">
+  <defs>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M5 12l7-7 7 7M12 5v15"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4L10 14M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5L20 6"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 24 24"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M8 12l3 3 5-6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M2 7V5a1 1 0 0 1 1-1h6l2 2h9a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7h20"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V3M7 8l5-5 5 5M3 14v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 11a9 9 0 0 1 15-5l3 3M21 3v6h-6M21 13a9 9 0 0 1-15 5l-3-3m0 6v-6h6"/></symbol>
+    <symbol id="i-workflow" viewBox="0 0 24 24"><path d="M4 3h6v6H4zM14 15h6v6h-6zM7 9v6a3 3 0 0 0 3 3h4m-1-12h4v5"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h6m4 0h6M4 12h11m4 0h1M4 18h2m4 0h10M14 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M19 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7l-5-5v6h5M8 12h8M8 16h6"/></symbol>
+    <symbol id="i-yaml" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7l-5-5v6h5M10 12l-2 2 2 2m4-4 2 2-2 2"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM6 9l3 3-3 3m6 0h5"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12Q12 -3 22 12Q12 27 2 12M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></symbol>
+    <symbol id="i-env" viewBox="0 0 24 24"><path d="M8 4H6L4 20h3m9-16h2l2 16h-3M9 10h6m-6 4h6"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.5M4 12h.5M4 18h.5"/></symbol>
+    <symbol id="i-master" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6L3 9M3 3v6h6M12 7v5l3 2"/></symbol>
+    <symbol id="i-chip" viewBox="0 0 24 24"><path d="M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><path d="M3 4h18v6H3zM3 14h18v6H3zM7 7h.1M7 17h.1"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 11a8 8 0 1 1 1 6M4 5v6h6"/></symbol>
+    <symbol id="i-nav" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16M5 8h2M5 12h2"/></symbol>
+  </defs>
+</svg>
 <header>
-  <strong class="uc-shell-brand"><span class="uc-shell-brand-mark">UC</span><span>Launch Managed UCAgent Task</span></strong>
-  <span class="spacer"></span>
-  <div id="uc-shell-header-actions" class="uc-shell-actions">
-    <a class="button" href="/">Master</a>
-    <a class="button" href="/task/">Tasks</a>
+  <div class="top row">
+    <strong class="uc-shell-brand brand"><span class="uc-shell-brand-mark logo">UC</span>UCAgent</strong>
+    <span class="line"></span><span class="navlabel subtle">Launch</span>
+    <div id="uc-shell-header-actions" class="uc-shell-actions push">
+      <a class="flat" href="/"><svg aria-hidden="true"><use href="#i-master"/></svg> Master</a>
+      <a class="flat" href="/task/"><svg aria-hidden="true"><use href="#i-list"/></svg> Tasks</a>
+      <span class="line"></span>
+    </div>
   </div>
 </header>
 <main>
-  <nav class="actions" aria-label="Launch action">
-    <button id="new-tab" type="button" aria-controls="new-task">New Task</button>
-    <button id="existing-tab" type="button" aria-controls="existing-task">Resume Task</button>
+  <nav class="toolbar between" aria-label="Launch action">
+    <h1>Launch Task</h1>
+    <div class="row">
+      <div class="tabs">
+        <button id="new-tab" type="button" aria-controls="new-task"><svg aria-hidden="true"><use href="#i-plus"/></svg> New Task</button>
+        <button id="existing-tab" type="button" aria-controls="existing-task"><svg aria-hidden="true"><use href="#i-clock"/></svg> Resume Task</button>
+      </div>
+      <label class="row smalltxt" id="batch-label"><input id="batch-mode" type="checkbox">Batch</label>
+    </div>
   </nav>
   <section class="section" id="launch-progress" aria-label="Execution progress" hidden>
     <div class="section-head"><h2>Execution progress</h2><button type="button" id="dismiss-progress">Dismiss</button></div>
@@ -158,91 +113,181 @@ footer.uc-shell-footer{margin-top:0}
       <div id="existing-result" class="status" role="status">Select a task or enter a task ID.</div>
     </div>
   </section>
-  <div class="stack" id="new-task" hidden>
-  <section class="section" aria-labelledby="workflow-title">
-    <div class="section-head"><h2 id="workflow-title">Workflow</h2><div class="mode-picker" role="radiogroup" aria-label="Run mode">
-        <span class="caption">Run mode</span>
-        <label><input id="agent-mode" type="radio" name="agent-mode" value="single" checked> Single</label>
-        <label><input id="agent-mode-multi" type="radio" name="agent-mode" value="multi"> Multi</label>
-      </div></div>
-    <div class="fields">
-      <label class="span2">Application / Workflow<select id="workflow" required></select></label>
-      <label>Multi launch profile<select id="launch-profile"></select></label>
-    </div>
-    <div id="workflow-purpose" class="muted"></div>
-    <div id="source-help" aria-live="polite"></div>
-    <div id="workflow-fields" class="fields"></div>
-  </section>
-  <section class="section" aria-labelledby="source-title">
-    <div class="section-head"><h2 id="source-title">Source files</h2><div class="actions"><button type="button" id="upload-files">Upload Files</button><input id="upload-files-input" type="file" multiple hidden><label class="pill"><input id="batch-mode" type="checkbox"> Batch</label></div></div>
-    <label>DUT source path<select id="source-root"></select></label>
-    <div class="source-path-actions">
-      <label>Add source path<input id="new-source-path" placeholder="/path/to/DUTs"></label>
-      <button type="button" id="add-source-path">Add Path</button>
-    </div>
-    <div class="browser">
-      <div class="browser-controls"><label>Search<input id="browse-search" placeholder="File name or relative path"></label><div class="actions"><button type="button" id="browse-search-button">Search</button><button type="button" id="browse-refresh">Refresh</button><button type="button" id="browse-up">Up</button></div><div id="browse-path" class="muted small">UCAgent/examples</div></div>
-      <div class="browser-content"><div class="browser-entries"><div id="browse-dirs" class="browser-list"></div><div id="browse-files" class="browser-list"></div></div><div class="actions"><button type="button" id="select-directory" class="primary" disabled>Select DUT Directory</button><button type="button" id="select-all-files">Select All</button><button type="button" id="clear-files">Clear Selection</button><button type="button" id="apply-yaml">Apply YAML Config</button><button type="button" id="add-batch-yaml">Add YAML Tasks</button><span id="browser-status" class="muted small"></span></div></div>
-    </div>
-    <div id="yaml-status" class="muted small">Upload files, apply a YAML launch config, or queue YAML files for Batch.</div><div class="actions"><div id="batch-queue" class="muted small"></div><button type="button" id="clear-batch">Clear Batch</button></div>
-    <div id="selected-directory" class="muted small" aria-live="polite">Choose a DUT directory under examples or an added path.</div>
-    <div class="file-table-wrap"><table class="file-table"><thead><tr><th>Select</th><th>File Name</th><th>Type</th><th>Tag</th><th>Source</th><th>Size</th><th>Actions</th></tr></thead><tbody id="selected-files-table"><tr><td colspan="7" class="muted">Select a DUT directory, then choose files from its file list.</td></tr></tbody></table></div>
-    <div id="file-gate-status" class="readiness" aria-live="polite">Select a workflow to see its required inputs.</div>
-  </section>
-
-  <section class="section" aria-labelledby="settings-title">
-    <div class="section-head"><h2 id="settings-title">Launch Settings</h2></div>
-    <div class="fields">
-      <label>Task Name<input id="task-name" placeholder="Auto-generated if empty"></label>
-      <label>DUT Name<input id="dut-name" required placeholder="Select or type module name"></label>
-      <label>Config Path<input id="config" list="config-options" placeholder="Default"><datalist id="config-options"></datalist></label>
-      <label>Backend<select id="backend"></select></label>
-      <label>Launch Mode<select id="launch-mode"></select></label>
-      <label>Output Directory<input id="output" placeholder="Workflow default"></label>
-      <label>Workspace Base<input id="workspace-base" placeholder="Archive extraction only"><small>Only used to unpack archives. Numbered tasks stay under the Master root.</small></label>
-      <label class="span2">Master Override<input id="master" placeholder="host:port [access_key]"><small>Optional heartbeat observer for Single. This Master still schedules and verifies the task.</small></label>
-      <label class="span2">Launch Mode Availability<div id="launch-mode-status" class="status"></div></label>
-    </div>
-    <div id="dynamic-launch-settings" class="dynamic-settings"></div>
-    <details>
-      <summary>Advanced task options</summary>
-      <div class="advanced-grid">
-        <div class="stack">
-          <label>Current Agent model
-            <select id="agent-model-enabled"><option value="">Use configuration</option><option value="true">Enabled</option><option value="false">Disabled</option></select>
-            <span class="help">Disable Loop for external control. Sub agents and required reviews can still use models.</span>
-          </label>
-          <label>Workflow settings, JSON object<textarea id="workflow-settings">{}</textarea></label>
-        </div>
-        <div class="stack">
-          <label hidden>Preparation options, JSON object<textarea id="preparation">{}</textarea></label>
-          <input type="hidden" id="inputs" value="{}">
-          <p id="input-help" class="muted small"></p>
-        </div>
+  <div id="new-task" hidden>
+    <div id="launch-draft" class="cols">
+      <div class="col">
+        <section class="box pad block workflow" aria-labelledby="workflow-title">
+          <div class="title"><svg aria-hidden="true"><use href="#i-workflow"/></svg><h2 id="workflow-title">Workflow</h2></div>
+          <div class="fields wide">
+            <label>Application / Workflow<select id="workflow" required></select></label>
+            <div class="field">
+              <span class="fieldline">Run mode</span>
+              <div class="tabs mode" role="radiogroup" aria-label="Run mode">
+                <label><input id="agent-mode" type="radio" name="agent-mode" value="single" checked>Single</label>
+                <label><input id="agent-mode-multi" type="radio" name="agent-mode" value="multi">Multi</label>
+              </div>
+            </div>
+            <label class="solo" hidden>Multi launch profile<select id="launch-profile"></select></label>
+          </div>
+          <div id="workflow-fields" class="fields"></div>
+        </section>
+        <section class="box pad block" aria-labelledby="source-title">
+          <div class="between">
+            <div class="title"><svg aria-hidden="true"><use href="#i-folder"/></svg><h2 id="source-title">Source files</h2></div>
+            <button id="upload-files" class="mini"><svg aria-hidden="true"><use href="#i-upload"/></svg> Upload files</button>
+            <input id="upload-files-input" type="file" multiple hidden>
+          </div>
+          <div class="row">
+            <div class="crumb path">
+              <svg aria-hidden="true"><use href="#i-folder"/></svg><span id="browse-path"></span><svg aria-hidden="true"><use href="#i-down"/></svg>
+              <select id="source-root" aria-label="DUT source path"></select>
+            </div>
+            <button class="square" id="browse-refresh" title="Refresh" aria-label="Refresh"><svg aria-hidden="true"><use href="#i-refresh"/></svg></button>
+            <button id="toggle-source-path" aria-expanded="false" aria-controls="source-path-actions"><svg aria-hidden="true"><use href="#i-plus"/></svg> Add path</button>
+          </div>
+          <div class="row" id="source-path-actions" hidden>
+            <input id="new-source-path" placeholder="/path/to/DUTs" aria-label="Add source path">
+            <button id="add-source-path">Add path</button>
+          </div>
+          <div class="row filters">
+            <button class="fbutton" id="folders" aria-label="Folders" aria-controls="directory" aria-pressed="false"><svg aria-hidden="true"><use href="#i-nav"/></svg><span>Folders</span></button>
+            <div class="ctrl search">
+              <button id="browse-search-button" class="flat" aria-label="Search"><svg aria-hidden="true"><use href="#i-search"/></svg></button>
+              <input id="browse-search" type="search" placeholder="Search files or folders" aria-label="Search files or folders">
+              <span class="key">/</span>
+            </div>
+            <button class="fbutton" id="selected-toggle" aria-pressed="false">Selected (0)</button>
+          </div>
+          <div id="explorer">
+            <aside id="directory" class="directory" hidden>
+              <div class="dirhead">Folders <svg aria-hidden="true"><use href="#i-down"/></svg></div>
+              <div id="browse-dirs"></div>
+            </aside>
+            <div class="files" id="browse-files">
+              <div class="file head">
+                <input id="select-all-files" type="checkbox" aria-label="Select all visible files" disabled>
+                <span>File name</span><span>File role</span><span class="size">Size</span>
+                <button id="file-actions" class="flat" aria-label="Directory actions" aria-expanded="false"><svg aria-hidden="true"><use href="#i-down"/></svg></button>
+              </div>
+              <div id="directory-actions" class="actions" hidden>
+                <button id="browse-up" class="mini"><svg aria-hidden="true"><use href="#i-up"/></svg> Up</button>
+                <button id="select-directory" class="mini" disabled>Select DUT Directory</button>
+                <button id="apply-yaml" class="mini">Apply YAML</button>
+              </div>
+              <div id="selected-files-table"></div>
+            </div>
+          </div>
+          <div id="browser-status" class="help" role="status"></div>
+          <div class="between sourcefooter">
+            <div id="file-gate-status" class="leftstatus" aria-live="polite"></div>
+            <button id="clear-files" class="link push">Clear selection</button>
+          </div>
+          <div id="yaml-status" class="help" role="status"></div>
+          <div id="batch-panel" class="stack" hidden>
+            <div class="actions"><button id="add-batch-yaml">Add YAML Tasks</button><button id="clear-batch">Clear Batch</button></div>
+            <div id="batch-queue" class="muted small"></div>
+          </div>
+        </section>
       </div>
-    </details>
-  </section>
-
-  <div class="bottom-grid">
-    <section class="section" aria-labelledby="environment-title">
-      <div class="section-head"><h2 id="environment-title">Environment Variables</h2><span class="muted small">deployment.default_env</span></div>
-      <div class="table-wrap"><table class="env-table"><thead><tr><th>Key</th><th>Value</th><th>Source</th><th>Actions</th></tr></thead><tbody id="environment-table"></tbody></table></div>
-      <div class="actions env-actions"><span class="muted small">Max visible</span><button id="env-minus" aria-label="Show fewer variables">−</button><span id="env-max">3</span><button id="env-plus" aria-label="Show more variables">+</button><button id="env-all">Show All</button><button id="add-env-override">Add Variable</button></div>
-    </section>
-    <section class="section" aria-labelledby="preview-title">
-      <div class="section-head"><h2 id="preview-title">Launch Preview</h2></div>
-      <label>Effective settings<pre id="launch-effective" class="preview"></pre></label>
-      <label>Resolved Command Preview<pre id="launch-preview" class="preview">Waiting for launch settings…</pre></label>
-      <div class="help">Task paths and service ports are assigned on launch. Credentials are masked in the preview.</div>
-      <div id="launch-readiness" class="readiness" aria-live="polite">Choose a DUT to launch.</div>
-      <div class="launch-footer"><button type="button" id="launch" class="primary" disabled>Launch Task</button><div id="result" class="status" role="status" aria-live="polite">Choose the DUT source and launch settings.</div></div>
-      <details><summary>Latest Response</summary><pre id="launch-response" class="preview">No response yet.</pre></details>
-    </section>
-  </div>
+      <section class="box side" aria-labelledby="settings-title">
+        <div class="pad block">
+          <div class="between">
+            <div class="title"><svg aria-hidden="true"><use href="#i-settings"/></svg><h2 id="settings-title">Launch Settings</h2></div>
+            <button class="flat mini" id="reset-settings"><svg aria-hidden="true"><use href="#i-reset"/></svg> Reset</button>
+          </div>
+          <div class="fields">
+            <label>Task Name<input id="task-name" autocomplete="off"></label>
+            <label>DUT Name<input id="dut-name" required></label>
+            <label>Backend<select id="backend"></select></label>
+            <label>Launch Mode<select id="launch-mode"></select></label>
+            <label>Config Path<input id="config" list="config-options"><datalist id="config-options"></datalist></label>
+            <label>Output Directory<input id="output"></label>
+          </div>
+        </div>
+        <div class="folds" id="dynamic-launch-settings">
+          <details id="agent-options">
+            <summary><svg aria-hidden="true"><use href="#i-settings"/></svg> Agent &amp; execution<span class="push"></span><svg aria-hidden="true"><use href="#i-down"/></svg></summary>
+            <div id="agent-error" class="status failure"></div>
+            <div class="fields" id="execution-fields"></div>
+            <div class="fields">
+              <label>Current Agent model
+                <select id="agent-model-enabled"><option value=""></option><option value="true">Enabled</option><option value="false">Disabled</option></select>
+                <span class="help">Disable Loop for external control. Sub agents and required reviews can still use models.</span>
+              </label>
+            </div>
+          </details>
+          <details id="service-options">
+            <summary><svg aria-hidden="true"><use href="#i-server"/></svg> Services &amp; logging<span class="push"></span><svg aria-hidden="true"><use href="#i-down"/></svg></summary>
+            <div id="service-error" class="status failure"></div>
+            <div class="fields" id="service-fields"></div>
+          </details>
+          <details id="environment-options">
+            <summary><svg aria-hidden="true"><use href="#i-env"/></svg> Environment variables<span class="push" id="env-count"></span><svg aria-hidden="true"><use href="#i-down"/></svg></summary>
+            <div id="environment-error" class="status failure"></div>
+            <div class="table-wrap">
+              <table class="env-table"><thead><tr><th>Key</th><th>Value</th><th>Source</th><th>Actions</th></tr></thead><tbody id="environment-table"></tbody></table>
+            </div>
+            <div class="actions env-actions"><span class="muted small">Max visible</span><button id="env-minus" aria-label="Show fewer variables">−</button><span id="env-max">3</span><button id="env-plus" aria-label="Show more variables">+</button><button id="env-all">Show All</button><button id="add-env-override">Add Variable</button></div>
+          </details>
+          <details id="advanced-options">
+            <summary><svg aria-hidden="true"><use href="#i-code"/></svg> Advanced options<span class="push"></span><svg aria-hidden="true"><use href="#i-down"/></svg></summary>
+            <div id="advanced-error" class="status failure"></div>
+            <div class="fields">
+              <label>Workspace Base<input id="workspace-base"><small>Only used to unpack archives. Numbered tasks stay under the Master root.</small></label>
+              <label>Master Override<input id="master" placeholder="host:port [access_key]"><small>Optional heartbeat observer for Single. This Master still schedules and verifies the task.</small></label>
+              <label class="solo">Workflow settings, JSON object<textarea id="workflow-settings">{}</textarea></label>
+              <label hidden class="solo">Preparation options, JSON object<textarea id="preparation">{}</textarea></label>
+              <input type="hidden" id="inputs" value="{}">
+            </div>
+            <div class="fields" id="advanced-fields"></div>
+          </details>
+          <details id="preview-options">
+            <summary><svg aria-hidden="true"><use href="#i-eye"/></svg> Launch preview<span class="push"></span><svg aria-hidden="true"><use href="#i-down"/></svg></summary>
+            <div class="stack expand">
+              <div id="workflow-purpose"></div><div id="source-help"></div><div id="input-help"></div>
+              <div id="selected-directory"></div>
+              <div id="launch-mode-status"></div>
+              <label>Effective settings<pre id="launch-effective" class="preview"></pre></label>
+              <label>Resolved Command Preview<pre id="launch-preview" class="preview">Waiting for launch settings…</pre></label>
+              <div class="help">Task paths and service ports are assigned on launch. Credentials are masked in the preview.</div>
+              <pre id="launch-response" class="preview"></pre>
+            </div>
+          </details>
+        </div>
+        <div class="action">
+          <div role="status"><div id="launch-readiness"></div><div id="result"></div></div>
+          <button type="button" id="launch" class="primary push" disabled><span id="launch-label">Launch Task</span><svg aria-hidden="true"><use href="#i-arrow"/></svg></button>
+        </div>
+      </section>
+    </div>
+    <div class="cols" id="task-details" hidden>
+      <div class="col readonly" id="submitted-inputs"></div>
+      <section class="box side receipt">
+        <div class="pad block">
+          <div class="between">
+            <div class="title"><svg aria-hidden="true"><use href="#i-ok"/></svg><h2>Task details</h2></div>
+            <span id="task-status" class="pill ok" role="status"></span>
+          </div>
+          <div class="taskname"><span class="chip"><svg aria-hidden="true"><use href="#i-chip"/></svg></span><div><h2 id="submitted-name"></h2><code id="submitted-id" class="muted"></code></div></div>
+          <div id="task-trace" class="trace"></div>
+          <div id="task-timing" class="statusline"></div>
+        </div>
+        <div class="folds">
+          <details id="command-details"><summary><svg aria-hidden="true"><use href="#i-terminal"/></svg> Command preview<span class="push"></span><svg aria-hidden="true"><use href="#i-down"/></svg></summary><pre class="preview" id="submitted-command"></pre></details>
+          <details><summary><svg aria-hidden="true"><use href="#i-code"/></svg> Task receipt<span class="push"></span><svg aria-hidden="true"><use href="#i-down"/></svg></summary><pre class="preview" id="task-receipt"></pre></details>
+        </div>
+        <div class="action">
+          <button id="create-another" class="flat"><svg aria-hidden="true"><use href="#i-plus"/></svg> Create another task</button>
+          <a id="open-task" class="primary push">Open Task <svg aria-hidden="true"><use href="#i-external"/></svg></a>
+        </div>
+      </section>
+    </div>
   </div>
 </main>
 <footer id="uc-shell-footer" class="uc-shell-footer"></footer>
 <script src="/static/share/launch-progress.js"></script>
+<script src="/static/share/launch-files.js"></script>
+<script src="/static/share/launch-receipt.js"></script>
 <script src="/static/share/launch.js"></script>
 <script src="/static/share/launch-existing.js"></script>
 <script src="/static/share/ucagent-shell.js"></script>

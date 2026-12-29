@@ -206,13 +206,19 @@ Web 页面统一在 Launch 确认新建、续跑和重试准备。打开页面�
 
 ### 4.1 新建任务
 
-1. 在 **Workflow** 中选择 **Application / Workflow** 和 **Single** 或 **Multi**。Multi 需选择配置档。先阅读工作流的来源要求，按需填写准备参数和前序产物。预览会显示生效配置和来源摘要。
-2. 在 **Source files** 浏览默认的 `UCAgent/examples/`，在同一浏览框中逐级进入 DUT 目录并勾选所需文件。首次勾选会将当前目录设为 DUT 来源。需要从多个子目录选择文件时，可先在共同父目录点击 **Select DUT Directory**。所选文件会列在下方表格中，可调整标签或移除。需要其他路径时，在 **Add source path** 填写路径并点击 **Add Path**。
-3. 切换工作流后重新核对文件标签，工作流专用参数和前序输入会重置。在 **Launch Settings** 确认 DUT 名称，按需选择任务名、Backend、配置文件、输出目录、执行方式和 CLI 参数。
-4. 在底部 **Environment Variables** 表格编辑环境变量。默认显示三行，可增加显示数量、展开全部、添加或删除行。继承的密钥保持遮蔽显示，只有显式编辑的值才会提交为覆盖。仅配置为必填的环境变量会阻止启动；固定值和变量引用继续使用继承值。
-5. 黄色提示会列出当前缺少的 DUT 目录、工作流必需的文件标签、工作流或环境变量。补齐后核对 **Resolved Command Preview** 并点击 **Launch Task**。回执提供任务编号、执行编号和任务页链接，失败时显示原因。**Latest Response** 默认折叠，可展开查看回执。提交成功后可从回执打开任务。修改输入后才会重新预览下一项任务。
+1. 在 **Workflow** 中选择 **Application / Workflow** 和 **Single** 或 **Multi**。Multi 需选择配置档。按需填写准备参数和前序产物。展开 **Launch preview** 查看来源要求、生效配置和来源摘要。
+2. 在 **Source files** 打开 DUT 目录，勾选文件并核对角色。首次勾选时，当前目录成为 DUT 来源。跨子目录选择时，先在共同父目录打开表头右侧的 **Directory actions → Select DUT Directory**。重新指定 DUT 目录会清空已有选择。切换工作流会重置专用参数和前序输入，请重新核对角色。
+3. 在右侧 **Launch Settings** 核对任务名、DUT 名、后端、启动方式、配置文件和输出目录。窄屏上这组设置位于文件列表下方。其余设置默认折叠，按需展开 **Agent & execution**、**Services & logging** 或 **Advanced options**。
+4. 展开 **Environment variables** 编辑、添加或删除环境变量。初始显示三行，可调整数量或展开全部。继承的密钥保持遮蔽，只有显式编辑的值才会作为覆盖提交。缺少必填环境变量时无法启动。
+5. 核对 **Launch preview**，点击一次 **Launch Task**。提交期间按钮显示 **Launching…** 并禁用。收到回执后，页面切换到只读的提交信息和 **Task details**。展开 **Task receipt** 核对任务编号和执行编号。点击 **Open Task** 打开该次执行。需要新建时，点击 **Create another task** 返回表单。已有回执但执行失败的任务请从 **Resume Task** 重试。
 
-文件浏览默认使用安装源码旁的 `examples/`，`management.file_browser_roots` 中的目录作为附加来源。如果这些目录都不存在，浏览器会显示 Master 工作区。通过 **Add Path** 添加的目录在当前 Master 进程内有效，需重启后保留的路径可写入该配置。启动时仅复制勾选的文件，保留它们在 DUT 来源目录下的相对路径，准备结果写入新任务目录。
+#### 浏览和选择文件
+
+默认来源是安装源码旁的 `examples/`。也可通过 `management.file_browser_roots` 配置其他目录。若这些目录都不存在，浏览器会显示 Master 工作区。点击 **Add path**，输入服务器目录并按回车，即可在当前 Master 进程中使用该目录。
+
+- 展开 **Folders** 浏览同级目录，点击路径中的目录名返回上级。按 `/` 聚焦搜索框。表头复选框只操作当前可见的文件，不会递归选择子目录。
+- 点击 **Selected** 查看该 DUT 下的全部已选文件。点击行尾的 **···** 可用 **Open folder** 定位文件，或用 **Remove** 取消选择。**Clear selection** 取消全部选择，保留 DUT 目录。这些操作都不会删除源文件。
+- 启动时仅复制勾选的文件，保留它们在 DUT 来源目录下的相对路径，准备结果写入新任务目录。
 
 按所选工作流的要求标记文件。
 
@@ -225,13 +231,16 @@ Web 页面统一在 Launch 确认新建、续跑和重试准备。打开页面�
 
 通过文件标签创建的 ToffeeUT 和 Formal 任务需要保留 `.ucagent/` 中的输入清单。清单丢失时，请恢复原始清单或新建任务，避免续跑时改用其他文件。
 
-**Upload Files** 按文件名暂存本地文件。若输入依赖目录结构或有同名文件，请从服务器目录选择。每次上传只允许一个任务成功领取。准备失败时保留来源供 **Retry preparation** 使用，准备成功或显式删除记录后清理。另一个任务需要重新上传。正常关闭 Master 时会清理尚未领取的上传。
+**Upload files** 按文件名暂存本地文件。若输入依赖目录结构或有同名文件，请从服务器目录选择。每次上传只允许一个任务成功领取。准备失败时保留来源供 **Retry preparation** 使用，准备成功或显式删除记录后清理。另一个任务需要重新上传。正常关闭 Master 时会清理尚未领取的上传。
 
-选择 YAML 后点击 **Apply YAML Config** 应用启动字段和文件分类。文件引用（含 `config`）相对 YAML 所在目录解析，必须留在浏览根内。手工指定来源目录内的配置时，需勾选该文件并标记为 **Config**。启动时使用工作流准备好的副本。切换清单时，上份清单独有的字段恢复到导入前的值，导入后手动修改的值会保留。YAML 可指定业务配置中声明的后端。请等当前预览更新后再提交。
+#### 启动清单和任务配置
+
+- **Apply YAML** 读取启动清单，用清单中的文件和角色替换当前选择，并填入启动参数。未勾选时直接点击该行的 **Apply YAML**，已勾选时从行尾的 **···** 中选择。文件引用（含 `config`）相对清单所在目录解析，必须留在浏览根内。切换清单时，上份清单独有的字段恢复到导入前的值，导入后手动修改的值会保留。
+- 行尾 **··· → Use as Config** 将 DUT 内的 YAML 文件标为 **Config**，并在 **Config Path** 中填入相对路径。任务使用工作流准备好的副本。清单可指定该配置中声明的后端。请等预览更新后再提交。
 
 来源内的配置通过 `include`、`ref` 或 `expand` 使用相对路径时，请将直接和间接引用的片段都标为 **Config**，或列在启动清单的 `files.config` 中。漏选会阻止预览和提交。
 
-例如，在 `Adder.v` 和 `README.md` 旁创建 `defaults.yaml`，写入 `seed: 42`。在同目录的 `knobs.yaml` 中写入 `runtime_options: {ut_run_seed: "$(ref: defaults.yaml::seed)"}`。将以下内容保存为同目录的 `launch.yaml`，勾选后点击 **Apply YAML Config**。
+例如，将 `examples/Adder/` 中的 `Adder.v` 和 `README.md` 复制到一个新的服务器目录，通过 **Add path** 打开该目录。在其中创建 `defaults.yaml`，写入 `seed: 42`。在同目录的 `knobs.yaml` 中写入 `runtime_options: {ut_run_seed: "$(ref: defaults.yaml::seed)"}`。将以下内容保存为同目录的 `launch.yaml`，点击该行的 **Apply YAML**。
 
 ```yaml
 workflow: toffee-ut:ut
@@ -244,21 +253,34 @@ files:
   config: [defaults.yaml]
 ```
 
-只验证 Single 启动和历史时，在 **Advanced task options → Current Agent model** 选择 **Disabled**，将 **CLI Flags** 中的 `loop`、`tui`、`mcp_server` 和 `exit_on_completion` 设为 **Off**。点击 **Launch Task**。在任务目录的 `.ucagent/runtime_config.json` 中核对 `runtime_options.ut_run_seed` 为 `42`，`runtime_options.agent_model_enabled` 为 `false`。
+只验证 Single 启动和历史时，在 **Agent & execution → Current Agent model** 选择 **Disabled**，将同组的 **Loop** 与 **Exit On Completion** 设为 **Off**，再到 **Services & logging** 关闭 **Tui** 和 **Mcp Server**。点击 **Launch Task**。在任务目录的 `.ucagent/runtime_config.json` 中核对 `runtime_options.ut_run_seed` 为 `42`，`runtime_options.agent_model_enabled` 为 `false`。
 
-**Execution progress** 按任务号和执行号跟踪单条、批量及 Resume Task 提交。已受理的任务可能还在排队、准备或等待输入。执行成功且证据通过验收后才显示 **Verified**。回执丢失时保持表单不变，重试以核对原提交。刷新页面只查询同一管理根下已确认的执行。**Dismiss** 只清空本标签页的跟踪列表。
+#### 提交、刷新和再次新建
 
-**Config Path** 只选一份任务文件。留空时，按工作流的 `management.target_configs`、所选配置档、`management.task_config`、Master 启动时绑定的项目文件依次选取首个声明。选中的文件不存在会报错。相对路径以声明文件所在目录为准。外部配置及其本地引用须位于所选浏览根内。DUT 内的配置及其本地依赖都要标记为 **Config**。标记为 **Other Source** 的 `config.yaml` 仅作为输入数据。
+- **Task details** 显示本次提交的状态。任务可能还在排队、准备或等待输入。执行成功且证据通过验收后才显示 **Verified**。**Execution progress** 可跟踪多次执行，包括批量和续跑。**Dismiss** 清除本标签页的跟踪列表，保留当前详情，不会取消任务。
+- 未收到回执时，在原标签页保持表单不变，点击 **Retry submission** 核对同一提交。若已刷新或修改输入，请先到 **Tasks** 核对是否已受理。
+- 刷新后，页面按管理根、任务编号和执行编号重新查询已确认的记录。任务已续跑时，原回执的 **Open Task** 指向原执行的历史。页面的跟踪记录只保存管理根、任务编号和执行编号，不保存表单内容或待确认的提交标识。
+- 直接点击 **Create another task** 会清空任务名，保留可复用的服务器文件选择和设置。上传的输入需重新上传。若已刷新页面，新建时从初始表单开始。
 
-**Backend** 列表随模式、工作流、Multi 配置档和 **Config Path** 更新。仍可用的选项会保留。后端留空时，预览和提交也会检查配置中的默认后端。后端不可用时，请选择有效后端或更正配置。
+#### 配置继承
 
-启用 **Batch** 后，从服务器文件浏览器选择 YAML 并点击 **Add YAML Tasks**。**Launch Batch** 按队列顺序提交，复用当前模式、工作流、配置路径、输出、执行参数和环境设置。每项独立使用自己的来源和任务名。YAML 中的 `backend` 等启动字段优先于表单默认值。解析或提交失败的条目显示错误，其他条目继续。如果解析失败或 Master 明确拒绝了表单，修正原文件后再次点击 **Launch Batch**，页面会重读对应 YAML。若连接中断、受理结果未知，页面会先按该项首次提交的参数和标识找回回执，期间对 YAML 或共享参数的修改不会应用到该项。每项回执都会显示任务编号、执行编号和任务页链接。已收到回执的条目会跳过，包括已经受理但执行失败的任务。要重试这类任务，请打开任务页并进入 **Resume Task**。**Clear Batch** 仅清空页面队列，可在下一批复用相同路径，已提交的任务仍保留在 Master 中。
+**Config Path** 标有 **Default** 时，使用 Master 解析的配置。管理根内的文件显示相对路径，悬停可查看完整路径。手动输入的相对路径从 DUT 目录解析，即使文字相同也可能指向另一份文件。例如，默认的 `config.yaml` 可以是管理根下的文件，手动输入 `config.yaml` 则必须在 DUT 中选中该文件并标为 **Config**。
+
+默认配置按工作流的 `management.target_configs`、所选配置档、`management.task_config`、Master 启动时绑定的项目文件依次选取首个声明。选中的文件不存在会报错。配置中的相对路径以声明文件所在目录为准。手工指定外部配置时使用绝对路径，该配置及其本地引用须位于所选浏览根内。标记为 **Other Source** 的 `config.yaml` 仅作为输入数据。
+
+**Backend** 列表随模式、工作流、Multi 配置档和 **Config Path** 更新。仍可用的选项会保留。未覆盖后端时，预览和提交也会检查配置中的默认后端。后端不可用时，请选择有效后端或更正配置。
+
+#### 批量提交
+
+启用 **Batch** 后，从服务器文件浏览器勾选 YAML 启动清单并点击 **Add YAML Tasks**。**Launch Batch** 按队列顺序提交，复用当前模式、工作流、配置路径、输出、执行参数和环境设置。每项独立使用自己的来源和任务名。YAML 中的 `backend` 等启动字段优先于表单默认值。解析或提交失败的条目显示错误，其他条目继续。如果解析失败或 Master 明确拒绝了表单，修正原文件后再次点击 **Launch Batch**，页面会重读对应 YAML。若连接中断、受理结果未知，页面会先按该项首次提交的参数和标识找回回执，期间对 YAML 或共享参数的修改不会应用到该项。每项回执都会显示任务编号、执行编号和任务页链接。已收到回执的条目会跳过，包括已经受理但执行失败的任务。要重试这类任务，请打开任务页并进入 **Resume Task**。**Clear Batch** 仅清空页面队列，可在下一批复用相同路径，已提交的任务仍保留在 Master 中。
 
 清单中用 `dut` 指定模块名，用 `task_name` 指定可选的任务名。每份 YAML 可指定 `workflow`、`agent_mode`（`single` 或 `multi`）、`launch_profile`（Multi）、`workflow_settings`、`preparation` 和 `inputs`。`files` 按所选工作流的角色填写。混合批次中，切换工作流的条目只使用该条目自己的工作流参数、准备参数和前序产物。
 
 ### 4.2 参数与执行
 
-表单只提交编辑过的选项。预览就绪后，Skill、上下文管理工具、循环、完成退出和 Single 专用的 TODO 开关会在 **Inherit** 旁显示生效值和来源。选回 **Inherit** 可撤销本次覆盖。`management.web` 设置界面与服务，`management.task_defaults` 设置受管任务默认值。Backend 和 Use Skill 默认沿用工作流及任务配置。管理员可以显式设置默认值，提交者也可以在表单中指定。命令预览复用执行器的命令构建逻辑，任务路径、客户端标识和服务端口在启动前显示占位值。预览不分配任务编号或创建任务目录，凭据会被遮蔽。
+标有 **Default** 的字段显示解析出的值，未编辑时继续继承配置。对于支持继承的下拉框，选择标有 **Default** 的第一项可恢复默认值。清空 **Config Path** 或 **Output Directory** 后移开焦点可恢复默认值。点击 **Reset** 清空任务名并重置启动设置、工作流参数、前序输入和环境变量修改，保留工作流和已选文件。
+
+`management.web` 设置界面与服务，`management.task_defaults` 设置受管任务默认值。Backend 和 Use Skill 默认沿用工作流及任务配置。管理员可以显式设置默认值，提交者也可以在表单中指定。命令预览复用执行器的命令构建逻辑，任务路径、客户端标识和服务端口在启动前显示占位值。预览不分配任务编号或创建任务目录，凭据会被遮蔽。
 
 - 显式设置 `mcp_server=false` 会关闭 MCP，即使 `management.web.services.mcp.mode` 为 `restricted`。开启 MCP 时，`mcp_server_no_file_tools` 决定是否禁用文件工具。服务的监听地址和端口沿用 `management.web.services.mcp` 中的配置。
 - 启用 `management.web.services.web_console.enabled` 时使用浏览器控制台。选择 `management.web.ui.mode=web` 也会启用该服务，与显式关闭服务的配置冲突。
@@ -266,14 +288,14 @@ files:
 
 | 控件 | 用法 |
 | --- | --- |
-| **Launch Mode Availability** | 显示所选执行方式是否可用及原因。`launch_mode` 的可选值为 `process`、`docker`、`docker_swarm`、`k8s`。Multi 只使用 `process`。 |
+| **Launch preview** | 显示所选执行方式是否可用及原因。`launch_mode` 的可选值为 `process`、`docker`、`docker_swarm`、`k8s`。Multi 只使用 `process`。 |
 | **Workspace Base** | 指定压缩包解压位置。Web Launch 直接准备编号任务，修改此值不会改变管理根。 |
 | **Master Override** | 为 Single 添加额外的心跳接收方 `host:port [access_key]`。当前 Master 仍负责调度和验收。Multi 在表单中没有此选项。 |
-| **Web Terminal** 和 **Web Console** | 选 **Inherit** 沿用服务配置，选 **On** 可填写监听地址，选 **Off** 关闭对应服务。 |
+| **Web Terminal** 和 **Web Console** | 保留默认值可沿用服务配置，选 **On** 可填写监听地址，选 **Off** 关闭对应服务。 |
 | **Stage index**（恢复任务） | 从 0 开始计数。通常留空，回退对已保存进度的影响见第 3.1 节。 |
 | **Extra Args** | 每行一个参数，选项和值分行填写。可补充日志、随机种子和参考文件等任务参数，例如 `--log`。应用、配置、执行模式、历史、服务与身份由专用字段和任务策略决定。管理命令需在终端单独执行。 |
 
-简单的准备参数和前序产物在 **Workflow** 中填写。每项前序产物引用需要 `task_id`、`client_id` 和 `path`，必须来自已验收的执行。**Advanced task options** 可设置工作流配置和复杂的准备参数（JSON 对象）。
+简单的准备参数和前序产物在 **Workflow** 中填写。每项前序产物引用需要 `task_id`、`client_id` 和 `path`，必须来自已验收的执行。**Advanced options** 可设置工作流配置和复杂的准备参数（JSON 对象）。
 
 Single 使用已配置的进程或容器执行器，容器节点必须以相同绝对路径挂载任务目录。Master 会将外部任务配置及其本地 YAML 依赖逐个只读挂载，执行节点需要能访问这些文件。通过 `deployment.default_env` 声明要传给容器的环境变量，发行配置已包含 `UC_ENV_CMD_BACKEND_EX_ARGS` 及其 `_N`、`_C` 变体。容器需要能访问上报地址，请保持对应的 Master 网络监听器可用直至执行结束。Multi 在本机运行 Super，使用 `management.profiles`、`management.max_parallel_supers` 和 `management.resources` 中的命名资源容量。预览和提交都会检查准备参数。Web Multi 恢复执行时会核对首次调度时的业务配置。若已修改，请恢复原配置或新建任务。
 
@@ -295,16 +317,16 @@ Single 使用已配置的进程或容器执行器，容器节点必须以相同�
 
 Super 的预览与提交使用相同的参数校验。调用 `POST /api/relaunch/preview` 时传入任务编号、当前执行编号和本次要改的选项。省略的选项继承上次有效设置。已完成的任务须指定从 0 开始的 `force_stage_index`。可调配置可在 `override` 中使用点路径或嵌套对象。准备重试只提交目标、提交标识和重试标志。单独切换离线进度的 `DELETE /api/relaunch/ucagent-info` 仅适用于 Single。
 
-Launch 页面为每个任务分配独立的提交标识，批量提交时每一项也各有标识。若未收到回执，请在同一标签页用原表单重试。即使上传文件已被取走，Master 也会返回原提交的回执。如果任务已续跑，新建表单的原回执仍指向首次执行。收到回执后再次提交会发起新请求。丢失回执后若已刷新页面或修改参数，请先到 **Tasks** 核对。
+Launch 页面为每个任务分配独立的提交标识，批量提交时每一项也各有标识。用原标识和原表单重试时，即使上传文件已被取走，Master 也会返回原提交的回执。若任务已续跑，新建表单的原回执仍指向首次执行。选择 **Create another task** 后，下次提交使用新标识。
 
 API 调用方可以在 `POST /api/launch/start` 表单中传入 `submission_key`，值为 32 个小写十六进制字符。重试时保留同一标识和全部原始表单值。同一标识配合不同字段会被拒绝。省略该字段时，每次调用均视为新请求。预览和后端查询不使用该字段。执行角色明确时，任务摘要和详情会返回 `agent_mode`，取值为 `single` 或 `multi`。通过 Launch 新建的任务以 `submission_source=web` 标明来源。人工启动 Multi 不会创建 Global 会话。
 
 在 YAML 清单中使用 `dut` 指定模块，`files` 按角色列出相对路径或路径列表。API 使用 `dut_name`，文件角色用工作流返回的 ID。例如 ToffeeUT 的 `files.main_rtl` 对应 API 中的 `main_verilog`。
 
 1. 用 `GET /api/launch/workflows` 查询工作流。用 `GET /api/launch/file-roots` 和 `GET /api/launch/files` 浏览文件，`POST /api/launch/file-roots` 添加来源，或用 `POST /api/launch/upload` 上传。`POST /api/launch/apply-yaml` 解析清单。
-2. `GET /api/launch/config` 返回初始 Single 选择的后端列表。其他选择可将 `agent_mode`、`workflow` 和 Multi 使用的 `launch_profile` 以 JSON 发送到 `POST /api/launch/backends`。配置引用 `{DUT}` 或 `{OUT}` 时，请传入与预览一致的 `dut_name` 和 `output`。指定 `config` 时同时传入与预览相同的来源和文件字段。
+2. `GET /api/launch/config` 返回初始 Single 选择的后端列表和解析出的 `defaults`。其他选择可将 `agent_mode`、`workflow` 和 Multi 使用的 `launch_profile` 以 JSON 发送到 `POST /api/launch/backends`，获取对应的后端列表和 `defaults`。配置引用 `{DUT}` 或 `{OUT}` 时，请传入与预览一致的 `dut_name` 和 `output`。指定 `config` 时同时传入与预览相同的来源和文件字段。
 3. `POST /api/launch/preview` 接收 JSON。`source_files` 是相对路径数组，`source_categories` 是路径到角色 ID 的映射。`launch_options`、`env`、`workflow_settings`、`preparation` 和 `inputs` 均为对象。`POST /api/launch/start` 接收表单，数组和对象须编码为 JSON 字符串。预览和后端查询也可直接复用这些表单字段。
-4. 用 `GET /api/dashboard`、`GET /api/tasks` 和 `GET /api/task/{task_id}` 查看任务。详情的 `actions` 列出当前可用操作和阻塞原因。用 `GET /api/task/{task_id}/history` 列出历史，`GET /api/task/{task_id}/execution/{client_id}` 查看一次执行。
+4. 用 `GET /api/dashboard`、`GET /api/tasks` 和 `GET /api/task/{task_id}` 查看任务。详情的 `actions` 列出当前可用操作和阻塞原因。对 Web 新建的任务，`GET /api/task/{task_id}?include_logs=false&include_launch=true` 还会返回 `launch_summary`，其中包含提交时的文件名、相对路径、角色、大小、配置路径、输出目录和后端。摘要不含环境变量或原始请求。用 `GET /api/task/{task_id}/history` 列出历史，`GET /api/task/{task_id}/execution/{client_id}` 查看一次执行。
 5. 用 `GET /api/task/{task_id}/events?client_id={client_id}` 读取该次事件。用 `GET /api/task/{task_id}/execution/{client_id}/file?path=...` 读取 `saved_files` 中的文件，路径须做 URL 编码。向 `POST /api/history/viewer?task={task_id}&client={client_id}` 发送请求，打开返回的 `url`。
 
 服务器来源使用 `source_root` 指定浏览根 ID，`source_path` 指定根下相对目录。上传时使用响应中的 `root.id` 和 `upload_id`，并将 `source_path` 置空。一次上传只能成功领取一次。停止和续跑已有执行时传入该次的 `client_id` 作为 `expected_client_id`。遇到 HTTP 409，请重新查询并核对执行身份。

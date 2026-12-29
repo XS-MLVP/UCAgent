@@ -54,6 +54,8 @@ def check_report(path):
             "test_superseded_dashboard_stops_network_activity": 1,
             "test_task_actions_remain_reachable_across_layouts": 1,
             "test_existing_launch_choices_and_lost_receipt": 1,
+            "test_launch_draft_and_exact_receipt": 1,
+            "test_launch_source_files_and_manifest_preview": 1,
         }
         required["test_workflow_entrypoints"]["test_browser_launch_named_and_resume_once"] = 2
     observed = {}
