@@ -541,7 +541,9 @@ def test_single_preserves_relative_management_plugin_roots(process_fixture, monk
     with ExitStack() as cleanup:
         resumed = prepare_launch(request, cleanup=cleanup)[0]
     assert resumed.workflow_ref == task.workflow_ref
-    assert Path(resumed.plugins[0].source) == plugin / "ucagent-plugin.toml"
+    for launch in (task, resumed):
+        sources = [Path(item.source) for item in launch.plugins if item.plugin.name == "multi-evidence"]
+        assert sources == [plugin / "ucagent-plugin.toml"]
 
 
 def test_in_place_adoption_keeps_primary_workflow(tmp_path, monkeypatch):
