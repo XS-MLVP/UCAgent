@@ -17,6 +17,7 @@ from .fmagent_checker import (
 )
 from .fmagent_workflow import ANALYSIS_REF, ANALYSIS_WORKFLOW, settings_from_cfg, workflow_paths
 from .model_workflow import RTL2SpecModelChecker
+from .specifications import INDEX, STAGE, RTL2SpecInitialSpecChecker
 from .tools import RTL2SpecCommandArgs, create_tools
 from .web_launch import prepare_generic_workspace, validate_generic_source
 
@@ -37,9 +38,16 @@ def validate_fmagent_settings(cfg, *, enabled):
         raise ValueError("fmagent.enabled must match the selected -fmagent workflow; use the original workflow when disabled")
 
 
+def validate_initial_inputs(cfg, context):
+    export_enabled(cfg)
+    if cfg.get_value('rtl2spec.specifications', []) or (Path(context['WORKSPACE']) / INDEX).exists():
+        if cfg.stage[0].name != STAGE:
+            raise ValueError('Use rtl2spec --config or generate_documents() to stage initial specifications in a fresh task')
+
+
 def validate_fmagent_selection(cfg, context: dict, kind: str, enabled: bool) -> None:
     """Enforce explicit workflow selection and protect native outputs only when enabled."""
-    export_enabled(cfg)
+    validate_initial_inputs(cfg, context)
     selector = f"rtl2spec:{kind}-design-document" + ("-fmagent" if enabled else "")
     settings = settings_from_cfg(cfg, selector)
     if settings.enabled != enabled:
@@ -58,7 +66,7 @@ def prepare_fmagent_generation(cfg, context: dict) -> dict:
 
 def prepare_analysis_generation(cfg, context: dict) -> dict:
     """Protect XiangShan analysis outputs before workflow initialization."""
-    export_enabled(cfg)
+    validate_initial_inputs(cfg, context)
     settings_from_cfg(cfg, ANALYSIS_REF)
     module = context["DUT"]
     RTL2SpecCommandArgs(action="preflight", module=module)
@@ -105,7 +113,7 @@ def get_plugin() -> Plugin:
         tool_factories=(create_tools,),
         checkers=(RTL2SpecArtifactsChecker, RTL2SpecGenericArtifactsChecker,
                   RTL2SpecFMAgentPrepareChecker, RTL2SpecFMAgentExportChecker,
-                  RTL2SpecFMAgentAnalysisChecker, RTL2SpecModelChecker),
+                  RTL2SpecFMAgentAnalysisChecker, RTL2SpecModelChecker, RTL2SpecInitialSpecChecker),
         assets=(root / "scripts", root / "templates", root / "assets"),
         workflows=(
             PluginWorkflow(

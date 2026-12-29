@@ -10,6 +10,58 @@ from rtl2spec.sv_frontend import assignment_facts
 from rtl2spec.validation import validate
 
 
+def test_planning_gaps_are_visible_and_recomputed(artifacts):
+    path = artifacts / 'outputs/validation.json'
+    record = json.loads(path.read_text())
+    checks = record['checks']
+    assert checks['ok'] and checks['warnings'] and record['coverage'] == 'Unrun'
+    assert checks['source_review']['asserted'] == 1
+    assert checks['source_review']['local_assignments'] == checks['source_review']['supports']['data'] == 1
+    assert record['model_version'] == 10 and set(record['tool_sha256']) == {'dvspec', 'rtl2spec'}
+    assert checks['extraction']['status'] == 'no_match'
+    assert checks['planning']['unchecked_outputs'] == 1
+    assert checks['planning']['unspecified_prerequisites']['examples'] == ['TP-DATA']
+    assert validate(artifacts, 'Sbuffer', 'DefaultConfig', 'final')['ok']
+    checks['planning']['unchecked_outputs'] = 0
+    path.write_text(json.dumps(record))
+    result = validate(artifacts, 'Sbuffer', 'DefaultConfig', 'final')
+    assert not result['ok'] and 'differs from live evidence' in result['error']
+
+
+@pytest.mark.parametrize('roles', [[], ['proof'], ['timing'], ['data', 'data']])
+def test_review_rejects_wrong_fact_scope(artifacts, roles):
+    target = artifacts / 'outputs/semantic_review.json'
+    value = json.loads(target.read_text())
+    value['behaviors'][0]['facts'][0]['supports'] = roles
+    target.write_text(json.dumps(value))
+    result = validate(artifacts, 'Sbuffer', 'DefaultConfig', 'review')
+    assert not result['ok'] and ('supports' in result['error'] or 'timing' in result['error'])
+
+
+def test_raw_assignment_citation_uses_synthesis_branch(workspace, command, monkeypatch):
+    from conftest import RTL, complete_review, draft
+
+    rtl = RTL.replace('endmodule', '`else\nassign io_result = ~io_data;\n`endif\nendmodule')
+    rtl = rtl.replace(');\nassign', ');\n`ifdef SYNTHESIS\nassign')
+    monkeypatch.setenv('RTL2SPEC_TEST_STATE_RTL', rtl)
+    assert command._run('evidence', 'Sbuffer')['ok']
+    draft(workspace)
+    design = artifact_paths(workspace, 'Sbuffer')[0]
+    design.write_text(design.read_text().replace('Sbuffer.sv:1-8', 'Sbuffer.sv:1-11'))
+    assert command._run('metadata', 'Sbuffer')['ok']
+    complete_review(workspace)
+    result = validate(workspace, 'Sbuffer', 'DefaultConfig', 'review')
+    assert result['ok'], result
+    path = workspace / 'outputs/semantic_review.json'
+    record = json.loads(path.read_text())
+    fact = record['behaviors'][0]['facts'][0]
+    fact['rhs'] = '~io_data'
+    fact['evidence'][0].update(start_line=11, end_line=11)
+    path.write_text(json.dumps(record))
+    result = validate(workspace, 'Sbuffer', 'DefaultConfig', 'review')
+    assert not result['ok'] and 'contradicts' in result['error']
+
+
 def test_plan_is_required_and_independently_reviewed(artifacts):
     """Both files must exist; changing only a plan invalidates the review baseline."""
     design, plan, _ = artifact_paths(artifacts, "Sbuffer")
@@ -28,7 +80,8 @@ def test_plan_is_required_and_independently_reviewed(artifacts):
 
 @pytest.mark.parametrize("defect", ["pending", "missing_behavior", "duplicate_behavior", "missing_check",
                                     "empty_conclusion", "unknown_source", "line_range", "missing_open", "unknown_binding",
-                                    "wrong_fact", "missing_fact", "checks_list", "checks_null", "checks_string"])
+                                    "wrong_fact", "missing_fact", "checks_list", "checks_null", "checks_string",
+                                    "unknown_field", "unknown_role", "unknown_citation", "forged_comparison"])
 def test_review_gate_checks_actual_records(artifacts, defect):
     """A marker alone cannot satisfy current behavior coverage and real source references."""
     path = artifacts / "outputs/semantic_review.json"
@@ -53,6 +106,14 @@ def test_review_gate_checks_actual_records(artifacts, defect):
         check.update(status="open", open_id="OPEN-NOT-DEFINED")
     elif defect == "unknown_binding":
         behavior["checks"]["verification_plan"]["bindings"][0]["target"] = "TP-UNKNOWN"
+    elif defect == 'unknown_field':
+        check['verified'] = True
+    elif defect == 'unknown_role':
+        del behavior['facts'][0]['supports']
+    elif defect == 'unknown_citation':
+        behavior['facts'][0]['evidence'][0]['extra'] = 'unspecified'
+    elif defect == 'forged_comparison':
+        behavior['checks']['verification_plan']['bindings'][0]['checked_ports'] = ['io_result']
     elif defect == "wrong_fact":
         behavior["facts"][0]["rhs"] = "io_missing"
     elif defect.startswith("checks_"):
@@ -140,7 +201,7 @@ def test_each_review_aspect_requires_matching_behavior_evidence(tmp_path, status
     behavior = {"id": "BEH-FORWARD", "fact_status": status, "facts": [],
                 "fact_reason": "Multi-cycle invariant remains open under OPEN-FORMAL-01."}
     if status == "asserted":
-        behavior["facts"] = [{"kind": "assignment", "lhs": "b", "rhs": "a", "operator": "=",
+        behavior["facts"] = [{"kind": "assignment", "supports": ["data"], "lhs": "b", "rhs": "a", "operator": "=",
                               "process": "continuous", "event": None, "guards": [],
                               "evidence": [{"path": source, "start_line": 2, "end_line": 2}]}]
     arguments = (tmp_path, [behavior], {"module": "Block", "sources": {source: "captured"}}, tmp_path / "semantic_review.json",

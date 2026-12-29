@@ -60,25 +60,41 @@ def compilation_config(source_root: Path, default_top: Path | None) -> dict:
 class VerilogPreprocessor:
     """Select active branches and resolve object macros/includes with an original-source map."""
 
-    def __init__(self, root: Path | None = None, *, include_dirs: list[str] = (), defines: dict | None = None):
+    def __init__(self, root: Path | None = None, *, include_dirs: list[str] = (), defines: dict | None = None,
+                 simple_functions: bool = False):
         """Keep the compilation-unit macro state and allowed source search roots."""
         self.root = root
         self.include_dirs = [local_path(root, path) for path in include_dirs] if root else []
         self.macros = dict(defines or {})
+        self.simple_functions = simple_functions
+        self.functions: dict[str, list[str]] = {}
         self.stack: list[Path] = []
 
     def expand(self, text: str) -> str:
         """Expand object macros outside strings, rejecting unresolved or recursive definitions."""
-        pattern = re.compile(r'"(?:\\.|[^"\\])*"|`(' + IDENTIFIER + ')')
+        functions = '|'.join(map(re.escape, self.functions))
+        call = rf'`(?P<function>{functions})\s*\((?P<arguments>[^()"`]*)\)|' if functions else ''
+        pattern = re.compile(r'"(?:\\.|[^"\\])*"|' + call + rf'`(?P<name>{IDENTIFIER})')
         for _ in range(64):
             found = False
 
             def replace(match):
                 """Replace a known macro while preserving quoted literals."""
                 nonlocal found
-                name = match.group(1)
+                if functions and match['function']:
+                    name = match['function']
+                    arguments = [item.strip() for item in match['arguments'].split(',')]
+                    if (len(arguments) != len(self.functions[name])
+                            or not all(re.fullmatch(rf'{IDENTIFIER}|[0-9]+', item) for item in arguments)):
+                        raise ValueError(f"`{name} needs simple identifier or integer arguments")
+                    bindings = dict(zip(self.functions[name], arguments))
+                    found = True
+                    return re.sub(IDENTIFIER, lambda token: bindings.get(token[0], token[0]), self.macros[name])
+                name = match['name']
                 if name is None:
                     return match.group()
+                if name in self.functions:
+                    raise ValueError(f"unsupported function macro call `{name}; provide a preprocessed view")
                 if name not in self.macros:
                     raise ValueError(f"unresolved macro `{name}; supply defines/includes in rtl2spec.json")
                 found = True
@@ -129,16 +145,27 @@ class VerilogPreprocessor:
                             frame["taken"] |= frame["active"]
                             frame["else"] = kind == "else"
                     elif kind == "define" and active:
-                        match = re.fullmatch('(' + IDENTIFIER + r')(?:[ \t]+(.*))?', argument)
-                        if match is None:
-                            raise ValueError("`define requires a macro name and a supported object value; function macros are unsupported")
                         if line.rstrip().endswith('\\'):
                             raise ValueError("multiline macros are unsupported; supply a preprocessed source view")
-                        self.macros[match[1]] = match[2] or ""
+                        match = re.fullmatch('(' + IDENTIFIER + r')(?:[ \t]+(.*))?', argument)
+                        if match:
+                            self.functions.pop(match[1], None)
+                            self.macros[match[1]] = match[2] or ""
+                        elif self.simple_functions and (function := re.fullmatch(
+                                rf'({IDENTIFIER})\(([^()]*)\)\s+([A-Za-z0-9_$ \t()&|~^+*!<>=?-]+)', argument)):
+                            parameters = [item.strip() for item in function[2].split(',')]
+                            if len(set(parameters)) != len(parameters) or not all(re.fullmatch(IDENTIFIER, item) for item in parameters):
+                                raise ValueError(f"invalid function macro parameters for `{function[1]}")
+                            self.functions[function[1]] = parameters
+                            self.macros[function[1]] = function[3]
+                        else:
+                            raise ValueError("`define requires a macro name and a supported object value; function macros are unsupported")
                     elif kind == "undef" and active:
                         self.macros.pop(argument, None)
+                        self.functions.pop(argument, None)
                     elif kind == "undefineall" and active:
                         self.macros.clear()
+                        self.functions.clear()
                     elif kind in {"timescale", "default_nettype", "celldefine", "endcelldefine"} and active:
                         # These directives affect HDL diagnostics and semantics;
                         # the frontend must see the selected compilation context.

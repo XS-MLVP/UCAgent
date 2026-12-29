@@ -24,10 +24,10 @@ from .evidence import (
     digest,
     local_path,
     output_root,
-    parse_ports,
     ports_file,
     read_scala_sources,
     RELATED_SOURCES_KEY,
+    SYNTHESIS_DEFINES,
     read_json,
     receipt,
     scala_source,
@@ -42,6 +42,7 @@ from .generic_evidence import (
 )
 from .documents import require_clean_output
 from .interface_definitions import load_definition
+from . import specifications
 from .handoff import HANDOFF_FILENAME, PORTS_SUMMARY_FILENAME, PORTS_SUMMARY_VERSION, render_handoff_json, render_ports_summary
 
 SCRIPTS = Path(__file__).resolve().parent / "scripts"
@@ -122,6 +123,7 @@ def generate(
     """Generate fresh evidence, retaining the actual RTL independently of caches."""
     require_clean_output(root, output_dir)
     definition, binding = load_definition(root, module)
+    binding.update(specifications.binding(root))
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     before = source_state(root)
     result_path = local_path(root, f".cache/generation-{module}.json")
@@ -158,11 +160,8 @@ def generate(
     else:
         files = split_files(root, rtl, module)
     root_text = rtl.read_bytes().decode("utf-8")
-    if analysis is None:
-        ports = parse_ports(root_text, module)
-    else:
-        root_view = synthesis_view(root_text)
-        ports = analysis_ports(root_view, module, rtl)
+    root_view = synthesis_view(root_text)
+    ports = analysis_ports(root_view, module, rtl)
     if not ports:
         raise ValueError(f"{rtl}: generation produced no ports")
     if definition:
@@ -199,10 +198,12 @@ def generate(
         "ports_file": "ports.csv",
     }
     tables = {module: ports}
-    texts, views = {module: root_text}, {}
+    texts, views = {module: root_text}, {module: root_view}
     records = []
     exports = {}
-    if analysis is not None:
+    if analysis is None:
+        manifest.update(defines=SYNTHESIS_DEFINES, preprocessed_sha256=hashlib.sha256(root_view).hexdigest())
+    else:
         max_depth = analysis.get("max_depth", DEFAULT_MAX_DEPTH)
         max_modules = analysis.get("max_modules", DEFAULT_MAX_MODULES)
         texts, instances, depths, truncated, views = capture_modules(

@@ -20,12 +20,13 @@ class SourceRelease(sdist):
         target = release / standard
         copytree(source / 'src/dvspec/spec', target / 'src/dvspec/spec')
         (target / 'docs').mkdir()
-        for document in ('README.md', 'docs/integration.md'):
+        for document in ('README.md', 'docs/integration.md', 'docs/api.md'):
             copy2(source / document, target / document)
-        readme = release / 'README.md'
-        content = readme.read_text(encoding='utf-8')
-        readme.unlink()
-        readme.write_text(content.replace('../DVSpec/', 'standards/DVSpec/'), encoding='utf-8')
+        for document in (release / 'README.md', *(release / 'docs').glob('*.md')):
+            content = document.read_text(encoding='utf-8')
+            if '../DVSpec/' in content:
+                document.unlink()
+                document.write_text(content.replace('../DVSpec/', 'standards/DVSpec/'), encoding='utf-8')
 
 
 generated = []

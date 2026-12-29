@@ -5,7 +5,9 @@
 
 ## 输入基线
 
-从本次 manifest 读取模块、配置、源码基线和生成状态。只列实际读取的 captured RTL 和相关源码；通用 RTL 流程还应列出 preprocessed RTL、source_map 及实际编译配置。
+有 `initial-spec/index.json` 时说明采用的初始资料及其适用范围。按 `guide_doc/initial_specifications.md` 核对差异，在原有“OPEN 与限制”中说明空白、不可读或无法确认的内容；不对原文评分。
+
+从本次 manifest 读取模块、配置、源码基线和生成状态。列出实际读取的 RTL、预处理视图和相关源码。香山注明 `SYNTHESIS`，通用 RTL 列出 `source_map` 及实际编译配置。
 
 ## 源码复核发现
 
@@ -14,6 +16,8 @@
 分次访问、定时或模式竞争适用时，记录快照/提交沿、一个复算值以及可能结果的边界。区分已核到的地址常量、仍需核对的读写语义和未解的 `OPEN-DECODE-*`，不把地址表通过写成功能证明。
 
 ## 结构化事实统计
+
+`asserted` 只表示有局部赋值事实，按 `supports` 说明它支持的方面。记录实例追踪中断的位置和影响，不以连接或指针锁存代替完整行为。
 
 从设计文档统计 `BEH-*`；源码复核结束后按 `semantic_review.json` 分别统计 `asserted` 和 `no_deterministic_fact`，再核对后者关联的 `Open` 或 `Deferred` 项。草稿阶段还没有复核记录时，明确写「待源码复核」，不要把未统计写成零。
 
@@ -39,7 +43,7 @@
 
 ## 输入基线
 
-模块为 `ExampleBlock`，配置为 `DefaultConfig`，RTL/source 基线为 `fixture-source-baseline`，生成状态为 `provided`。本次通用 RTL 复核读取 `outputs/evidence/ExampleBlock.sv`、`outputs/evidence/ExampleBlock.preprocessed.sv`、`outputs/evidence/source_map.json` 和已登记的相关源码；XiangShan 复核只列出实际存在的 captured RTL 与相关源码。
+模块为 `ExampleBlock`，配置为 `DefaultConfig`，RTL/source 基线为 `fixture-source-baseline`，生成状态为 `provided`。本次通用 RTL 复核读取 `outputs/evidence/ExampleBlock.sv`、`outputs/evidence/ExampleBlock.preprocessed.sv`、`outputs/evidence/source_map.json` 和已登记的相关源码，未覆盖参数或额外定义宏。
 
 ## 源码复核发现
 

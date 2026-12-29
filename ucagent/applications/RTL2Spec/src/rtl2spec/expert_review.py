@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -10,11 +11,35 @@ from pathlib import Path
 from urllib.parse import quote
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from ._standard import DESIGN_TEMPLATE
 from .contracts import analysis_evidence_files, source_locations
 from .documents import diagram_paths, markdown_tokens
 from .evidence import digest, read_json, receipt
 from .figures import atlas
 from .generic_evidence import GENERIC_SCHEMA_VERSION
+from . import specifications
+
+
+def offline_reference() -> dict[str, bytes]:
+    """Include the field definitions without links to examples outside the review archive."""
+    spec = DESIGN_TEMPLATE.parents[1]
+    names = ('Extensions/delivery.md', 'Model/README.md', 'Model/schema.yaml',
+             'Traceability/README.md', 'Extensions/verification_bindings.json')
+    destinations = {(spec / item).resolve() for item in names}
+    files = {}
+    for name in names:
+        path = spec / name
+        content = path.read_bytes()
+        if path.suffix == '.md':
+            def local_link(match, parent=path.parent):
+                target = match[2].split('#')[0]
+                if not target or (parent / target).resolve() in destinations:
+                    return match[0]
+                return match[1]
+
+            content = re.sub(r'\[([^\]\n]+)\]\(([^)\n]+)\)', local_link, content.decode()).encode()
+        files['DVSpec/' + name] = content
+    return files
 
 
 def bundle_name(module: str) -> str:
@@ -104,6 +129,7 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
 
 ## 评审附件
 
+- [交付字段速查](DVSpec/Extensions/delivery.md) · [模型字段](DVSpec/Model/README.md) · [知识库配对](DVSpec/Extensions/verification_bindings.json)。本包的模型格式版本为 `{record['model_version']}`。
 - [质量报告]({folder}/{module}_document_quality_review.md)和[逐项复核]({folder}/semantic_review.json)。反馈请给出行为编号、源码行和反例。
 - [模块 RTL]({folder}/evidence/{module}.sv)、[端口表]({folder}/evidence/ports.csv)及[证据清单]({folder}/evidence/manifest.json)。源码行号以解压目录为根。{interface_note}{analysis_note}
 
@@ -133,9 +159,9 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
     allowed = {f'{module}_design_document_zh.md', f'{module}_verification_plan_zh.md', f'{module}_document_quality_review.md',
                f'{module}_model.yaml', f'{module}_trace.md',
                'semantic_review.json', 'evidence/manifest.json', 'evidence/ports.csv',
-               'evidence/ports.md', f'evidence/{module}.sv'}
+               f'evidence/{module}.sv', f'evidence/{module}.preprocessed.sv'}
     if manifest['schema_version'] == GENERIC_SCHEMA_VERSION:
-        allowed.update({'evidence/source_map.json', f'evidence/{module}.preprocessed.sv'})
+        allowed.add('evidence/source_map.json')
     allowed.update(f'evidence/{name}' for name in analysis_evidence_files(manifest))
     design_path = workspace_file(root, f'{output_dir}/{module}_design_document_zh.md')
     allowed.update(path.relative_to(design_path.parent).as_posix() for path in diagram_paths(design_path))
@@ -148,10 +174,17 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
     if 'interface_definition' in manifest:
         definition = manifest['interface_definition']
         hashes[definition['path']] = definition['sha256']
+    if 'initial_specifications' in manifest:
+        initial = manifest['initial_specifications']
+        hashes[specifications.INDEX] = initial['index_sha256']
+        hashes[specifications.INTENT] = initial['intent_sha256']
+        hashes.update(specifications.documents(root, manifest))
     with tempfile.TemporaryDirectory(dir=archive.parent) as temporary:
         staged = Path(temporary) / archive.name
         with ZipFile(staged, 'w', ZIP_DEFLATED) as bundle:
             guide = reading_guide(module, output_dir, record, manifest, accepted_json('semantic_review.json'), set(sources))
+            if 'initial_specifications' in manifest:
+                guide += '\n[初始资料清单](initial-spec/index.json)与[规格盘点](spec-review/intent.yaml)：按 SRC 对照原文和实现，未提取的资料不作为依据。\n'.encode()
             design_name = f'{module}_design_document_zh.md'
             design = workspace_file(root, f'{output_dir}/{design_name}').read_bytes()
             if hashlib.sha256(design).hexdigest() != signed[design_name]:
@@ -172,9 +205,9 @@ def publish_bundle(root: Path, module: str, output_dir: str, accepted: bytes, ch
                         writer.write(chunk)
                 if fingerprint.hexdigest() != expected:
                     raise ValueError(f'{relative} changed while packaging; restore the accepted source and rerun finalize')
-            for member, data in figure_files.items():
+            for member, data in {**figure_files, **offline_reference()}.items():
                 if member in hashes:
-                    raise ValueError(f'figure archive path collides with input: {member}')
+                    raise ValueError(f'archive path collides with input: {member}')
                 bundle.writestr(member, data)
                 hashes[member] = hashlib.sha256(data).hexdigest()
             bundle.writestr(f'{output_dir}/validation.json', accepted)

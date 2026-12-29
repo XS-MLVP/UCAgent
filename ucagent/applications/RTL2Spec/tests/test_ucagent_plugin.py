@@ -9,9 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 
+import rtl2spec
 from rtl2spec.plugin import get_plugin
 from rtl2spec.checkers import RTL2SpecArtifactsChecker
-from rtl2spec.tools import RTL2SpecCommand, create_tools
+from rtl2spec.tools import RTL2SpecAnalysisCommandArgs, RTL2SpecCommand, create_tools
 from ucagent.core.plugins import (
     LoadedPlugin,
     collect_plugin_resources,
@@ -53,6 +54,23 @@ def test_plugin_descriptor_validates() -> None:
     assert set((root / "requirements.txt").read_text().splitlines()) == set(project["dependencies"])
 
 
+def test_api_reference_covers_registered_interfaces() -> None:
+    """Keep the reference aligned with every workflow, checker and tool operation."""
+    plugin = get_plugin()
+    root = Path(__file__).resolve().parents[1]
+    assert "(docs/api.md)" in (root / "README.md").read_text(encoding="utf-8")
+    reference = (root / "docs/api.md").read_text(encoding="utf-8")
+    properties = RTL2SpecAnalysisCommandArgs.model_json_schema()["properties"]
+    names = ["RTL2SpecCommand", *properties, *properties["action"]["enum"]]
+    names.extend(f"{plugin.name}:{workflow.name}" for workflow in plugin.workflows)
+    names.extend(checker.__name__ for checker in plugin.checkers)
+    for name in names:
+        assert f"`{name}`" in reference, name
+    for name in rtl2spec.__all__:
+        assert callable(getattr(rtl2spec, name)) and f"`{name}()`" in reference, name
+    assert "\ufffd" not in reference
+
+
 def test_command_rejects_shell_like_arguments(tmp_path: Path) -> None:
     """The command tool rejects invalid identifiers before starting any command."""
     tool = RTL2SpecCommand(workspace=str(tmp_path))
@@ -92,7 +110,7 @@ def test_command_has_mcp_convertible_pydantic_schema(tmp_path: Path) -> None:
     mcp_tool = to_mcp_tool(RTL2SpecCommand(workspace=str(tmp_path)))
     schema = mcp_tool.parameters
     assert set(schema["properties"]) == {
-        "action", "module", "config", "related_modules", "related_files"
+        "action", "module", "config", "related_modules", "related_files", "knowledge_id", "operation"
     }
     assert schema["additionalProperties"] is False
 
@@ -134,7 +152,13 @@ def test_missing_host_command_fails_at_activation(monkeypatch, command, label):
         )
 
 
-def test_factory_preserves_resolved_workspace_policy(tmp_path):
+@pytest.fixture
+def workflow_snapshot(monkeypatch):
+    selector = "rtl2spec:xiangshan-design-document"
+    monkeypatch.setattr("rtl2spec.tools.load_runtime_config", lambda workspace: {"launch_context": {"workflow_ref": selector}})
+
+
+def test_factory_preserves_resolved_workspace_policy(tmp_path, workflow_snapshot):
     """The registered tool factory must enforce the policy supplied by UCAgent."""
     context = PluginContext(
         workspace=tmp_path,
@@ -152,7 +176,7 @@ def test_factory_preserves_resolved_workspace_policy(tmp_path):
     assert tool._run("preflight", "Sbuffer")["error_code"] == "WRITE_POLICY_DENIED"
 
 
-def test_factory_enforces_wildcard_no_write_policy(tmp_path):
+def test_factory_enforces_wildcard_no_write_policy(tmp_path, workflow_snapshot):
     """Wildcard no-write entries deny the plugin write footprint like literals."""
     context = PluginContext(
         workspace=tmp_path,
@@ -166,7 +190,7 @@ def test_factory_enforces_wildcard_no_write_policy(tmp_path):
     assert tool._run("preflight", "Sbuffer")["error_code"] == "WRITE_POLICY_DENIED"
 
 
-def test_factory_enforces_wildcard_protected_children(tmp_path):
+def test_factory_enforces_wildcard_protected_children(tmp_path, workflow_snapshot):
     """A wildcard entry below a write target still blocks that target."""
     context = PluginContext(
         workspace=tmp_path,
@@ -251,7 +275,7 @@ def test_broken_command_version_fails_at_activation(monkeypatch, failure):
         ({"selected_tools": ["RTL2SpecCommand"], "ignore_tools": ["RTL2Spec*"]}, []),
     ],
 )
-def test_registered_tool_obeys_agent_and_mcp_filters(tmp_path, policy, expected):
+def test_registered_tool_obeys_agent_and_mcp_filters(tmp_path, policy, expected, workflow_snapshot):
     """The factory's tool respects selection and ignore precedence before MCP export."""
     plugin = get_plugin()
     loaded = LoadedPlugin(plugin, plugin.name, "test")
@@ -264,14 +288,21 @@ def test_registered_tool_obeys_agent_and_mcp_filters(tmp_path, policy, expected)
 @pytest.mark.parametrize("workflow", get_plugin().workflows, ids=lambda workflow: workflow.name)
 def test_stage_worker_receives_rtl_command_only_for_stage_work(tmp_path, monkeypatch, workflow):
     """Exercise actual profile filtering, plugin creation and split-task restrictions."""
+    from ucagent.core.agent.settings import resolve_agent_config
     from ucagent.core.multi_agent.super_agent.contracts import SubProfile, profile_backend_config
     from ucagent.core.multi_agent.super_agent.sub import SubSession
     from ucagent.util.config import get_config
 
     monkeypatch.setenv("HOME", str(tmp_path))
-    cfg = get_config(workflow_config_file=str(workflow.config_file))
-    profile = SubProfile.model_validate(cfg.multi.sub.profiles.default.as_dict())
+    cfg = get_config(workflow_config_file=str(workflow.config_file), config_cwd=tmp_path)
     plugin = get_plugin()
+    object.__setattr__(cfg, "_plugin_config_sections", plugin.config_sections)
+    monkeypatch.setattr("rtl2spec.tools.load_runtime_config", lambda workspace: {
+        "launch_context": {"workflow_ref": f"rtl2spec:{workflow.name}"}
+    })
+    resolve_agent_config(cfg, scope="single")
+    profile = SubProfile.model_validate(cfg.multi.sub.profiles.default.as_dict())
+    assert {"RTL2SpecCommand", "ReadDVSpec"} <= set(profile.allowed_tools)
     parent = SimpleNamespace(test_tools=[], multi_agent_business_names=set(cfg.tools.selected_tools),
                              plugins=[LoadedPlugin(plugin, plugin.name, "test")], managed_artifacts={},
                              output_dir=str(tmp_path / "outputs"), dut_name="Block")
@@ -315,5 +346,5 @@ def test_workflow_resources_are_opt_in():
     selected = resolve_workflow_ref([loaded], f"{plugin.name}:xiangshan-design-document")
     docs, skills = collect_plugin_resources([loaded], selected)
     assert docs == list(plugin.workflows[0].guide_doc_paths)
-    assert skills == []
+    assert skills == [(plugin.name, plugin.root / "skills")]
     assert create_plugin_checker_registry([loaded])["RTL2SpecArtifactsChecker"] is RTL2SpecArtifactsChecker

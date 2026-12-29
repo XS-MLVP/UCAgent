@@ -1,5 +1,6 @@
 """Bind curated document candidates to one operation in verified RTL evidence."""
 
+import re
 from collections import defaultdict
 from pathlib import Path
 from typing import Literal
@@ -27,6 +28,19 @@ def update_patterns(subject, rows, shapes):
     guards = update["guards"]
     data = update["rhs"]
     width = shapes[subject][2:]
+    if len(rows) == 1 and update['process'] == 'continuous' and width.isdecimal() and '?' in data:
+        tokens = expression_tokens(data)
+        if len(tokens) != 5 or tokens[1::2] != ('?', ':'):
+            return []
+        operands = tokens[::2]
+        if (len(set(operands)) != 3 or subject in operands
+                or not all(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_$]*', name) for name in operands)
+                or shapes.get(operands[0], 'I/1') != 'I/1'
+                or any(shapes.get(name, f'I/{width}') != f'I/{width}' for name in operands[1:])):
+            return []
+        return [{'subject': subject, 'pair': 'mux_select.boundary', 'line': update['start_line'],
+                 'input': data, 'clock': None, 'guards': [], 'select': operands[0],
+                 'branches': list(operands[1:]), 'signals': [name for name in operands if name in shapes]}]
     if (
         not width.isdecimal()
         or len(rows) > 2
@@ -119,20 +133,28 @@ def update_patterns(subject, rows, shapes):
     ]
 
 
-def write_candidates(text: str, module: str, ports: list[dict]) -> list[dict]:
-    """Suggest questions from assignments to whole output ports, never from names."""
+def inspect_candidates(text: str, module: str, ports: list[dict]) -> tuple[list[dict], dict]:
+    """Report extraction limits separately from successful scans without known patterns."""
     shapes = {port["name"]: port_shape(port) for port in ports}
+    try:
+        facts = assignment_facts(text, module)
+    except ValueError as exc:
+        return [], {"status": "failed", "assignment_count": None, "candidate_count": None,
+                    "reason": str(exc)[:240]}
     drivers = defaultdict(list)
-    for fact in assignment_facts(text, module):
+    for fact in facts:
         if shapes.get(fact["lhs"], "").startswith("O/"):
             drivers[fact["lhs"]].append(fact)
     candidates = []
+    skipped = []
     for subject, rows in drivers.items():
         try:
             candidates.extend(update_patterns(subject, rows, shapes))
         except ValueError:
-            continue
-    return candidates
+            skipped.append(subject)
+    status = "partial" if skipped else "matched" if candidates else "no_match"
+    return candidates, {"status": status, "assignment_count": len(facts), "candidate_count": len(candidates),
+                        "skipped_count": len(skipped), "first_skipped": skipped[:5]}
 
 
 class Operation(BaseModel):
@@ -265,8 +287,7 @@ def instantiate(
             expected_schema=XIANGSHAN_SCHEMA_VERSION if analysis else 2,
         )
     width = check_ports(request, ports)
-    suffix = "preprocessed.sv" if generic or analysis else "sv"
-    view = f"{output_dir}/evidence/{module}.{suffix}"
+    view = f"{output_dir}/evidence/{module}.preprocessed.sv"
     path = local_path(root, view)
     sources = review_sources(root, manifest, output_dir)
     result = {
@@ -291,8 +312,9 @@ def instantiate(
             path.read_text(encoding="utf-8"), module, reset_port=request.ports["reset"]
         )
         lines = match_drivers(request, facts)
-    except ValueError:
-        lines = []
+    except ValueError as exc:
+        result["open"].append(f"无法分析 {view}：{str(exc)[:240]}。核对预处理视图，逐项人工复核。")
+        return result
     if not lines:
         result["open"].append(
             "未匹配上升沿、同步高有效清零及直接更新分支。复查端口、控制条件与赋值，按实际逻辑单独描述。"

@@ -9,7 +9,7 @@ from conftest import fixture_model
 
 from rtl2spec.contracts import validate_contract
 from rtl2spec.documents import GUIDES, artifact_paths, markdown_tokens, update_metadata
-from rtl2spec.evidence import parse_ports
+from rtl2spec.evidence import parse_ports, synthesis_view
 from rtl2spec.generic_evidence import generate_generic
 from rtl2spec.review import behavior_fingerprints, behavior_ids
 from rtl2spec.validation import validate
@@ -65,19 +65,20 @@ def test_timing_diagram_matches_its_behavior(tmp_path, published_draft, edit):
 
 @pytest.mark.parametrize('peripheral_example', [('ByteCounter', 'counter_example.md')], indirect=True)
 def test_register_map_uses_captured_xiangshan_top(tmp_path, peripheral_example):
-    """Bind offsets to the captured top in the selected output directory, not generic-only views."""
+    """Check both physical citations against the active XiangShan top in the selected directory."""
     source, document = peripheral_example
     module = source.stem
     output_dir = 'deliverables'
     captured = tmp_path / output_dir / 'evidence' / source.name
     captured.parent.mkdir(parents=True)
     shutil.copyfile(source, captured)
+    captured.with_suffix('.preprocessed.sv').write_bytes(synthesis_view(captured.read_text()))
     document = document.replace('outputs/evidence/', 'deliverables/evidence/').replace('.preprocessed.sv:', '.sv:')
     ports = parse_ports(captured.read_text(), module)
     from rtl2spec.figures import design_figures
     figures = design_figures(document, markdown_tokens(document))
     for replacement, rule in [('ByteCounter.sv:18', None), ('ByteCounter.sv:19', 'REGISTER_OFFSET'),
-                              ('ByteCounter.preprocessed.sv:18', 'REGISTER_EVIDENCE')]:
+                              ('ByteCounter.preprocessed.sv:18', None), ('ports.csv:18', 'REGISTER_EVIDENCE')]:
         issues = validate_contract(tmp_path, module, {'schema_version': 2, 'related_sources': []}, ports,
                                    document.replace('ByteCounter.sv:18`', replacement + '`'), '', output_dir, figures=figures)
         if rule is None:
@@ -181,6 +182,7 @@ def test_same_direction_requires_explicit_alias(tmp_path, published_draft, alias
         if row.startswith(('| 0x00 | STATUS', '| STATUS |')):
             text = text.replace(row, row + '\n' + row.replace('STATUS', 'ALTERNATE', 1).replace('| - |', f'| {alias} |'))
     design.write_text(text)
+    update_metadata(tmp_path, module, 'DefaultConfig', generic=True)
     result = validate(tmp_path, module, 'DefaultConfig', 'draft', generic=True)
     assert result['ok'] == passes, result
     if not passes:
@@ -204,6 +206,7 @@ def test_indirect_decode_needs_unresolved_item_not_a_guessed_offset(tmp_path, pe
         design.write_text(original.replace('0x01 | ACK', offset + ' | ACK'))
         design.write_text(design.read_text().replace('| OPEN-RUN | 未执行',
                           f'| OPEN-DECODE-ACK | Masked decode | ACK alias range unknown | Inspect active address mask | {state} |\n| OPEN-RUN | 未执行', 1))
+        update_metadata(tmp_path, module, 'DefaultConfig', generic=True)
         result = validate(tmp_path, module, 'DefaultConfig', 'draft', generic=True)
         assert (result['ok'] if expected is None else any(issue.get('rule') == expected for issue in result['observed'])), result
 

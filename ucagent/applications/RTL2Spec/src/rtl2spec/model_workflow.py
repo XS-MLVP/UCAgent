@@ -1,6 +1,7 @@
 """Build, publish and independently check evidence-bound document views."""
 
 import argparse
+import csv
 import json
 import re
 import subprocess
@@ -11,13 +12,14 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .checkers import TimedChecker
-from .evidence import XIANGSHAN_SCHEMA_VERSION, local_path, output_root, validate_evidence
+from . import specifications
+from .evidence import XIANGSHAN_SCHEMA_VERSION, digest, local_path, output_root, validate_evidence
 from .generic_evidence import validate_generic_evidence
-from ._standard import draft_model, dump_model, load_catalog, model_files, parse_model
-from .delivery import ModelViewError, render_delivery, stamped
-from .knowledge_mapping import write_candidates
+from ._standard import draft_model, dump_model, is_generated, load_catalog, model_files, parse_model, plan_audit, render_views
+from .delivery import ModelViewError
+from .knowledge_mapping import inspect_candidates
 from .review import review_sources, write_record
-from .sv_frontend import port_shape, state_drive_lines
+from .sv_frontend import instance_outputs, port_shape, state_drive_lines
 
 
 def skeleton(manifest, ports, output_dir):
@@ -34,20 +36,49 @@ def skeleton(manifest, ports, output_dir):
     )
 
 
+def output_families(ports, model=None):
+    """Suggest repeated lanes from the capture, never infer behavior from a port name."""
+    families = defaultdict(list)
+    for port in ports:
+        if port['direction'] not in ('output', 'inout'):
+            continue
+        pattern = re.sub(r'(?<=_)\d+(?=_|$)', '*', port['name'])
+        if pattern != port['name']:
+            families[pattern, port_shape(port)].append(port['name'])
+    checked = {port for _, row in model.obligations()
+               for port in model.effective_checked_ports(row)} if model is not None else set()
+    excluded = {port for item in model.scope_exclusions for port in item.ports} if model is not None else set()
+    repeated = []
+    for (pattern, shape), names in families.items():
+        active = [name for name in names if name not in excluded]
+        if len(active) < 2:
+            continue
+        missing = [name for name in active if name not in checked]
+        if missing:
+            repeated.append(dict(pattern=pattern, shape=shape, total=len(active), unchecked=len(missing),
+                                 examples=missing[:3]))
+    repeated.sort(key=lambda item: (item['total'] == item['unchecked'], -item['total'], item['pattern']))
+    return {"count": len(repeated), "examples": repeated[:8]}
+
+
 def candidate_evidence(root, manifest, output_dir, ports):
     module = manifest['module']
     generic = 'source_baseline' in manifest
-    active_view = generic or manifest['schema_version'] == XIANGSHAN_SCHEMA_VERSION
-    suffix = "preprocessed.sv" if active_view else "sv"
-    view = f"{output_dir}/evidence/{module}.{suffix}"
+    view = f"{output_dir}/evidence/{module}.preprocessed.sv"
     text = local_path(root, view).read_text(encoding="utf-8")
     drives = sorted(state_drive_lines(text, module))
-    notice = "仅预览前十项顶层赋值候选及其覆盖线索。先核实复位、优先级、握手、计数和状态语义，无匹配不代表无风险。"
-    try:
-        candidates = write_candidates(text, module, ports)
-    except ValueError:
-        candidates = []
-        notice = "当前源码上下文不支持自动提取知识库候选，需逐项人工核查。"
+    candidates, extraction = inspect_candidates(text, module, ports)
+    extraction["view"] = view
+    children = {item['rtl_name']: item['ports_file'] for item in manifest.get('modules', [])}
+
+    def child_view(name):
+        if name in children:
+            path = f'{output_dir}/evidence/{name}.preprocessed.sv'
+            with local_path(root, f'{output_dir}/evidence/{children[name]}').open(encoding='utf-8') as stream:
+                return path, local_path(root, path).read_text(encoding='utf-8'), list(csv.DictReader(stream))
+
+    if extraction['status'] != 'failed':
+        extraction['instance_outputs'] = instance_outputs(text, module, ports, view, child_view)
     locations = []
     if generic and (candidates or drives):
         path = local_path(root, f"{output_dir}/evidence/source_map.json")
@@ -56,7 +87,16 @@ def candidate_evidence(root, manifest, output_dir, ports):
         candidate["path"] = view
         if locations:
             candidate["original"] = locations[candidate["line"] - 1]
-    return candidates, notice, view, drives, locations
+    return candidates, extraction, view, drives, locations
+
+
+def candidate_notice(extraction):
+    return {
+        "matched": "仅预览前十项顶层赋值候选；须另查接口族、并发、优先级和异常路径。",
+        "no_match": "赋值分析成功，未匹配知识库模式；仍须逐项核查设计。",
+        "partial": "部分输出无法分析；核查 first_skipped 及未匹配的逻辑。",
+        "failed": "赋值提取失败，候选数量未知；查看 extraction.reason 并人工核查。",
+    }[extraction["status"]]
 
 
 def candidate_preview(candidates):
@@ -80,22 +120,42 @@ def candidate_preview(candidates):
     return preview
 
 
+def candidate_groups(candidates):
+    """Keep both mux branches and all destination fields together for review."""
+    groups = {}
+    for item in candidates:
+        if 'select' not in item:
+            continue
+        subject = item['subject']
+        receiver = subject.partition('_bits_')[0] if '_bits_' in subject else subject.rpartition('_')[0] or subject
+        key = receiver, item['select'], item['clock'], json.dumps(item['guards'], sort_keys=True)
+        group = groups.setdefault(key, {'receiver': receiver, 'select': item['select'],
+                                        'clock': item['clock'], 'guards': item['guards'], 'fields': []})
+        group['fields'].append({field: item[field] for field in ('subject', 'line', 'branches')})
+    return list(groups.values())
+
+
 def coverage_candidates(preview, ports):
     """Group observed operands by clock, without guessing validity or bin boundaries."""
     shapes = {port["name"]: port_shape(port) for port in ports}
     points = {}
     for item in preview:
         clock = item["clock"]
-        for signal in item["signals"]:
+        signals = list(item['signals'])
+        if item.get('select') and item['select'] not in signals:
+            signals.append(item['select'])
+        for signal in signals:
             point = points.setdefault(
                 (clock, signal),
                 {
-                    "sample": f"每个 {clock} 上升沿",
+                    "sample": f"每个 {clock} 上升沿" if clock else "组合逻辑稳定后",
                     "expression": signal,
-                    "shape": shapes[signal],
+                    "shape": shapes.get(signal),
                     "questions": [],
                 },
             )
+            if signal == item.get('select'):
+                point['confirm'] = '核实接收端有效条件、实际采样时刻和两支可达性；内部选择信号需核实位宽及可观测性。'
             point["questions"].append(
                 {"subject": item["subject"], "pair": item["pair"]}
             )
@@ -107,12 +167,11 @@ def source_aliases(manifest, output_dir):
     if manifest.get("schema_version") == XIANGSHAN_SCHEMA_VERSION:
         return {f"{output_dir}/evidence/{item['rtl_name']}.preprocessed.sv": f"{output_dir}/evidence/{item['rtl_source']}"
                 for item in manifest["modules"] if item["rtl_sha256"] == item["preprocessed_sha256"]}
-    if "source_baseline" not in manifest:
-        return {}
     prefix = f"{output_dir}/evidence/{manifest['module']}"
-    aliases = {f"{prefix}.sv": manifest["rtl_source"]}
+    original = manifest["rtl_source"] if "source_baseline" in manifest else f"{prefix}.sv"
+    aliases = {f"{prefix}.sv": original} if "source_baseline" in manifest else {}
     if manifest["preprocessed_sha256"] == manifest["rtl_sha256"]:
-        aliases[f"{prefix}.preprocessed.sv"] = manifest["rtl_source"]
+        aliases[f"{prefix}.preprocessed.sv"] = original
     return aliases
 
 
@@ -138,11 +197,8 @@ def verify_candidates(model, candidates, aliases):
             if origin
         ):
             raise ValueError(f"{owner}: sources 需覆盖 {location} 或其原始源码位置")
-        if (
-            review.plan
-            and subject not in model.behaviors[review.plan.behavior_id].ports
-        ):
-            raise ValueError(f"{owner}: 所关联行为的 ports 必须包含 {subject}")
+        if subject not in model.ports:
+            raise ValueError(f"{owner}: 在本次采证的顶层端口表中找不到候选对象，核对 {location}")
 
 
 def verify_scope(root, model, aliases, view, drives, locations, documents):
@@ -245,8 +301,7 @@ def publish(folder, path, original, views, *, check):
             continue
         if prior is not None:
             previous = prior.decode()
-            body, sep, _ = previous.rpartition("\n<!-- rtl2spec-view:")
-            if not sep or stamped(body) != previous:
+            if not is_generated(previous):
                 diff = next(
                     number
                     for number, pair in enumerate(
@@ -285,7 +340,15 @@ def verified_model(root, output_dir, manifest, ports, *, action="check", preview
     model = parse_model(raw, source_aliases=aliases)
     sources = review_sources(root, manifest, output_dir)
     verify_sources(root, model, skeleton(manifest, ports, output_dir), sources)
-    candidates, notice, view, drives, locations = candidate_evidence(
+    if 'initial_specifications' in manifest:
+        initial = specifications.intent_sources(root)
+        actual = {name: item for name, item in model.sources.items() if item.path.startswith('initial-spec/')}
+        if initial != actual:
+            raise ValueError('初始规格 SRC 与 spec-review/intent.yaml 不一致，恢复原记录；差异用 OPEN 表达')
+        missing = initial.keys() - model.accounted_sources()
+        if missing:
+            raise ValueError(f'初始规格未关联行为、OPEN 或 scope_exclusions：{sorted(missing)[:5]}')
+    candidates, extraction, view, drives, locations = candidate_evidence(
         root, manifest, output_dir, ports
     )
     documents = [name for name in sources if Path(name).suffix.lower() in {".md", ".txt", ".rst"}]
@@ -293,9 +356,9 @@ def verified_model(root, output_dir, manifest, ports, *, action="check", preview
     verify_scope(root, model, aliases, view, drives, locations, documents)
     views = {}
     if action in {"render", "check"}:
-        views = render_delivery(model, raw, preview=preview)
+        views = render_views(model, raw, preview=preview)
         publish(folder, path, original, views, check=action == "check")
-    return model, list(views), len(candidates), notice
+    return model, list(views), extraction
 
 
 def run_model(root, module, config, output_dir, *, generic, action, analysis=False, preview=False):
@@ -335,11 +398,14 @@ def run_model(root, module, config, output_dir, *, generic, action, analysis=Fal
         if action == "init":
             sources = review_sources(root, manifest, output_dir)
             expected = skeleton(manifest, ports, output_dir)
-            candidates, notice, view, drives, locations = candidate_evidence(
+            candidates, extraction, view, drives, locations = candidate_evidence(
                 root, manifest, output_dir, ports
             )
             documents = [name for name in sources if Path(name).suffix.lower() in {".md", ".txt", ".rst"}]
             if not path.exists():
+                if 'initial_specifications' in manifest:
+                    for name, source in specifications.intent_sources(root).items():
+                        expected['sources'][name] = source.model_dump(exclude_none=True)
                 expected["reviews"] = [
                     {
                         "subject": item["subject"],
@@ -357,20 +423,24 @@ def run_model(root, module, config, output_dir, *, generic, action, analysis=Fal
                 "model": str(path.relative_to(root)),
                 "scope": {
                     "rtl": view,
+                    "sha256": sources[view],
+                    "output_families": output_families(ports),
                     "drive_line_count": len(drives),
                     "first_drive_lines": drives[:10],
                     "document_count": len(documents),
                     "first_documents": documents[:10],
                 },
-                "candidate_count": len(candidates),
+                "candidate_count": extraction["candidate_count"],
+                "extraction": extraction,
                 "candidates": hints,
-                "coverage_candidates": coverage_candidates(hints, ports),
-                "notice": notice,
+                "candidate_groups": candidate_groups(candidates),
+                "coverage_candidates": coverage_candidates(candidates, ports),
+                "notice": candidate_notice(extraction),
                 "next_action": next_action,
             }
         if action in {"render", "check"}:
             next_action = f"核对 {artifact} 和 guide_doc/verification_model.md，修正后调用 {prefix}model_render。"
-        model, views, candidate_count, notice = verified_model(
+        model, views, extraction = verified_model(
             root, output_dir, manifest, ports, action=action, preview=preview
         )
         return {
@@ -382,10 +452,13 @@ def run_model(root, module, config, output_dir, *, generic, action, analysis=Fal
             "behaviors": len(model.behaviors),
             "testpoints": len(model.testpoints),
             "issues": len(model.issues),
+            "planning": plan_audit(model),
+            "unchecked_families": output_families(ports, model),
             "reviews": len(model.reviews),
-            "candidate_count": candidate_count,
+            "candidate_count": extraction["candidate_count"],
+            "extraction": extraction,
             "views": views,
-            "notice": notice + "仅核对记录、引用和采证，不代表语义已签核或芯片已验证。",
+            "notice": candidate_notice(extraction) + "仅核对记录、引用和采证，不代表语义已签核或芯片已验证。",
         }
     except ValidationError as exc:
         first = exc.errors(include_input=False, include_url=False)[0]
@@ -405,9 +478,9 @@ def run_model(root, module, config, output_dir, *, generic, action, analysis=Fal
 
 
 class RTL2SpecModelChecker(TimedChecker):
-    """Check the graph or both projections plus their navigation without writing files."""
+    """Check the graph and projections, optionally seeding a revision at stage entry."""
 
-    def __init__(self, module, config, output_dir, kind, analysis=False, cfg=None):
+    def __init__(self, module, config, output_dir, kind, analysis=False, cfg=None, revision_sha256=None):
         super().__init__()
         if kind not in {"generic", "xiangshan"} or type(analysis) is not bool:
             raise ValueError("Expected generic/xiangshan kind and boolean analysis")
@@ -416,6 +489,15 @@ class RTL2SpecModelChecker(TimedChecker):
         self.phase = "model"
         self.generic, self.analysis = kind == "generic", analysis
         self.cfg = cfg
+        self.revision_sha256 = revision_sha256
+
+    def on_init(self):
+        """Seed a requested correction only after the normal capture stage has completed."""
+        if self.revision_sha256 is not None:
+            from .revision_task import seed_revision
+
+            seed_revision(self)
+        return super().on_init()
 
     def do_check(self, is_complete: bool = False, **kwargs):
         """核验采证、模型引用、验证计划和双向索引；设计正文在下一阶段撰写。"""
@@ -429,6 +511,16 @@ class RTL2SpecModelChecker(TimedChecker):
             analysis=self.analysis,
             preview=False,
         )
+        if result["ok"] and self.revision_sha256 is not None:
+            artifact = f"{self.output_dir}/{model_files(self.module)[0]}"
+            try:
+                actual = digest(Path(self.workspace) / artifact)
+            except OSError:
+                actual = None
+            if actual != self.revision_sha256:
+                return False, {"error_code": "RTL2SPEC_REVISION_MISMATCH", "artifact": artifact,
+                               "error": "模型与本次修订请求不一致。",
+                               "next_action": "恢复 revision-input/ 下同名模型并重新生成计划和索引；若请求有误，请提交新请求。"}
         return result["ok"], result
 
 

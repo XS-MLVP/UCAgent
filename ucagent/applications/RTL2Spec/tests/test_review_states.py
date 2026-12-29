@@ -62,7 +62,7 @@ def publish_analysis(root, capture_evidence, *, flag_citation=None):
                     citation['path'] = view
     value['states'] = [
         {'id': 'STATE-01', 'register': 'ready_q', 'reset': {'fact': {
-            'kind': 'assignment', 'lhs': 'ready_q', 'rhs': "1'b0", 'operator': '<=', 'process': 'always_ff',
+            'kind': 'assignment', 'supports': ['reset'], 'lhs': 'ready_q', 'rhs': "1'b0", 'operator': '<=', 'process': 'always_ff',
             'event': '@(posedge clock or posedge reset)', 'guards': [{'condition': 'reset', 'branch': 'then'}],
             'evidence': [{'path': view, 'start_line': reset, 'end_line': reset}],
         }}},
@@ -261,6 +261,7 @@ def test_raw_state_citations_use_active_view_coordinates(hierarchy_workspace, ca
     replacement = f'`{raw}:{inactive}`' if inactive_only else f'`{view}:{active}` / `{raw}:{active}`'
     design.write_text(design.read_text().replace(f'`{view}:{active}`', replacement)
                         .replace(f'`{raw}:1-8`', f'`{view}:1-8`'))
+    update_metadata(root, 'Sbuffer', 'DefaultConfig')
     fact['evidence'].append({'path': raw, 'start_line': active, 'end_line': active})
     complete_review(root, analysis=FMAgentAnalysisSettings())
     refreshed = json.loads(target.read_bytes())

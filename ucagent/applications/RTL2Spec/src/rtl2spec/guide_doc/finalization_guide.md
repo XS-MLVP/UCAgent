@@ -3,6 +3,10 @@
 
 在模型、索引、设计文档、验证计划、质量报告和 semantic_review.json 已完成后调用 finalize/generic_finalize。工具执行字段、精确端口、追溯关系、源码位置、质量报告六个固定区块、模型与生成视图一致性和复核记录检查，自动更新质量报告中的验收区块，并生成 validation.json。若 manifest 的 generation_status 为 partial，验收前须在开放项表保留 `OPEN-GENERATION-PARTIAL`（Open 或 Deferred），并在质量报告说明生成失败的范围和受限结论。
 
+交付前核对 `model_version`、`tool_sha256` 和评审包 `DVSpec/Extensions/delivery.md`。复核用途统计不能当作证明。交付时分别说明 `checks.ok`（文档一致性）、`checks.extraction`（赋值与知识库候选）、`checks.planning`（计划缺口和实施条件）和 `checks.source_review`（复核证据与开放项）。`partial` 是限制提示，不等于文档损坏。不得把 `Unrun` 写成通过，也不得手改自动验收区块。
+
+有 `checks.specification_review` 时，核对输入文件、初始来源与未决项的数量。差异见模型 `issues` 和设计附录的同号 `OPEN-*`；没有登记冲突也不代表实现符合规格。
+
 成功后记录阶段日志并 Complete。无需依次重复 validate、lint、Check，也无需把工具结果手工抄回报告。若之后改动交付物，原验收记录会失效；按诊断处理，模型变动时先重新生成计划与索引，更新设计和元数据后重新 review，填写工具指出的受影响行为，最后重新 finalize。
 
 ## 发送专家评审包
@@ -11,7 +15,7 @@
 
 同一次 finalize 会生成 `{OUT}/{DUT}_ExpertReview.zip`。Complete 通过后只需发送该 ZIP，不发送工作区。正式文档只有 `{OUT}/{DUT}_design_document_zh.md` 和 `{OUT}/{DUT}_verification_plan_zh.md`，不要另写副本。专家解压到空目录，从 `README.md` 进入这两份原件，通过 `{DUT}_trace.md` 定位 `{DUT}_model.yaml` 中的记录，按需查看质量报告、复核记录、端口、RTL 和图册等评审附件；源位置以解压目录为根。`SHA256SUMS` 用于离线核对每个文件，`expert_review.json` 留在工作区。若 ZIP 缺失、损坏或与本次验收不一致，重新执行对应的 finalize，不手工修补 ZIP 或校验记录。
 
-包内保持工作区的相对路径，只附用于核对的 HDL/Scala 源文件和可用的项目许可证，不打包日志、配置环境、密钥或整个输入目录。FM-Agent 的 `specs/` 按原流程单独交付，不混入已验收材料。发送前确认接收方有权查看其中的源码。
+包内保持工作区的相对路径，附用于核对的 HDL/Scala 源文件和可用的项目许可证，不打包日志、配置环境、密钥或整个输入目录。若有初始资料，另附 `initial-spec/index.json`、可读文字快照和 `spec-review/intent.yaml`；不要自行补入原始二进制文件。FM-Agent 的 `specs/` 单独交付。发送前确认接收方有权查看源码和初始资料。
 
 ## 可选模块规格交付
 
@@ -60,6 +64,6 @@ outputs/
     stages.jsonl
 ```
 
-预处理视图和 source_map.json 仅属于通用输入工作流。validation.json 保存模块、配置、工作流、插件与模板版本、完成时间、实际检查结果和最终工件摘要。logs/actions.jsonl 保存实际命令的开始时间、耗时和退出结果，不记录敏感配置或原始模型输出。阶段完成后，logs/stages.jsonl 记录该阶段的实际起止时间和总耗时。
+两类输入都交付预处理视图，只有通用输入交付 `source_map.json`。validation.json 保存模块、配置、工作流、插件与模板版本、完成时间、实际检查结果和最终工件摘要。logs/actions.jsonl 保存实际命令的开始时间、耗时和退出结果，不记录敏感配置或原始模型输出。阶段完成后，logs/stages.jsonl 记录该阶段的实际起止时间和总耗时。
 
 生成与验收完成不表示功能已签核。自动验收区块保留动态验证与形式化的 Unrun；不得将复核记录、生成成功或文档检查通过改写为 Proved/Closed。

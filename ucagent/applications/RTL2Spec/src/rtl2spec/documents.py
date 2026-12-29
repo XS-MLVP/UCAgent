@@ -12,7 +12,9 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from markdown_it.rules_block.table import escapedSplit
 
-from ._standard import DESIGN_TEMPLATE, design_scaffold, group_anchor, marker, model_files, parse_model
+from ._standard import (
+    DESIGN_TEMPLATE, authored_body, design_scaffold, group_anchor, marker, model_files, parse_model, seal_document,
+)
 from .evidence import XIANGSHAN_SCHEMA_VERSION, local_path, output_root, validate_evidence
 from .generic_evidence import validate_generic_evidence
 from .sv_frontend import port_shape
@@ -127,9 +129,10 @@ def diagram_tokens(tokens: list[Token]) -> list[Token]:
     return result
 
 
-def diagram_paths(design: Path) -> list[Path]:
+def diagram_paths(design: Path, *, text: str | None = None) -> list[Path]:
     """Select only the local SVGs linked to genuine diagram fences, never arbitrary Markdown paths."""
-    text = design.read_text(encoding='utf-8')
+    if text is None:
+        text = design.read_text(encoding='utf-8')
     if 'diagrams/' not in text:
         return []
     paths = [design.parent / token.meta['image'] for token in diagram_tokens(markdown_tokens(text))
@@ -566,63 +569,51 @@ def fill_port_table(root: Path, module: str, config: str, *, output_dir: str = '
 def port_locations(root: Path, module: str, ports: list[dict], *, generic: bool = False,
                    output_dir: str = "outputs") -> dict[str, list[tuple[str, int]]]:
     """Locate each port in verified RTL and equivalent captured/original source views."""
-    from .verilog import strip_comments
+    from .sv_frontend import active_declaration, slang_source_line, syntax_tree
 
     folder = f"{output_dir}/evidence"
-    paths = [f"{folder}/{module}.sv"]
-    source_map = None
-    original_top = None
+    captured = f"{folder}/{module}.sv"
+    view = f"{folder}/{module}.preprocessed.sv"
+    text = local_path(root, view).read_text(encoding="utf-8")
+    result = {port['name']: [] for port in ports}
     if generic:
-        paths = [f"{folder}/{module}.preprocessed.sv"]
         source_map = json.loads(local_path(root, f"{folder}/source_map.json").read_text(encoding="utf-8"))
         original_top = json.loads(local_path(root, f"{folder}/manifest.json").read_text(encoding="utf-8"))['rtl_source']
-    result = {port['name']: [] for port in ports}
-    for path in paths:
-        text = strip_comments(local_path(root, path).read_text(encoding="utf-8"))
-        declaration = re.search(rf"\bmodule\s+{re.escape(module)}\b", text)
-        if declaration is None:
-            continue
-        end = re.search(r"\bendmodule\b", text[declaration.end():])
-        body = text[declaration.end():declaration.end() + end.start()] if end else text[declaration.end():]
         for port in ports:
             name = port['name']
-            if generic and isinstance(port.get('source_line'), int):
-                ranges = [
-                    (port.get('header_line', port['source_line']), port.get('header_end_line', port['source_line'])),
-                    (port['source_line'], port.get('source_end_line', port['source_line'])),
-                ]
-                for line, end_line in ranges:
-                    if not isinstance(line, int) or not isinstance(end_line, int) or not 1 <= line <= len(text.splitlines()) or end_line < line:
-                        raise ValueError(f"Invalid AST source range for port {name}: {line}-{end_line}")
-                    if source_map is not None and path == paths[0]:
-                        for mapped_line in range(line, min(end_line, len(source_map)) + 1):
-                            origin = source_map[mapped_line - 1]
-                            result[name].append((origin['path'], origin['line']))
-                            if origin['path'] == original_top:
-                                result[name].append((f"{folder}/{module}.sv", origin['line']))
-                    result[name].append((path, line))
-                continue
-            pattern = rf"(?<![\w$]){re.escape(name)}(?![\w$])"
-            match = re.search(pattern, body)
-            positions = {match.start()} if match else set()
-            # Non-ANSI ports have both a header name and a body direction declaration.
-            for part in re.finditer(r'\b(?:input|output|inout)\b[^;]*;', body):
-                positions.update(part.start() + m.start() for m in re.finditer(pattern, part.group()))
-            for position in sorted(positions):
-                line = text.count("\n", 0, declaration.end() + position) + 1
-                if source_map is not None and path == paths[0]:
-                    origin = source_map[line - 1]
+            ranges = [(port['header_line'], port['header_end_line']), (port['source_line'], port['source_end_line'])]
+            for line, end_line in ranges:
+                if not 1 <= line <= end_line <= len(source_map):
+                    raise ValueError(f"Invalid AST source range for port {name}: {line}-{end_line}")
+                for origin in source_map[line - 1:end_line]:
                     result[name].append((origin['path'], origin['line']))
                     if origin['path'] == original_top:
-                        result[name].append((f"{folder}/{module}.sv", origin['line']))
-                result[name].append((path, line))
+                        result[name].append((captured, origin['line']))
+                result[name].append((view, line))
+    else:
+        from .verilog import strip_comments
+
+        original = strip_comments(local_path(root, captured).read_text(encoding="utf-8")).splitlines()
+        slang, tree = syntax_tree(text)
+        header = active_declaration(slang, tree, module).header
+        for item in header.ports.ports:
+            if not isinstance(item, slang.ImplicitAnsiPortSyntax):
+                continue
+            token = item.declarator.name
+            name = token.valueText
+            line = slang_source_line(tree, token.location)
+            if name not in result:
+                raise ValueError(f"Unexpected port {name} in {view}:{line}")
+            if name in re.findall(r"[A-Za-z_][A-Za-z0-9_$]*", original[line - 1]):
+                result[name].append((captured, line))
+            result[name].append((view, line))
     for name, locations in result.items():
         if not locations:
             raise ValueError(f"Cannot locate declared port {name} in the captured RTL")
     return result
 
 
-MODEL_ANCHORS = re.compile(r'(?m)^(?:<a id="(?:overview|clock-reset|connections-[0-9a-f]+|(?:BEH|FEAT)-[A-Z0-9-]+)"></a>)+\n\n')
+MODEL_ANCHORS = re.compile(r'(?m)^(?:<a id="(?:overview|clock-reset|connections-[0-9a-f]+|(?:BEH|FEAT)-[A-Z0-9-]+)"></a>)+\r?\n\r?\n')
 
 
 def model_navigation(text, model):
@@ -680,8 +671,9 @@ def update_metadata(
     paths = artifact_paths(root, module, output_dir)
     texts = [path.read_bytes().decode("utf-8") for path in paths]
 
-    model = parse_model(local_path(root, paths[0].parent / f'{module}_model.yaml').read_text(encoding='utf-8'))
-    texts[0] = model_navigation(texts[0], model)
+    raw = local_path(root, paths[0].parent / f'{module}_model.yaml').read_bytes().decode()
+    model = parse_model(raw)
+    texts[0] = model_navigation(authored_body(texts[0]), model)
     texts[0] = update_diagrams(paths[0].parent, texts[0], root=root, manifest=manifest)
     source_field = "source_baseline" if generic else "xiangshan_commit"
     values = {
@@ -749,6 +741,7 @@ def update_metadata(
         else:
             text = METADATA_RE.sub("", text).rstrip() + newline * 2 + marker + newline
         texts[index] = text if text.startswith(("\n", "\r\n")) else newline + text
+    texts[0] = seal_document(texts[0], module, raw)
     for index in (0, 2):
         paths[index].write_text(texts[index], encoding="utf-8")
     print(

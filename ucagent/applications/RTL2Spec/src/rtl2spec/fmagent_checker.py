@@ -5,10 +5,18 @@ from pathlib import Path
 from ucagent import Checker
 
 from .fmagent_workflow import ANALYSIS_REF, export_specs, prepare, run_analysis, settings_from_cfg
+from .specifications import STAGE, RTL2SpecInitialSpecChecker
 
 
 CONSUMER_STAGES = ("inspect_and_capture_evidence", "author_verification_model", "draft_design_document", "review_source_semantics", "validate_and_finalize")
 ANALYSIS_STAGES = ("inspect_and_generate_evidence", "run_fmagent_analysis", *CONSUMER_STAGES[1:])
+
+
+def _generation_stages(manager):
+    first = manager.stages[0]
+    if first.name == STAGE and any(isinstance(checker, RTL2SpecInitialSpecChecker) for checker in first.checker):
+        return manager.stages[1:]
+    return manager.stages
 
 
 class RTL2SpecFMAgentPrepareChecker(Checker):
@@ -27,12 +35,13 @@ class RTL2SpecFMAgentPrepareChecker(Checker):
     def set_stage_manager(self, manager):
         """Reject skipped or restored downstream entry before automatic preparation writes."""
         super().set_stage_manager(manager)
-        if (manager.stages[0] is not self.stage or self.stage.is_skipped()
+        stages = _generation_stages(manager)
+        if (stages[0] is not self.stage or self.stage.is_skipped()
                 or manager.stage_index != 0 or manager.force_stage_index != 0
-                or 0 in (manager.stage_skip_list or [])
+                or set(range(len(manager.stages) - len(stages) + 1)).intersection(manager.stage_skip_list or [])
                 or manager.ucagent_info.get("stage_index", 0) != 0):
             raise ValueError("prepare_fmagent cannot be bypassed; start a new task with --no-history and no stage skip/force")
-        names = tuple(stage.name for stage in manager.stages[1:])
+        names = tuple(stage.name for stage in stages[1:])
         expected = (("inspect_and_capture_evidence" if self.kind == "generic" else "inspect_and_generate_evidence"), *CONSUMER_STAGES[1:])
         if names != expected:
             raise ValueError(f"FM-Agent requires the evidence, model, draft, review and final stages: {CONSUMER_STAGES}")
@@ -47,7 +56,7 @@ class RTL2SpecFMAgentPrepareChecker(Checker):
                 if not settings.enabled:
                     raise ValueError("FM-Agent workflow requires fmagent.enabled=true")
                 self._prepared = prepare(Path(self.workspace).resolve(), self.module, self.output_dir, self.kind, settings)
-                for stage in self.stage_manager.stages[1:]:
+                for stage in _generation_stages(self.stage_manager)[1:]:
                     stage.add_reference_files(self._prepared["references"])
                 self._state = "ready"
             except BaseException as exc:
@@ -87,7 +96,7 @@ class RTL2SpecFMAgentExportChecker(Checker):
         if self._state == "not_started":
             self._state = "exporting"
             try:
-                preparation = next(checker for checker in self.stage_manager.stages[0].checker
+                preparation = next(checker for checker in _generation_stages(self.stage_manager)[0].checker
                                    if isinstance(checker, RTL2SpecFMAgentPrepareChecker))
                 if preparation._state != "ready":
                     raise ValueError("FM-Agent preparation must finish before spec export")
@@ -124,13 +133,15 @@ class RTL2SpecFMAgentAnalysisChecker(Checker):
     def set_stage_manager(self, manager):
         """Require the evidence and analysis stages to run in order from a fresh start."""
         super().set_stage_manager(manager)
-        names = tuple(stage.name for stage in manager.stages)
-        if names != ANALYSIS_STAGES or manager.stages[1] is not self.stage:
+        stages = _generation_stages(manager)
+        names = tuple(stage.name for stage in stages)
+        if names != ANALYSIS_STAGES or stages[1] is not self.stage:
             raise ValueError(f"FM-Agent analysis requires stages {ANALYSIS_STAGES} with its checker in run_fmagent_analysis")
         # At explicit zero, saved progress may already have been truncated.
-        if (any(stage.is_skipped() for stage in manager.stages[:2])
+        prefix = len(manager.stages) - len(stages) + 2
+        if (any(stage.is_skipped() for stage in manager.stages[:prefix])
                 or manager.stage_index != 0 or manager.force_stage_index != 0
-                or {0, 1}.intersection(manager.stage_skip_list or [])
+                or set(range(prefix)).intersection(manager.stage_skip_list or [])
                 or (manager.force_stage_index_explicit and manager._saved_info_truncated_by_force)):
             raise ValueError("Evidence and run_fmagent_analysis cannot be bypassed; start a new task with --no-history and no stage skip/force")
         return self
@@ -142,7 +153,7 @@ class RTL2SpecFMAgentAnalysisChecker(Checker):
             try:
                 settings = settings_from_cfg(self.cfg, ANALYSIS_REF)
                 self._prepared = run_analysis(Path(self.workspace), self.module, self.config, self.output_dir, settings)
-                for stage in self.stage_manager.stages[2:]:
+                for stage in _generation_stages(self.stage_manager)[2:]:
                     stage.add_reference_files(self._prepared["references"])
                 self._state = "ready"
             except BaseException as exc:

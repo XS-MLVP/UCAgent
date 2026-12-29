@@ -32,7 +32,7 @@ def test_analysis_bundle_and_final_checker(hierarchy_workspace, capture_evidence
     result = command._run('finalize', 'Sbuffer')
     assert result['ok'], result
     members = check_offline_bundle(root, 'outputs', root / 'unpacked')
-    expected = {'fmagent_handoff.json', 'fmagent_ports_summary.md', 'manifest.json', 'ports.md'}
+    expected = {'fmagent_handoff.json', 'fmagent_ports_summary.md', 'manifest.json'}
     for item in manifest['modules']:
         expected.update({item['rtl_source'], item['ports_file'], f'{item["rtl_name"]}.preprocessed.sv'})
     assert {path.removeprefix('outputs/evidence/') for path in members if path.startswith('outputs/evidence/')} == expected

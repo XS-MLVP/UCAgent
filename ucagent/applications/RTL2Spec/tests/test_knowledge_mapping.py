@@ -229,8 +229,7 @@ def test_xiangshan_capture_supports_explicit_mapping(
     operation["basis"] = "合成样例 Sbuffer.sv 中的直接写入分支。"
     result = command._run("instantiate", "Sbuffer", operation=operation)
     assert result["ok"] and "8 位" in result["design"]["register_load"]
-    suffix = "preprocessed.sv" if analysis else "sv"
-    assert result["evidence"]["path"] == f"outputs/evidence/Sbuffer.{suffix}"
+    assert result["evidence"]["path"] == "outputs/evidence/Sbuffer.preprocessed.sv"
 
 
 def test_catalog_templates_are_specific_to_supported_mappings():

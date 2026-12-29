@@ -38,7 +38,7 @@
 
 - 多事件控制下的赋值可记录为确定性事实，条件是各事件均为边沿事件且赋值具有可提取的 `if` 守卫。例如 `always_ff @(posedge clock or posedge reset)` 中 `if (reset) ready_q <= 1'b0;`。按源码填写完整事件控制、外到内守卫及赋值范围。
 - 模块级 `wire ready = ready_q;` 声明赋值使用 `process: continuous`、`operator: "="`、`event: null` 和 `guards: []`。
-- 对子模块事实引用清单中的该模块 RTL 或预处理视图，并用实例树区分 DUT 连接与子模块实现。预处理视图可用于公开状态证据。软件寄存器的地址映射及字段访问效果填入“内置寄存器”，译码的 `E-*` 指向 DUT 原始 `.sv`。
+- 对子模块事实引用清单中的该模块 RTL 或预处理视图，并用实例树区分 DUT 连接与子模块实现。预处理视图可用于公开状态证据。软件寄存器的地址映射及字段访问效果填入“内置寄存器”，译码的 `E-*` 指向 DUT 的 `.preprocessed.sv` 或原始 `.sv` 对应的生效行。
 
 `review` 的 `reset_observation` 从根预处理视图提取复位输入、可识别的同步/异步极性及少量源码样例。`mixed`、`undetermined` 和 `unobserved_in_top` 要结合具体赋值核查。缺少 `fmagent.analysis.review_reset_port` 指定的输入时会注明状态核验跳过的原因。
 
@@ -46,7 +46,7 @@
 
 在附录“编码、状态与复位”中只列会影响外部观察的状态或编码。`review_states` 开启且存在配置的复位输入时，每个状态行对应一条 `semantic_review.json.states` 记录。
 
-- 单一有复位寄存器填写 `reset.fact`，匹配最外层复位分支并与该行驱动 `E-*` 相交。在复位单元格用反引号引用精确 RHS，例如 `1'b0`。
+- 单一有复位寄存器填写 `reset.fact`，`supports` 必须含 `reset`，匹配最外层复位分支并与该行驱动 `E-*` 相交。在复位单元格用反引号引用精确 RHS，例如 `1'b0`。
 - 单一无复位寄存器填 `{"id":"STATE-02","register":"status_q","reset":"none"}`。引用该寄存器的边沿触发赋值，核对其事件、守卫和 RHS 是否直接使用复位输入，并在状态行明确写“无复位”。间接依赖结合源码判断。
 - 组合逻辑或多寄存器公开编码填 `{"id":"STATE-03","register":null,"reset":{"open":"OPEN-STATE-03"}}`。同一状态行的证据列同时引用驱动结构的 `E-*` 和该 `OPEN-*`；在设计附录的“开放项”中说明驱动结构和待核对范围，状态保持 `Open` 或 `Deferred`。
 
@@ -60,7 +60,7 @@
     "id": "STATE-01",
     "register": "ready_q",
     "reset": {"fact": {
-      "kind": "assignment", "lhs": "ready_q", "rhs": "1'b0", "operator": "<=",
+      "kind": "assignment", "supports": ["reset"], "lhs": "ready_q", "rhs": "1'b0", "operator": "<=",
       "process": "always_ff", "event": "@(posedge clock)",
       "guards": [{"condition": "reset", "branch": "then"}],
       "evidence": [{"path": "outputs/evidence/Dut.preprocessed.sv", "start_line": 18, "end_line": 18}]

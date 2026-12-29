@@ -157,6 +157,7 @@ def test_reasoned_inapplicability_and_empty_open_table_are_valid(current):
     plan, _, _ = artifact_paths(current, 'Sbuffer')
     lines = [line for line in plan.read_text().splitlines() if not line.startswith('| `OPEN-FORMAL-01` |')]
     plan.write_text('\n'.join(lines).replace('OPEN-FORMAL-01','未运行，无本次待关闭问题'))
+    update_metadata(current, 'Sbuffer', 'Generic', generic=True)
     result = validate(current, 'Sbuffer', 'Generic', 'draft', generic=True)
     assert result['ok'], result
 
@@ -212,6 +213,7 @@ def test_review_pass_and_closed_document_issue_do_not_claim_execution(current):
     lines.insert(row['line'], '| OPEN-FORMAL-TEXT | Corrected the written assumption | Documentation | Reviewed against current source | Closed |')
     plan.write_text('\n'.join(lines)+'\n')
     report.write_text(report.read_text()+'\n| Item | Status | Evidence |\n| --- | --- | --- |\n| Formal plan review | Pass | Reviewed text, no proof execution |\n')
+    update_metadata(current, 'Sbuffer', 'Generic', generic=True)
     result = validate(current, 'Sbuffer', 'Generic', 'draft', generic=True)
     assert result['ok'], result
 
@@ -263,6 +265,7 @@ def test_equivalent_original_and_preprocessed_port_locations(current):
     for value in ['`inputs/Sbuffer/top.sv:3`', '`outputs/evidence/Sbuffer.preprocessed.sv:3`',
                   '`inputs/Sbuffer/top.sv:3` / `outputs/evidence/Sbuffer.sv:3`']:
         design.write_text(set_cell(design.read_text(), 'ports', 3, value, 0))
+        update_metadata(current, 'Sbuffer', 'Generic', generic=True)
         result = validate(current, 'Sbuffer', 'Generic', 'draft', generic=True)
         assert result['ok'], result
 

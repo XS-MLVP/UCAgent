@@ -17,7 +17,6 @@ stage[1:0]:
 stage[0].checker[0].args.evidence_schema: 4
 stage[2].checker[0].args.analysis: true
 stage[2].reference_files[5:0]: guide_doc/fmagent_analysis_guide.md
-stage[2].reference_files[6:0]: '{OUT}/evidence/{DUT}.preprocessed.sv'
 stage[3].checker[0].args.evidence_schema: 4
 stage[4].checker[0].args.evidence_schema: 4
 stage[5].checker[0].args.evidence_schema: 4

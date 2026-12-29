@@ -46,8 +46,10 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
                 fail('REGISTER_TABLE', f"Fill all cells of the {key} row; use '-' only for a register without an alias target", row['line'])
                 return
 
-    suffix = 'preprocessed.sv' if 'source_baseline' in manifest else 'sv'
-    rtl = f'{output_dir}/evidence/{module}.{suffix}'
+    rtl = f'{output_dir}/evidence/{module}.preprocessed.sv'
+    origins = {rtl}
+    if 'source_baseline' not in manifest:
+        origins.add(f'{output_dir}/evidence/{module}.sv')
     content = local_path(root, rtl).read_text(encoding='utf-8')
     try:
         decodes = constant_decodes(content, module, manifest.get('compilation', {}).get('parameters'))
@@ -67,7 +69,7 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
         address = unsigned(offset)
         registers[name] = (port, address, access, width, alias, line)
         refs = evidence.get(source, [])
-        if len(refs) != 1 or refs[0][0] != rtl or not 1 <= refs[0][1] <= refs[0][2] <= refs[0][1] + 99:
+        if len(refs) != 1 or refs[0][0] not in origins or not 1 <= refs[0][1] <= refs[0][2] <= refs[0][1] + 99:
             fail('REGISTER_EVIDENCE', f'{name}: cite one E-* covering the decode in {rtl} (1–100 lines)', line)
             continue
         _, start, end = refs[0]

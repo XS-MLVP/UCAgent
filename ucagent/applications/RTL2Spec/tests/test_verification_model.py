@@ -10,10 +10,9 @@ from conftest import DVSPEC_MODEL as MODEL
 from dvspec.model_views import coverage_view
 from dvspec.model_yaml import dump_model, load_yaml_record
 from dvspec.verification_model import Coverpoint, Cross, parse_model
-from rtl2spec.delivery import stamped
 from rtl2spec.generic_evidence import generate_generic, record_generic_related_sources
-from rtl2spec.knowledge_mapping import write_candidates
-from rtl2spec.model_workflow import run_model
+from rtl2spec.knowledge_mapping import inspect_candidates
+from rtl2spec.model_workflow import candidate_groups, candidate_preview, coverage_candidates, output_families, run_model
 from rtl2spec.plugin import get_plugin
 from rtl2spec.tools import RTL2SpecCommand
 
@@ -50,7 +49,7 @@ def test_guide_and_linked_example_are_exact_projections(capture, tmp_path):
     raw = MODEL.read_text().splitlines()
     for file in result["views"]:
         content = (folder / file).read_text()
-        assert content == stamped((MODEL.parent / file).read_text().removesuffix("\n"))
+        assert content == (MODEL.parent / file).read_text()
         assert not markdown_heading_spacing_errors(content)
         assert not re.search(r"\b(?:FG|FC|CK)-", content)
         for target, anchor in re.findall(r"\]\(([^#)]*)#([^)]+)\)", content):
@@ -312,7 +311,7 @@ def test_invalid_model_does_not_publish(change, capture, tmp_path):
     elif change == "extra_checks":
         data["checks"] = {}
     elif change == "extra_review_behavior":
-        data["reviews"][0]["plan"]["behavior"] = "BEH-LOAD"
+        data["reviews"][0]["plans"][0]["behavior"] = "BEH-LOAD"
     elif change == "wrong_version":
         data["version"] = 8
     elif change == "missing_combination":
@@ -354,7 +353,7 @@ def test_invalid_model_does_not_publish(change, capture, tmp_path):
     path.write_text(
         dump_model(data)
         if change != "duplicate"
-        else "version: 9\n" + dump_model(data)
+        else "version: 10\n" + dump_model(data)
     )
     result = capture("render")
     assert not result["ok"] and result["error_code"] and result["next_action"]
@@ -413,12 +412,78 @@ def test_candidates_follow_direct_writes_not_names_or_fifo(capture, tmp_path):
         "always_comb if (busy) result = irq; else result = reset;",
         "always_ff @(posedge clock) if (busy && reset) result <= irq;",
     ]:
-        assert write_candidates(header + statement + " endmodule", "Block", ports) == []
+        candidates, extraction = inspect_candidates(header + statement + " endmodule", "Block", ports)
+        assert candidates == [] and extraction["status"] == "no_match"
     text = header + "always_ff @(posedge clock) if (busy) result <= irq; endmodule"
-    assert {item["pair"] for item in write_candidates(text, "Block", ports)} == {
+    candidates, extraction = inspect_candidates(text, "Block", ports)
+    assert extraction["status"] == "matched"
+    assert {item["pair"] for item in candidates} == {
         "register_load.back_to_back",
         "register_hold.unselected_change",
     }
+
+
+def test_mux_candidates_separate_internal_operands_from_sampled_ports():
+    ports = [dict(name=name, direction='output' if name == 'result' else 'input', width=width)
+             for name, width in [('select_i', 1), ('data_i', 8), ('result', 8)]]
+    header = 'module Block(input select_i, input [7:0] data_i, output [7:0] result); wire [7:0] alt; '
+    statement = 'assign result = select_i ? data_i : alt;'
+    candidates, extraction = inspect_candidates(header + statement + ' endmodule', 'Block', ports)
+    assert extraction['status'] == 'matched' and len(candidates) == 1
+    assert candidates[0]['pair'] == 'mux_select.boundary' and candidates[0]['clock'] is None
+    assert candidates[0]['branches'] == ['data_i', 'alt']
+    points = coverage_candidates(candidate_preview(candidates), ports)
+    assert [item['expression'] for item in points] == ['select_i', 'data_i']
+    assert all(item['sample'] == '组合逻辑稳定后' for item in points)
+    for invalid in (statement * 2, statement.replace('alt', '0'), statement.replace('alt', 'data_i'),
+                    statement.replace('alt', 'result'), statement.replace('alt', 'select_i ? alt : data_i'),
+                    statement.replace('select_i ? data_i', 'data_i ? select_i')):
+        assert inspect_candidates(header + invalid + ' endmodule', 'Block', ports)[0] == []
+
+
+def test_mux_groups_preserve_both_branches_beyond_preview():
+    fields = [(receiver, index) for receiver, count in [('ftq', 9), ('issue', 6)] for index in range(count)]
+    names = [f'{receiver}_bits_{index}' for receiver, index in fields]
+    ports = [{'name': name, 'direction': 'output', 'width': 1} for name in names]
+    body = '\n'.join(f'assign {name} = select_{receiver} ? a_{index} : b_{index};'
+                     for name, (receiver, index) in zip(names, fields))
+    candidates, _ = inspect_candidates(f'module Block(output {", ".join(names)});\n{body}\nendmodule', 'Block', ports)
+    groups = candidate_groups(candidates)
+    assert len(candidate_preview(candidates)) == 10
+    assert [(group['receiver'], len(group['fields'])) for group in groups] == [('ftq', 9), ('issue', 6)]
+    assert groups[-1]['fields'][-1] == {'subject': names[-1], 'line': 16, 'branches': ['a_5', 'b_5']}
+    points = coverage_candidates(candidates, ports)
+    assert [len(point['questions']) for point in points] == [9, 6]
+    assert all(point['shape'] is None and point['confirm'] for point in points)
+
+
+def test_failed_or_partial_extraction_is_not_no_match(monkeypatch):
+    _, failure = inspect_candidates('`ifdef SKIP\n`endif', 'Block', [])
+    assert failure['status'] == 'failed' and failure['candidate_count'] is None
+    assert failure['assignment_count'] is None and failure['reason']
+
+    def unsupported(*args):
+        raise ValueError('unsupported expression')
+
+    monkeypatch.setattr('rtl2spec.knowledge_mapping.update_patterns', unsupported)
+    _, partial = inspect_candidates('module Block(output result); assign result = 1; endmodule',
+                                    'Block', [dict(name='result', direction='output', width=1)])
+    assert partial['status'] == 'partial' and partial['first_skipped'] == ['result']
+
+
+def test_family_audit_detects_an_unchecked_lane_without_counting_inputs():
+    data = load_yaml_record(MODEL.read_text())
+    for lane in range(3):
+        port = f'io_pc_{lane}_target'
+        data['ports'][port] = dict(data['ports']['data_out'])
+        data['behaviors']['BEH-LOAD']['ports'].append(port)
+    ports = [dict(name=name, direction='output', width=32) for name in data['ports'] if name.startswith('io_')]
+    ports += [dict(name=f'req_{lane}', direction='input', width=32) for lane in range(3)]
+    assert output_families(ports)['count'] == 1
+    data['behaviors']['BEH-LOAD']['checks']['input']['checked_ports'].append('io_pc_0_target')
+    summary = output_families(ports, parse_model(dump_model(data)))
+    assert summary['examples'][0]['examples'] == ['io_pc_1_target', 'io_pc_2_target']
+    assert summary['examples'][0]['unchecked'] == 2
 
 
 def test_model_init_derives_review_questions_from_assignments(tmp_path):
@@ -484,6 +549,8 @@ endmodule
         ("no_issue", "unknown"),
         ("two_answers", "applicable"),
         ("unrelated", "ports 必须包含"),
+        ("missing_output", "checked_ports"),
+        ("wrong_method", "checked_ports"),
     ],
 )
 def test_candidate_reviews_cannot_disappear_or_claim_an_unrelated_row(
@@ -501,14 +568,23 @@ def test_candidate_reviews_cannot_disappear_or_claim_an_unrelated_row(
     elif change == "wrong_line":
         data["sources"]["SRC-WRITE"]["ranges"] = [[11, 14], [16, 16]]
     elif change == "wrong_row":
-        review["plan"]["scenario"] = "SCN-HOLD"
+        review["plans"][0]["scenario"] = "SCN-HOLD"
     elif change == "no_issue":
-        review.pop("plan")
+        review.pop("plans")
         review["decision"] = "unknown"
     elif change == "two_answers":
         review["decision"] = "excluded"
+    elif change == "missing_output":
+        del data['behaviors']['BEH-LOAD']['checks']['input']['checked_ports']
+    elif change == "wrong_method":
+        methods = data['behaviors']['BEH-LOAD']['checks']
+        methods['another'] = {**methods['input'], 'checked_ports': []}
+        rows = data['testpoints']['TP-UPDATE']['bindings']
+        rows.append({**rows[0], 'check': 'BEH-LOAD.another'})
+        review['plans'][0]['check'] = 'BEH-LOAD.another'
     elif change == "unrelated":
         data["behaviors"]["BEH-LOAD"]["ports"].remove("data_out")
+        del data["behaviors"]["BEH-LOAD"]["checks"]["input"]["checked_ports"]
     path.write_text(dump_model(data))
     result = capture("render")
     assert not result["ok"] and diagnostic in result["error"], result
@@ -544,9 +620,9 @@ def test_investigation_and_coverage_gap_do_not_invent_obligations(capture, tmp_p
     }
     row = data["testpoints"]["TP-RESET"]["bindings"][-1]
     row["coverage_issues"] = ["OPEN-SAMPLE", "OPEN-DATA"]
-    data["reviews"][-1]["plan"]["coverage_issues"] = ["OPEN-SAMPLE"]
+    data["reviews"][-1]["plans"][0]["coverage_issues"] = ["OPEN-SAMPLE"]
     review = data["reviews"][0]
-    review.pop("plan")
+    review.pop("plans")
     review.update(
         decision="unknown", issue="OPEN-FIRST", basis="需先核实首次写入的合法条件。"
     )

@@ -270,8 +270,8 @@ def test_reuse_rejects_different_handoff_before_migration(hierarchy_workspace, c
 
 
 @pytest.mark.parametrize('selector', ['xiangshan-design-document', 'xiangshan-design-document-fmagent'])
-def test_xiangshan_schema_two_uses_upstream_port_parser(workspace, monkeypatch, selector):
-    """Both schema 2 selectors capture raw RTL with macros outside the module header."""
+def test_xiangshan_schema_two_expands_simple_functions(workspace, monkeypatch, selector):
+    """Both schema 2 selectors capture raw RTL and analyze the expanded assignment."""
     enabled = selector.endswith('-fmagent')
     if enabled:
         (workspace / 'third_party/XiangShan/fm_agent').mkdir()
@@ -282,6 +282,8 @@ def test_xiangshan_schema_two_uses_upstream_port_parser(workspace, monkeypatch, 
     result = tool._run('evidence', 'Sbuffer')
     assert result['ok'], result
     manifest, ports = validate_evidence(workspace, 'Sbuffer', 'DefaultConfig', expected_schema=2)
+    view = (workspace / 'outputs/evidence/Sbuffer.preprocessed.sv').read_text()
+    assert 'assign io_result = io_data;' in view and '`PASS' not in view
     assert set(manifest['port_counts']) == {'input', 'output', 'inout'}
     assert next(port for port in ports if port['name'] == 'io_data')['width'] == 8
 
@@ -289,7 +291,7 @@ def test_xiangshan_schema_two_uses_upstream_port_parser(workspace, monkeypatch, 
 @pytest.mark.parametrize("selector", ["xiangshan-design-document", "xiangshan-design-document-fmagent",
                                       "generic-design-document", "generic-design-document-fmagent"])
 def test_existing_tool_factory_keeps_original_schema(workspace, selector, monkeypatch):
-    """Keep the original schema, response and fact rejection for the same double-edge RTL."""
+    """Verify guarded asynchronous reset without enabling extended wire analysis."""
     monkeypatch.setenv('RTL2SPEC_TEST_STATE_RTL', '1')
     generic = selector.startswith('generic')
     if selector.startswith("generic"):
@@ -327,8 +329,12 @@ def test_existing_tool_factory_keeps_original_schema(workspace, selector, monkey
         ('wire flag', 'flag', 'ready_q | status_q', 'continuous', '=', None, []),
     ):
         line = next(i for i, row in enumerate(lines, 1) if source in row)
-        fact = dict(kind='assignment', lhs=lhs, rhs=rhs, process=process, operator=operator, event=event,
+        fact = dict(kind='assignment', supports=['data'], lhs=lhs, rhs=rhs, process=process, operator=operator, event=event,
                     guards=guards, evidence=[dict(path=path, start_line=line, end_line=line)])
-        with pytest.raises(ValueError, match='assignment, guard or event contradicts the cited RTL'):
-            validate_behavior_facts(workspace, [dict(id='BEH-FORWARD', fact_status='asserted', facts=[fact])],
-                                    baseline, workspace / 'outputs/semantic_review.json')
+        args = (workspace, [dict(id='BEH-FORWARD', fact_status='asserted', facts=[fact])],
+                baseline, workspace / 'outputs/semantic_review.json')
+        if event:
+            validate_behavior_facts(*args)
+        else:
+            with pytest.raises(ValueError, match='assignment, guard or event contradicts the cited RTL'):
+                validate_behavior_facts(*args)

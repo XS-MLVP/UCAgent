@@ -76,6 +76,7 @@ def main() -> int:
         "guide_doc/design_document_guide.md",
         "guide_doc/verification_plan_guide.md",
         "guide_doc/verification_model.md",
+        "guide_doc/initial_specifications.md",
         "guide_doc/quality_review_guide.md",
         "guide_doc/peripheral_example.md",
         "guide_doc/counter_example.md",

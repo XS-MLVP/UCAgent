@@ -13,11 +13,13 @@ from .generic_evidence import validate_generic_evidence
 from .expert_review import bundle_name, validate_bundle
 from .figures import design_figures, check_plan, inline_diagrams
 from .delivery import ModelViewError
+from ._standard import authored_body, load_package, plan_audit
 from .sketches import reference_sketches
 from .contracts import contract_rows, validate_contract, ID_RE
 from .review import ACCEPTANCE_START, ACCEPTANCE_END, validate_review, validate_acceptance
 from .sv_frontend import port_shape
 from .interface_definitions import DefinitionError
+from . import specifications
 from .documents import (
     QUALITY_TEMPLATE,
     FIELDS,
@@ -121,6 +123,7 @@ def validate(
     """Validate current phase artifacts; the publisher may check final content before issuing a receipt."""
     errors: list[dict] = []
     warnings: list[str] = []
+    details = {}
     artifact = f"{output_dir}/evidence/manifest.json"
     metadata_action = "generic_metadata" if generic else "metadata"
     try:
@@ -132,15 +135,36 @@ def validate(
 
             manifest, ports = validate_evidence(root, module, config, output_dir,
                                                expected_schema=XIANGSHAN_SCHEMA_VERSION if analysis else 2)
+        if 'initial_specifications' in manifest:
+            entries = specifications.records(root, manifest['initial_specifications']['index_sha256'])
+            skipped = [item['input'] for item in entries if item['status'] != 'text']
+            if skipped:
+                warnings.append(f'初始资料中 {len(skipped)} 份为空或无法读取，未用于判定：{skipped[:5]}。可另供文字版。')
         if manifest["generation_status"] == "partial":
             warnings.append(
                 "RTL generation was partial; document the downstream failure and limit conclusions to the available module RTL."
             )
         if phase != "evidence":
-            from .model_workflow import verified_model
+            from .model_workflow import candidate_notice, output_families, verified_model
 
             artifact = f"{output_dir}/{module}_model.yaml"
-            model, _, _, _ = verified_model(root, output_dir, manifest, ports)
+            model, _, extraction = verified_model(root, output_dir, manifest, ports)
+            planning = plan_audit(model)
+            details.update(extraction=extraction, planning=planning, unchecked_families=output_families(ports, model))
+            if extraction['status'] != 'matched':
+                warnings.append(candidate_notice(extraction))
+            if unresolved := extraction.get('instance_outputs', {}).get('unresolved', {}).get('count'):
+                warnings.append(f"{unresolved} 条实例连接路径尚未追到局部赋值，核对 extraction.instance_outputs.unresolved 的断点及实际方向。")
+            if planning['implementation_only']['count']:
+                warnings.append(f"{planning['implementation_only']['count']} 个行为没有独立规格或适用标准依据，不能证明规格符合性。")
+            if planning['unchecked_outputs']:
+                warnings.append(f"{planning['unchecked_outputs']} 个范围内输出或双向端口未声明比较判据，核对 planning.unchecked_by_group 和 unchecked_families。")
+            if planning['unchecked_by_behavior']['count']:
+                warnings.append(f"{planning['unchecked_by_behavior']['count']} 个行为有关联但未直接比较的输出。核对 planning.unchecked_by_behavior，区分观察条件和判错对象。")
+            if planning['unspecified_prerequisites']['count']:
+                warnings.append(f"{planning['unspecified_prerequisites']['count']} 个目标的实施前提待确认，核对 prerequisites。")
+            if planning['issues']['count']:
+                warnings.append(f"模型有 {planning['issues']['count']} 个未决问题，{planning['issue_only_ports']['count']} 个端口仅关联 OPEN。")
             paths = artifact_paths(root, module, output_dir)
             for path in paths:
                 if not path.is_file():
@@ -182,7 +206,7 @@ def validate(
                 # Template comments are authoring constraints and must not leak
                 # into a formal artifact. Keep only the tool-owned metadata and
                 # related-source markers that are required for auditability.
-                comments = METADATA_RE.sub("", text)
+                comments = METADATA_RE.sub("", authored_body(text) if index == 0 else text)
                 comments = comments.replace(RELATED_SOURCES_START, "")
                 comments = comments.replace(RELATED_SOURCES_END, "")
                 comments = comments.replace(ACCEPTANCE_START, "").replace(ACCEPTANCE_END, "")
@@ -389,6 +413,23 @@ def validate(
                         }
                     )
             errors.extend({"artifact": artifact, **issue} for issue in validate_ports(texts[0], ports))
+            if 'initial_specifications' in manifest:
+                active = {row['cells'][0] for row in design_rows['open'] if row['cells'][4] in {'Open', 'Deferred'}}
+                initial = {key: source for key, source in model.sources.items() if source.path.startswith('initial-spec/')}
+                issues = {key: item.kind for key, item in model.issues.items()
+                          if item.kind in {'conflict', 'unspecified'} or initial.keys() & set(item.sources)}
+                details['specification_review'] = {
+                    'files': {status: sum(item['status'] == status for item in entries)
+                              for status in ('text', 'empty', 'unreadable')},
+                    'sources': {kind: sum(source.kind == kind for source in initial.values())
+                                for kind in ('spec', 'standard', 'reference')},
+                    'issues': {kind: sum(value == kind for value in issues.values())
+                               for kind in ('question', 'conflict', 'unspecified')},
+                }
+                for name in sorted(issues.keys() - active):
+                    errors.append({'artifact': str(paths[0].relative_to(root)), 'rule': 'INITIAL_SPEC_ISSUE',
+                                   'error': f'{name} 在模型中未解决，设计附录没有对应的活动问题',
+                                   'next_action': f'在附录中用同一编号说明差异及影响，状态填 Open 或 Deferred，再运行 {metadata_action}。'})
             if phase == "final" and manifest.get("generation_status") == "partial":
                 open_rows = design_rows["open"]
                 partial_open = next(
@@ -404,10 +445,22 @@ def validate(
                     })
             if phase in {"review", "final"}:
                 artifact = f"{output_dir}/semantic_review.json"
-                validate_review(root, module, manifest, output_dir, ports=ports, model=model)
+                review = validate_review(root, module, manifest, output_dir, ports=ports, model=model)
+                details['source_review'] = review
+                if review['no_deterministic_fact'] or review['open_count']:
+                    warnings.append(f"{review['no_deterministic_fact']} 个行为没有确定性赋值事实，复核中仍开放 {review['open_count']} 项。")
+            if not errors:
+                artifact = str(paths[0].relative_to(root))
+                try:
+                    load_package(paths[0].parent, module, config)
+                except ValueError as exc:
+                    errors.append({'artifact': artifact, 'rule': 'MODEL_PACKAGE', 'error': str(exc),
+                                   'next_action': f'Reconcile the design with the YAML, run {metadata_action} and review again.'})
             if phase == "final" and check_acceptance_record:
                 artifact = f"{output_dir}/validation.json"
-                validate_acceptance(root, module, config, output_dir)
+                validate_acceptance(root, module, config, output_dir, expected_checks={
+                    'ok': True, 'phase': phase, 'warnings': warnings[:10], **details,
+                })
                 artifact = f"{output_dir}/{bundle_name(module)}"
                 validate_bundle(root, module, output_dir, export_figures=export_figures)
 
@@ -439,7 +492,7 @@ def validate(
                 "to validate and publish current acceptance; resolve any reported review failures, then rerun Complete."
             )
         errors.append(issue)
-    result = {"ok": not errors, "phase": phase, "warnings": warnings[:10]}
+    result = {"ok": not errors, "phase": phase, "warnings": warnings[:10], **details}
     if errors:
         result.update(
             error_code="SPEC_ARTIFACT_INVALID",

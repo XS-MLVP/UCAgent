@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .evidence import COMMON_MANIFEST_FIELDS, digest, local_path, output_root, read_json
 from .interface_definitions import load_definition, verified_definition
+from . import specifications
 from .verilog import VerilogPreprocessor, compilation_config
 from .sv_frontend import load_frontend, module_lines, typed_ports
 
@@ -187,6 +188,7 @@ def generate_generic(
 
     require_clean_output(root, output_dir)
     definition, binding = load_definition(root, module)
+    binding.update(specifications.binding(root))
     facts = generic_input_preflight(root, module)
     rtl = facts["rtl"]
     ports = facts["ports"]
@@ -285,10 +287,11 @@ def validate_generic_evidence(
         manifest.get("schema_version"),
         manifest.get("module"),
         manifest.get("config"),
-    ) != (GENERIC_SCHEMA_VERSION, module, config) or manifest.keys() - {'interface_definition'} != GENERIC_MANIFEST_FIELDS:
+    ) != (GENERIC_SCHEMA_VERSION, module, config) or manifest.keys() - {'interface_definition', 'initial_specifications'} != GENERIC_MANIFEST_FIELDS:
         raise ValueError(
             f"{folder}/manifest.json: expected generic schema {GENERIC_SCHEMA_VERSION}, module {module}, config {config}"
         )
+    specifications.verify_binding(root, manifest)
     if manifest.get("tool_versions") != {"pyslang": load_frontend().__version__}:
         raise ValueError("HDL frontend version changed; regenerate evidence in a fresh output directory")
     state = generic_source_state(root, module)

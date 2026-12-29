@@ -124,7 +124,7 @@ def validate_states(root: Path, module: str, output_dir: str, baseline: dict, de
         validate_behavior_facts(root, [{'id': identifier, 'fact_status': 'asserted', 'facts': [fact]}],
                                 baseline, target, evidence_ranges={identifier: ranges}, analysis=True,
                                 source_views={rtl: view})
-        if fact['lhs'] != register or not reset_mode(fact, reset_port):
+        if 'reset' not in fact['supports'] or fact['lhs'] != register or not reset_mode(fact, reset_port):
             raise ValueError(f'{location}: reset.fact must assign to {register} in the outermost reset then branch')
         projection = assignment_projection(fact)
         for citation in fact['evidence']:

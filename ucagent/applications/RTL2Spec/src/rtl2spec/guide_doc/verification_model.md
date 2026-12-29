@@ -1,7 +1,9 @@
 
 # 建立 DVSpec 模型并生成计划与索引
 
-本阶段只编辑 `{OUT}/{DUT}_model.yaml`（`version` 为整数 `9`）。它记录设计依据、使用方式和验证计划，不写测试代码、运行结果或签核结论。
+本阶段只编辑 `{OUT}/{DUT}_model.yaml`（`version` 为整数 `10`）。它记录设计依据、使用方式和验证计划，不写测试代码、运行结果或签核结论。
+
+若检查提示 `U+FFFD`，按字段位置从原文恢复丢失的文字，不能只删除乱码或把它带入评审结论。
 
 字段定义以 DVSpec 为准。若可用，调用 `ReadDVSpec(document='Model')` 查询字段，`ReadDVSpec(document='Traceability')` 查询引用关系，按 `next_start` 续读。也可直接对照本指南的完整示例，用本阶段的模型生成操作检查填写结果。示例和知识库都不能替代本次 DUT 的证据。
 
@@ -9,11 +11,15 @@
 
 ## 采证和起草
 
+有 `spec-review/intent.yaml` 时先按 `guide_doc/initial_specifications.md` 对照初始规格与实现，保留已登记的 SRC。没有独立规格时仍按实际实现建模。
+
 1. 通用 RTL 放在 `inputs/{DUT}/`，参数以 `rtl2spec.json` 为准，见 `guide_doc/generic_generation_guide.md`；香山源码在 `third_party/XiangShan/`。读取用户提供的接口分组、规格、实际 RTL 和本次配置，不默认某条通用规则适用。
 2. 每次 `RTL2SpecCommand` 都传本阶段的模块和配置。通用 RTL 用 `generic_evidence`、`generic_related_sources`（按需）、`generic_ports`、`generic_model_init`、`generic_model_render`；香山用 `evidence`、`related_sources`（按需）、`ports`、`model_init`、`model_render`。通用附加来源在 `related_files` 填相对输入目录路径，香山在 `related_modules` 填 Scala 名称。先登记再引用。
 3. 初始化只补缺失的 YAML。保留本次模块、配置、源版本、RTL 摘要和全部端口名称与 `shape`。不能只填骨架或复制示例证据。
 4. 从上游到下游讲清用途。按功能归类，写清触发、预期、何时生效、接口和数据流。先核实每条预期的来源，有分歧时列出两方依据，关联 `OPEN-*`。
 5. 列出每条规则可能独立出错的情况。可用 `knowledge` 查询主题和场景，或用 `generic_instantiate` / `instantiate` 对照角色映射起草。逐项核实场景合法性，不能由候选推导执行结果。不能映射时直接据实填写。
+
+先看 `extraction.status`。`matched` 有候选；`no_match` 只是没匹配到已知模式；`partial` 核查跳过的输出；`failed` 表示分析失败，数量未知，按 `reason` 处理并记录限制。`assignment_count` 是可解析的赋值条数，不是已证明的行为数。通用 RTL 用实际编译配置，香山用 `SYNTHESIS` 视图，均查 `{OUT}/evidence/{DUT}.preprocessed.sv`。香山视图保留原始行号，不用于推断仿真初始化行为。与原始 RTL 摘要不同时单独登记活动逻辑的 `SRC`。
 
 ## 先查已有定义，再给标签命名
 
@@ -38,11 +44,15 @@
 
 ## 先核实适用性，再写预期
 
-初始化给出 `candidate_count` 和前十项的赋值位置、待核对条件、典型错误和覆盖建议，新骨架的 `reviews` 列全自动候选。只识别部分顶层上升沿赋值：使能直写、优先分支、两路相与后采入、加减一、按当前值转移。常数清零不一定是复位，两路相与不一定是握手。复核时不能删除匹配项。按 `subject`（被写输出）和 `pair`（知识库中真实的 `behavior.scenario`）分别处理；可为其他功能手动补充配对。同一对象同一配对只记一次。每项都填 `basis` 和非空 `sources`，自动项至少引用覆盖该赋值行的实现来源，使用采证视图或对应原文件行。
+先看 `extraction.instance_outputs` 的 `resolved` 和 `unresolved` 样例。沿顶层连接行、可选网线和子模块赋值查证；`missing_module` 表示未采集子模块，不能把实例端口当作驱动证明。若缺口影响判断，登记 `OPEN-*`。
 
-- `applicable`：填 `plan`，用 `target` 指定目标，照录同一项关联的 `check` 和实际存在的 `scenario`。若该关联有覆盖要求，从中至少选一项与候选相关的分档或待定问题，分别列入 `plan.bins`、`plan.coverage_issues`，不得跨关联拼接。例如连续写入只需引用 `CP-SEQUENCE.pair`，不必重复数据范围档。检查所属行为必须涉及自动候选所指输出。匹配只表示计划已关联。
-- `excluded`：说明该配置或协议为何不适用，不填 `plan`、`issue`。没有测到、没有相应信号名或未匹配模板不是依据。
-- `unknown`：填 `issue` 指向 `OPEN-*`，不填 `plan`。列出缺失信息及解决办法，不能用排除替代未知。
+初始化给出 `candidate_count` 和前十项的赋值位置、待核对条件、典型错误和覆盖建议，新骨架的 `reviews` 列全自动候选。识别范围包括部分顶层上升沿赋值（使能直写、优先分支、两路相与后采入、加减一、按当前值转移）和简单的连续赋值 `sel ? a : b`。常数清零不一定是复位，两路相与不一定是握手。`candidate_groups` 还按接收端名称、选择信号、时钟和条件汇总全部组合选择候选，`fields[].branches` 按真、假列出两个来源。按每个字段核对两支的选择条件、输出有效性与实际采样时刻；内部信号不一定能直接驱动或观测。
+
+复核时不能删除匹配项。按 `subject`（被写输出）和 `pair`（知识库中真实的 `behavior.scenario`）分别处理；可为其他功能手动补充配对。同一对象同一配对只记一次。每项都填 `basis` 和非空 `sources`，自动项至少引用覆盖该赋值行的实现来源，使用采证视图或对应原文件行。
+
+- `applicable`：填非空 `plans` 数组，每项写 `target`、`check` 及对应 `scenario`。同一三元键只列一次，不同场景分别引用，在 `basis` 说明覆盖哪一支。`role: direct` 要求该项实际比较 `subject`，不填 `via`。`indirect` 必须用 `via` 说明经哪个输出或内部观测、何时、怎样推断；`condition` 用 `via` 说明如何触发或限定采样。后两者不直接比较该字段。若该关联有覆盖要求，从中至少选一项与候选相关的分档或待定问题，分别列入 该项的 `bins`、`coverage_issues`，不得跨关联拼接。例如连续写入只需引用 `CP-SEQUENCE.pair`，不必重复数据范围档。检查所属行为必须涉及自动候选所指输出。匹配只表示计划已关联。
+- `excluded`：说明该配置或协议为何不适用，不填 `plans`、`issue`。没有测到、没有相应信号名或未匹配模板不是依据。
+- `unknown`：填 `issue` 指向 `OPEN-*`，不填 `plans`。列出缺失信息及解决办法，不能用排除替代未知。
 
 用 `knowledge` 的 `knowledge_id` 查 `transaction`（乱序、期限、撤销后复用）、`counter`、`priority`、`fifo`、`fsm`、`configuration`、`power` 等适用主题。先核实 `applies_when`、`confirm` 与 `requires`，再用 `fault` 追问会漏掉什么错误，按 `stimulus`、`sample`、`coverage` 和 `check` 细化场景、采样事件、分档与判据。这些是知识库提示，不是待复制的模型字段。核查没有自动匹配的内部状态、变长流水线和专项要求。
 
@@ -55,6 +65,12 @@
 - 顶层 `scenario_reviews` 是必填数组。每对 `behavior`（`BEH-*`）和 `scenario`（`SCN-*`）只评审一次，用 `basis` 解释原因。`decision` 选 `required`（必查）、`excluded`（不适用）或 `unknown`（待确认）。仅 `unknown` 必填 `issue` 指向 `OPEN-*`；若该问题有调查场景，须与本项一致。
 - 每个 `required` 至少有一项关联在相同场景引用该行为的检查。反过来，每项带场景的关联也须有对应的 `required`。不适用或待确认的组合不能安排检查。形式化和审阅可以不指定场景，这种安排不抵扣必查组合。没有要评审的组合时填 `[]`。
 - 不要求穷举所有组合，也不从现有目标倒推必查项。先按功能查哪些情形未评审，再按目标核对检查和各档能否触发。一个目标可跨功能，只在 `testpoints` 下填写 `bindings`，不在关联中重复写功能或行为。
+
+## 从接口反查计划
+
+1. 对照 `scope.output_families` 和完整端口表，独立检查各功能、模式、通道、并发、异常、取消和恢复。数字下标归组仅是线索，不说明通道等价。大段源码可用于盘点，关键判据另给可直接核对的分支或赋值位置。
+2. `BEH.ports` 包含关联信号；`checks` 的 `checked_ports` 仅填真正比较的输出或双向端口，不把触发条件当结果。`TP.prerequisites` 指明 `scope`（`module` 或 `integration`）及 `observation`（`ports` 或 `internal`）。每项 `bindings[]` 默认继承检查的 `checked_ports` 和目标的 `prerequisites`。场景只比较部分端口时，在该关联填不重复、非空的子集；前提不同时填写完整前提对象，不与目标合并。内部观测列 `internal_signals`，联调列 `environment`；约束写 `assumptions`。无法确认时关联 `BEH.issues`，不猜测内部路径或超时。
+3. 渲染后看 `planning.unchecked_by_group`、`unchecked_families` 和 `planning.unspecified_prerequisites`。还要看 `planning.unchecked_by_behavior`：写入时比较了数据输出，不代表复位时也检查了它。对照输入复查，按功能补判据或登记具体 `OPEN`。若输出只用作采样条件，不要为消除提示把它填进 `checked_ports`。摘要只列部分例子，不能把计划当覆盖结果。
 
 ## 设计文档：写给第一次接入模块的人
 
@@ -80,7 +96,7 @@
 
 先找候选，再核实采样规则，最后选档并关联目标：
 
-- 初始化时，`coverage_candidates` 汇总预览中同一时钟下的条件和赋值操作数。沿 `questions` 的 `subject` 和 `pair` 查 `candidates` 中的原文位置、`sample`（采样建议）、`fault` 和 `coverage`。`shape` 只说明端口方向和位宽。候选不是必建的覆盖点，不把整条候选写进模型。另查内部状态、参数、协议边界、交叉和跨拍情况。
+- 初始化时，`coverage_candidates` 按时钟汇总全部候选的顶层操作数及内部选择信号；组合稳定只是建议。内部选择信号的 `shape` 为 `null`，先核实位宽、合法触发与可观测性。沿 `questions` 的 `subject` 和 `pair` 查 `candidates` 中的原文位置、`sample`（采样建议）、`fault` 和 `coverage`。`shape` 只说明端口方向和位宽。候选不是必建的覆盖点，不把整条候选写进模型。另查内部状态、参数、协议边界、交叉和跨拍情况。
 - 每个 `CP-*` 和 `CROSS-*` 都必须填 `rationale`，解释漏测风险和分档理由。用 `sources` 引用 `SRC-*`，或用 `behaviors` 引用 `BEH-*`，也可以两者都填。两个数组至少一个非空，每个数组内不得重复。沿行为回查原文，不能只靠背景资料、知识库或目标名称。`points` 说明组合维度，不代替交叉的依据。
 - 按真实采样事件、有效条件和测量对象合并同义候选。不要照抄时钟沿：例如要测相邻两次接收，就把接收事件作为 `sample`。计数档沿用所属覆盖点或交叉的依据，特有的边界或条件可在档内用 `sources` 补充原文，不填 `reason`。档内来源不能只有背景资料。没有上限依据时不编造末拍，统计条件未定时在 `coverage_issues` 中引用相应问题。
 
@@ -114,12 +130,12 @@
 - 所有来源、场景、检查、问题及计数档都必须用到；普通计数档可经目标引用的交叉档间接关联。核实每个分档能在指定场景中触发。例如忙时应忽略写请求，就统计忙时尝试写，而非接受成功或无关的错误码。
 - 暂无目标的行为填 `checks: {}`，并用 `issues` 说明原因，例如行为内 `issues: [OPEN-TIME]`，顶层 `issues: {OPEN-TIME: {question: 响应是否限时？, impact: 无法决定超时判据, resolve: 接口负责人确认最大等待拍数}}`。未决不能当作完成验证。未用的对象集合保留 `{}`，没有候选时 `reviews` 用 `[]`。
 - 调用 `model_render`（通用任务用 `generic_model_render`）校验模型并生成 `{DUT}_verification_plan_zh.md` 与 `{DUT}_trace.md`。从目标反查行为和来源，确认场景与分档可达。修订 YAML 后重新生成，不直接编辑这两个文件。若视图已被手改，先保留修改并移回相应记录，请用户确认后移走手改文件。
-- 下一阶段由 `scaffold` 或 `generic_scaffold` 创建图文设计和质量报告骨架。按 guide_doc/design_document_guide.md 编写设计正文，保持行为、端口分组和时钟域一致。运行 `metadata` 或 `generic_metadata` 更新导航后，再核对索引到设计的链接。
+- 下一阶段由 `scaffold` 或 `generic_scaffold` 创建图文设计和质量报告骨架。按 guide_doc/design_document_guide.md 编写设计正文，保持行为、端口分组和时钟域一致。模型或正文变化后，先核对设计含义，再运行 `metadata` 或 `generic_metadata` 刷新导航和文档标记，检查索引能否跳到对应段落。不要手改文末摘要。
 
 ## 完整示例：GenericBlock，WIDTH=32
 
 ```yaml
-version: 9
+version: 10
 module: GenericBlock
 config: Generic
 parameters:
@@ -210,6 +226,7 @@ behaviors:
       input:
         sample: 每个 reset=0 且 enable=1 的上升沿完成寄存器更新后
         observe: data_out
+        checked_ports: [data_out]
         compare: 逐位比较本沿采到的 data_in；连续写入必须逐拍检查，遇未知位也报错
         implementation_hint: 在沿前保存期望字，沿后等寄存器更新稳定再比较
   BEH-HOLD:
@@ -224,6 +241,7 @@ behaviors:
       previous:
         sample: reset=0 且 enable=0 的上升沿更新后
         observe: data_out
+        checked_ports: [data_out]
         compare: 与已知的沿前保存值逐位比较，不与当前输入比较
   BEH-CLEAR:
     feature: FEAT-RESET
@@ -237,6 +255,7 @@ behaviors:
       zero:
         sample: 每个 reset=1 的上升沿完成寄存器更新后
         observe: data_out
+        checked_ports: [data_out]
         compare: 32 位必须全部为已知零，不因 enable 为高而跳过
 scenarios:
   SCN-PAIR:
@@ -398,6 +417,7 @@ testpoints:
     goal: 连续写入时每拍都更新，禁止写入后不再变化
     priority: P1
     method: simulation
+    prerequisites: {scope: module, observation: ports}
     bindings:
       - scenario: SCN-PAIR
         check: BEH-LOAD.input
@@ -409,6 +429,7 @@ testpoints:
     goal: 复位压过写入，解除后第一拍即可写入
     priority: P0
     method: simulation
+    prerequisites: {scope: module, observation: ports}
     bindings:
       - scenario: SCN-RESET
         check: BEH-CLEAR.zero
@@ -426,41 +447,45 @@ reviews:
     decision: applicable
     sources: [SRC-WRITE]
     basis: 写入条件不依赖上一拍，需检查相邻两拍是否都更新。
-    plan:
-      target: TP-UPDATE
-      scenario: SCN-PAIR
-      check: BEH-LOAD.input
-      bins: [CP-SEQUENCE.pair]
+    plans:
+      - role: direct
+        target: TP-UPDATE
+        scenario: SCN-PAIR
+        check: BEH-LOAD.input
+        bins: [CP-SEQUENCE.pair]
   - subject: data_out
     pair: register_hold.unselected_change
     decision: applicable
     sources: [SRC-WRITE]
     basis: 不复位且禁止写入时没有其他赋值，改变输入可以检验保持。
-    plan:
-      target: TP-UPDATE
-      scenario: SCN-HOLD
-      check: BEH-HOLD.previous
-      bins: [CROSS-CMD.idle]
+    plans:
+      - role: direct
+        target: TP-UPDATE
+        scenario: SCN-HOLD
+        check: BEH-HOLD.previous
+        bins: [CROSS-CMD.idle]
   - subject: data_out
     pair: reset_value.simultaneous
     decision: applicable
     sources: [SRC-RESET]
     basis: 实现先判断 reset。两个请求同拍时，应区分清零、保持和误写。
-    plan:
-      target: TP-RESET
-      scenario: SCN-BOTH
-      check: BEH-CLEAR.zero
-      bins: [CROSS-CMD.both]
+    plans:
+      - role: direct
+        target: TP-RESET
+        scenario: SCN-BOTH
+        check: BEH-CLEAR.zero
+        bins: [CROSS-CMD.both]
   - subject: data_out
     pair: register_load.after_reset
     decision: applicable
     sources: [SRC-RESET, SRC-WRITE]
     basis: 实现没有额外等待条件，解除复位后的首个上升沿就能写入。
-    plan:
-      target: TP-RESET
-      scenario: SCN-PAIR
-      check: BEH-LOAD.input
-      bins: [CP-SEQUENCE.first]
+    plans:
+      - role: direct
+        target: TP-RESET
+        scenario: SCN-PAIR
+        check: BEH-LOAD.input
+        bins: [CP-SEQUENCE.first]
 ```
 
 <a id="bin-examples"></a>

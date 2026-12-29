@@ -349,6 +349,7 @@ def test_numbered_generic_resume_preserves_verified_evidence(tmp_path, monkeypat
     cfg = tmp_path / "run.yaml"
     main(["--init", "generic", "--config", str(cfg)])
     data = yaml.safe_load(cfg.read_text())
+    data["fmagent"]["enabled"] = False
     data["common"]["agent"]["backend"]["key_name"] = "blank"
     cfg.write_text(yaml.safe_dump(data))
     root = tmp_path / "generic-spec-workspace"

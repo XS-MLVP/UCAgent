@@ -4,7 +4,7 @@ import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from ._standard import VerificationModel, model_files, parse_model, render_views
+from ._standard import Package, RevisionRecord, model_files, validate_package
 from .documents import diagram_paths
 from .evidence import read_json
 
@@ -18,26 +18,22 @@ class ModelViewError(ValueError):
         super().__init__(f"{filename}{message}")
 
 
-def stamped(body: str) -> str:
-    """Detect edits before replacing or handing off a generated document."""
-    checksum = hashlib.sha256(body.encode()).hexdigest()
-    return f"{body}\n<!-- rtl2spec-view:{checksum} -->\n"
-
-
-def render_delivery(model: VerificationModel, raw: str, *, preview: bool = False) -> dict[str, str]:
-    """Bind the generated plan and index to the producer's delivery contract."""
-    return {
-        name: stamped(content.removesuffix("\n"))
-        for name, content in render_views(model, raw, preview=preview).items()
-    }
-
-
 @dataclass(frozen=True)
 class Delivery:
     """Keep the validated file bytes and configuration together until export."""
 
     files: dict[Path, bytes]
-    config: str
+    package: Package
+
+    @property
+    def config(self) -> str:
+        """Return the configuration checked against the actual delivery bytes."""
+        return self.package.model.config
+
+    def asset_hashes(self) -> dict[str, str]:
+        """Pin the linked figures actually copied, not paths supplied in a review record."""
+        return {path.as_posix(): hashlib.sha256(data).hexdigest()
+                for path, data in self.files.items() if path.parent != Path('.')}
 
     def copy_to(self, destination: Path) -> None:
         """Preflight all destination conflicts before copying any document bytes."""
@@ -64,16 +60,10 @@ def delivery_files(source: Path, module: str, config: str | None = None, *, incl
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"Document source is not a file: {path}")
     payload = {path: path.read_bytes() for path in paths}
-    record, design, plan, trace = paths
-    raw = payload[record].decode()
-    model = parse_model(raw)
-    if model.module != module or config is not None and model.config != config:
-        raise ValueError(f'{record}: 模型与目标模块或配置不一致，请重新生成')
-    views = render_delivery(model, raw)
-    for path in (plan, trace):
-        if payload[path] != views[path.name].encode():
-            raise ValueError(f'{path}: 与模型不一致，请重新生成验证计划和索引')
-    for image in diagram_paths(design):
+    design = paths[1]
+    package = validate_package({path.name: data for path, data in payload.items()}, module, config)
+    model = package.model
+    for image in diagram_paths(design, text=package.design):
         if not image.is_file() or image.resolve() != source.resolve() / image.relative_to(source):
             raise ValueError(f'Document source is not a file: {image}')
         payload[image] = image.read_bytes()
@@ -90,7 +80,7 @@ def delivery_files(source: Path, module: str, config: str | None = None, *, incl
             raise ValueError(f'{receipt}: 交付文件与验收记录不一致，请重新复核')
     from .review import behavior_ids
 
-    identifiers = behavior_ids(payload[design].decode())
+    identifiers = behavior_ids(package.design)
     if sorted(identifiers) != sorted(model.behaviors):
         raise ValueError(f'{design}: 设计行为与模型不一致，请重新复核')
     specs = sorted((source / 'specs').rglob('*_spec.md')) if include_specs else []
@@ -102,4 +92,14 @@ def delivery_files(source: Path, module: str, config: str | None = None, *, incl
         if name in files:
             raise ValueError(f"Flattened document name collision: {path}")
         files[name] = path.read_bytes()
-    return Delivery(files, model.config)
+    delivery = Delivery(files, package)
+    revision = source / 'revision.yaml'
+    if revision.exists() or revision.is_symlink():
+        if revision.is_symlink() or not revision.is_file():
+            raise ValueError(f'Invalid revision file: {revision}')
+        data = revision.read_bytes()
+        record = RevisionRecord.parse_for(data.decode(), package)
+        if record.assets != delivery.asset_hashes():
+            raise ValueError(f'{revision}: linked assets differ from the published revision')
+        files[Path(revision.name)] = data
+    return delivery

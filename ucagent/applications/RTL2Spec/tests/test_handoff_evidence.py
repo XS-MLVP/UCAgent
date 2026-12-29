@@ -10,7 +10,7 @@ import pytest
 
 from conftest import RTL
 from rtl2spec.checkers import RTL2SpecArtifactsChecker
-from rtl2spec.evidence import read_json, receipt, scala_source, validate_evidence
+from rtl2spec.evidence import read_json, receipt, scala_source, synthesis_view, validate_evidence
 from rtl2spec.fmagent_workflow import FMAgentAnalysisSettings
 from rtl2spec.runtime import COMPILATION_FIELDS, check_cache
 from rtl2spec.tools import RTL2SpecCommand
@@ -34,12 +34,61 @@ def test_cache_is_shared_across_workflows_and_capture_settings(hierarchy_workspa
     ))
     assert (root / ".cache/compiler-calls").read_text() == "1"
     assert [m["schema_version"] for m in (plain, analysis, plain_again, changed)] == [2, 4, 2, 4]
+    assert plain['defines'] == {'SYNTHESIS': ''}
+    assert plain['preprocessed_sha256'] == analysis['modules'][0]['preprocessed_sha256']
     for key in COMPILATION_FIELDS:
         assert plain[key] == cached[key] == analysis[key] == plain_again[key] == changed[key]
     assert set(cached["split_files"]) == {"Sbuffer.sv", "Child.sv", "Leaf.sv", "source-files.f"}
     assert [edge["path"] for edge in analysis["instances"]] == ["Sbuffer.a", "Sbuffer.b", "Sbuffer.a.grandchild", "Sbuffer.b.grandchild"]
     assert changed["depth_truncated_modules"] == ["Child"]
     assert changed["modules"][0]["scala"]["status"] == "explicit"
+
+
+def test_plain_capture_replays_active_branch(workspace, command, monkeypatch):
+    """Keep source lines stable and reject edits even with an updated view digest."""
+    import hashlib
+
+    rtl = RTL.replace('assign io_result = io_data;',
+                      '`ifdef SYNTHESIS\nassign io_result = io_data;\n`else\nassign io_result = 0;\n`endif')
+    monkeypatch.setenv('RTL2SPEC_TEST_STATE_RTL', rtl)
+    assert command._run('evidence', 'Sbuffer')['ok']
+    folder = workspace / 'outputs/evidence'
+    view = folder / 'Sbuffer.preprocessed.sv'
+    assert view.read_text().splitlines()[8] == 'assign io_result = io_data;'
+    assert 'io_result = 0' not in view.read_text()
+    result = command._run('model_init', 'Sbuffer')
+    assert result['scope']['sha256'] == hashlib.sha256(view.read_bytes()).hexdigest()
+    assert result['extraction']['status'] == 'no_match'
+    assert result['extraction']['assignment_count'] == 1
+    view.write_text(rtl)
+    manifest = read_json(folder / 'manifest.json')
+    manifest['preprocessed_sha256'] = hashlib.sha256(view.read_bytes()).hexdigest()
+    (folder / 'manifest.json').write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match='preprocessing evidence changed'):
+        validate_evidence(workspace, 'Sbuffer', 'DefaultConfig')
+
+
+def test_synthesis_function_expansion_is_bounded():
+    definition = '`define BOTH(left, right) (left & right)\n'
+    assert synthesis_view(definition + 'assign out = `BOTH(data, mask);\n') == b'\nassign out = (data & mask);\n'
+    for call in ('`BOTH(data)', '`BOTH(data, mask[1])', '`BOTH(data, f(mask))', '`BOTH(a, b, c)'):
+        with pytest.raises(ValueError, match='BOTH'):
+            synthesis_view(definition + f'assign out = {call};\n')
+
+
+@pytest.mark.parametrize('analysis', [False, True])
+def test_port_locations_follow_active_declaration(workspace, command, monkeypatch, analysis):
+    from rtl2spec.documents import port_locations
+
+    if analysis:
+        command.analysis = FMAgentAnalysisSettings()
+    rtl = '`ifndef SYNTHESIS\n' + RTL + '`else\n' + RTL + '`endif\n'
+    monkeypatch.setenv('RTL2SPEC_TEST_STATE_RTL', rtl)
+    assert command._run('evidence', 'Sbuffer')['ok']
+    _, ports = validate_evidence(workspace, 'Sbuffer', 'DefaultConfig', expected_schema=4 if analysis else 2)
+    locations = port_locations(workspace, 'Sbuffer', ports)['io_result']
+    line = len(RTL.splitlines()) + 8
+    assert locations == [('outputs/evidence/Sbuffer.sv', line), ('outputs/evidence/Sbuffer.preprocessed.sv', line)]
 
 
 def test_cache_receipt_rejects_copy_to_another_build_directory(hierarchy_workspace, capture_evidence):

@@ -3,13 +3,15 @@
 
 RTL2Spec 是芯片验证流程的文档生成环节。它从通用 Verilog/SystemVerilog 或香山源码提取证据，生成 DVSpec 模型、中文设计文档、验证计划和追溯索引。可以单独运行，也可以由验证应用先调用 RTL2Spec，再根据文档和模型生成测试用例。RTL2Spec 不启动验证任务。
 
+**开发者入口**：[接口总览](docs/api.md) · [生成与修订示例](docs/integration.md) · [工作流](docs/api.md#workflows) · [工具 `RTL2SpecCommand`](docs/api.md#command) · [阶段 Checker](docs/api.md#checkers) · [可选 Skill](docs/api.md#skills)
+
 ## 安装
 
 需要 Linux/macOS、Python 3.11+（含 pip）和 Git。RTL2Spec 是独立应用，**只安装 `UCAgent` 不会得到 `rtl2spec` 命令**。以下两种方式二选一；新终端中先重新激活对应的虚拟环境。
 
 ### 从 pip 安装与使用
 
-适合在自己的项目中使用，无需保留仓库。RTL2Spec 直接使用 UCAgent 内置的 DVSpec 库。请将同一版本源码构建的[核心和应用 wheel](docs/development.md#打包验证) 放在当前目录，各保留一份：
+此方式要求核心发行包已提供 `dvspec` 插件，或环境中已安装可按该名称发现的兼容插件。**本仓库当前的核心 wheel 未内置 DVSpec，应用 wheel 也不包含它。** 如果手上只有这两个包，请使用[源码安装](#从源码安装与使用)。具备上述条件时，将配套的[核心和应用 wheel](docs/development.md#打包验证) 放在当前目录，各保留一份：
 
 ```bash
 python3 -m venv ~/.venvs/rtl2spec
@@ -17,7 +19,7 @@ source ~/.venvs/rtl2spec/bin/activate
 python -m pip install ./ucagent-*.whl ./ucagent_rtl2spec-*.whl
 ```
 
-没有 wheel 时，可将最后一条替换为以下命令。将两处 `@REF` 换成同一个包含 DVSpec 的分支或提交。
+没有 wheel 时，可将最后一条替换为以下命令。两处 `@REF` 使用同一版本，仍需确认安装后的环境能发现 `dvspec`，不能仅根据源码中有该目录判断。
 
 ```bash
 python -m pip install 'UCAgent @ git+https://github.com/XS-MLVP/UCAgent.git@REF' 'ucagent-rtl2spec @ git+https://github.com/XS-MLVP/UCAgent.git@REF#subdirectory=ucagent/applications/RTL2Spec'
@@ -82,6 +84,7 @@ rtl2spec fmagent status
 | 任务目录 | 存放 `rtl2spec.yaml`，执行模板导出和启动命令 |
 | YAML 的 `rtl2spec.workspace` | 存放输入与生成结果；相对路径以 YAML 所在目录为基准 |
 | YAML 的 `rtl2spec.output` | 工作区内的输出目录，必须为空或尚不存在 |
+| 工作区的 `specs/`（目录名自定） | 可选。用 [`rtl2spec.specifications`](docs/reference.md#initial-specifications) 指定手写规格、标准或笔记。无需先整理成模板，先读设计意图，再对照 RTL。 |
 | 工作区的 `inputs/<DUT>.interfaces.json` | 可选。按组声明接口类型、用途和行为规则，按端口补充有效电平、时钟或寄存等集成信息。见[接口定义填写指南](src/rtl2spec/guide_doc/interface_definition.md)。 |
 
 任务目录可以自行更换，后续 `cd` 路径保持一致。`rtl2spec --init` 在当前目录导出任务配置，不覆盖已有文件，也不检查 FM-Agent 环境或保存 root/python。下面的 YAML 示例展示任务字段。`guide_doc/`、`.ucagent/` 和输出由运行时生成，无需手工创建。
@@ -111,15 +114,18 @@ rtl2spec --config analysis.yaml
 
 ## 从验证应用调用
 
-在验证应用的启动流程中，先调用文档生成入口，成功返回后再准备测试：
+在验证应用的启动流程中，用独立配置同步生成文档。以下示例需要已安装 `rtl2spec`；直接在源码环境中调用时，见[插件加载与接入指南](docs/integration.md)。
 
 ```python
-from rtl2spec.launch import generate_documents
+from rtl2spec import generate_documents
 
 documents = generate_documents("rtl2spec.yaml")
 ```
 
-`documents` 是文档目录的绝对路径。调用方核对 DUT 和配置后，按 DVSpec 模型读取验证目标、场景、检查和覆盖要求。调用失败时应停止，不能改用上次的输出。详见[调用示例与交付约定](docs/reference.md#从验证应用调用)。
+`documents` 是文档目录的绝对路径。调用失败时应停止，不能改用上次的输出。根据任务选择下一步：
+
+- **读取和检查**：用 [DVSpec 接口](../DVSpec/docs/api.md) 查询模型、遍历验证关联或检查两版交付物；[检查完整采证工作区](docs/integration.md#checks)则使用 RTL2Spec。
+- **反馈和修订**：无须先跑测试。用 [`revise_documents()`](docs/integration.md#revise) 提交 DVSpec 请求，RTL2Spec 在独立任务中重新采证、修订和验收。可以在调用中确认发布，也可以稍后用 [`publish_revision()`](docs/api.md#publish) 发布。只有 `delivery.status=published` 才切换到新包。
 
 ## 示例一：通用 RTL（Example: GenericBlock）
 
@@ -145,11 +151,13 @@ curl -fsSL "$example/GenericBlock.sv" -o "$target/GenericBlock.sv"
 curl -fsSL "$example/rtl2spec.json" -o "$target/rtl2spec.json"
 ```
 
-**源码安装**：从本地仓库复制这两个文件：
+**源码安装**：从本地仓库复制这两个文件。不要复制整个示例目录，额外的演示文件会改变输入基线。
 
 ```bash
-mkdir -p generic-spec-workspace/inputs/GenericBlock
-cp -R "[UCAgent仓库绝对路径]/ucagent/applications/RTL2Spec/examples/GenericBlock/." generic-spec-workspace/inputs/GenericBlock/
+example="[UCAgent仓库绝对路径]/ucagent/applications/RTL2Spec/examples/GenericBlock"
+target=generic-spec-workspace/inputs/GenericBlock
+mkdir -p "$target"
+cp "$example/GenericBlock.sv" "$example/rtl2spec.json" "$target/"
 ```
 
 编辑当前目录的 `rtl2spec.yaml`。模板内容如下，注释仅用于标出替换位置：
@@ -336,12 +344,12 @@ rtl2spec --config rtl2spec.yaml
 
 `--config rtl2spec.yaml` 指定要读取的配置文件。这条命令读取 YAML，启动选定的后端，并按 `workflow` 执行获取证据、编写草稿、源码复核和最终验收。通用工作流读取 `inputs/模块名/` 中的 RTL；香山工作流先根据源码和 `XS_CONFIG` 生成目标 RTL，再编写文档。配置有误时按报错提示修正，再执行同一条命令。
 
-结果写入 `workspace` 下的 `output` 目录。使用本页配置时，两个任务分别输出到：
+默认导出的文档包见命令最后打印的 `RTL2Spec documents:`。使用本页配置时，两个任务的轻量包分别位于：
 
 | 任务 | 输出目录 |
 | --- | --- |
-| GenericBlock | `~/rtl2spec-runs/generic/generic-spec-workspace/outputs/` |
-| Sbuffer | `~/rtl2spec-runs/xiangshan/xiangshan-spec-workspace/outputs/` |
+| GenericBlock | `~/rtl2spec-runs/generic/generic-spec-workspace/GenericBlock_Doc/` |
+| Sbuffer | `~/rtl2spec-runs/xiangshan/xiangshan-spec-workspace/Sbuffer_Doc/` |
 
 如果想从其他目录启动，可以直接指定配置文件的完整路径。例如下面的命令仍运行同一个 GenericBlock 任务：
 
@@ -349,13 +357,15 @@ rtl2spec --config rtl2spec.yaml
 rtl2spec --config ~/rtl2spec-runs/generic/rtl2spec.yaml
 ```
 
-更换模块、输入或配置后开始新任务时，将 YAML 中的 `output` 改为新的空目录，如 `outputs/run-002`，用于保留上一轮结果并避免新旧证据混用。同一次运行中可以修订当前文档并重新验收。其他字段与后端配置见[启动配置参考](docs/reference.md#启动配置)。
+完整原件在实际任务目录的 `output` 子目录。新建任务时启动器会打印 `RTL2Spec task:` 和任务目录。更换输入或配置后，建议换用新的工作区；只改 `output` 不会改变轻量包的导出位置。其他字段与后端配置见[启动配置参考](docs/reference.md#启动配置)。
 
 ## 查看生成结果
 
+交付后的字段、附录标签和验收数字见 [DVSpec 交付字段速查](../DVSpec/src/dvspec/spec/Extensions/delivery.md)，专家评审包也附有离线副本。运行过程中返回的候选、分组和操作提示见[工具参考](docs/reference.md#runtime-fields)。
+
 RTL2Spec 按 [DVSpec](../DVSpec/README.md) 生成设计文档、验证计划、共享模型和双向索引。可对照 [GenericBlock 示例](../DVSpec/src/dvspec/spec/Model/example/GenericBlock_design_document_zh.md)查看四份文件如何互相跳转。
 
-结果保存在配置指定的工作区和输出目录中，下表的 `[模块名]` 由 YAML 的 `rtl2spec.module` 自动替换，无需手工创建这些文件：
+下表是完整任务输出，`[模块名]` 来自 YAML 的 `rtl2spec.module`。轻量包只含前四项、正文插图和按流程选取的规格，修订发布时另附 `revision.yaml`，不含源码复核和验收原件。
 
 | 文件或目录 | 内容 |
 | --- | --- |
@@ -376,6 +386,8 @@ RTL2Spec 按 [DVSpec](../DVSpec/README.md) 生成设计文档、验证计划、�
 
 ## 相关文档
 
+- [接口参考](docs/api.md)：按名称查找命令、工作流、工具操作、Python 接口和 Checker 的参数与用法。
+- [应用接入与修订接口](docs/integration.md)：从其他程序生成、复用、修订和检查文档。
 - [工作流与工具参考](docs/reference.md)：操作、验收和排障。
 - [插件原理与设计](docs/architecture.md)：背景、数据流、检查依据及能力边界。
 - [开发与验证](docs/development.md)：代码结构、测试和打包。

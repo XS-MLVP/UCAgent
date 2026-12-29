@@ -253,7 +253,7 @@ def test_invalid_artifacts_fail_with_diagnostics(artifacts, target):
     elif target == "template":
         design.write_text(
             design.read_text().replace(
-                f"| 使用模板版本 | {template_version()} |", "| 使用模板版本 | v2.0.0 |"
+                f'"template_version": "{template_version()}"', '"template_version": "v0.0.0"'
             )
         )
     elif target == "empty":
@@ -265,8 +265,8 @@ def test_invalid_artifacts_fail_with_diagnostics(artifacts, target):
     elif target == "width":
         design.write_text(
             design.read_text().replace(
-                "| `IO-INPUT-01` | `input.data` | 数据 | `outputs/evidence/Sbuffer.sv:5` | `I/8` |",
-                "| `IO-INPUT-01` | `input.data` | 数据 | `outputs/evidence/Sbuffer.sv:5` | `I/32` |",
+                "`outputs/evidence/Sbuffer.sv:5` | I | 8 |",
+                "`outputs/evidence/Sbuffer.sv:5` | I | 32 |",
             )
         )
     elif target == "comments":
@@ -315,12 +315,12 @@ def test_content_remains_flexible_within_template(artifacts, command):
 
 def test_metadata_updates_only_current_documents(artifacts, command):
     """Repeat metadata synchronization preserves author content without document versions."""
-    design, report = artifact_paths(artifacts, "Sbuffer")
-    before = [path.read_bytes() for path in (design, report)]
+    design, plan, report = artifact_paths(artifacts, "Sbuffer")
+    before = [path.read_bytes() for path in (design, plan, report)]
     result = command._run("metadata", "Sbuffer")
     assert result["ok"], result
     assert not (artifacts / "outputs/VERSION_HISTORY.md").exists()
-    assert [path.read_bytes() for path in (design, report)] == before
+    assert [path.read_bytes() for path in (design, plan, report)] == before
     for path in (design, report):
         metadata = json.loads(METADATA_RE.findall(path.read_text())[0])
         assert set(metadata) == {
@@ -331,7 +331,7 @@ def test_metadata_updates_only_current_documents(artifacts, command):
 
 def test_metadata_missing_report_preserves_design(artifacts, command):
     """A missing report must fail before any design metadata is rewritten."""
-    design, report = artifact_paths(artifacts, "Sbuffer")
+    design, _, report = artifact_paths(artifacts, "Sbuffer")
     report.unlink()
     design.write_text(design.read_text().replace('"module": "Sbuffer"', '"module": "wrong"'))
     before = design.read_bytes()
@@ -492,20 +492,21 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
     try:
         command = next(tool for tool in agent.test_tools if tool.name == "RTL2SpecCommand")
         assert command.output_dir == output_dir
-        assert skills == []
+        assert skills == [(loaded.plugin.name, loaded.plugin.root / 'skills')]
         tool_names = {tool.name for tool in agent.test_tools}
-        assert tool_names == set(agent.cfg.tools.selected_tools)
+        disabled_tools = set() if enabled else {"ListSkill", "SetSkillUsage"}
+        assert tool_names == set(agent.cfg.tools.selected_tools) - disabled_tools
         assert {"RTL2SpecCommand", "Check", "Complete", "ReadTextFile"} <= tool_names
         assert not {"RunBashCommand", "RunSkillScript"} & tool_names
         assert not (workspace / "rendered/chip_design_document_template_zh.md").exists()
-        assert "ListSkill" not in tool_names
-        assert all(not stage.skill_list for stage in agent.stage_manager.stages)
+        assert {"ListSkill", "SetSkillUsage"} <= set(agent.cfg.tools.selected_tools)
+        assert [len(stage.skill_list) for stage in agent.stage_manager.stages] == [int(enabled)] * 3 + [0, 0]
         assert agent.cfg.skill.use_skill is enabled
-        assert not (workspace / ".ucagent/skills").exists()
+        assert (workspace / ".ucagent/skills").exists() is enabled
         for index, stage in enumerate(agent.stage_manager.stages):
             assert agent.stage_manager.stage_index == index
             assert stage.reference_files
-            assert len(agent.stage_manager.stages) == 4
+            assert len(agent.stage_manager.stages) == 5
             stage.need_pass_llm_suggestion = False
             if index == 1:
                 assert f"{output_dir}/evidence/manifest.json" in stage.reference_files
@@ -522,15 +523,15 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
             elif index == 1:
                 assert any(name.endswith("ports.md") for name in stage.reference_files)
                 assert any(name.endswith("manifest.json") for name in stage.reference_files)
-                for path in artifact_paths(workspace, "Sbuffer", output_dir):
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.touch()
+                assert f"{output_dir}/evidence/Sbuffer.preprocessed.sv" in stage.reference_files
                 assert not stage.do_check(is_complete=True)[0]
                 draft(workspace, output_dir)
+            elif index == 2:
+                assert any(name.endswith("Sbuffer_model.yaml") for name in stage.reference_files)
                 assert command._run(
                     f"{action_prefix}metadata", "Sbuffer", config="TestConfig"
                 )["ok"]
-            elif index == 2:
+            elif index == 3:
                 assert any(name.endswith("Sbuffer_design_document_zh.md") for name in stage.reference_files)
                 assert not stage.do_check(is_complete=True)[0]
                 complete_review(workspace, "Sbuffer", "TestConfig", generic=workflow == "generic", output_dir=output_dir)
@@ -547,7 +548,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
             assert result["complete"], result
         assert agent.stage_manager.all_completed
         timings = [json.loads(line) for line in (workspace / output_dir / "logs/stages.jsonl").read_text().splitlines()]
-        assert [item["phase"] for item in timings] == ["evidence", "draft", "review", "final"]
+        assert [item["phase"] for item in timings] == ["evidence", "model", "draft", "review", "final"]
         assert all(item["elapsed_seconds"] >= 0 and item["completed_at"] >= item["started_at"] for item in timings)
         for path in artifact_paths(workspace, "Sbuffer", output_dir):
             assert path.is_file()
@@ -581,7 +582,7 @@ def test_partial_finalization_enforces_the_final_stage_contract(command, workspa
     monkeypatch.setenv("RTL2SPEC_TEST_RC", "7")
     assert command._run("evidence", "Sbuffer")["ok"]
     draft(workspace)
-    design, report = artifact_paths(workspace, "Sbuffer")
+    design, _, report = artifact_paths(workspace, "Sbuffer")
     if open_state is not None:
         text = design.read_text()
         row = contract_rows(text)["open"][0]
@@ -632,13 +633,14 @@ def test_elaborated_port_parser(text, valid):
 
 def test_markdown_fences_are_checked_without_fixed_layout():
     """Alternative Markdown fence delimiters work; unfinished blocks fail."""
-    from rtl2spec.documents import mermaid_sources
+    from rtl2spec.documents import markdown_tokens
 
-    assert mermaid_sources("~~~mermaid\nflowchart LR\n A --> B\n~~~\n") == [
+    tokens = markdown_tokens("~~~mermaid\nflowchart LR\n A --> B\n~~~\n")
+    assert [token.content for token in tokens if token.type == 'fence' and token.info == 'mermaid'] == [
         "flowchart LR\n A --> B\n"
     ]
     with pytest.raises(ValueError, match="unclosed"):
-        mermaid_sources("```mermaid\nflowchart LR\n")
+        markdown_tokens("```mermaid\nflowchart LR\n")
 
 
 @pytest.mark.parametrize("config", ["DefaultConfig", "TestConfig"])
@@ -675,7 +677,7 @@ def test_cached_status_cannot_be_upgraded_by_editing_one_record(
     manifest = read_json(workspace / "outputs/evidence/manifest.json")
     assert manifest["generation_status"] == "partial"
     assert manifest["tool_versions"]["java"] != "fabricated"
-    assert (workspace / ".cache/compiler-calls").read_text() == "1"
+    assert (workspace / ".cache/compiler-calls").read_text() == ("2" if modified == 'receipt' else "1")
 
 
 @pytest.mark.parametrize("phase", ["draft", "final"])
@@ -685,11 +687,11 @@ def test_stage_gates_template_structure(artifacts, phase, defect):
     path = artifact_paths(artifacts, "Sbuffer")[0]
     text = path.read_text(encoding="utf-8")
     if defect == "heading":
-        text = text.replace("## 文档摘要", "## 自定义标题")
+        text = text.replace("## 术语与缩写", "## 自定义标题")
     else:
-        text = text.replace(
-            "| 参数 ID | 参数 / 派生常量 | 配置值 | 约束或裁剪 | 证据 |\n| --- | --- | --- | --- | --- |\n| `PARAM-01` | 数据宽度 | `8` | 声明常量，不是可覆盖参数 | `E-RTL-01` |", ""
-        )
+        start = text.index('| 中文术语 |')
+        text = text[:start] + text[text.index('\n\n', start):]
+    assert text != path.read_text(encoding="utf-8")
     path.write_text(text, encoding="utf-8")
     checker = RTL2SpecArtifactsChecker(
         "Sbuffer", phase=phase
@@ -698,4 +700,4 @@ def test_stage_gates_template_structure(artifacts, phase, defect):
         passed, result = checker.do_check(is_complete=complete)
         assert not passed, result
         assert result["artifact"].endswith("_design_document_zh.md")
-        assert "guide_doc/chip_design_document_template_zh.md" in result["next_action"]
+        assert "guide_doc/design_document_guide.md" in result["next_action"]

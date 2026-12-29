@@ -19,6 +19,27 @@ from rtl2spec.tools import RTL2SpecCommand
 from rtl2spec.validation import validate
 
 
+def test_delivered_field_names_are_indexed_in_dvspec(artifacts):
+    from dvspec import SPEC
+    from rtl2spec.evidence import ANALYSIS_MANIFEST_FIELDS, PORT_FIELDS
+    from rtl2spec.generic_evidence import GENERIC_MANIFEST_FIELDS
+    from rtl2spec.review import ACCEPTANCE_FIELDS, ASPECTS, FACT_ROLES
+
+    fields = set(ACCEPTANCE_FIELDS) | ANALYSIS_MANIFEST_FIELDS | GENERIC_MANIFEST_FIELDS
+    fields.update((*PORT_FIELDS, *ASPECTS, *FACT_ROLES, 'xiangshan_commit', 'defines', 'interface_definition'))
+    folder = artifacts / 'outputs'
+    record = json.loads((folder / 'validation.json').read_text())
+    checks = record['checks']
+    review = json.loads((folder / 'semantic_review.json').read_text())
+    behavior = review['behaviors'][0]
+    for section in (record, checks, checks['planning'], checks['extraction'], checks['source_review'],
+                    review, review['baseline'], behavior, behavior['facts'][0], behavior['facts'][0]['evidence'][0],
+                    behavior['checks']['verification_plan'], behavior['checks']['verification_plan']['bindings'][0]):
+        fields.update(section)
+    dictionary = (SPEC / 'Extensions/delivery.md').read_text()
+    assert not fields - set(re.findall(r'[a-z][a-z0-9_]*', dictionary))
+
+
 def check_offline_bundle(workspace, output, destination):
     """Verify all checksums, links and accepted bytes using only the extracted delivery."""
     with ZipFile(workspace / output / 'Sbuffer_ExpertReview.zip') as bundle:
@@ -34,6 +55,17 @@ def check_offline_bundle(workspace, output, destination):
     documents = {f'{output}/Sbuffer_design_document_zh.md', f'{output}/Sbuffer_verification_plan_zh.md'}
     assert {name for name in members if name.endswith('_zh.md')} == documents
     assert members == checked | {'SHA256SUMS'}
+    assert f'{output}/evidence/ports.md' not in members
+    assert f'{output}/evidence/ports.csv' in members
+    assert {'DVSpec/Extensions/delivery.md', 'DVSpec/Model/README.md', 'DVSpec/Model/schema.yaml',
+            'DVSpec/Traceability/README.md', 'DVSpec/Extensions/verification_bindings.json'} <= checked
+    for page in (destination / 'DVSpec').rglob('*.md'):
+        for target in re.findall(r'\]\(([^)]+)\)', page.read_text()):
+            relative, _, anchor = target.partition('#')
+            linked = page.parent / relative if relative else page
+            assert linked.is_file(), (page, target)
+            if anchor:
+                assert f'<a id="{anchor}"></a>' in linked.read_text(), (page, target)
     accepted = destination / output / 'validation.json'
     assert accepted.read_bytes() == (workspace / output / 'validation.json').read_bytes()
     for relative, expected in json.loads(accepted.read_bytes())['artifact_sha256'].items():

@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from . import documents
+from ._standard import design_navigation
 from .documents import ARTIFACT_TEXT, ID_RE, document_sections, markdown_rows, markdown_tokens, prose_text, port_locations
 from .evidence import XIANGSHAN_SCHEMA_VERSION, local_path
 from .generic_evidence import GENERIC_SCHEMA_VERSION
@@ -169,25 +170,19 @@ def check_reading_path(design, module, sections, tables, rows, template_tables, 
     if not appendix:
         return
     basis = next((item['line'] for item in sections if item['title'] == SECTIONS['basis']), appendix['line'])
-    index_end = next((item['line'] for item in sections if item['line'] > basis), basis)
-    introduction = '\n'.join(design.splitlines()[:index_end - 1])
+    index_end = next((item['line'] for item in sections if item['line'] > basis), len(design.splitlines()) + 1)
     links = set()
     index_links = set()
     anchors = {item['title']: '#' + re.sub(r'[^\w -]', '', item['title']).lower().replace(' ', '-') for item in sections}
-    for token in markdown_tokens(introduction):
-        if token.type != 'inline' or token.map is None:
-            continue
-        line = token.map[0] + 1
-        for child in token.children or []:
-            if child.type != 'link_open':
-                continue
-            link = unquote(child.attrGet('href'))
-            if link.startswith('#') and link not in anchors.values():
-                fail('APPENDIX_LINK', f'文内跳转 {link} 没有对应标题，请修正锚点或删去失效链接。', line)
-            if line < appendix['line']:
-                links.add(link)
-            elif line > basis:
-                index_links.add(link)
+    _, local_links, invalid = design_navigation(markdown_tokens(design))
+    for key in sorted(invalid):
+        line = next((number for target, number in local_links if key == target), 1)
+        fail('APPENDIX_LINK', f'文内锚点 #{key} 缺失或重复，请核对标题和显式锚点。', line)
+    for key, line in local_links:
+        if line < appendix['line']:
+            links.add('#' + key)
+        elif basis < line < index_end:
+            index_links.add('#' + key)
     index_link = '#证据索引'
     if index_link not in index_links:
         fail('APPENDIX_LINK', f'在附录“行为依据”加入 [证据索引]({index_link})。', basis)
@@ -208,6 +203,14 @@ def check_reading_path(design, module, sections, tables, rows, template_tables, 
             end = sections[index+1]['line'] if index+1 < len(sections) else appendix['line']
             local = [table for table in tables.get(title, []) if line < table['line'] < end]
             header = summaries.get(title)
+            if title.startswith('BEH-') and section['level'] == 4 and len(local) == 1:
+                example = local[0]
+                columns = example['header']
+                if (2 <= len(columns) <= 3 and '示例' in columns[0] and 1 <= len(example['rows']) <= 3
+                        and not any(re.search(r'端口|位宽|证据|来源位置|定义位置|地址|RTL', cell) for cell in columns)
+                        and all(len(cell) <= 40 and not bare_value(cell) for cell in columns)
+                        and all(len(cell) <= 40 for row in example['rows'] for cell in row['cells'])):
+                    header = columns
             if not header or len(local) != 1 or local[0]['header'] != header or not 1 <= len(local[0]['rows']) <= 8:
                 hint = f'可保留一张 1–8 行的短表：{" | ".join(header)}。' if header else ''
                 fail('BODY_TABLE', f'把“{title}”的明细表移到附录。{hint}', line)
@@ -444,12 +447,13 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
                 for path, start, end in cited for expected_path, at in locations[c[0]]):
             fail('PORT_LOCATION', f'{c[0]}: location does not include the current RTL declaration of {c[0]}', row['line'])
 
-    registered = {f'{output_dir}/evidence/{module}.sv', f'{output_dir}/evidence/ports.csv', f'{output_dir}/evidence/manifest.json'}
+    registered = {f'{output_dir}/evidence/{module}.sv', f'{output_dir}/evidence/{module}.preprocessed.sv',
+                  f'{output_dir}/evidence/ports.csv', f'{output_dir}/evidence/manifest.json'}
     registered.update(s['path'] for s in manifest['related_sources'])
     registered.update(f'{output_dir}/evidence/{name}' for name in analysis_evidence_files(manifest))
     if generic:
         registered.update(s['path'] for s in manifest['source_state']['files'])
-        registered.update({f'{output_dir}/evidence/{module}.preprocessed.sv', f'{output_dir}/evidence/source_map.json'})
+        registered.add(f'{output_dir}/evidence/source_map.json')
     source_cache = {}
     for target, text in pages:
         candidates = [(line, i) for i, line in enumerate(prose_text(text).splitlines(), 1)]

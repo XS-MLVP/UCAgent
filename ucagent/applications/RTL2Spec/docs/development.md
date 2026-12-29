@@ -11,7 +11,7 @@
 | Python 发行包 | `ucagent-rtl2spec` |
 | 插件 ID | `rtl2spec` |
 | Python 导入包 | `rtl2spec` |
-| 工作流 ID | `xiangshan-design-document`、`generic-design-document`，以及两者的 `-fmagent` 变体 |
+| 工作流 ID | `xiangshan-design-document`、`generic-design-document`、两者的 `-fmagent` 变体，以及 `xiangshan-fmagent-analysis` |
 
 ```text
 UCAgent/ucagent/applications/RTL2Spec/
@@ -42,6 +42,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 | `__init__.py`、`plugin.py` | 插件版本、能力和依赖声明，启动前检查输出目录 |
 | `tools.py` | 工具参数、工作区权限、子进程和超时管理 |
 | `launch.py` | 提供 CLI 和同步调用入口 `generate_documents()`，按 YAML 生成或复用文档，核对完成状态并返回交付目录 |
+| `specifications.py` | 选择并快照可选的初始资料，插入独立盘点阶段，核对 SRC、固定盘点结果并复查摘要 |
 | `fmagent_config.py`、`fmagent.py` | 保留来源定位、分层路径与 TOML 更新；独立 fetch/install/bind/status，运行阶段仅复用路径解析、环境隔离及本地就绪检查 |
 | `fmagent_workflow.py`、`fmagent_checker.py` | resolved cfg 严格任务选项，自动 run/reuse、进程组停止、不覆盖永久迁出、一次发现和集中 references；草稿初始化一次性原字节 spec 导出，不设置内容门禁 |
 | `checkers.py` | 阶段验收入口，调用 `validation.py` |
@@ -52,7 +53,9 @@ UCAgent/ucagent/applications/RTL2Spec/
 | `sv_frontend.py` | 通过 pyslang 解析/展开端口类型，从语法树提取受限赋值、条件与事件并比较 HDL token |
 | `review.py` | 逐行为复核契约、当前工件验收记录和失效检查 |
 | `documents.py` | Markdown 解析、Mermaid 围栏、模板结构和事实元数据 |
-| `_standard.py`、`delivery.py` | 定位内置 DVSpec 公共库，为生成的文档加上交付标记，校验并导出同一份文档快照 |
+| `_standard.py`、`delivery.py` | 定位 DVSpec 公共库，校验并导出同一份文档快照及其附件 |
+| `revision_task.py` | [高层修订入口](integration.md#revise)：创建独立任务，固定提案和证据，按已有工作流重新验收，支持当场或延后批准 |
+| `revisions.py` | [分步修订接口](integration.md#manual-revision)：准备草稿、复核验收结果和影响范围、发布到新目录 |
 | `model_workflow.py`、`knowledge_mapping.py` | 将采证结果填入模型，按实际驱动和端口实例化候选，发布前回查证据 |
 | `contracts.py` | 规范字段、跨表追溯、源位置与签核声明的确定性检查 |
 | `validation.py` | 组合产物检查并返回诊断 |
@@ -60,7 +63,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 
 ## 修改约定
 
-- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.0.0,<2.4.5`。本分支工作流通过 `multi.sub.roles.worker` 授权 `RTL2SpecCommand`，UCAgent 2.4.5 不再接受该字段。提升上限前须实测工作流启动和工具授权，不能只检查插件发现。
+- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.6.0,<4.0.0`。测试工作流时须核对 `multi.sub` 的配置结构和工具授权；`--validate-plugin` 通过只说明插件能被加载，不代表工作流可启动。
 - 格式或行为变化时，同步工作流、guide_doc、模板、Checker 和相关测试；阶段所需规范文件列入 `reference_files`。修改资源后用新工作区验证。
 - [设计和计划模板](../README.md#查看生成结果)在 DVSpec 中维护。[写作指南](../src/rtl2spec/guide_doc/design_document_guide.md)说明如何用实际证据填写设计正文。验证计划和索引从 [DVSpec 模型](../src/rtl2spec/guide_doc/verification_model.md)生成，不直接编辑。
 - `tests/fixtures/Sbuffer_design_document_zh.md` 用于检查图文结构，测试从捕获的 RTL 构建模型并生成配套计划。[DVSpec 示例](reference.md#dvspec)展示离线模型预览；仅在独立工作区用 `python -m rtl2spec.model_workflow render <workspace> generic GenericBlock Generic --preview` 额外输出简版设计，主流程保留 AI 编写的设计正文。
@@ -96,6 +99,7 @@ git diff --check
 | 复核与验收 | `test_review_acceptance.py`、`test_incremental_review.py`：两种事实状态的引用关联、七类 checks、依赖失效、答案保留、并发修改与工件变更检测 |
 | 阶段和工作区 | `test_runtime.py`、`test_generic_workflow.py`、`test_output_lifecycle.py`、`test_ucagent_plugin.py`：两套工作流、Skill 开关、独立输出、损坏 manifest/越界软链接的诊断及修复后重试 |
 | 文件配置启动 | `test_launch.py`：两套模板、真实 CLI 和配置加载、相对路径、无覆盖导出、默认配置启动及非法输入拒绝 |
+| 初始规格 | `test_initial_specifications.py`：任意格式文本、空白与不可提取输入、阶段顺序、来源锁定、冲突引用、专家包和修订 |
 | FM-Agent 管理 | `test_fmagent_config.py`、`test_fmagent.py`、`test_install_script.py`、`test_launch_fmagent.py`：分层配对、TOML 保留、本地 Git、原生调用桩、skip 编排、init隔离和exec选路 |
 | 自动规格准备 | `test_fmagent_workflow.py`、`test_fmagent_checker.py`：原生CLI桩、真实进程组取消、永久迁出、路径/权限/部分失败、真实blank VerifyAgent阶段与ReadTextFile gate、证据后导出和零/空spec |
 | 文档交付 | `test_delivery.py`：`run` / `reuse` 分支、调用方读取模型、完成与验收记录、插图及导出冲突 |
@@ -122,7 +126,7 @@ python -I -m pytest -q --import-mode=append -o pythonpath=''
 
 默认构建先生成 sdist，再从 sdist 构建 wheel。wheel 包含代码、脚本、工作流、启动配置模板及 guide_doc，并注册 `rtl2spec` 命令；sdist 还包含清单、`docs/`、示例和测试。构建 sdist 时从同仓 DVSpec 插件复制标准到 `standards/DVSpec/`，便于离线查阅和测试。只在 DVSpec 插件中维护规范原文。恢复源码开发时重新执行可编辑安装。
 
-应用 wheel 不包含 DVSpec 的实现。请在同一仓库根目录用 `python -m build --wheel` 构建配套核心。验证独立安装时，在仓库外的新虚拟环境按 [pip 安装说明](../README.md#从-pip-安装与使用)安装两个 wheel。清除 `PYTHONPATH`，运行 `ucagent --validate-plugin rtl2spec`、`rtl2spec --init generic` 和 `rtl2spec fmagent status`，确认工作流和配置模板可加载、绑定路径指向用户目录。未安装 FM-Agent 时，`status` 返回 1 是预期结果。
+应用 wheel 和当前仓库的核心 wheel 都不包含 DVSpec 实现。构建测试可使用可编辑安装的源码核心；验证独立安装则必须另有能提供 `dvspec` 的发行环境。在仓库外清除 `PYTHONPATH`，先运行 `ucagent --validate-plugin dvspec`，再运行 `ucagent --validate-plugin rtl2spec`、`rtl2spec --init generic` 和 `rtl2spec fmagent status`。未安装 FM-Agent 时，`status` 返回 1 是预期结果。
 
 检查应用 wheel 中的 `sv_frontend.py`、`assets/artifact_templates.json`、质量报告模板、Skill、运行指南和工作流均可加载。普通本地目录安装通过 `direct_url.json` 定位源码；独立安装的配置位置见 [FM-Agent 管理](reference.md#fm-agent-管理)。
 

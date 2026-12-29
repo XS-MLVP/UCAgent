@@ -3,6 +3,8 @@
 
 将 Verilog/SystemVerilog 输入放在 `inputs/{DUT}/`。不要求香山、Scala、Chisel 或外部 HDL 构建工具。所有输入文件保持只读；`{OUT}` 是本次输出目录。
 
+有 `initial-spec/index.json` 时，按 `guide_doc/initial_specifications.md` 先盘点初始资料。文字快照已单独登记，不要再用 `generic_related_sources` 重复登记原件或快照。
+
 ## 配置输入
 
 简单输入可不提供配置文件：工具寻找唯一声明 DUT 的文件，以该文件和它的相对 include 作为编译输入。目录中的其他文件虽然也会记入输入基线，并不会自动加入编译。如果需要独立源文件（例如 package 或子模块）、指定顶层候选、include 搜索目录、外部宏或参数覆盖，提供 `inputs/{DUT}/rtl2spec.json`，填写以下四个字段。配置名只是标签，实际配置以此文件及源码为准。

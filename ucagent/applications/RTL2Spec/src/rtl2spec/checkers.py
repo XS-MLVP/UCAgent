@@ -84,8 +84,7 @@ class RTL2SpecArtifactsChecker(TimedChecker):
                     if not isinstance(records.get("related_sources"), list):
                         raise ValueError("manifest related_sources must be a list")
                     files.append(f"{self.output_dir}/evidence/{self.module}.sv")
-                    if "source_baseline" in records or self.evidence_schema == XIANGSHAN_SCHEMA_VERSION:
-                        files.append(f"{self.output_dir}/evidence/{self.module}.preprocessed.sv")
+                    files.append(f"{self.output_dir}/evidence/{self.module}.preprocessed.sv")
                     if self.evidence_schema == XIANGSHAN_SCHEMA_VERSION:
                         for record in records.get("modules", [])[1:]:
                             if not isinstance(record, dict) or not isinstance(record.get("rtl_name"), str):

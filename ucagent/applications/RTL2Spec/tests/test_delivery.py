@@ -9,7 +9,9 @@ import yaml
 from conftest import DVSPEC_MODEL
 from dvspec.model_yaml import dump_model, load_yaml_record
 from dvspec.verification_model import parse_model
-from rtl2spec.delivery import delivery_files, render_delivery
+from dvspec.model_views import render_views, seal_document
+from rtl2spec.delivery import delivery_files
+from rtl2spec.documents import model_navigation
 from rtl2spec.launch import generate_documents, main
 
 
@@ -21,12 +23,14 @@ def documents(root, module="Block", specs=True, config="Configured"):
     raw = dump_model(data)
     model = parse_model(raw)
     (root / f'{module}_model.yaml').write_text(raw)
-    views = render_delivery(model, raw)
+    views = render_views(model, raw, preview=False)
     for filename, content in views.items():
         (root / filename).write_text(content)
     headings = '\n\n'.join(f'#### {name}：测试行为' for name in model.behaviors)
     body = f'\n# 功能说明\n\n## 组件\n\n### 功能和特性描述\n\n转发\n\n### 接口和数据流\n\n{headings}\n\n# 接口描述、时钟与复位\n'
-    (root / f'{module}_design_document_zh.md').write_bytes(body.replace('\n', '\r\n').encode())
+    body = f'**{module} 设计文档**\n\n# 概览\n' + body + '\n## 接口分组\n\n'
+    design = model_navigation(body, model).replace('\n', '\r\n')
+    (root / f'{module}_design_document_zh.md').write_bytes(seal_document(design, module, raw).encode())
     if specs:
         (root / "specs/nested").mkdir(parents=True)
         (root / "specs/nested/Child_spec.md").write_bytes(b"spec\r\n\x00")
@@ -107,7 +111,7 @@ def test_handoff_rejects_inconsistent_model_delivery(tmp_path, failure):
     elif failure == 'receipt':
         (source / 'validation.json').write_text(json.dumps({'module': 'Block', 'config': 'Configured', 'checks': None}))
     else:
-        with pytest.raises(ValueError, match='配置'):
+        with pytest.raises(ValueError, match='config'):
             delivery_files(source, 'Block', 'OtherConfig')
         return
     with pytest.raises(ValueError):
@@ -227,7 +231,7 @@ def document_process(monkeypatch, workspace, *, status=0, failure=None):
     monkeypatch.setattr("rtl2spec.launch.os.execv", lambda *args: pytest.fail("must return to caller"))
     monkeypatch.setattr(
         "rtl2spec.launch.generation_command",
-        lambda config_file, *, prepare: (
+        lambda config_file, *, prepare, specifications=None: (
             workspace,
             "rtl2spec:xiangshan-design-document-fmagent",
             ["ucagent", str(workspace), "Sbuffer", "--application",

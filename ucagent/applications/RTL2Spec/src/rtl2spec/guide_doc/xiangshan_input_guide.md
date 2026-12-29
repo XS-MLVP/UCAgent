@@ -1,7 +1,7 @@
 
 # 香山输入与证据
 
-工作区提供干净的 `third_party/XiangShan` Git checkout 及递归子模块。DUT 使用准确的 Chisel class 名，配置使用实际配置 class；可选 `inputs/{DUT}/` 中的 spec 仅表达待核对的设计意图。
+工作区提供干净的 `third_party/XiangShan` Git checkout 及递归子模块。DUT 使用准确的 Chisel class 名，配置使用实际配置 class。有 `initial-spec/index.json` 时，先按 `guide_doc/initial_specifications.md` 盘点原意；核对适用版本后再和当前实现比较。
 
 ## 先辨认微架构和资料版本
 
@@ -39,7 +39,7 @@
 
 1. 先用 ReadTextFile 读取本阶段 reference_files。确认 `{OUT}` 无旧产物；已有结果按用户授权清理或另选输出目录。
 2. 运行 `RTL2SpecCommand(action="evidence", module="Sbuffer", config="DefaultConfig")`，替换为本次模块和配置。此操作包含构建条件预检；需要单独诊断输入或环境时使用 `action="preflight"`。
-3. 读取 `{OUT}/evidence/manifest.json`、`ports.csv` 和 `{DUT}.sv`，确认 commit、配置、生成状态与当前输入一致。
+3. 读取 `{OUT}/evidence/manifest.json`、`ports.csv`、`{DUT}.sv` 和 `{DUT}.preprocessed.sv`，确认提交、配置、生成状态与当前输入一致。按定义了 `SYNTHESIS` 的预处理视图核对生效的端口和逻辑；原文件行号相同，不把仿真专用分支当成实现依据。
 4. 读取 DUT Scala 和支撑结论的相关模块。使用 `action="related_sources", related_modules=["RelatedClass"]` 登记确实参考的模块；没有参考的模块不登记。
 5. 运行 `action="ports"` 生成 `{OUT}/evidence/ports.md`；记录本阶段结果并 Complete。
 

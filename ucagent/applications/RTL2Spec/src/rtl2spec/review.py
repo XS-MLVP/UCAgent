@@ -12,6 +12,8 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ._standard import DESIGN_TEMPLATE, MODEL_VERSION, authored_body
+from . import specifications
 from .documents import (ARTIFACT_TEXT, MODEL_ANCHORS, artifact_paths, diagram_paths, document_sections, function_components,
                         template_version, markdown_tokens)
 from .evidence import XIANGSHAN_SCHEMA_VERSION, digest, local_path, output_root, read_json, receipt, validate_evidence
@@ -27,7 +29,25 @@ ASPECTS = (
 )
 ACCEPTANCE_START = "<!-- rtl2spec-acceptance:start -->"
 ACCEPTANCE_END = "<!-- rtl2spec-acceptance:end -->"
-REVIEW_SCHEMA_VERSION = 4
+REVIEW_SCHEMA_VERSION = 5
+FACT_ROLES = ('trigger', 'data', 'timing', 'cancellation', 'reset')
+ACCEPTANCE_FIELDS = {'schema_version', 'module', 'config', 'model_version', 'tool_sha256', 'workflow',
+                     'plugin_version', 'template_version', 'completed_at', 'checks', 'semantic_proof',
+                     'simulation', 'formal', 'coverage', 'artifact_sha256'}
+
+
+def check_fields(record, allowed, location):
+    if unexpected := record.keys() - allowed:
+        raise ValueError(f'{location}: 删除未定义或不适用字段 {sorted(unexpected)[:5]}，按交付字段表核对记录')
+
+
+def tool_snapshot() -> dict[str, str]:
+    """Fingerprint both packages' Python sources independently of checkout paths."""
+    result = {}
+    for name, folder in [('dvspec', DESIGN_TEMPLATE.parents[2]), ('rtl2spec', Path(__file__).parent)]:
+        entries = {path.name: digest(path) for path in sorted(folder.glob('*.py'))}
+        result[name] = hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
+    return result
 
 
 def write_record(path: Path, value: dict | str, *, expected_bytes: bytes | None,
@@ -85,7 +105,7 @@ def document_projection(text: str) -> list:
 
 def behavior_fingerprints(text: str, ids: list[str]) -> dict[str, str]:
     """Bind each BEH-* to its body, referenced behaviors/entities and shared context."""
-    text = MODEL_ANCHORS.sub('\n\n', text)
+    text = MODEL_ANCHORS.sub('\n\n', authored_body(text))
     lines = text.splitlines()
     shared = list(lines)
     sections = document_sections(text)
@@ -186,7 +206,7 @@ def validate_behavior_facts(root: Path, behaviors: list[dict], baseline: dict, t
             for aspect, ranges in check_ranges.get(behavior.get("id"), {}).items():
                 for path, start, end in ranges:
                     if not any(
-                        evidence_path == path
+                        (source_views or {}).get(evidence_path, evidence_path) == (source_views or {}).get(path, path)
                         and _ranges_overlap(start, end, evidence_start, evidence_end)
                         for evidence_path, evidence_start, evidence_end in evidence_ranges.get(behavior.get("id"), [])
                     ):
@@ -207,9 +227,15 @@ def validate_behavior_facts(root: Path, behaviors: list[dict], baseline: dict, t
             raise ValueError(f"{target}: {label}: provide asserted assignment facts or explain no_deterministic_fact")
         for index, fact in enumerate(facts):
             location = f"{target}: {label}[{index}]"
-            required = {"kind", "lhs", "rhs", "operator", "process", "event", "guards", "evidence"}
+            required = {"kind", "lhs", "rhs", "operator", "process", "event", "guards", "evidence", "supports"}
             if not isinstance(fact, dict) or set(fact) != required or fact["kind"] != "assignment":
-                raise ValueError(f"{location}: expected an assignment with lhs/rhs/operator/process/event/guards/evidence")
+                raise ValueError(f"{location}: expected an assignment with lhs/rhs/operator/process/event/guards/evidence/supports")
+            roles = fact['supports']
+            if (not isinstance(roles, list) or not roles or any(role not in FACT_ROLES for role in roles)
+                    or len(set(roles)) != len(roles)):
+                raise ValueError(f"{location}: supports 须列出不重复的局部证据用途：{', '.join(FACT_ROLES)}")
+            if 'timing' in roles and not fact['event']:
+                raise ValueError(f"{location}: timing 须给出实际采样事件；组合赋值不能证明采样时序")
             if (not isinstance(fact["operator"], str) or fact["operator"] not in {"=", "<="}
                     or not isinstance(fact["process"], str) or fact["process"] not in {"continuous", "always", "always_ff", "always_comb", "always_latch"}
                     or not isinstance(fact["lhs"], str) or not fact["lhs"].strip()
@@ -235,20 +261,21 @@ def validate_behavior_facts(root: Path, behaviors: list[dict], baseline: dict, t
             for item in evidence:
                 if not isinstance(item, dict) or not isinstance(item.get("path"), str) or item["path"] not in baseline["sources"]:
                     raise ValueError(f"{location}: cite captured RTL or a registered source")
+                check_fields(item, {'path', 'start_line', 'end_line'}, f'{location}/evidence')
                 path = item["path"]
                 if Path(path).suffix.lower() not in {".sv", ".v", ".vh", ".svh"}:
                     raise ValueError(f"{location}: facts require HDL evidence; cite the captured RTL view")
-                if path not in inventories:
-                    view = (source_views or {}).get(path, path)
+                view = (source_views or {}).get(path, path)
+                if view not in inventories:
                     text = local_path(root, view).read_text(encoding="utf-8")
                     try:
-                        inventories[path] = (text.splitlines(), [
+                        inventories[view] = (text.splitlines(), [
                             {**candidate, "projection": assignment_projection(candidate)}
                             for candidate in assignment_facts(text, (source_modules or {}).get(path, baseline['module']), analysis=analysis)
                         ])
                     except ValueError as exc:
                         raise ValueError(f"{location}: cannot extract assignment facts from {path}: {str(exc)[:2000]}") from exc
-                lines, candidates = inventories[path]
+                lines, candidates = inventories[view]
                 start, end = item.get("start_line"), item.get("end_line")
                 if type(start) is not int or type(end) is not int or not 1 <= start <= end <= len(lines) or end - start >= 100:
                     raise ValueError(f"{location}: cite 1 to 100 existing source lines")
@@ -271,10 +298,12 @@ def review_sources(root: Path, manifest: dict, output_dir: str) -> dict[str, str
     """Bind review evidence to the checked manifest, rejecting files changed after validation."""
     sources = {f"{output_dir}/evidence/{manifest['module']}.sv": manifest["rtl_sha256"]}
     sources.update((item["path"], item["sha256"]) for item in manifest["related_sources"])
+    sources.update(specifications.documents(root, manifest))
     if "source_baseline" in manifest:
         sources[manifest["rtl_source"]] = manifest["rtl_sha256"]
+    if manifest.get('schema_version') != XIANGSHAN_SCHEMA_VERSION:
         sources[f"{output_dir}/evidence/{manifest['module']}.preprocessed.sv"] = manifest["preprocessed_sha256"]
-    elif manifest.get('schema_version') == XIANGSHAN_SCHEMA_VERSION:
+    else:
         for record in manifest['modules']:
             sources[f'{output_dir}/evidence/{record["rtl_source"]}'] = record['rtl_sha256']
             sources[f'{output_dir}/evidence/{record["rtl_name"]}.preprocessed.sv'] = record['preprocessed_sha256']
@@ -288,7 +317,10 @@ def model_bindings(model):
     """Keep the target, scenario, check and its own bins together in every review."""
     bindings = {name: [] for name in model.behaviors}
     for target, row in model.obligations():
-        bindings[row.behavior_id].append({"target": target, **row.model_dump(exclude_defaults=True)})
+        requirements = model.effective_prerequisites(target, row)
+        bindings[row.behavior_id].append({"target": target, **row.model_dump(exclude_defaults=True),
+                                          "checked_ports": model.effective_checked_ports(row),
+                                          "prerequisites": requirements.model_dump() if requirements else None})
     return bindings
 
 
@@ -317,7 +349,7 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
     from .model_workflow import verified_model
 
     hashes = model_hashes(root, folder, module)
-    model, _, _, _ = verified_model(root, output_dir, manifest, ports)
+    model, _, _ = verified_model(root, output_dir, manifest, ports)
     bindings = model_bindings(model)
     if set(ids) != bindings.keys():
         raise ValueError(f'{design}: 核对模型与四级标题的 BEH 编号：{sorted(set(ids) ^ bindings.keys())[:10]}')
@@ -419,7 +451,7 @@ def prepare_review(root: Path, module: str, config: str, *, generic: bool = Fals
             **({'reset_observation': response['reset_observation']} if response else {})}
 
 
-def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *, ports: list[dict], model=None) -> None:
+def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *, ports: list[dict], model=None) -> dict:
     """Check review coverage, source locations and freshness without claiming semantic proof."""
     folder = output_root(root, output_dir)
     target = local_path(root, folder / "semantic_review.json")
@@ -434,11 +466,12 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
         receipt(root, baseline)
         baseline.pop('signature')
     check_states = analysis and 'state_fingerprint' in baseline
+    check_fields(value, {'schema_version', 'baseline', 'behaviors'} | ({'states'} if check_states else set()), target)
     ids = review_behavior_ids(design, design_text)
     if model is None:
         from .model_workflow import verified_model
 
-        model, _, _, _ = verified_model(root, output_dir, manifest, ports)
+        model, _, _ = verified_model(root, output_dir, manifest, ports)
     bindings = model_bindings(model)
     if set(ids) != bindings.keys():
         raise ValueError(f'{design}: 设计四级标题与模型 BEH 不一致，请修订后重新复核')
@@ -459,6 +492,10 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
             or sorted(b.get("id", "") for b in behaviors) != sorted(ids)):
         raise ValueError(f"{target}: behaviors must contain each current BEH-* exactly once")
     for behavior in behaviors:
+        fields = {'id', 'fingerprint', 'checks', 'fact_status', 'facts'}
+        if behavior.get('fact_status') == 'no_deterministic_fact':
+            fields.add('fact_reason')
+        check_fields(behavior, fields, f"{target}: {behavior['id']}")
         if behavior.get("fingerprint") != fingerprints.get(behavior.get("id")):
             raise ValueError(f"{target}: {behavior.get('id', '<unknown>')} is missing its current dependency fingerprint; run review")
         checks = behavior.get("checks")
@@ -506,16 +543,27 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
         }
     source_modules = {f'{output_dir}/evidence/{item["rtl_name"]}{suffix}': item['rtl_name']
                       for item in manifest['modules'] for suffix in ('.sv', '.preprocessed.sv')} if analysis else None
+    captured_modules = [item['rtl_name'] for item in manifest['modules']] if analysis else [module]
+    views = {f'{output_dir}/evidence/{name}.sv': f'{output_dir}/evidence/{name}.preprocessed.sv'
+             for name in captured_modules if 'source_baseline' not in manifest}
     validate_behavior_facts(root, behaviors, baseline, target, open_states, behavior_evidence, behavior_check_ranges,
-                            analysis=analysis, source_modules=source_modules)
+                            analysis=analysis, source_modules=source_modules, source_views=views)
     if check_states:
         validate_states(root, module, output_dir, baseline, design, design_text, target, value.get('states'), ports,
                         source_modules)
+    source_lines = {}
+    open_checks = []
     for behavior in behaviors:
         for aspect, check in behavior["checks"].items():
             location = f"{target}: {behavior['id']}/{aspect}"
-            if not isinstance(check, dict) or check.get("status") not in {"reviewed", "not_applicable", "open"}:
+            if not isinstance(check, dict) or check.get("status") not in ("reviewed", "not_applicable", "open"):
                 raise ValueError(f"{location}: review the source and use reviewed, not_applicable or open")
+            fields = {'status', 'conclusion', 'evidence'}
+            if aspect == 'verification_plan':
+                fields.add('bindings')
+            if check['status'] == 'open':
+                fields.add('open_id')
+            check_fields(check, fields, location)
             conclusion = check.get("conclusion")
             if not isinstance(conclusion, str) or not conclusion.strip() or re.search(r"\b(?:TODO|TBD)\b", conclusion):
                 raise ValueError(f"{location}: provide a concrete conclusion or an inapplicability reason")
@@ -523,24 +571,35 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
                 open_id = check.get("open_id", "")
                 if not isinstance(open_id, str) or open_states.get(open_id) not in {"Open", "Deferred"}:
                     raise ValueError(f"{location}: name an Open/Deferred OPEN-* item defined in the open-items table")
+                open_checks.append({"behavior": behavior["id"], "aspect": aspect, "issue": open_id})
             evidence = check.get("evidence")
             if not isinstance(evidence, list) or not evidence:
                 raise ValueError(f"{location}: cite at least one registered source path and line range")
             for item in evidence:
-                if not isinstance(item, dict) or item.get("path") not in baseline["sources"]:
+                if not isinstance(item, dict) or not isinstance(item.get('path'), str) or item['path'] not in baseline["sources"]:
                     raise ValueError(f"{location}: evidence path must be captured RTL or a registered related source")
+                check_fields(item, {'path', 'start_line', 'end_line'}, f'{location}/evidence')
                 start, end = item.get("start_line"), item.get("end_line")
-                lines = local_path(root, item["path"]).read_text(encoding="utf-8").splitlines()
+                view = views.get(item['path'], item['path'])
+                if view not in source_lines:
+                    source_lines[view] = local_path(root, view).read_text(encoding="utf-8").splitlines()
+                lines = source_lines[view]
                 if (type(start) is not int or type(end) is not int or not 1 <= start <= end <= len(lines)
                         or end - start >= 100 or not any(line.strip() for line in lines[start - 1:end])):
                     raise ValueError(f"{location}: invalid or empty source range; cite 1 to 100 existing lines")
             if aspect == "verification_plan":
-                if check.get("bindings") != bindings[behavior["id"]] or set(check) - {
-                    "status", "conclusion", "evidence", "bindings", "open_id"
-                }:
-                    raise ValueError(f"{location}: bindings 必须与当前模型的目标、场景、检查及分档完全一致；重新执行 review")
+                if check.get("bindings") != bindings[behavior["id"]]:
+                    raise ValueError(f"{location}: bindings 必须与当前模型的目标、场景、检查、分档、有效端口及前提完全一致；重新执行 review")
                 if not check["bindings"] and check["status"] == "reviewed":
                     raise ValueError(f"{location}: 尚无关联的验证目标，请说明不适用原因或登记 OPEN")
+    asserted = sum(behavior['fact_status'] == 'asserted' for behavior in behaviors)
+    facts = [fact for behavior in behaviors for fact in behavior['facts']]
+    return {
+        'behaviors': len(behaviors), 'asserted': asserted, 'no_deterministic_fact': len(behaviors) - asserted,
+        'local_assignments': len(facts),
+        'supports': {role: sum(role in fact['supports'] for fact in facts) for role in FACT_ROLES},
+        'open_count': len(open_checks), 'first_open': open_checks[:8],
+    }
 
 
 def acceptance_hashes(root: Path, module: str, output_dir: str) -> dict[str, str]:
@@ -549,7 +608,11 @@ def acceptance_hashes(root: Path, module: str, output_dir: str) -> dict[str, str
     paths = [*artifact_paths(root, module, output_dir), local_path(root, folder / "semantic_review.json")]
     paths.extend(folder / name for name in (f"{module}_model.yaml", f"{module}_trace.md"))
     paths.extend(path for path in diagram_paths(paths[0]) if path.is_file())
-    paths.extend(path for path in local_path(root, folder / "evidence").rglob("*") if path.is_file())
+    evidence = local_path(root, folder / 'evidence')
+    scaffold = evidence / 'ports.md'
+    if scaffold.is_symlink():
+        raise ValueError(f'Unsafe expert review path: {scaffold}')
+    paths.extend(path for path in evidence.rglob('*') if path != scaffold and path.is_file())
     return {str(path.relative_to(folder)): digest(local_path(root, path)) for path in sorted(paths)}
 
 
@@ -580,6 +643,14 @@ def finalize(root: Path, module: str, config: str, *, generic: bool = False,
              ARTIFACT_TEXT["acceptance_scope"], "",
              "| " + " | ".join(ARTIFACT_TEXT["acceptance_header"]) + " |", "| --- | --- | --- |"]
     block.extend("| " + " | ".join(row) + " |" for row in ARTIFACT_TEXT["acceptance_rows"])
+    planning, extraction, review = result['planning'], result['extraction'], result['source_review']
+    block += ["", "以下为本次分析和计划的范围，不是实测覆盖率。", "",
+              f"- 赋值提取：{extraction['assignment_count'] if extraction['assignment_count'] is not None else '未知'} 条；知识库匹配：{extraction['status']}。",
+              f"- 有局部赋值依据的行为：{review['asserted']}/{review['behaviors']}；复核中仍开放 {review['open_count']} 项。局部赋值不证明完整行为。",
+              f"- 仅有实现依据的行为：{planning['implementation_only']['count']}；未决问题：{planning['issues']['count']}。",
+              f"- 已声明比较的输出及双向端口：{planning['checked_outputs']}/{planning['in_scope_outputs']}；仅关联未决问题的端口：{planning['issue_only_ports']['count']}。",
+              f"- 有关联输出未直接比较的行为：{planning['unchecked_by_behavior']['count']}；有待核对通道的接口族：{result['unchecked_families']['count']}。",
+              f"- 实施前提待确认：{planning['unspecified_prerequisites']['count']} 个目标；需要内部观测：{planning['internal_observation']['count']}；需要联调：{planning['integration']['count']}。"]
     block.extend(["", ACCEPTANCE_END])
     updated = re.sub(re.escape(ACCEPTANCE_START) + r".*?" + re.escape(ACCEPTANCE_END), "", original.decode("utf-8"), flags=re.S).rstrip()
     published_report = updated + "\n\n" + "\n".join(block) + "\n"
@@ -594,11 +665,12 @@ def finalize(root: Path, module: str, config: str, *, generic: bool = False,
     expected = {**before, report_name: hashlib.sha256(published_report.encode("utf-8")).hexdigest()}
     check_artifacts()
     record = {
-        "schema_version": 1, "module": module, "config": config,
+        "schema_version": 2, "module": module, "config": config,
+        "model_version": MODEL_VERSION, "tool_sha256": tool_snapshot(),
         "workflow": ANALYSIS_WORKFLOW if analysis else "generic-design-document" if generic else "xiangshan-design-document",
         "plugin_version": __version__, "template_version": template_version(),
         "completed_at": datetime.now(timezone.utc).isoformat(),
-        "checks": result, "semantic_proof": "Unrun", "simulation": "Unrun", "formal": "Unrun",
+        "checks": result, "semantic_proof": "Unrun", "simulation": "Unrun", "formal": "Unrun", "coverage": "Unrun",
         "artifact_sha256": expected,
     }
     serialization = StringIO()
@@ -616,23 +688,31 @@ def finalize(root: Path, module: str, config: str, *, generic: bool = False,
     write_record(binding, bundle, expected_bytes=previous_binding, before_publish=check_publication)
     write_record(target, accepted, expected_bytes=previous_receipt, before_publish=check_artifacts)
     check_artifacts()
-    return {"ok": True, "phase": "final", "warnings": result["warnings"], "artifact": str(target.relative_to(root)),
+    return {**result, "artifact": str(target.relative_to(root)),
             "expert_review_zip": bundle["archive"], "expert_review_sha256": bundle["archive_sha256"]}
 
 
-def validate_acceptance(root: Path, module: str, config: str, output_dir: str) -> None:
+def validate_acceptance(root: Path, module: str, config: str, output_dir: str, *, expected_checks=None) -> None:
     """Match the completed document checks and artifact hashes to this task."""
     target = local_path(root, output_root(root, output_dir) / "validation.json")
     value = read_json(target)
     from . import __version__
 
-    if (value.get("schema_version"), value.get("module"), value.get("config")) != (1, module, config):
+    check_fields(value, ACCEPTANCE_FIELDS, target)
+    if missing := ACCEPTANCE_FIELDS - value.keys():
+        raise ValueError(f"{target}: missing {sorted(missing)}; run finalize")
+    if (value.get("schema_version"), value.get("module"), value.get("config")) != (2, module, config):
         raise ValueError(f"{target}: wrong acceptance identity; run finalize")
+    if value.get('model_version') != MODEL_VERSION or value.get('tool_sha256') != tool_snapshot():
+        raise ValueError(f"{target}: model version or tool source changed; review changes and run finalize")
     checks = value.get("checks")
     if (not isinstance(checks, dict) or checks.get("ok") is not True or checks.get("phase") != "final"
-            or any(value.get(field) != "Unrun" for field in ("semantic_proof", "simulation", "formal"))):
+            or any(value.get(field) != "Unrun" for field in ("semantic_proof", "simulation", "formal", "coverage"))):
         raise ValueError(f"{target}: expected successful final document checks only; run finalize")
+    if expected_checks is not None and checks != expected_checks:
+        raise ValueError(f"{target}: planning or source review summary differs from live evidence; run finalize")
     if value.get("plugin_version") != __version__ or value.get("template_version") != template_version():
         raise ValueError(f"{target}: acceptance uses a different plugin/template version; review changes and run finalize")
     if value.get("artifact_sha256") != acceptance_hashes(root, module, output_dir):
         raise ValueError(f"{target}: stale acceptance after artifact changes; review changes and run finalize")
+    specifications.verify_binding(root, read_json(local_path(root, target.parent / 'evidence/manifest.json')))

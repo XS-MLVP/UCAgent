@@ -120,6 +120,148 @@ def capture_generic(generic_command: RTL2SpecCommand, root: Path) -> None:
     assert record['workflow'] == 'generic-design-document'
 
 
+@pytest.mark.parametrize("decision", ["pending", "approve", "decline", "stale", "prose"])
+def test_revise_documents_uses_real_revision_stages(generic_workspace, generic_command, monkeypatch, decision):
+    """Run the managed task and every real checker, replacing only the model-backed worker."""
+    from shutil import copyfile
+
+    from dvspec.package import load_package
+    from dvspec.revision import Revision, validate_revision
+    from rtl2spec import launch, publish_revision, revise_documents
+    from rtl2spec.evidence import digest
+    from ucagent import VerifyAgent
+    from ucagent.core.plugins import LoadedPlugin
+    from ucagent.interfaces.cli.arguments import get_args
+
+    root = generic_workspace
+    monkeypatch.setenv("HOME", str(root.parent / "home"))
+    capture_generic(generic_command, root)
+    source = root / "outputs"
+    destination = root / "new-documents"
+    old = load_package(source, "GenericBlock", "Generic")
+    observation = root / "feedback.txt"
+    observation.write_text("Continuous assignment from io_data to io_result.")
+    changes = [dict(op="replace", path=["testpoints", "TP-DATA", "goal"], value="稳定后核对输出")]
+    request = Revision(base_sha256=old.sha256, producer="review-team", observation="Sampling is unclear",
+                       reason="Combinational data path", evidence=[dict(path=observation.name, sha256=digest(observation))],
+                       changes=[] if decision == "prose" else changes)
+
+    def worker(task, module, command):
+        args = get_args(command[4:])
+        assert args.applications == ["rtl2spec:generic-design-document"] and args.no_history
+        assert task.parent == root and module == "GenericBlock"
+        assert (task / "revision-input/feedback/feedback.txt").read_bytes() == observation.read_bytes()
+        assert not (task / "outputs").exists()
+        agent = VerifyAgent(workspace=str(task), dut_name=module, output=args.output, no_history=True,
+                            applications=args.applications, plugins=[LoadedPlugin(get_plugin(), "rtl2spec", "test")],
+                            no_embed_tools=True, cfg_override=[*args.override, {"common.agent.backend.key_name": "blank"},
+                            {"common.agent.langfuse.enable": False}, {"skill.use_skill": decision == "approve"}])
+        tool = next(tool for tool in agent.test_tools if tool.name == "RTL2SpecCommand")
+        manager = agent.stage_manager
+        assert "revision-input/request.yaml" in manager.stages[1].reference_files
+        assert "revision-input" in agent.cfg.un_write_dirs
+        assert "generic_model_render" in "".join(agent.cfg.stage[1].task)
+        assert "generic_model_init" not in "".join(agent.cfg.stage[1].task)
+
+        def execute(action, **options):
+            result = tool.invoke(dict(action="generic_" + action, module=module, config="Generic", **options))
+            assert result["ok"], result
+
+        for index, stage in enumerate(manager.stages):
+            if index == 0:
+                execute("evidence")
+                execute("related_sources", related_files=["helper.sv"])
+                execute("ports")
+            elif index == 1:
+                model = task / "outputs/GenericBlock_model.yaml"
+                proposed = model.read_text()
+                if decision == "prose":
+                    assert proposed == old.raw
+                else:
+                    assert "稳定后核对输出" in proposed
+                if decision == "pending":
+                    model.write_text(proposed.replace("稳定后核对输出", "另一个目标"))
+                    execute("model_render")
+                    passed, error = stage.checker[-1].do_check()
+                    assert not passed and error["error_code"] == "RTL2SPEC_REVISION_MISMATCH"
+                    model.write_text(proposed)
+                execute("model_render")
+            elif index == 2:
+                execute("scaffold")
+                if decision == "prose":
+                    design = task / "outputs/GenericBlock_design_document_zh.md"
+                    design.write_text(design.read_text().replace("上游提供数据", "上游提供稳定数据"))
+                report = "GenericBlock_document_quality_review.md"
+                copyfile(source / report, task / "outputs" / report)
+                execute("metadata")
+            elif index == 3:
+                complete_review(task, module, "Generic", generic=True)
+            else:
+                execute("finalize")
+            for name in stage.reference_files:
+                agent.tool_read_text.invoke({"path": name})
+            stage.meta_set_journal("Fixture reviewed the generic assignment")
+            stage.need_pass_llm_suggestion = False
+            result = manager.complete(30)
+            assert result.get("complete"), result
+
+    def approve(candidate):
+        assert candidate["delivery"]["status"] == "ready_for_review" and not destination.exists()
+        assert candidate["affected_testpoints"] == ["TP-DATA"]
+        if decision == "decline":
+            return None
+        if decision == "stale":
+            observation.write_text("Changed after approval")
+        candidate["review_sha256"] = "0" * 64
+        return "design-team", "Checked the revised sample time"
+
+    monkeypatch.setattr(launch, "_run_task", worker)
+    options = dict(source=source, request=request, workspace=root, destination=destination,
+                   approve=None if decision == "pending" else approve)
+    if decision == "stale":
+        with pytest.raises(ValueError, match="feedback evidence"):
+            revise_documents(**options)
+        assert not destination.exists()
+        return
+    result = revise_documents(**options)
+    assert load_package(source, "GenericBlock").sha256 == old.sha256
+    assert result["review_sha256"] != "0" * 64
+    assert result["task"]["generic"] and result["affected_testpoints"] == ["TP-DATA"]
+    if decision in {"approve", "prose"}:
+        assert result["delivery"]["status"] == "published"
+        current = load_package(destination, "GenericBlock", expected_sha256=result["package_sha256"])
+        assert validate_revision(old, current, destination).request == request
+        if decision == "prose":
+            assert current.raw == old.raw and "上游提供稳定数据" in current.design
+            assert result["impact"]["fallback_reasons"] == ["design_body"]
+            assert result["impact"]["scope"] == "all"
+    else:
+        assert not destination.exists() and result["delivery"]["status"] == "ready_for_review"
+    if decision == "pending":
+        approved = dict(source=source, destination=destination, request=request,
+                        reviewer="second-team", conclusion="Read the corrected plan and evidence")
+        with pytest.raises(ValueError, match="Stale review"):
+            publish_revision(review=dict(result, affected_testpoints=[]), **approved)
+        inputs = Path(result["task"]["workspace"]) / "revision-input"
+        for name in ("request.yaml", "original/GenericBlock_model.yaml", "feedback/feedback.txt"):
+            path = inputs / name
+            saved = path.read_bytes()
+            mode = path.stat().st_mode
+            path.chmod(mode | 0o200)
+            try:
+                path.write_bytes(saved + b"\n")
+                with pytest.raises(ValueError, match="changed (revision input|task feedback evidence)"):
+                    publish_revision(review=result, **approved)
+            finally:
+                path.write_bytes(saved)
+                path.chmod(mode)
+        assert not destination.exists()
+        published = publish_revision(review=json.loads(json.dumps(result)), **approved)
+        assert published["delivery"]["status"] == "published"
+        assert published["review_sha256"] == result["review_sha256"]
+        assert validate_revision(old, load_package(destination, module="GenericBlock"), destination).request == request
+
+
 def test_generic_workflow_is_registered() -> None:
     """Expose the generic workflow and its dedicated checker through the plugin."""
 
@@ -319,7 +461,9 @@ def test_generic_lint_accepts_arbitrary_port_names_mapped_in_appendix_a(
     complete_review(generic_workspace, "GenericBlock", "Generic", generic=True)
     result = generic_command._run("generic_lint", "GenericBlock", config="Generic")
     assert result["ok"], result
-    assert json.loads(result["stdout"])["warnings"] == []
+    checks = json.loads(result["stdout"])
+    assert checks["planning"]["related_ports"] == 4
+    assert checks["planning"]["unchecked_by_group"]["output.data"]["examples"] == ["data_o"]
 
 
 def test_generic_source_change_invalidates_existing_evidence(

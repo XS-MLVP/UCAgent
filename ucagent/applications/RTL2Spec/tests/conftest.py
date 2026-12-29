@@ -230,10 +230,10 @@ def fixture_model(root, module, output_dir='outputs', *, document=None):
             data['connections'][group] = description
     lines = (folder / f'evidence/{module}.sv').read_text().splitlines()
     data['sources']['SRC-RTL'].update(ranges=[[1, len(lines)]], basis='本测试顶层连续赋值及接口')
-    if options['analysis']:
+    if not options['generic']:
         view = result['scope']['rtl']
         assert view == f'{output_dir}/evidence/{module}.preprocessed.sv'
-        active = manifest['modules'][0]['preprocessed_sha256']
+        active = (manifest['modules'][0] if options['analysis'] else manifest)['preprocessed_sha256']
         if active != data['rtl_sha256']:
             data['sources']['SRC-ACTIVE'] = dict(kind='implementation', path=view, sha256=active,
                 ranges=[[1, len((root / view).read_text().splitlines())]], basis='当前编译条件下的活动赋值及连接')
@@ -243,7 +243,8 @@ def fixture_model(root, module, output_dir='outputs', *, document=None):
     for name in names:
         data['behaviors'][name] = dict(feature='FEAT-DATA', flow='从输入到输出', when='输入稳定',
             expect='输出与参考值一致', timing='组合稳定后', ports=list(data['ports']), sources=list(data['sources']),
-            checks={'compare': dict(sample='输出稳定后', observe='输出', compare='与输入计算出的参考值相同')})
+            checks={'compare': dict(sample='输出稳定后', observe='输出', compare='与输入计算出的参考值相同',
+                                    checked_ports=['io_result'] if module == 'ExampleBlock' else [])})
         data['scenario_reviews'].append(dict(behavior=name, scenario='SCN-STABLE', decision='required', basis='确认稳定输出值'))
     data['coverpoints']['CP-DATA'] = dict(sample='输入稳定', expression=next(iter(data['ports'])),
         behaviors=names, rationale='覆盖低电平', bins={'low': dict(label='低', match=dict(kind='value', value=0), at_least=1)})
@@ -334,7 +335,7 @@ def complete_review(root: Path, module: str = "Sbuffer", config: str = "DefaultC
             fact_status="asserted",
             facts=[
                 {
-                    "kind": "assignment",
+                    "kind": "assignment", "supports": ["data"],
                     "lhs": lhs,
                     "rhs": rhs,
                     "operator": "=",

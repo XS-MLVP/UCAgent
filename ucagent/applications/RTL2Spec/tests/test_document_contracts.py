@@ -275,6 +275,30 @@ def test_reader_contract_rejects_incomplete_navigation_or_basis(documents, origi
     assert any(issue.get('rule') == rule for issue in result['observed']), result
 
 
+@pytest.mark.parametrize('defect', ['none', 'duplicate', 'fake', 'long', 'inventory'])
+def test_behavior_example_and_stable_links(documents, defect):
+    design, _, _ = artifact_paths(documents, 'Sbuffer')
+    table = '| 输入示例 | 预期结果 |\n| --- | --- |\n| 低电平 | 输出为零 |\n'
+    if defect == 'long':
+        table += '| 高电平 | 输出为一 |\n' * 3
+    if defect == 'inventory':
+        table = table.replace('预期结果', '端口位宽')
+    link = '[查看转发](#BEH-FORWARD)'
+    if defect == 'duplicate':
+        link += '\n\n<a id="extra"></a><a id="extra"></a>'
+    if defect == 'fake':
+        link += '\n\n[缺失](#missing) `<a id="missing"></a>`'
+    text = design.read_text().replace('# 接口描述、时钟与复位', table + '\n# 接口描述、时钟与复位')
+    design.write_text(text.replace('# 附录', link + '\n\n# 附录'))
+    update_metadata(documents, 'Sbuffer', 'Generic', generic=True)
+    result = validate(documents, 'Sbuffer', 'Generic', 'draft', generic=True)
+    if defect == 'none':
+        assert result['ok'], result
+    else:
+        rule = 'APPENDIX_LINK' if defect in ('duplicate', 'fake') else 'BODY_TABLE'
+        assert any(issue.get('rule') == rule for issue in result['observed']), result
+
+
 @pytest.mark.parametrize('defect', ['unknown', 'empty', 'blank', 'extra', 'long', 'duplicate', 'wrong_section'])
 def test_summary_tables_are_bounded_and_use_declared_interfaces(documents, defect):
     """Keep inventories out of the body and distinguish top-level groups from internal endpoints."""

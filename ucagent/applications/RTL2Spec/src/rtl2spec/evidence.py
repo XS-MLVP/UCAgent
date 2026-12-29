@@ -41,7 +41,7 @@ def synthesis_view(text: str) -> bytes:
     """Select synthesis branches, retaining one output line per physical RTL line."""
     from .verilog import VerilogPreprocessor
 
-    view, _ = VerilogPreprocessor(defines=SYNTHESIS_DEFINES).process(text)
+    view, _ = VerilogPreprocessor(defines=SYNTHESIS_DEFINES, simple_functions=True).process(text)
     if len(view.splitlines()) != len(text.splitlines()):
         raise ValueError("synthesis preprocessing changed physical RTL line count")
     return view.encode("utf-8")
@@ -377,6 +377,7 @@ def validate_evidence(
 ) -> tuple[dict, list[dict]]:
     """Validate the source manifest and authenticate captured analysis data before use."""
     from .interface_definitions import verified_definition
+    from .specifications import verify_binding
 
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     manifest = read_json(local_path(root, folder / "manifest.json"))
@@ -390,8 +391,11 @@ def validate_evidence(
     fields = COMMON_MANIFEST_FIELDS | {'xiangshan_commit'}
     if schema == XIANGSHAN_SCHEMA_VERSION:
         fields.update(ANALYSIS_MANIFEST_FIELDS)
-    if manifest.keys() - {'interface_definition'} != fields:
+    else:
+        fields.update({'defines', 'preprocessed_sha256'})
+    if manifest.keys() - {'interface_definition', 'initial_specifications'} != fields:
         raise ValueError(f"{folder}/manifest.json: expected schema {schema} fields; regenerate evidence")
+    verify_binding(root, manifest)
     if manifest['rtl_source'] != f'{module}.sv' or manifest['ports_file'] != 'ports.csv':
         raise ValueError(f'{folder}/manifest.json: expected {module}.sv and ports.csv; regenerate evidence')
     if (manifest.get("module"), manifest.get("config")) != (module, config):
@@ -447,7 +451,12 @@ def validate_root_artifacts(root: Path, folder: Path, module: str, manifest: dic
         raise ValueError(
             f"{rtl}: actual RTL is missing or its hash changed; regenerate evidence"
         )
-    ports = parse_ports(rtl.read_text(encoding="utf-8"), module)
+    view_path = local_path(root, folder / f"{module}.preprocessed.sv")
+    view = synthesis_view(rtl.read_bytes().decode("utf-8"))
+    if (manifest['defines'] != SYNTHESIS_DEFINES or not view_path.is_file()
+            or view_path.read_bytes() != view or hashlib.sha256(view).hexdigest() != manifest['preprocessed_sha256']):
+        raise ValueError(f"{view_path}: SYNTHESIS preprocessing evidence changed; regenerate evidence")
+    ports = analysis_ports(view, module, view_path)
     if not ports:
         raise ValueError(f"{rtl}: no elaborated ports found")
     csv_path = local_path(root, folder / "ports.csv")
