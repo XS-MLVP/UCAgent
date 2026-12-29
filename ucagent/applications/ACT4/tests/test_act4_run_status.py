@@ -55,12 +55,14 @@ def test_launch_lock_and_last_formal_validation(tmp_path, monkeypatch):
         """Simulate a running child while retaining the real lock and official snapshots."""
         assert kwargs["pass_fds"] and read_status(workspace)["process"] == "running"
         assert read_status(workspace)['activity']['loop'] == 'unknown'
+        assert read_status(workspace)['attention_reason'] is None
         hook = GenerationActivity()
         assert hook.runtime_activity_sink(Config({}), workspace) is None
         task = Path(command[1])
         sink = hook.runtime_activity_sink(Config({'act4_run': {'workspace': str(task)}}), task)
         sink({'service': 'ready', 'loop': 'failed', 'reason': 'rate_limited', 'last_activity_at': 42, 'check': None})
         assert read_status(workspace)['activity']['reason'] == 'rate_limited'
+        assert read_status(workspace)['attention_reason'] == 'loop_failed'
         with pytest.raises(SystemExit):
             launch([str(source)])
         return 0
@@ -97,6 +99,42 @@ def test_launch_lock_and_last_formal_validation(tmp_path, monkeypatch):
     assert status["configs"]["rv32"]["gate_status"] == "failed" and status["configs"]["rv32"]["runner_pass_summaries"] is None
     (runtime / "act4-run.lock").unlink()
     assert read_status(workspace)["process"] == "unknown"
+
+
+@pytest.mark.parametrize('loop,check,completed,event_index,expected', [
+    ('succeeded', None, False, 8, 'validation_failed'),
+    ('succeeded', None, False, 7, 'loop_incomplete'),
+    ('cancelled', None, False, 8, 'loop_cancelled'),
+    ('succeeded', 'Check', False, 8, None),
+    ('failed', 'Complete', False, 8, None),
+    ('running', None, False, 8, None),
+    ('queued', None, False, 8, None),
+    ('succeeded', None, True, 8, None),
+])
+def test_attention_distinguishes_terminal_loop_from_completion(tmp_path, monkeypatch, loop, check, completed, event_index, expected):
+    """A live service does not imply model activity, and an old rejection is not a current failure."""
+    source = tmp_path / 'run.yaml'
+    source.write_text(yaml.safe_dump({'schema_version': 1, 'suite': 'I', 'workspace': 'run',
+                                      'workflow': 'unprivileged-suite-generation'}))
+
+    def active(command, **kwargs):
+        """Publish operational and formal state independently under the real launcher lock."""
+        task = Path(command[1])
+        runtime = task / '.ucagent'
+        info = {'stage_index': 8, 'all_completed': completed, 'stages_info': {'8': {'is_completed': completed}}}
+        (runtime / 'ucagent_info.json').write_text(json.dumps(info))
+        event = {'operation': 'Complete', 'stage_index': event_index, 'passed': False, 'diagnostic': {'error_code': 'assets'}}
+        (runtime / 'last_validation.json').write_text(json.dumps(event))
+        sink = GenerationActivity().runtime_activity_sink(Config({'act4_run': {'workspace': str(task)}}), task)
+        sink({'service': 'ready', 'loop': loop, 'check': check})
+        status = read_status(task)
+        assert status['attention_reason'] == expected and status['activity']['loop'] == loop
+        assert status['current_blocker'] == (event['diagnostic'] if event_index == 8 else None)
+        return 0
+
+    monkeypatch.setattr('ucagent_act4.run_config.subprocess.call', active)
+    assert launch([str(source)]) == 0
+    assert read_status(tmp_path / 'run')['attention_reason'] is None
 
 
 def test_status_rejects_escaping_workspace_state(tmp_path):

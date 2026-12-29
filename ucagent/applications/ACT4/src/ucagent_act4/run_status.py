@@ -50,10 +50,11 @@ def read_status(workspace: Path) -> dict:
     stage = stages.get(str(index), {})
     event_path = safe_path(runtime, "last_validation.json")
     event = json.loads(event_path.read_bytes()) if event_path.is_file() else None
+    current_failure = event and index is not None and event.get("stage_index") == index and event.get("passed") is False
     result = {"workspace": str(workspace), "suite": config["suite"], "process": process, "all_completed": info.get("all_completed", False),
               "completed": sum(item["is_completed"] for item in stages.values()), "total": len(stages),
               "stage": stage.get("task", {}).get("title"), "last_validation": event,
-              "current_blocker": (event.get("diagnostic") if event and event.get("stage_index") == index and not event.get("passed") else None),
+              "current_blocker": event.get("diagnostic") if current_failure else None, "attention_reason": None,
               "configs": {}}
     activity_file = safe_path(runtime, 'act4-activity.json')
     activity = json.loads(activity_file.read_bytes()) if activity_file.is_file() else {}
@@ -63,6 +64,12 @@ def read_status(workspace: Path) -> dict:
     activity['last_activity_at'] = max(activity.get('last_activity_at') or 0, (event or {}).get('time') or 0, info.get('time_end') or 0) or None
     result['activity'] = {'service': 'unknown', 'loop': 'unknown', 'check': None, 'last_activity_at': None,
                           'reason': None, 'operation_id': None, 'next_action': 'No live execution snapshot yet; inspect the task service.', **activity}
+    if process == 'running' and not result['all_completed'] and not activity.get('check'):
+        loop = activity.get('loop')
+        if loop in {'failed', 'cancelled'}:
+            result['attention_reason'] = f'loop_{loop}'
+        elif loop == 'succeeded' and activity.get('service') == 'ready' and stage.get('is_completed') is False:
+            result['attention_reason'] = 'validation_failed' if current_failure else 'loop_incomplete'
     reports = safe_path(workspace, f"{config['output']}/intermediate/{config['suite']}/reports")
     data = info.get("stage_data", {})
     review_dir = f"{config['output']}/intermediate/{config['suite']}/review"

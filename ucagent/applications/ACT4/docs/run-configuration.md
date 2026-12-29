@@ -65,6 +65,7 @@ act4-status output/act4-Sstc
 | --- | --- |
 | 服务在线是否代表模型在干活？ | 不代表。网页及 `activity` 分开显示 `service`、模型操作 `loop`、在途 `check`、最近操作或工具活动时间 `last_activity_at`（Unix 秒）及 `next_action`。检查在途时等待，不重复提交；模型失败且 `reason=rate_limited` 时先确认模型可用，在原实例提交一次 `loop`。缺少活动快照表示未知，不用静默时长判断故障，不自动重启。关闭网页监看不影响命令行状态。 |
 | 是否还在运行、到了哪一步？ | `process` 来自启动器锁，`unknown` 表示缺少锁记录。`completed` / `total` 是已完成阶段数和总数，`stage` 是当前阶段。若 `process` 为 `stopped`，用 `all_completed` 区分正常完成和中断。 |
+| 服务在线但队列不再推进？ | `attention_reason` 只提示仍在线、未完成且没有在途检查的任务。`loop_failed`、`loop_cancelled` 表示模型操作失败或取消；`loop=succeeded` 仅表示操作已结束，当前阶段未完成时，若本阶段最后一次正式检查失败则为 `validation_failed`，否则为 `loop_incomplete`。核对 `last_validation` 和日志再决定如何恢复。`null` 不代表通过。 |
 | 当前检查要求做什么？ | `last_validation` 读取 `.ucagent/last_validation.json` 中最近一次正式 `Check` 或 `Complete`；尚无记录（或所用核心不输出此文件）时为 `null`，不代表通过。`current_blocker` 仅显示与当前阶段匹配的失败诊断；详情查运行日志。 |
 | 为什么审查阶段编号一直没变？ | `review_audit` 和 `review_repair` 分批审查。出现 `review_progress` 时，`fresh` 为本阶段新审数，`reused` 为复用数，`remaining` 为待审数。比较相邻两次查询可看出批次进展。 |
 | 发现的问题修完了吗？ | `finding_outcome.fixed` 为已修复数量，`local_pending` 和 `external_pending` 列出待办 ID。取得终审记录前 `finding_outcome` 为 `null`。 |
