@@ -235,6 +235,11 @@ def _load_cached_ppa(workspace: Path, report_id: str) -> dict[str, Any]:
     return report
 
 
+def _accepted_snapshot_key(record: dict[str, Any]) -> str:
+    """The base is recorded once. An accepted candidate also has a pre-decision snapshot."""
+    return "snapshot" if record["kind"] == "base" else "accepted_snapshot"
+
+
 def _load_bound_ledger(
     workspace: Path, state: dict[str, Any], ledger_file: str
 ) -> dict[str, Any]:
@@ -248,7 +253,34 @@ def _load_bound_ledger(
         raise ValueError("private iteration state has no valid ledger_sha256")
     if sha256_file(ledger_path) != expected_hash:
         raise ValueError("optimization ledger differs from private workflow state")
-    return load_yaml(ledger_path)
+    ledger = load_yaml(ledger_path)
+    records = ledger.get("records")
+    if not isinstance(records, list) or not records:
+        raise ValueError("optimization ledger records are empty or invalid")
+    for number, row in enumerate(records):
+        if not isinstance(row, dict) or row.get("kind") != ("base" if number == 0 else "candidate"):
+            raise ValueError(f"invalid optimization ledger record at iteration {number}")
+        for field in ("iteration", "version"):
+            if type(row.get(field)) is not int or row[field] != number:
+                raise ValueError(f"optimization ledger {field} sequence is not contiguous")
+    index = state.get("best_iteration")
+    if (type(index) is not int or not 0 <= index < len(records)
+            or type(ledger.get("best_iteration")) is not int or ledger["best_iteration"] != index):
+        raise ValueError("invalid best_iteration in private state or optimization ledger")
+    best = records[index]
+    if best.get("accepted") is not True:
+        raise ValueError("best_iteration must identify an accepted record")
+    if ledger.get("best_report_id") != best.get("ppa_report_id"):
+        raise ValueError("optimization ledger best_report_id is stale")
+    expected = {
+        "best_snapshot": best.get(_accepted_snapshot_key(best)),
+        "best_report_id": best.get("ppa_report_id"),
+        "best_rtl_sha256": best.get("rtl_sha256"),
+    }
+    for field, value in expected.items():
+        if not isinstance(value, str) or not value or state.get(field) != value:
+            raise ValueError(f"private iteration state has invalid {field}")
+    return ledger
 
 
 def _resolved_workflow_ppa_config(
@@ -1641,10 +1673,6 @@ class PPAIterationChecker(Checker):
                 )
                 state["candidate_count"] = candidate_index
                 state["no_improvement_count"] = no_improvement_count
-                state["best_iteration"] = state.get("best_iteration", state.get("accepted_iteration", 0))
-                state["best_report_id"] = state.get("best_report_id", state.get("accepted_report_id"))
-                state["best_rtl_sha256"] = state.get("best_rtl_sha256", state.get("accepted_rtl_sha256"))
-                state["best_snapshot"] = state.get("best_snapshot", state.get("accepted_snapshot"))
                 state.setdefault("processed_hypothesis_sha256", []).append(
                     hypothesis_hash
                 )
@@ -2732,9 +2760,7 @@ class PPAIterationChecker(Checker):
         state["best_iteration"] = best_record["iteration"]
         state["best_report_id"] = best_record["ppa_report_id"]
         state["best_rtl_sha256"] = best_record["rtl_sha256"]
-        best_snapshot = best_record.get("accepted_snapshot") or best_record.get(
-            "snapshot"
-        )
+        best_snapshot = best_record.get(_accepted_snapshot_key(best_record))
         if not isinstance(best_snapshot, str):
             raise ValueError("selected best record has no immutable RTL snapshot")
         state["best_snapshot"] = best_snapshot

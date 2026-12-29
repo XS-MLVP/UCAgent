@@ -98,8 +98,8 @@
 2. `eval/applied_changes.json` 的逐文件记录必须保存 `backup.existed`、`backup.path`、`backup.sha256` 和 `backup.created_at`。
 3. 目标在部署前不存在时记录 `backup.existed=false`，不得伪造可以恢复的旧文件。
 4. 部署调用本身失败时，检查工具返回的替换和回滚结果。已完成部署之后，验证失败不会自动恢复此前版本。
-5. 禁止用普通文件工具直接修改历史文件或部署记录。版本恢复、删除由用户操作；恢复时被替换版本的备份和旧档存放在 `tmp/change_history/`。
-6. 保留 `tmp/inc_runs/` 与 `tmp/change_history/`。历史版本证据以部署时的 `approval_provenance` 和 `supersedes` 链为准，新部署仍须使用当前有效批准。
+5. 禁止用普通文件工具直接修改历史文件或部署记录。版本恢复、删除由用户操作；恢复时被替换版本的备份存放在 `tmp/inc_runs/<restore_id>/history/`。
+6. 保留 `tmp/inc_runs/`。历史版本证据以部署时的 `approval_provenance` 和 `supersedes` 链为准，新部署仍须使用当前有效批准。
 
 ## 修改授权与版本管理
 
@@ -139,7 +139,7 @@
 8. 部署成功只能标记 `fix_applied_pending_recheck`。
 9. 不得直接把原 finding 标记为 resolved。
 10. 完成后必须重新运行对应 tools、checkers、flow 或 env 评估确认问题是否真正修复。
-11. 静态审计仍能复现的每条 critical/high 问题须分别记录为 `status=open`，在 `requirement_refs` 中保留精确 `rule_id`，在证据中保留 `path` 和 `location`。只有本轮确实部署、该问题已不再复现且全量及专项检查均通过时，才标记 `fix_applied_pending_recheck`。
+11. 静态审计仍能复现的每条 critical/high 问题须分别记录为 `status=open`，在 `finding.rule_id` 中保留精确的审计规则编号，在同一条 `evidence` 中保留 `path` 和 `location`。只有本轮确实部署、该问题已不再复现且全量及专项检查均通过时，才标记 `fix_applied_pending_recheck`。
 12. `make check` 的 `returncode` 只有等于 `0` 才算通过。任何非零返回码、超时、
     命令工具错误或缺失返回码都必须使 `INC-REGRESSION`、`INC-RECHECK` 和整体增量
     验收失败；即使其余测试全部通过，也不得写成 `passed` 或 `passed_with_findings`。
@@ -204,10 +204,7 @@ Agent 绕过审批直接改动正式产物的运行期保护，不代表批准�
 `IncrementalChangeDeployer` 必须使用同目录临时文件和原子替换部署候选，不能直接
 打开只读目标覆写，也不能通过把 `workflow/` 加入普通 `write_dirs` 来解决权限错误。
 原子替换前仍须完成批准来源、逐文件授权、候选路径和语法预检，任何一项失败都不得
-改变目标。`make run_inc` 和 `make run_inc_cli` 必须在启动前清理上次异常退出遗留的
-只读位，并通过退出 trap 在正常结束、失败或 Ctrl-C 后恢复 `workflow/` 的用户写权限。
-若运行结束后文件仍为 `0444`，先确认是否绕过 Makefile 直接启动了 UCAgent，再检查
-退出 trap 是否执行；不得用放宽审批边界作为长期修复。
+改变目标。增量入口以已停止的构建任务为基线，创建同一管理根下的新编号任务。若部署失败，记录本次任务目录、目标路径和父目录权限，交给操作者排查。
 
 ## 常见问题：同一批准范围为什么可以连续覆盖
 

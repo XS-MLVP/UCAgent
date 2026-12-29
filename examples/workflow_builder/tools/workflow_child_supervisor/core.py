@@ -8,7 +8,6 @@ import os
 import re
 import shlex
 import shutil
-import stat
 import subprocess
 import sys
 import time
@@ -17,6 +16,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from ucagent import read_workspace_identity, runtime_progress_path, stop_task_execution
+
+from ..runtime_contract import TASK_DIRECTORY, completed_progress
 
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -92,22 +95,16 @@ def _validate_runtime_target(root: Path, target: str) -> None:
     except (OSError, yaml.YAMLError) as exc:
         raise ChildWorkflowError(f"cannot read generated runtime contract: {exc}") from exc
     contract = spec.get("runtime_contract", {}) if isinstance(spec, dict) else {}
-    required_input = contract.get("required_input")
-    if not isinstance(required_input, list) or not required_input:
-        raise ChildWorkflowError(".workflow/workflow_spec.yaml has no runtime_contract.required_input")
-    for index, item in enumerate(required_input):
-        if isinstance(item, dict):
-            relative = item.get("path")
-            kind = str(item.get("type", "")).lower()
-        else:
-            relative = item
-            kind = ""
-        if not isinstance(relative, str) or not relative:
-            raise ChildWorkflowError(f"runtime_contract.required_input[{index}] has no valid path")
+    from ..runtime_contract import required_inputs
+    try:
+        inputs = required_inputs(contract)
+    except ValueError as exc:
+        raise ChildWorkflowError(str(exc)) from exc
+    for relative, kind, _ in inputs:
         path = (input_dir / relative).resolve()
         if input_dir.resolve() not in path.parents:
             raise ChildWorkflowError(f"runtime input path escapes target directory: {relative}")
-        expected_directory = kind == "directory" or (not kind and not Path(relative).suffix)
+        expected_directory = kind == "directory"
         if expected_directory and not path.is_dir():
             raise ChildWorkflowError(f"runtime target is missing input/{target}/{relative}/")
         if not expected_directory and not path.is_file():
@@ -126,20 +123,44 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def _restore_writable(root: Path) -> None:
-    for path in [root, *root.rglob("*")]:
+def observed_progress(root: Path, observer: str, target: str | None = None) -> dict:
+    """Find one numbered YAML task by its invocation, never by mtime or newest ID."""
+    matches = []
+    if not observer:
+        return {}
+    for directory in root.iterdir():
+        if not TASK_DIRECTORY.match(directory.name) or directory.is_symlink() or not directory.is_dir():
+            continue
         try:
-            if not path.is_symlink():
-                path.chmod(path.stat().st_mode | stat.S_IWUSR)
-        except FileNotFoundError:
-            pass
+            identity = read_workspace_identity(directory)
+            if (not identity or identity.get("workflow") != "ucagent:yaml" or not identity.get("prepared")
+                    or (target is not None and identity["dut"] != target)):
+                continue
+            path = Path(runtime_progress_path(directory))
+            if path.is_symlink() or not path.resolve().is_relative_to(directory.resolve()):
+                continue
+            state = _load_json(path)
+        except (OSError, ValueError):
+            continue
+        if (state.get("generation") and state.get("client_id") and state.get("observer_id") == observer
+                and state.get("task_id") == identity["task_id"] and state.get("dut_name") == identity["dut"]):
+            matches.append(state)
+    if len(matches) > 1:
+        raise ChildWorkflowError("Multiple tasks reported the same observation ID")
+    return matches[0] if matches else {}
+
+
+def _observed_progress(root, metadata):
+    return observed_progress(root, metadata["run_id"], metadata["target"])
 
 
 def _status_payload(root: Path, metadata: dict[str, Any]) -> dict[str, Any]:
     session = str(metadata.get("session", ""))
     started_at = float(metadata.get("started_at_epoch", time.time()))
-    state_path = root / ".ucagent/ucagent_info.json"
-    state = _load_json(state_path) if state_path.is_file() and state_path.stat().st_mtime >= started_at - 1 else {}
+    state = _observed_progress(root, metadata)
+    result = Path(metadata["status_file"]).with_name("make.exit") if metadata.get("status_file") else None
+    exit_code = result.read_text().strip() if result and result.is_file() else None
+    automatic = metadata.get("make_target") in {"run", "run_inc"}
     stage_index = state.get("stage_index")
     stage_info = state.get("stages_info", {}).get(str(stage_index), {}) if isinstance(state.get("stages_info"), dict) else {}
     task = stage_info.get("task", {}) if isinstance(stage_info, dict) else {}
@@ -152,11 +173,14 @@ def _status_payload(root: Path, metadata: dict[str, Any]) -> dict[str, Any]:
     needs_stop = False
     if metadata.get("stopped_at"):
         status = "stopped"
-    elif state.get("all_completed") and session_exists:
-        status = "completed_active"
-        needs_stop = True
-    elif state.get("all_completed"):
-        status = "completed"
+    elif exit_code is not None and exit_code != "0":
+        status = "failed"
+    elif completed_progress(state):
+        if automatic and exit_code == "0":
+            status = "completed"
+        else:
+            status = "completed_active" if session_exists and not automatic else "pending_confirmation"
+        needs_stop = session_exists and (not automatic or exit_code is not None)
     elif session_exists and active_command:
         status = "running"
     elif session_exists and elapsed < 20:
@@ -183,7 +207,10 @@ def _status_payload(root: Path, metadata: dict[str, Any]) -> dict[str, Any]:
         "stage_completed": stage_info.get("is_completed") if isinstance(stage_info, dict) else None,
         "stage_check_pass": stage_info.get("check_pass") if isinstance(stage_info, dict) else None,
         "stage_fail_count": stage_info.get("fail_count") if isinstance(stage_info, dict) else None,
-        "all_completed": state.get("all_completed", False),
+        "all_completed": completed_progress(state),
+        "make_exit_code": exit_code,
+        "generation": state.get("generation"),
+        "task_id": state.get("task_id"),
         "terminal_log": metadata.get("terminal_log"),
         "status_file": metadata.get("status_file"),
         "windows": {"agent": "child UCAgent TUI", "status": "stage summary", "logs": "live terminal log"},
@@ -210,7 +237,8 @@ def load(path):
 
 while True:
     meta = load(META)
-    info = load(ROOT / ".ucagent/ucagent_info.json")
+    from examples.workflow_builder.tools.workflow_child_supervisor.core import _observed_progress
+    info = _observed_progress(ROOT, meta)
     index = info.get("stage_index")
     stage = info.get("stages_info", {{}}).get(str(index), {{}})
     task = stage.get("task", {{}})
@@ -276,7 +304,6 @@ def start_child_workflow(
     }
     _write_json(metadata_path, metadata)
     _write_status_watch(watcher, root, metadata_path)
-    _restore_writable(root)
 
     try:
         _tmux("new-session", "-d", "-s", session, "-c", str(root), "bash")
@@ -306,7 +333,9 @@ def start_child_workflow(
         )
         _tmux("select-window", "-t", f"{session}:agent")
 
-        command = f"make {make_target} TARGET={shlex.quote(target)} MCP_SERVER_PORT=-1"
+        result = shlex.quote(str(run_dir / "make.exit"))
+        command = (f"UCAGENT_OBSERVER_ID={run_id} make {make_target} TARGET={shlex.quote(target)} MCP_SERVER_PORT=-1"
+                   f"; echo $? > {result}.tmp && mv {result}.tmp {result}")
         _tmux("send-keys", "-t", f"{session}:agent", command, "C-m")
         if auto_loop and make_target in {"run_tui", "run_inc_tui"}:
             time.sleep(max(1, min(startup_wait_seconds, 15)))
@@ -364,19 +393,23 @@ def stop_child_workflow(workspace: Path, workflow_root: str, run_id: str) -> dic
     if Path(str(metadata.get("workflow_root", ""))).resolve() != root:
         raise ChildWorkflowError("run_id belongs to a different workflow_root")
     session = str(metadata["session"])
+    receipt = metadata_path.with_name("make.exit")
+    state = _observed_progress(root, metadata)
+    if not state:
+        raise ChildWorkflowError("Cannot confirm the child execution. Inspect its progress and retry.")
+    try:
+        stop_task_execution(root, state["task_id"], state["client_id"])
+    except (ValueError, RuntimeError, OSError) as error:
+        raise ChildWorkflowError(f"Cannot confirm child shutdown: {error}") from error
+    deadline = time.monotonic() + 30
+    while not receipt.is_file() and time.monotonic() < deadline:
+        time.sleep(.2)
+    if not receipt.is_file():
+        raise ChildWorkflowError("Make has not exited. Inspect the child terminal and retry.")
     if _session_exists(session):
-        _tmux("send-keys", "-t", f"{session}:agent", "C-c", check=False)
-        time.sleep(1)
-        _tmux("send-keys", "-t", f"{session}:agent", "q", "C-m", check=False)
-        time.sleep(2)
-        for _ in range(3):
-            if not _session_exists(session):
-                break
-            _tmux("kill-session", "-t", session, check=False)
-            time.sleep(0.5)
+        _tmux("kill-session", "-t", session)
     metadata["stopped_at"] = datetime.now().isoformat(timespec="seconds")
     _write_json(metadata_path, metadata)
-    _restore_writable(root)
     payload = _status_payload(root, metadata)
     _write_json(_run_dir(workspace, run_id) / "status.json", payload)
     return payload

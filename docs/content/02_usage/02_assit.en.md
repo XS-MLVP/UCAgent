@@ -122,7 +122,7 @@ unskip_stage 3
 tool_invoke GoToStage {"index":2}
 ```
 
-`skip_stage` and `unskip_stage` operate on later stages only. `GoToStage` can select a reached, unskipped stage; it does not revalidate old artifacts. See the [CLI options](./03_option.md) for `--skip`, `--unskip`, and `--force-stage-index` at startup.
+`skip_stage` and `unskip_stage` operate on later stages only. `GoToStage` can select a reached, unskipped stage; it does not revalidate old artifacts. See the [CLI options](./03_option.md) for `--skip`, `--unskip`, and `--from-stage` at startup.
 
 ## 6. Common Commands Table
 
@@ -137,12 +137,13 @@ tool_invoke GoToStage {"index":2}
 | `hmcheck_set` | Set human review | `hmcheck_set 2 true` |
 | `hmcheck_pass` / `hmcheck_fail` | Pass or reject human review | `hmcheck_pass Confirmed` |
 | `skip_stage` / `unskip_stage` | Skip or restore stage | `skip_stage 3` |
-| `loop` | Continue model loop | `loop` |
+| `loop [instruction]` | Start or continue the model loop | `loop Check boundary cases` |
+| `pause` | Request a pause at a safe boundary | `pause` |
 | `help` | View current version commands | `help` |
-| `quit` | Close the instance in Console; detach the view in TUI | `quit` |
-| `shutdown` | Explicitly close the entire instance | `shutdown` |
+| `q` | Leave the current task view | `q` |
+| `stop` | Explicitly close the entire instance | `stop` |
 
-In ordinary Console, `q/exit/quit` closes the instance. In TUI, these commands and Ctrl+Q only detach the view; tasks and services continue. `shutdown` explicitly closes the instance from either frontend.
+Enter `q`, `exit`, `quit` or press `Ctrl+Q` at the task root to return to Console. Enter `tui` to reopen it, `q` to disconnect, or `stop` to end the execution. See [runtime control](10_runtime_control.md).
 
 The parameter format for `tool_invoke` is:
 
@@ -166,12 +167,12 @@ tool_invoke RunToffee {"targets":["testbenches/adder/tests/test_adder.py::test_a
 
 The Dashboard, Task, and Agent pages of Master allow viewing logs, stage files, and Diffs, and batch setting HM, Skip, LFail, and LPass. Page operations are similar to local commands in function, but the entry point and permissions are determined by Master configuration; see [Web Master User Guide](./07_web_master.md) for details.
 
-Use `--web-terminal` when you need browser and local terminals at the same time. See the [interface and display options](./03_option.md#interface-and-display) for how it differs from `--web-console`.
+Use `--web-terminal` when you need browser and local terminals at the same time. See the [interface and display options](./03_option.md) for how it differs from `--ui web`.
 
 ## 8. Recovery Principles {#8-recovery-principles}
 
 Keep `.ucagent/`, your inputs, and workflow outputs. Make sure the old instance and any external client have stopped, then reuse the original workspace, target name, workflow, configuration, `--backend`, and `--output`.
 
-To inspect progress before resuming, launch with `--tui` or `--human`, omit `--loop` and `--no-history`, and verify that your configuration does not run startup commands automatically. (A headless single-mode run without interactive services starts model execution on its own.)
+To inspect progress first, use `--ui tui --no-loop` or `--ui console --no-loop` and check that `init_cmds` and `--icmd` contain no model commands. A direct task without an interface or service still requests one model turn when the loop is off.
 
 In the TUI or Console, run `task_status` and `current_tips` to verify the restored stage and remaining work, then enter `loop` or let the external client continue.

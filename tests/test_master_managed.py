@@ -9,8 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from ucagent.interfaces.server.api_master.server import MasterApiServer
-from ucagent.core.multi_agent.global_agent.contracts import WorkflowRunResult, StageReceipt, ArtifactReceipt
-from ucagent.core.multi_agent.global_agent.result import sha256_file
+from ucagent.core.task.contracts import WorkflowRunResult, StageReceipt, ArtifactReceipt
+from ucagent.core.task.result import sha256_file
 from ucagent.util.config import Config
 from ucagent.util.persistence import atomic_json
 from test_multi_launch import process_fixture
@@ -20,7 +20,7 @@ from test_multi_launch import process_fixture
 def managed(process_fixture):
     """Use a real declared plugin and preparation with no model or simulator requests."""
     workspace, plugin, config = process_fixture
-    cfg = Config({'launch': {'file_browser_roots': [], 'default_args': {'launch_mode': ['process']}}, 'master_api': {'max_task_count': 4}, 'cmd_api': {'port': 8765}, 'multi': {'global': {'policy': {'workspace_roots': []}}}}).freeze()
+    cfg = Config({'management': {'max_task_count': 4, 'workspace_roots': [], 'resources': {'sim': 1}, 'file_browser_roots': []}, 'services': {'cmd': {'port': 8765}}, 'deployment': {'launch_mode': ['process']}}).freeze()
     server = MasterApiServer(workspace=str(workspace), cfg=cfg, password="operator-test", access_key="report-test")
     request = {'workflow': 'multi-evidence:verify', 'applications': ['multi-evidence:verify'], 'application_sources': [str(plugin)], 'config': str(config), 'source_workspace': str(workspace), 'dut_name': 'DUT', 'instruction': 'Verify evidence', "agent_role": 'super', 'profile': {'super': {'agent': {'backend': {'key_name': 'fixture_multi'}}}, 'max_attempts': 3}, 'owner_session_id': 'default', 'request_id': 'request-000001', 'submission_key': 'submit-1', 'execution_policy': {'max_parallel_supers': 1, 'max_runs_per_request': 3, 'resources': {'sim': 1}}, 'resources': ['sim'], 'use_zip_workspace': False}
     yield server, request
@@ -39,7 +39,7 @@ def prepare(server, request):
     return task
 
 
-def complete(server, task):
+def complete(server, task, *, before_exit=None):
     """Report runtime evidence, then expose actual process exit and its final heartbeat."""
     target = Path(server._get_workspace(task["workspace_id"])["workspace_dir"]) / "out/result.txt"
     target.parent.mkdir(exist_ok=True)
@@ -50,11 +50,37 @@ def complete(server, task):
         artifacts=[ArtifactReceipt(path="out/result.txt", size=target.stat().st_size, sha256=sha256_file(target))])
     server._agents[task["client_id"]] = {"id": task["client_id"], "client_exit": True,
         "total_stage_count": 1, "is_mission_complete": True,
-        "task_list": {"task_list": {"stage_list": [{"index": 0, "is_completed": True}]}}}
+        "task_list": {"task_list": {"stage_list": [{"index": 0, "name": "evidence", "is_completed": True, "is_skipped": False}]}}}
+    if before_exit:
+        before_exit(target, server._agents[task["client_id"]])
     server._store_workflow_result(task["client_id"], result.model_dump())
     task.update(process_status="stopped", exit_code=0, finished_at=1)
     server._refresh_workflow_tasks()
     return target, result
+
+
+@pytest.mark.parametrize("method, attempts", [("GET", 3), ("POST", 1)])
+def test_proxy_handles_worker_disconnect_during_shutdown(managed, monkeypatch, method, attempts):
+    """A draining CMD endpoint is unavailable. Never replay a submitted command."""
+    import aiohttp
+
+    server, request = managed
+    task = prepare(server, request)
+    task.update(process_status="running", cmd_api={"status": "running"})
+    monkeypatch.setattr(server, "_task_cmd_target", lambda *_: ("http://127.0.0.1:1/api/events", ""))
+    calls = []
+
+    def disconnected(session, verb, url, **kwargs):
+        calls.append(verb)
+        raise aiohttp.ClientConnectionError("Cannot write to closing transport")
+
+    monkeypatch.setattr(aiohttp.ClientSession, "request", disconnected)
+    with TestClient(server._app) as client:
+        route = "events" if method == "GET" else "cmd"
+        response = client.request(method, f"/task/{task['task_id']}/cmd/api/{route}",
+                                  params={"expected_client_id": task["client_id"]}, auth=("", "operator-test"))
+        assert response.status_code == 502
+        assert calls == [method] * attempts
 
 
 def test_single_writer_sequence_and_restart(managed):
@@ -109,11 +135,15 @@ def test_corrupt_database_releases_writer_without_overwrite(managed):
         MasterApiServer(workspace=server.workspace, cfg=server.cfg)
     assert path.read_bytes() == b"broken"
     path.write_bytes(original)
-    from ucagent.runtime.task_store import TaskStore
-    server.store = TaskStore(server._db_dir)
-    server._load_db()
+    from ucagent.runtime.management import MasterManagement
+    recovered = MasterManagement(server.workspace, server.cfg)
+    try:
+        with pytest.raises(RuntimeError, match="active controller"):
+            MasterApiServer(workspace=server.workspace, cfg=server.cfg)
+    finally:
+        assert recovered.close()
     restored = MasterApiServer(workspace=server.workspace, cfg=server.cfg)
-    restored.stop()
+    assert restored.stop()[0]
 
 
 def test_prepare_once_and_keep_queue_record_visible(managed, monkeypatch):
@@ -153,7 +183,7 @@ def test_accepted_history_survives_workspace_changes_and_relaunch(managed, monke
         new["process_status"] = "starting"
         return new
     monkeypatch.setattr(server, "_launch_validated_task", launch)
-    new = server._run_relaunch({"task_id": task["task_id"], "expected_client_id": old_client,
+    new = server._run_relaunch({"force_stage_index": 0, "task_id": task["task_id"], "expected_client_id": old_client,
                                 "submission_key": "continue-1", "request_id": "request-000002"})
     assert new["task_id"] == task["task_id"] and new["workspace_id"] == old_workspace
     assert new["client_id"] != old_client
@@ -169,22 +199,28 @@ def test_accepted_history_survives_workspace_changes_and_relaunch(managed, monke
 def test_relaunch_stage_selection_is_explicit(managed, monkeypatch, rewind):
     """Old defaults and prior stage selections cannot silently reset resumed progress."""
     server, request = managed
-    server.cfg = Config({**server.cfg.as_dict(), "launch": {
-        "default_args": {"launch_mode": ["process"], "force_stage_index": 0}}}).freeze()
-    task = prepare(server, request)
+    server.cfg = Config({**server.cfg.as_dict(), 'deployment': {'launch_mode': ['process']}}).freeze()
+    task = prepare(server, dict(request, force_stage_index=0))
     complete(server, task)
     assert task["cli_args_structured"]["force_stage_index"] == 0
 
     def launch(req, ws, prepared):
         """Check the request after both relaunch and queue normalization."""
+        assert "retry_preparation" not in req
         assert req["force_stage_index"] == rewind
         return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
             "client_id": req["client_id"], "cli_args_structured": req})
 
     monkeypatch.setattr(server, "_launch_validated_task", launch)
-    body = {"task_id": task["task_id"], "submission_key": "resume-stage"}
+    body = {"task_id": task["task_id"], "submission_key": "resume-stage", "retry_preparation": False}
+    for invalid in (True, "false", 0):
+        with pytest.raises(ValueError, match="retry_preparation"):
+            server._run_relaunch({**body, "retry_preparation": invalid})
+    assert server._get_task(task["task_id"])["client_id"] == task["client_id"]
     if rewind is not None:
         body.update(force_stage_index=rewind, instruction="Revalidate the accepted stage")
+    else:
+        task.update(evidence_status="missing", task_outcome="cancelled", stages=[])
     new = server._run_relaunch(body)
     assert new["workspace_id"] == task["workspace_id"]
     assert new["client_id"] != task["client_id"]
@@ -225,6 +261,10 @@ def test_interrupted_preparation_preserves_partial_assets(managed):
         assert row["process_status"] == "failed" and "preserved" in row["error"]
         with pytest.raises(ValueError, match="retry_preparation"):
             restored._run_relaunch({"task_id": task["task_id"], "submission_key": "retry-1"})
+        for invalid in ({"retry_preparation": "false"}, {"retry_preparation": True, "launch_mdoe": "process"}):
+            with pytest.raises(ValueError, match="retry_preparation|launch_mdoe"):
+                restored._run_relaunch({"task_id": task["task_id"], "submission_key": "retry-1", **invalid})
+            assert (partial / "partial.txt").read_text() == "preserve me"
         retry = restored._run_relaunch({"task_id": task["task_id"], "submission_key": "retry-1", "retry_preparation": True})
         assert retry["workspace_id"] == task["workspace_id"] and retry["client_id"] != task["client_id"]
         backup = Path(server._db_dir) / "task_history" / task["task_id"] / task["client_id"] / "preparation/partial.txt"
@@ -252,7 +292,7 @@ def test_scoped_credentials_and_late_heartbeat_cannot_release_new_capacity(manag
         server._merge_task_agent_runtime_info(task, {"extra": {"runtime": {
             "execution": execution, "subs_drained": True, "reservation": "new-reservation"}}})
         assert task["execution_reserved"] is False
-        task["resolved_command"] = ["ucagent", "--master", "127.0.0.1:1", "child-test", "--override", "secret=value"]
+        task["resolved_command"] = ["ucagent", "run", "DUT", "--connect-master", "127.0.0.1:1", "--override", "secret=child-test"]
         response = client.get(f"/api/task/{task['task_id']}/command", auth=("", "operator-test"))
         assert "child-test" not in response.text and "secret=value" not in response.text
 
@@ -285,7 +325,7 @@ def test_request_budget_and_old_submission_keys_survive_relaunch(managed, monkey
         return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
             "client_id": req["client_id"], "cli_args_structured": req})
     monkeypatch.setattr(server, "_launch_validated_task", launch)
-    replacement = server._run_relaunch({"task_id": task["task_id"], "expected_client_id": old_client,
+    replacement = server._run_relaunch({"force_stage_index": 0, "task_id": task["task_id"], "expected_client_id": old_client,
                                        "submission_key": "continue-1"})
     assert server._run_task_launch(request) is replacement
     assert server._run_relaunch({"task_id": task["task_id"], "expected_client_id": old_client,
@@ -302,9 +342,9 @@ def test_paused_execution_releases_only_drained_capacity_across_sessions(managed
     task = prepare(server, request)
     task.update(process_status="running", execution=execution, subs_drained=False)
     other = {**request, "owner_session_id": "other-session", "submission_key": "other"}
-    assert not server._workflow_capacity(other)
+    assert not server.management.capacity(other)
     task["subs_drained"] = True
-    assert server._workflow_capacity(other)
+    assert server.management.capacity(other)
     rival = server._run_task_launch(other)
     rival.update(process_status="running", execution="running")
     with TestClient(server._app) as client:
@@ -337,7 +377,7 @@ def test_submission_key_rejects_changed_instruction(managed, monkeypatch, histor
             return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
                 "client_id": req["client_id"], "cli_args_structured": req})
         monkeypatch.setattr(server, "_launch_validated_task", launch)
-        server._run_relaunch({"task_id": task["task_id"], "submission_key": "later"})
+        server._run_relaunch({"force_stage_index": 0, "task_id": task["task_id"], "submission_key": "later"})
     with pytest.raises(ValueError, match="conflicts.*instruction"):
         server._run_task_launch({**request, "instruction": "Different requested work"})
     assert len(server._tasks) == 1
@@ -418,22 +458,37 @@ def test_workspace_output_root_cannot_escape_master(managed, tmp_path):
     assert not server._workspaces and not list(outside.iterdir())
 
 
+@pytest.mark.parametrize("setting, enabled", [(False, False), (True, True), (None, False)])
+def test_child_terminal_respects_explicit_choice(managed, monkeypatch, setting, enabled):
+    """Disabling the terminal must not allocate a port or enable it in the child."""
+    server, _ = managed
+    monkeypatch.setattr(server, "_start_task_process", lambda task, env: SimpleNamespace(pid=99999999, poll=lambda: None))
+    monkeypatch.setattr(server, "_build_ucagent_command", lambda *args: (["ucagent"], {}))
+    ws = reserve_workspace(server)
+    req = {"workspace_id": ws["workspace_id"], "launch_mode": "process", "web_terminal": setting}
+    prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT"}
+    task = server._launch_validated_task(req, ws, prepared)
+    assert task["terminal_api"]["enabled"] is enabled
+    assert bool(task["terminal_api"].get("port")) is enabled
+    assert task["cli_args_structured"]["service_requests"]["web_terminal"] is setting
+
+
 def test_pending_child_services_reserve_ports_before_binding(managed, monkeypatch):
     """Rapid Web/Multi launches cannot select ports already assigned to starting children."""
     server, _ = managed
     monkeypatch.setattr("ucagent.interfaces.server.api_master.server.find_available_port", lambda start_port, **kw: start_port)
-    monkeypatch.setattr("ucagent.interfaces.server.api_master.common.is_port_free", lambda *args: True)
+    monkeypatch.setattr("ucagent.util.functions.is_port_free", lambda *args: True)
     monkeypatch.setattr(server, "_start_task_process", lambda task, env: SimpleNamespace(pid=99999999, poll=lambda: None))
     monkeypatch.setattr(server, "_build_ucagent_command", lambda *args: (["ucagent"], {}))
     tasks = []
     for _ in range(2):
         ws = reserve_workspace(server)
         req = {"workspace_id": ws["workspace_id"], "launch_mode": "process", "web_console": True, "web_terminal": ""}
-        prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT", "main_verilog_path": ""}
+        prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT"}
         tasks.append(server._launch_validated_task(req, ws, prepared))
     assert [task["cmd_api"]["port"] for task in tasks] == [8765, 8766]
-    assert [task["web_console"]["port"] for task in tasks] == [8000, 8001]
-    assert [task["terminal_api"]["port"] for task in tasks] == [8818, 8819]
+    assert [task["web_console"]["port"] for task in tasks] == [8001, 8003]
+    assert [task["terminal_api"]["port"] for task in tasks] == [8000, 8002]
     assert all(task["process_status"] == "starting" for task in tasks)
     assert tasks[0]["cli_args_structured"]["service_requests"]["export_cmd_api"] is None
     ws = reserve_workspace(server)
@@ -459,7 +514,7 @@ def test_relaunch_reallocates_automatic_service_ports(managed, monkeypatch, cons
         return server._create_task_record({"task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
             "client_id": req["client_id"], "cli_args_structured": req})
     monkeypatch.setattr(server, "_launch_validated_task", launch)
-    next_task = server._run_relaunch({"task_id": task["task_id"], "expected_client_id": task["client_id"],
+    next_task = server._run_relaunch({"force_stage_index": 0, "task_id": task["task_id"], "expected_client_id": task["client_id"],
                                     "submission_key": "retry-ports", "request_id": "retry"})
     assert next_task["workspace_id"] == task["workspace_id"]
 
@@ -471,7 +526,7 @@ def test_relaunch_requires_saved_super_service_settings(managed):
     complete(server, task)
     del task["cli_args_structured"]["service_requests"]
     with pytest.raises(ValueError, match="Missing saved service settings"):
-        server._run_relaunch({"task_id": task["task_id"], "expected_client_id": task["client_id"]})
+        server._run_relaunch({"force_stage_index": 0, "task_id": task["task_id"], "expected_client_id": task["client_id"]})
     assert task["process_status"] == "stopped"
 
 
@@ -480,8 +535,11 @@ def test_catalog_config_sources_survive_master_queue_and_command(managed):
     from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
     server, request = managed
     config = Path(request["config"])
+    from ucagent.core.plugins import load_plugin
+    provider = load_plugin(request["application_sources"][0], check_dependencies=False)
+    (provider.plugin.root / "DUT.yaml").write_text("stage: {name: evidence, desc: evidence, task: [verify]}\n")
     with config.open("a") as stream:
-        stream.write('\nstage: ["$(ref: shared:{DUT}.yaml::stage)"]\n')
+        stream.write('\nstage: ["$(ref: multi-evidence:{DUT}.yaml::stage)"]\n')
     sources = {"installed": "installed", "local": str(config.parent / "provider/ucagent-plugin.toml")}
     request["env"] = {CONFIG_APPLICATION_SOURCES_ENV: json.dumps(sources)}
     task = prepare(server, request)
@@ -497,7 +555,7 @@ def test_catalog_config_sources_survive_master_queue_and_command(managed):
 
 def test_relaunch_fingerprint_matches_global_catalog_references(managed):
     """Both admission paths fingerprint the same resolved provider data and DUT context."""
-    from ucagent.core.multi_agent.global_agent.business import business_configuration_digest
+    from ucagent.core.task.business import business_configuration_digest
     from ucagent.core.plugins import load_plugin
     from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
     server, request = managed
@@ -505,13 +563,13 @@ def test_relaunch_fingerprint_matches_global_catalog_references(managed):
     fragment = provider.plugin.root / "values.yaml"
     fragment.write_text('label: "{DUT} original"\n')
     with Path(request["config"]).open("a") as stream:
-        stream.write('\nruntime_options:\n  extra_business_value: "$(ref: multi-evidence:values.yaml::label)"\n')
+        stream.write('\nevidence:\n  label: "$(ref: multi-evidence:values.yaml::label)"\n')
     request["env"] = {CONFIG_APPLICATION_SOURCES_ENV: json.dumps({"multi-evidence": request["application_sources"][0]})}
     from ucagent.runtime.workspace_preparation import resolve_task_workflow
     workflow = resolve_task_workflow(request)
     original = business_configuration_digest(
         request["config"], {}, request["source_workspace"], workflow.config_file,
-        dut_name=request["dut_name"], template_context_factory=workflow.template_context_factory,
+        agent_mode="multi", dut_name=request["dut_name"], template_context_factory=workflow.template_context_factory,
         config_applications=[provider], applications=request["applications"])
     assert server._workflow_configuration_digest(request, request["source_workspace"], request["config"], {}) == original
     fragment.write_text('label: "{DUT} changed"\n')
@@ -546,22 +604,119 @@ def test_master_rejects_changed_input_between_admission_and_dispatch(managed):
     assert server._get_workspace(task["workspace_id"])["workflow_preparation"]["status"] == "failed"
 
 
-def test_deleted_task_keeps_history_and_publishes_removal(managed):
-    """Web deletion preserves accepted executions and persists removal before acknowledgement."""
+def test_deleted_task_clears_history_and_publishes_removal(managed):
+    """Web deletion clears accepted executions and persists removal before acknowledgement."""
     server, request = managed
     task = prepare(server, request)
     complete(server, task)
     task_id = task["task_id"]
     with TestClient(server._app) as client:
         client.auth = ("", server.password)
-        assert client.delete(f"/api/task/{task_id}", params={"expected_client_id": task["client_id"]}).status_code == 200
+        params = {"expected_client_id": task["client_id"]}
+        assert client.delete(f"/api/task/{task_id}", params=params).status_code == 409
+        assert client.delete(f"/api/task/{task_id}", params={**params, "permanent": True}).status_code == 200
         assert client.get(f"/api/task/{task_id}").status_code == 404
         history = client.get(f"/api/task/{task_id}/history")
         assert history.status_code == 200
-        assert history.json()["history"][0]["evidence_status"] == "accepted"
-        status = client.get("/api/relaunch/status", params={"task_id": task_id}).json()["data"]
-        assert not status["can_relaunch"] and "Super task record was removed" in status["message"]
+        assert history.json()["history"] == []
+        assert not Path(task["workspace_dir"]).exists()
+        assert not (server.store.root / "task_history" / task_id).exists()
+        assert task_id not in server._workspaces and task["client_id"] not in server._agents
     assert server.store.db.connection.execute("SELECT 1 FROM records WHERE collection='tasks' AND key=?", (task_id,)).fetchone() is None
+
+
+def test_delete_task_pins_identity_and_waits_for_writers_and_consumers(managed, tmp_path):
+    """A stale command, a live writer, or a pending evidence handoff must preserve all files."""
+    from ucagent.runtime.task_contracts import StaleExecution
+    from ucagent.util.persistence import directory_scope
+
+    server, request = managed
+    task = prepare(server, request)
+    key, client = task["task_id"], task["client_id"]
+    delete = server.management.delete_task
+    root = Path(task["workspace_dir"])
+    with pytest.raises(StaleExecution):
+        delete(key, expected_client_id=client)
+    target, _ = complete(server, task)
+    with pytest.raises(StaleExecution, match="Execution changed"):
+        delete(key, expected_client_id="other")
+    with directory_scope(root):
+        with pytest.raises(RuntimeError, match="in use"):
+            delete(key, expected_client_id=client)
+    server._agents[client]["client_exit"] = False
+    with pytest.raises(StaleExecution, match="client|agent"):
+        delete(key, expected_client_id=client)
+    server._agents[client]["client_exit"] = True
+    consumer = server._run_task_launch(_consumer_request(tmp_path, request, task))
+    with pytest.raises(StaleExecution, match=consumer["task_id"]):
+        delete(key, expected_client_id=client)
+    assert target.read_text() == "evidence" and "deleting" not in task
+    server.management.cancel_task(consumer["task_id"], expected_client_id=consumer["client_id"])
+    delete(key, expected_client_id=client)
+    assert not root.exists()
+
+
+def test_delete_failure_is_retryable_and_never_follows_a_replacement(managed, monkeypatch):
+    """Reject resume and directory substitution between a partial failure and a retry."""
+    import shutil
+    from ucagent.runtime.task_contracts import StaleExecution
+
+    server, request = managed
+    task = prepare(server, request)
+    target, _ = complete(server, task)
+    key, client = task["task_id"], task["client_id"]
+    root = Path(task["workspace_dir"])
+    history = server.store.root / "task_history" / key
+    history.mkdir(parents=True, exist_ok=True)
+    original = shutil.rmtree
+
+    def fail_history(path, *args, **kwargs):
+        """Fail after deletion of the workspace but before clearing its history."""
+        if Path(path) == history:
+            raise PermissionError("history busy")
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as context:
+        context.setattr(shutil, "rmtree", fail_history)
+        with pytest.raises(PermissionError, match="history busy"):
+            server.management.delete_task(key, expected_client_id=client)
+    assert not target.exists() and history.is_dir()
+    public = server._task_public(server._tasks[key])
+    assert public["deleting"] is True and public["status"] == "deleting"
+    assert not server.management.relaunch_status(task_id=key)["can_relaunch"]
+    moved = history.with_name("original")
+    history.rename(moved)
+    history.mkdir()
+    with pytest.raises(StaleExecution, match="Directory changed"):
+        server.management.delete_task(key, expected_client_id=client)
+    history.rmdir()
+    moved.rename(history)
+    server.management.delete_task(key, expected_client_id=client)
+    assert key not in server._tasks and not history.exists()
+
+
+def test_delete_clears_exact_task_history_and_private_material(managed):
+    """A task-1 deletion includes child records across executions and leaves task-10 intact."""
+    server, request = managed
+    task = prepare(server, request)
+    complete(server, task)
+    key, client = task["task_id"], task["client_id"]
+    assert key == "task-1"
+    store = server.store
+    store.archive({**task, "client_id": "earlier"})
+    for owner in (key, "task-10"):
+        store.save_display({"task_id": owner, "client_id": client}, {
+            "task_id": owner, "client_id": client, "revision": 1, "final": True,
+            "mission": {"stages": []}, "children": [{"sub_id": "worker", "status": "completed"}]})
+    store.flush()
+    assert list((store.root / "private_launch").glob("*.json"))
+    task["subs_drained"] = False
+    server.management.delete_task(key, expected_client_id=client)
+    assert store.execution(key, "earlier") is None
+    assert not list((store.root / "private_launch").glob("*.json"))
+    for collection in (store.displays, store.display_children, store.subs):
+        assert all(not item.startswith("task-1/") for item in collection)
+        assert any(item.startswith("task-10/") for item in collection)
 
 
 def test_unavailable_workflow_stays_within_evidence_failure_boundary(managed, monkeypatch):
@@ -711,12 +866,14 @@ def test_super_process_capture_keeps_only_bounded_failure_diagnostics(managed, t
 def test_preparation_failure_logs_survive_without_logging_and_isolate_retries(managed, monkeypatch):
     """A prelaunch failure remains inspectable/downloadable by its exact execution identity."""
     import sys
-    from ucagent.interfaces.server.api_master import managed as managed_module
+    from ucagent.runtime.management import service as managed_module
     server, request = managed
     def fail(ctx):
         ctx.progress("Validating simulator interface")
         ctx.run_command([sys.executable, "-c", "print('specific build failure'); raise SystemExit(7)"])
-    monkeypatch.setattr(managed_module, "resolve_task_workflow", lambda req: SimpleNamespace(prepare_workspace=fail, inputs={}, outputs={}))
+    from dataclasses import replace
+    workflow = managed_module.resolve_task_workflow(request)
+    monkeypatch.setattr(managed_module, "resolve_task_workflow", lambda req: replace(workflow, prepare_workspace=fail))
     task = server._run_task_launch(request)
     server._dispatch_waiting_tasks()
     job = server._preparation_jobs[task["task_id"]]
@@ -771,13 +928,13 @@ def test_managed_automatic_services_bind_in_child(managed, monkeypatch):
     ws = reserve_workspace(server)
     req = {**request, "task_id": ws["task_id"], "workspace_id": ws["workspace_id"],
            "client_id": "auto-ports", "launch_mode": "process", "web_console": True, "web_terminal": ""}
-    prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT", "main_verilog_path": ""}
+    prepared = {"workspace_dir": ws["workspace_dir"], "dut_name": "DUT"}
     task = server._launch_validated_task(req, ws, prepared)
     for name in ("cmd_api", "terminal_api", "web_console"):
         assert task[name]["port"] == 0 and not task[name]["base_url_internal"]
     args = task["cli_args_structured"]
     assert args["export_cmd_api"].split()[0].endswith(":0")
-    assert args["web_console"].split()[0] == "127.0.0.1:-1"
+    assert args["web_console"].split()[0] == "127.0.0.1:0"
     assert args["web_terminal"].split()[0].endswith(":0")
 
 
@@ -785,9 +942,9 @@ def test_master_web_console_uses_one_loopback_address_and_keeps_explicit_auth():
     """The automatically reported port must identify one listener without losing its password."""
     from ucagent.interfaces.server.api_master.common import _resolve_web_console_spec
 
-    assert _resolve_web_console_spec("localhost:-1 test-only", bind_automatically=True) == (
+    assert _resolve_web_console_spec("localhost:0 test-only", bind_automatically=True) == (
         "127.0.0.1", 0, "test-only")
-    assert _resolve_web_console_spec("0.0.0.0:-1", bind_automatically=True) == ("0.0.0.0", 0, "")
+    assert _resolve_web_console_spec("0.0.0.0:0", bind_automatically=True) == ("0.0.0.0", 0, "")
     with pytest.raises(ValueError, match="Port must be an integer") as exc:
         _resolve_web_console_spec("localhost:invalid test-only", bind_automatically=True)
     assert "test-only" not in str(exc.value)
@@ -859,21 +1016,10 @@ def test_stop_still_terminates_when_rejected_or_explicitly_forced(managed, monke
     assert terminated == [force]
 
 
-@pytest.mark.parametrize("upstream", ["accepted", "unaccepted", "tampered", "missing_input"])
-def test_followup_workflow_uses_only_accepted_input_snapshots(managed, tmp_path, upstream):
-    """Prepare a distinct workflow with verified read-only inputs; reject incomplete or altered evidence."""
+def _consumer_request(tmp_path, request, *sources):
     from uuid import uuid4
-
-    server, request = managed
-    source = prepare(server, request)
-    if upstream != "unaccepted":
-        target, _ = complete(server, source)
-        target.write_text("later workspace edits")
-        if upstream == "tampered":
-            accepted, _ = server._accepted_artifact(source["task_id"], source["client_id"], "out/result.txt")
-            accepted.chmod(0o644)
-            accepted.write_text("tampered")
-
+    inputs = {name: {"task_id": source["task_id"], "client_id": source["client_id"], "path": "out/result.txt"}
+              for name, source in zip(("inputs/evidence.txt", "inputs/other.txt"), sources, strict=False)}
     plugin = tmp_path / "consumer"
     plugin.mkdir()
     module = "consumer_" + uuid4().hex
@@ -887,13 +1033,57 @@ def get_plugin():
     root = Path(__file__).parent
     return Plugin(name="evidence-consumer", version="1.0", description="Consume accepted evidence", root=root,
         workflows=(PluginWorkflow(name="consume", config_file=root / "workflow.yaml",
-            inputs={"inputs/evidence.txt": "Accepted upstream evidence"}),))
-''')
+            inputs=INPUT_DECLARATIONS),))
+'''.replace("INPUT_DECLARATIONS", repr({path: "Accepted upstream evidence" for path in inputs})))
     (plugin / "workflow.yaml").write_text("output: result\nstage: []\n")
-    followup = {**copy.deepcopy(request), "workflow": "evidence-consumer:consume",
-                "applications": ["evidence-consumer:consume"], "application_sources": [str(plugin)],
-                "submission_key": "consume-1", "inputs": {"inputs/evidence.txt": {
-                    "task_id": source["task_id"], "client_id": source["client_id"], "path": "out/result.txt"}}}
+    return {**copy.deepcopy(request), "workflow": "evidence-consumer:consume",
+            "applications": ["evidence-consumer:consume"], "application_sources": [str(plugin)],
+            "submission_key": "consume-1", "inputs": inputs}
+
+
+@pytest.mark.parametrize("tampered", [None, 0, 1])
+def test_join_pins_both_single_and_super_receipts_before_allocation(managed, tmp_path, tampered):
+    server, request = managed
+    sources = []
+    for role in ("single", "super"):
+        task = prepare(server, {**request, "agent_role": role, "submission_key": role})
+        task["receipt_required"] = True
+        target, _ = complete(server, task)
+        assert task["evidence_status"] == "accepted"
+        target.write_text("later edit")
+        sources.append(task)
+    followup = _consumer_request(tmp_path, request, *sources)
+    if tampered is not None:
+        source = sources[tampered]
+        archived, _ = server._accepted_artifact(source["task_id"], source["client_id"], "out/result.txt")
+        archived.chmod(0o600)
+        archived.write_text("changed")
+        with pytest.raises(ValueError, match="digest"):
+            server._run_task_launch(followup)
+        assert len(server._tasks) == len(server._workspaces) == 2
+        return
+    successor = prepare(server, followup)
+    for name in followup["inputs"]:
+        path = Path(successor["workspace_dir"]) / name
+        assert path.read_text() == "evidence" and path.stat().st_mode & 0o222 == 0
+    assert server._run_task_launch(followup)["client_id"] == successor["client_id"]
+    assert len(server._tasks) == len(server._workspaces) == 3
+
+
+@pytest.mark.parametrize("upstream", ["accepted", "unaccepted", "tampered", "missing_input"])
+def test_followup_workflow_uses_only_accepted_input_snapshots(managed, tmp_path, upstream):
+    """Prepare a distinct workflow with verified read-only inputs; reject incomplete or altered evidence."""
+    server, request = managed
+    source = prepare(server, request)
+    if upstream != "unaccepted":
+        target, _ = complete(server, source)
+        target.write_text("later workspace edits")
+        if upstream == "tampered":
+            accepted, _ = server._accepted_artifact(source["task_id"], source["client_id"], "out/result.txt")
+            accepted.chmod(0o644)
+            accepted.write_text("tampered")
+
+    followup = _consumer_request(tmp_path, request, source)
     if upstream == "missing_input":
         followup["inputs"] = {}
     if upstream != "accepted":
@@ -945,7 +1135,10 @@ def test_delete_unprepared_super_releases_name(managed, stop_first):
         client.auth = ("", "operator-test")
         if stop_first:
             assert client.post(f"/api/task/{task['task_id']}/stop", json={"expected_client_id": task["client_id"]}).status_code == 200
-        assert client.delete(f"/api/task/{task['task_id']}", params={"expected_client_id": task["client_id"]}).status_code == 200
+            response = client.delete(f"/api/task/{task['task_id']}", params={"expected_client_id": task["client_id"], "permanent": True})
+        else:
+            response = client.post(f"/api/task/{task['task_id']}/cancel", json={"expected_client_id": task["client_id"]})
+        assert response.status_code == 200, response.text
     assert not Path(task["workspace_dir"]).exists()
     replacement = server._run_task_launch({**request, "submission_key": "replacement"})
     assert replacement["task_id"] != task["task_id"]
@@ -963,11 +1156,11 @@ def test_stop_verification_tasks_defaults_to_all_active_managed_tasks(managed, m
         if status == "waiting":
             server.queue.enqueue(server._tasks[task_id])
     stopped = []
-    monkeypatch.setattr(server, "_stop_managed_task", lambda task_id: stopped.append(task_id) or {})
+    monkeypatch.setattr(server, "_stop_managed_task", lambda task_id, expected_client_id: stopped.append((task_id, expected_client_id)) or {})
 
     result = server.stop_verification_tasks()
 
-    assert set(stopped) == {"task-2", "task-3", "task-6", "task-7"}
+    assert set(stopped) == {(key, key) for key in ("task-2", "task-3", "task-6", "task-7")}
     assert {row["task_id"] for row in result["tasks"]} == {"task-2", "task-3", "task-6", "task-7"}
     assert all(row["state"] == "stop_requested" for row in result["tasks"])
     for task_id in ("task-2", "task-3", "task-4", "task-5", "task-6", "task-7"):
@@ -981,11 +1174,11 @@ def test_stop_verification_tasks_targets_numbered_task(managed, monkeypatch):
         server._tasks[task_id] = {"task_id": task_id, "client_id": task_id, "process_status": "running",
                                   "task_name": task_id, "agent_role": "super"}
     stopped = []
-    monkeypatch.setattr(server, "_stop_managed_task", lambda task_id: stopped.append(task_id) or {})
+    monkeypatch.setattr(server, "_stop_managed_task", lambda task_id, expected_client_id: stopped.append((task_id, expected_client_id)) or {})
 
     result = server.stop_verification_tasks("task-20")
 
-    assert stopped == ["task-20"]
+    assert stopped == [("task-20", "task-20")]
     assert [row["task_id"] for row in result["tasks"]] == ["task-20"]
     with pytest.raises(ValueError, match="task-2"):
         server.stop_verification_tasks("task-02")
@@ -993,8 +1186,8 @@ def test_stop_verification_tasks_targets_numbered_task(managed, monkeypatch):
         server._tasks.pop(task_id)
 
 
-def test_stop_verification_tasks_reaches_live_agents_without_task_records(managed, monkeypatch):
-    """A wiped task database does not prevent stopping a live task Agent by workspace ID."""
+def test_stop_verification_tasks_never_infers_ownership_from_external_paths(managed, monkeypatch):
+    """External registrations cannot become managed executors by reporting a task-like path."""
     server, _ = managed
     import requests
     from ucagent.interfaces.server.api_master.common import _now
@@ -1004,23 +1197,30 @@ def test_stop_verification_tasks_reaches_live_agents_without_task_records(manage
         "extra": {"workspace": str(Path(server.workspace) / "task-9@Adder@toffee-ut@ut")},
         "cmd_api_tcp": "http://127.0.0.1:12345", "cmd_api_password": "test-password",
     }
-    class Response:
-        def raise_for_status(self):
-            return None
+    def unexpected(*args, **kwargs):
+        """An external agent must receive no shutdown request."""
+        pytest.fail("Stop reached an external client")
 
-        def json(self):
-            return {"status": "accepted", "data": {"state": "queued"}}
+    monkeypatch.setattr(requests, "post", unexpected)
+    with pytest.raises(ValueError, match="No running verification task"):
+        server.stop_verification_tasks("task-9")
+    assert server.stop_verification_tasks() == {"requested": 0, "tasks": []}
 
-    calls = []
-    monkeypatch.setattr(requests, "post", lambda *args, **kwargs: calls.append((args, kwargs)) or Response())
 
-    result = server.stop_verification_tasks("task-9")
-
-    assert len(calls) == 1
-    assert calls[0][0][0].endswith("/api/cmd")
-    assert calls[0][1]["json"] == {"cmd": "shutdown"}
-    assert calls[0][1]["params"] == {"expected_client_id": "orphan-agent"}
-    assert result["tasks"] == [{"task_id": "task-9", "state": "stop_requested", "message": "Shutdown requested"}]
+def test_cancel_queued_super_resume_restores_the_last_execution(managed, monkeypatch):
+    """The queue may withdraw a new attempt without hiding an accepted Super result."""
+    server, request = managed
+    task = prepare(server, request)
+    complete(server, task)
+    key, previous = task["task_id"], task["client_id"]
+    monkeypatch.setattr(server.management, "capacity", lambda req: False)
+    queued = server._run_relaunch({"force_stage_index": 0, "task_id": key, "expected_client_id": previous,
+                                   "submission_key": "queued-resume"})
+    assert queued["process_status"] == "waiting"
+    server.management.cancel_task(key, expected_client_id=queued["client_id"])
+    assert server._tasks[key]["client_id"] == previous
+    assert server._tasks[key]["evidence_status"] == "accepted"
+    assert server.store.execution(key, queued["client_id"])["task_outcome"] == "cancelled"
 
 
 def test_resume_charges_each_new_execution_once(managed, monkeypatch):
@@ -1071,3 +1271,196 @@ def test_single_stop_respects_child_identity_and_bounds_shutdown(managed, monkey
     server._refresh_task_states()
     server._refresh_task_states()
     assert calls == [task["client_id"]]
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_restart_after_preparation_commit_does_not_repeat_hook(managed, cancelled):
+    """Crash after the worker's ready marker but before the queue consumes it."""
+    server, request = managed
+    task = server._run_task_launch({**request, "preparation": {"marker": "prepared once"}})
+    server._dispatch_waiting_tasks()
+    job = server._preparation_jobs[task["task_id"]]
+    job.thread.join(5)
+    assert job.done.is_set() and job.error is None
+    assert task["process_status"] == "preparing"
+    server._preparation_jobs.pop(task["task_id"])
+    task["stop_requested"] = cancelled
+    server._save_db()
+    server.stop()
+    restored = MasterApiServer(workspace=server.workspace, cfg=server.cfg)
+    try:
+        row = restored._get_task(task["task_id"])
+        assert row["client_id"] == task["client_id"]
+        assert row["process_status"] == ("stopped" if cancelled else "waiting")
+        assert restored._get_workspace(task["workspace_id"])["workflow_preparation"]["status"] == "ready"
+        assert Path(row["workspace_dir"], "prepared.txt").read_text() == "prepared once"
+        if cancelled:
+            assert row["task_outcome"] == "cancelled"
+    finally:
+        restored.stop()
+
+
+@pytest.mark.parametrize("role", ["single", "super"])
+@pytest.mark.parametrize("condition", ["valid", "stage_name", "skipped", "review", "missing", "tampered", "no_receipt", "old_client"])
+def test_workflow_acceptance_matrix(managed, role, condition):
+    """Both executors need a matching final heartbeat, runtime receipt and immutable bytes."""
+    server, request = managed
+    task = prepare(server, {**request, "agent_role": role})
+    task["receipt_required"] = True
+    client = task["client_id"]
+
+    def invalidate(target, heartbeat):
+        stage = heartbeat["task_list"]["task_list"]["stage_list"][0]
+        if condition == "stage_name":
+            stage["name"] = "other"
+        elif condition == "skipped":
+            stage.update(is_completed=False, is_skipped=True)
+        elif condition == "review":
+            heartbeat["is_mission_complete"] = False
+        elif condition == "missing":
+            target.unlink()
+        elif condition == "tampered":
+            target.write_text("modified")
+
+    if condition in {"no_receipt", "old_client"}:
+        if condition == "old_client":
+            stale = WorkflowRunResult(task_id=task["task_id"], workspace_id=task["workspace_id"],
+                client_id="stale", workflow=task["workflow"], status="failed", error="cancelled",
+                stages=[], artifacts=[])
+            with pytest.raises(ValueError, match="does not belong"):
+                server._store_workflow_result(client, stale.model_dump())
+        task.update(process_status="stopped", exit_code=0, finished_at=1)
+        server._refresh_workflow_tasks()
+        assert task["evidence_status"] == "missing"
+    else:
+        complete(server, task, before_exit=invalidate)
+        assert task["evidence_status"] == ("accepted" if condition == "valid" else "rejected")
+    if condition == "valid":
+        path, info = server.management.artifact(task["task_id"], client, "out/result.txt")
+        assert path.read_text() == "evidence" and info["sha256"] == sha256_file(path)
+    else:
+        with pytest.raises(FileNotFoundError):
+            server.management.artifact(task["task_id"], client, "out/result.txt")
+
+
+def test_redelivery_cannot_reopen_a_settled_receipt(managed):
+    server, request = managed
+    task = prepare(server, request)
+    _, receipt = complete(server, task)
+    assert task["evidence_status"] == "accepted"
+    server._store_workflow_result(task["client_id"], receipt.model_dump())
+    assert task["evidence_status"] == "accepted" and task["task_outcome"] == "succeeded"
+    with pytest.raises(ValueError, match="Conflicting"):
+        server._store_workflow_result(task["client_id"], {**receipt.model_dump(), "status": "failed"})
+
+
+@pytest.mark.parametrize("field, value", [("task_id", "task-2"), ("client_id", "another"), ("status", "failed")])
+def test_artifact_requires_success_for_the_selected_execution(managed, field, value):
+    server, request = managed
+    task = prepare(server, request)
+    _, receipt = complete(server, task)
+    artifact, _ = server._accepted_artifact(task["task_id"], task["client_id"], "out/result.txt")
+    atomic_json(artifact.parent.parent / "receipt.json", {**receipt.model_dump(), field: value})
+    with pytest.raises(ValueError, match="accepted execution"):
+        server._accepted_artifact(task["task_id"], task["client_id"], "out/result.txt")
+
+
+def test_worker_grant_is_single_use_and_execution_scoped(managed):
+    server, request = managed
+    task = prepare(server, request)
+    task.update(process_status="starting", child_access_key="fixture-grant")
+    body = {key: task[key] for key in ("task_id", "client_id", "agent_role")}
+    body["workspace"] = task["workspace_dir"]
+    with TestClient(server._app) as client:
+        def claim(**extra):
+            return client.post("/api/execution/claim", headers={"X-Access-Key": "fixture-grant"},
+                               json={**body, **extra})
+        assert claim(client_id="other").status_code == 409
+        assert claim(agent_role="single").status_code == 409
+        assert claim(workspace=server.workspace).status_code == 409
+        assert claim().json() == {"accepted": True}
+        assert claim().status_code == 409
+
+
+def test_dispatch_rechecks_nested_configuration_before_launch(managed, monkeypatch):
+    """Editing a referenced setting after admission must not run an unreviewed plan."""
+    server, request = managed
+    config = Path(request["config"])
+    piece = config.with_name("commands.yaml")
+    piece.write_text('commands: ["status"]\n')
+    with config.open("a") as stream:
+        stream.write('init_cmds: ["$(expand: commands.yaml::commands)"]\n')
+    task = prepare(server, request)
+    piece.write_text('commands: ["help"]\n')
+    monkeypatch.setattr(server, "_launch_validated_task", lambda *_: pytest.fail("changed plan executed"))
+    server._dispatch_waiting_tasks()
+    assert task["process_status"] == "failed" and "changed while queued" in task["error"]
+    assert task["failure"]["phase"] == "dispatch"
+    assert task["failure"]["client_id"] == task["client_id"]
+    server._refresh_workflow_tasks()
+    assert "changed while queued" in task["error"]
+
+
+@pytest.mark.parametrize("role", ["single", "super"])
+def test_failure_and_missing_receipt_are_independent(managed, role):
+    """A bounded first cause survives finalization, without promoting an unreported success."""
+    from ucagent.runtime.agent_view import task_summary
+    from ucagent.runtime.transcript import record_failure
+    server, _ = managed
+    for code in (0, 2):
+        task = dict(task_id="task-1", client_id="run-1", agent_role=role,
+                    process_status="failed" if code else "stopped", exit_code=code)
+        if code:
+            record_failure(task, "startup", "Cannot open the configured output\nTraceback (most recent call last):\n"
+                           "token=fixture-private-value", "Check the selected directory.")
+            record_failure(task, "execution", "later error", "Retry.")
+        task.update(server.management.evidence.finalize(task, {}, {}))
+        row = task_summary(task)
+        assert row["task_outcome"] == "failed" and row["evidence_status"] == "missing"
+        assert "not reported" in row["evidence_error"]
+        assert "fixture-private-value" not in str(row) and "Traceback" not in str(row)
+        if code:
+            assert row["error"] == row["failure"]["message"] == "Cannot open the configured output"
+            assert row["failure"]["phase"] == "startup" and row["failure"]["client_id"] == "run-1"
+        else:
+            assert row["error"] == row["evidence_error"]
+
+
+@pytest.mark.parametrize("message", ["--key fixture-private-value", "API_KEY=fixture-private-value",
+                                     "Bearer fixture-private-value", "https://user:fixture-private-value@localhost"])
+def test_worker_diagnostic_hides_credentials(message):
+    from ucagent.runtime.transcript import failure_message
+    assert "fixture-private-value" not in failure_message(ValueError(message))
+    assert len(failure_message(ValueError("x" * 10000))) <= 500
+
+
+def test_super_resume_validates_stage_before_replacing_execution(managed):
+    server, request = managed
+    task = prepare(server, request)
+    complete(server, task)
+    for options in ({}, {"force_stage_index": 1, "instruction": "Recheck"}, {"force_stage_index": False}):
+        with pytest.raises(ValueError, match="重启失败"):
+            server._run_relaunch({"task_id": task["task_id"], **options})
+        assert server._get_task(task["task_id"])["client_id"] == task["client_id"]
+
+
+def test_failed_receipt_preserves_workflow_diagnosis(managed):
+    """A failing workflow can report a precise cause even when the process exits nonzero."""
+    server, _ = managed
+    evidence = server.management.evidence
+    task = dict(task_id="task-1", client_id="run-1", workspace_id="ws-1", workflow="app:flow",
+                agent_role="single", process_status="failed", exit_code=1)
+    report = {key: task[key] for key in ("task_id", "client_id", "workspace_id", "workflow")}
+    evidence.report(task, "run-1", dict(report, status="failed", error="Missing design spec\nTraceback ..."),
+                    registered=True)
+    from unittest.mock import Mock
+    from ucagent.runtime.management.resources import close_execution_resources
+
+    task["evidence_status"] = "reported"
+    close_execution_resources({"process": Mock(**{"poll.return_value": 1})}, task, 0)
+    update = evidence.finalize(task, {}, {})
+    assert update["task_outcome"] == "failed" and update["evidence_status"] == "rejected"
+    assert update["error"] == "Missing design spec"
+    assert update["failure"]["phase"] == "execution"
+    assert update["failure"]["client_id"] == "run-1"
+    assert "client_id" not in update

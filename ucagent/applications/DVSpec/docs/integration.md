@@ -145,8 +145,8 @@ def accept_revision(base, directory: Path, expected_sha256: str):
 `dvspec` 是普通插件，应用任务默认选择它。以下示例要求当前环境可发现该插件；源码仓库自带插件目录。它不提供工作流，不替换默认应用，不向工作区复制文件，也不生成或签核测试结果。
 
 ```bash
-ucagent --plugin-help dvspec
-ucagent --validate-plugin dvspec
+ucagent plugins
+ucagent plugin validate dvspec
 ```
 
 在开放 `ReadDVSpec` 的任务中，向该工具提交如下参数即可查模型分册。名称区分大小写，不能传任意路径。

@@ -14,7 +14,7 @@ from ucagent.core.plugins import (
     load_plugin,
     resolve_workflow_ref,
 )
-from ucagent.util.config import get_config
+from ucagent.util.config import get_config, load_yaml_with_env_vars
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 PLUGIN_PATH = Path(__file__).resolve().parents[1]
@@ -68,13 +68,24 @@ def test_formal_checker_short_names_resolve_in_plugin_registry():
         assert name in registry, name
 
 
-def test_formal_workflow_references_plugin_names_not_core_paths():
-    """The migrated workflow uses registry short names and ext/formal skill ids."""
-    text = WORKFLOW_CONFIG.read_text(encoding="utf-8")
-    assert "ucagent.core.checkers.formal" not in text
-    assert "ucagent.lang.zh.skills" not in text
-    assert '"formal/' not in text
-    assert "ext/formal/" in text
+def test_formal_workflow_resolves_all_checker_and_skill_declarations():
+    """Resolve nested stage declarations against the active plugin resources."""
+    loaded = load_plugin(str(PLUGIN_PATH))
+    registry = create_plugin_checker_registry([loaded])
+    workflow, = loaded.plugin.workflows
+    pending = list(load_yaml_with_env_vars(workflow.config_file)["stage"])
+    checkers, skills = set(), set()
+    while pending:
+        stage = pending.pop()
+        pending.extend(stage.get("stage", []))
+        checkers.update(item["clss"] for item in stage.get("checker", []))
+        skills.update(stage.get("skill_list", []))
+    assert checkers == set(CHECKER_NAMES) <= registry.keys()
+    assert skills
+    for skill in skills:
+        prefix, plugin, name = skill.split("/")
+        assert (prefix, plugin) == ("ext", loaded.plugin.name)
+        assert any((root / name / "SKILL.md").is_file() for root in workflow.skill_paths)
 
 
 def test_formal_skills_match_directory_names():
@@ -103,7 +114,7 @@ def test_formal_workflow_mission_appends_to_framework_layer(tmp_path, monkeypatc
     assert "形式化验证架构师" in system
     assert "技能系统" in cfg.get_value("mission.prompt.skill_system")
     assert cfg.get_value("template") == "formal_test"
-    assert cfg.get_value("skill.use_skill") is True
+    assert cfg.get_value("skill.enabled") is True
     import re
 
     guide = PLUGIN_PATH / "src/formal/guide_doc/basic_info.md"
@@ -133,7 +144,7 @@ def test_formal_stage_tasks_and_planning_without_script_dependency(tmp_path, mon
     (tmp_path / "Block/Block.sv").write_text("module Block(input a, output b); assign b=~a; endmodule\n")
     agent = VerifyAgent(workspace=str(tmp_path), dut_name="Block", output="formal_test",
         plugins=[load_plugin(str(PLUGIN_PATH))], applications=["formal:formal"],
-        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"skill.use_skill": skills},
+        cfg_override=[{"common.agent.backend.key_name": "langchain"}, {"skill.enabled": skills},
                       {"common.agent.langfuse.enable": False},
                       {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
                       {"vmanager.llm_suggestion.check_pass_refinement.enable": False}],

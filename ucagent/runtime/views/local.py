@@ -61,7 +61,8 @@ class LocalViews:
         """Read stage rows and optionally their historical outcomes."""
         if target.is_sub:
             return self.saved.mission_info(target.root, load_info(target.root), include_outcomes=include_outcomes)
-        return self.controller.mission_info(include_outcomes=include_outcomes)
+        mission = self.controller.mission_info(include_outcomes=include_outcomes)
+        return {**mission, "client_id": self.buffer.identity.get("client_id")}
 
     def stages(self, target: WorkspaceTarget):
         """List workflow stages, independent of managed Master tasks."""

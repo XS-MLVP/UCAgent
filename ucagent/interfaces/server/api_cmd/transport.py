@@ -15,16 +15,20 @@ from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketDisconnect
 
 
-def validate_workspace_selector(params):
-    """Reject a misspelled target before an operation can default to the host."""
-    if "sub_worspace" in params:
-        raise HTTPException(400, "Invalid workspace selector 'sub_worspace'. Use 'sub_workspace' instead.")
-
-
 async def validate_workspace_query(connection: HTTPConnection):
-    """Check page links as well as API requests before a browser can drop the selector."""
-    if connection.scope["type"] == "http":
-        validate_workspace_selector(connection.query_params)
+    """Keep ambiguous saved-workspace links and operations from selecting the live host."""
+    if connection.scope["type"] != "http":
+        return
+    query = connection.query_params
+    # Event endpoints also declare Sub identity filters. Other query parameters
+    # (including file viewer navigation) need no workspace-specific handling.
+    selectors = {name for name in query if name.startswith("sub_")}
+    if not selectors:
+        return
+    allowed = {"sub_workspace"}
+    allowed.update(field.alias for field in connection.scope["route"].dependant.query_params)
+    if selectors - allowed or any(len(query.getlist(name)) != 1 for name in selectors):
+        raise HTTPException(400, "Invalid or repeated selector. Use sub_workspace once to select a saved workspace.")
 
 
 class XpraBrowserAccess:
@@ -38,6 +42,11 @@ class XpraBrowserAccess:
         self._key = secrets.token_bytes(32)
         self._password = password
 
+    @staticmethod
+    def _browser_path(connection):
+        """Restore the public Sub path stripped by the local dashboard middleware."""
+        return connection.scope.get("actor_mount", "") + connection.url.path
+
     def _signature(self, path, expires):
         """Bind the grant to its exact proxy path, deadline and current password."""
         value = f"{path}\0{expires}\0{self._password}".encode()
@@ -45,7 +54,7 @@ class XpraBrowserAccess:
 
     def grant(self, request, response):
         """Add a scoped cookie only to successful, already-authenticated viewers."""
-        match = re.fullmatch(r"(.*/api/xpra/sessions/[0-9a-f]{32})/(?:view/?|connect)", request.url.path)
+        match = re.fullmatch(r"(.*/api/xpra/sessions/[0-9a-f]{32})/(?:view/?|connect)", self._browser_path(request))
         if match and 200 <= response.status_code < 300:
             path = match[1] + "/client/"
             expires = str(int(time.time()) + self.lifetime)
@@ -69,7 +78,7 @@ class XpraBrowserAccess:
             return False
         remaining = int(expires) - time.time()
         return (0 < remaining <= self.lifetime
-                and secrets.compare_digest(signature, self._signature(websocket.url.path, expires)))
+                and secrets.compare_digest(signature, self._signature(self._browser_path(websocket), expires)))
 
 
 def basic_authorized(password, authorization):

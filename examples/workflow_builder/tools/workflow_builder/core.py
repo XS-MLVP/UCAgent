@@ -15,10 +15,10 @@ from typing import Any
 
 import yaml
 
-from .mcp_templates import (
-    MCP_TOOL_ADAPTERS as SPEC_DRIVEN_MCP_TOOL_ADAPTERS,
-    MCP_TOOL_TEST_RUNNER as SPEC_DRIVEN_MCP_TOOL_TEST_RUNNER,
-)
+from ..runtime_contract import (REQUIRED_FIELDS as REQUIRED_CONFIG_FIELDS, TASK_DIRECTORY, example_manifest,
+                                fields, registrations, required_inputs)
+from ..workflow_tool_generator.templates import READ_TEXT_FILE_TOOL, READ_TEXT_FILE_TOOL_SPEC
+from .mcp_templates import MCP_TOOL_ADAPTERS, MCP_TOOL_TEST_RUNNER
 
 
 class WorkflowBuildError(RuntimeError):
@@ -61,9 +61,6 @@ REQUIRED_FIELDS: dict[str, type] = {
 }
 
 
-REQUIRED_CONFIG_FIELDS = ["applications", "runtime_options", "common", "tools", "mission", "stage"]
-
-
 def load_yaml_config(path: str | Path) -> dict[str, Any]:
     config_path = Path(path)
     if not config_path.is_file():
@@ -97,8 +94,11 @@ def validate_build_config(data: dict[str, Any]) -> None:
                 f"字段类型错误 {key}: 期望 {expected_type.__name__}, 实际 {type(value).__name__}",
             )
 
-    if "loop_settings" in data["config"]:
-        raise WorkflowBuildError("BUILD-CFG-003", "循环策略必须声明在 config.common.agent.loop_settings")
+    try:
+        fields(data["config"], {"model", "common", "tools", "checkers", "guide_docs"}, "config")
+        registrations(data["config"].get("tools", {}))
+    except ValueError as exc:
+        raise WorkflowBuildError("BUILD-CFG-003", str(exc)) from exc
     docs = data["config"].get("guide_docs", [])
     if not isinstance(docs, list) or any(not isinstance(path, str) or not path.strip() for path in docs):
         raise WorkflowBuildError("BUILD-CFG-003", "config.guide_docs must be a list of nonempty paths")
@@ -111,29 +111,32 @@ def validate_build_config(data: dict[str, Any]) -> None:
         raise WorkflowBuildError("BUILD-CFG-005", "makefile.targets 为空")
     public_dirs = data["directories"]["public"]
     internal_dirs = data["directories"]["internal"]
+    for group, paths in (("public", public_dirs), ("internal", internal_dirs)):
+        if not isinstance(paths, list) or any(not isinstance(item, str) for item in paths):
+            raise WorkflowBuildError("BUILD-CFG-007", f"directories.{group} must be a list of paths")
+        normalized = set()
+        for path in paths:
+            check_relative_path(path, "BUILD-CFG")
+            key = Path(path).as_posix()
+            if key == "." or key in normalized or (Path(key).parts[0] == ".workflow") != (group == "internal"):
+                raise WorkflowBuildError("BUILD-CFG-007", f"Invalid or duplicate directories.{group} entry: {path}")
+            normalized.add(key)
     if "tmp" not in public_dirs:
         raise WorkflowBuildError("BUILD-CFG-007", "directories.public 必须包含根级 tmp")
-    if ".workflow/temp" in public_dirs or ".workflow/temp" in internal_dirs:
-        raise WorkflowBuildError(
-            "BUILD-CFG-007",
-            "临时文件只能使用根级 tmp，禁止声明 .workflow/temp",
-        )
-    contract = data["runtime_contract"]
-    required_input = contract.get("required_input")
-    if not isinstance(required_input, list) or not required_input:
-        raise WorkflowBuildError(
-            "BUILD-CFG-006",
-            "runtime_contract.required_input 必须是非空列表",
-        )
-    for item in required_input:
-        path = item.get("path") if isinstance(item, dict) else item
-        if not isinstance(path, str) or not path.strip():
-            raise WorkflowBuildError(
-                "BUILD-CFG-006",
-                "runtime_contract.required_input 每项必须是路径字符串或包含 path 的 mapping",
-            )
-        check_relative_path(path, "BUILD-CFG")
+    _runtime_required_inputs(data)
     validate_workflow_spec_contract(data)
+    seen_files = set()
+    for group in ("public", "internal"):
+        for item in data["files"][group]:
+            if not isinstance(item, dict):
+                raise WorkflowBuildError("BUILD-CFG-003", f"files.{group} requires file declarations")
+            path = item.get("path")
+            check_relative_path(path, "BUILD-CFG")
+            if path != Path(path).as_posix() or path == "." or path in seen_files:
+                raise WorkflowBuildError("BUILD-CFG-003", f"Invalid or duplicate file path: {path}")
+            seen_files.add(path)
+            _template_renderer(path, item.get("template"), data)
+
 
 
 def validate_workflow_spec_contract(data: dict[str, Any]) -> None:
@@ -236,10 +239,10 @@ def validate_workflow_spec_contract(data: dict[str, Any]) -> None:
             ),
             None,
         ) if class_node else None
-        if not inherits_checker or method_node is None or not ast.get_docstring(method_node):
+        if not inherits_checker or not ast.get_docstring(class_node) or method_node is None or not ast.get_docstring(method_node):
             raise WorkflowBuildError(
                 "BUILD-SPEC-005",
-                f"{location}.source 必须定义继承 Checker 且 do_check 含方法级 docstring 的入口类",
+                f"{location}.source 必须定义继承 Checker 的入口类，并为类和 do_check 分别提供说明",
             )
         if not isinstance(fixtures, list) or not fixtures:
             raise WorkflowBuildError("BUILD-SPEC-006", f"{location}.fixtures 必须包含显式测试夹具")
@@ -307,7 +310,7 @@ def validate_workflow_spec_contract(data: dict[str, Any]) -> None:
             path.endswith("/")
             or normalized in declared_dirs
             or normalized in runtime_input_dirs
-            or (not Path(basename).suffix and basename not in known_extensionless_files)
+            or (normalized not in runtime_input_files and not Path(basename).suffix and basename not in known_extensionless_files)
         ):
             raise WorkflowBuildError(
                 "BUILD-SPEC-013",
@@ -498,29 +501,54 @@ def ensure_runtime_example(root: Path, data: dict[str, Any], overwrite: bool, re
         report.created_files.append(f"input/{target}/{rel}")
 
 
+def resolve_example_source(workspace, manifest_path):
+    """Validate the same source tree for the planning gate, copy action and final inspection."""
+    try:
+        name, inputs, resources = example_manifest(load_yaml_config(Path(manifest_path)))
+        source = _resolve_under(Path(workspace), name)
+        if source != Path(workspace).resolve() / name or not source.is_dir():
+            raise ValueError(f"source_dir must be a real input directory: {name}")
+        for item in source.rglob("*"):
+            if item.is_symlink() or not (item.is_file() or item.is_dir()):
+                raise ValueError(f"Unsupported input entry: {item.relative_to(source)}")
+        for rel, kind, _ in inputs:
+            path = source / rel
+            if not (path.is_file() if kind == "file" else path.is_dir()):
+                raise ValueError(f"required_input expects a {kind} at {rel}")
+        for declared, rel in resources.items():
+            if not (source / rel).is_file():
+                raise ValueError(f"Missing resource source_path: {rel}")
+        index = source / "resource.json"
+        if index.is_file():
+            data = json.loads(index.read_text(encoding="utf-8"))
+            entries = data.get("resources", []) if isinstance(data, dict) else None
+            if not isinstance(entries, list):
+                raise ValueError("resource.json must be an object with a resources list")
+            for i, entry in enumerate(entries):
+                if not isinstance(entry, dict):
+                    raise ValueError(f"resource.json resources[{i}] must be an object")
+                if "path" in entry:
+                    ref = entry["path"]
+                    if not isinstance(ref, str) or ref not in resources or resources[ref] != Path(ref).as_posix():
+                        raise ValueError(f"resource_paths must match resource.json resources[{i}].path exactly")
+        return source, resources
+    except (ValueError, OSError) as exc:
+        raise WorkflowBuildError("BUILD-EXAMPLE-001", str(exc)) from exc
+
+
 def copy_input_example_tree(
     workspace_root: str | Path,
     workflow_root: str | Path,
     manifest_path: str | Path,
 ) -> list[str]:
-    """Copy a declared input example tree byte-for-byte into the generated workflow."""
+    """Copy an explicitly declared tree only after both roots have passed preflight."""
     workspace = Path(workspace_root).resolve()
     root = Path(workflow_root).resolve()
-    manifest = load_yaml_config(Path(manifest_path))
-    if str(manifest.get("copy_mode", "")).strip() != "copy_tree":
-        return []
-
-    source_text = str(manifest.get("source_dir", "")).strip()
-    target_text = str(manifest.get("target_dir", "")).strip()
-    if not source_text or target_text != "input/example":
-        raise WorkflowBuildError(
-            "BUILD-EXAMPLE-001",
-            "copy_tree requires source_dir and target_dir=input/example",
-        )
-    source = _resolve_under(workspace, source_text)
-    target = _resolve_under(root, target_text)
-    if not source.is_dir():
-        raise WorkflowBuildError("BUILD-EXAMPLE-002", f"example source directory not found: {source}")
+    source, _ = resolve_example_source(workspace, manifest_path)
+    target = _resolve_under(root, "input/example")
+    if (target != root / "input/example" or target.is_relative_to(source) or source.is_relative_to(target)
+            or (target.is_dir() and any(child.is_symlink() for child in target.iterdir()))):
+        raise WorkflowBuildError("BUILD-EXAMPLE-002", "Example copy requires disjoint directories without symlinks")
     target.mkdir(parents=True, exist_ok=True)
 
     copied: list[str] = []
@@ -593,25 +621,13 @@ def yaml_dump(data: Any) -> str:
 
 def _runtime_required_inputs(data: dict[str, Any]) -> list[tuple[str, str, str]]:
     """Return required input paths as (path, kind, example_content)."""
-    result = []
-    for item in data.get("runtime_contract", {}).get("required_input", []):
-        if isinstance(item, dict):
-            path = str(item.get("path", "")).strip()
-            kind = str(item.get("type", "")).strip().lower()
-            content = str(item.get("example_content", ""))
-        else:
-            path = str(item).strip()
-            kind = ""
-            content = ""
-        if not kind:
-            kind = "file" if Path(path).suffix else "directory"
-        if kind not in ("file", "directory"):
-            raise WorkflowBuildError(
-                "BUILD-CFG-006",
-                f"required_input.type 必须是 file 或 directory: {path}",
-            )
-        result.append((path, kind, content))
-    return result
+    try:
+        inputs = required_inputs(data.get("runtime_contract"))
+    except ValueError as exc:
+        raise WorkflowBuildError("BUILD-CFG-006", str(exc)) from exc
+    for path, _, _ in inputs:
+        check_relative_path(path, "BUILD-CFG")
+    return inputs
 
 
 def _documented_inputs(data: dict[str, Any]) -> str:
@@ -623,7 +639,7 @@ def _documented_inputs(data: dict[str, Any]) -> str:
 
 
 def generate_makefile(data: dict[str, Any]) -> str:
-    """Generate the standalone project's configuration, inspection, test and launch targets."""
+    """Generate the generated project's configuration, inspection, test and launch targets."""
     python = data.get("makefile", {}).get("python", "$(UCAGENT_VENV)/bin/python")
     if python in ("python", "python3"):
         python = "$(UCAGENT_VENV)/bin/python"
@@ -646,7 +662,7 @@ def generate_makefile(data: dict[str, Any]) -> str:
         for path, kind, _ in required_inputs
         if kind == "file" and Path(path).suffix.lower() == ".json"
     )
-    return f""".PHONY: help plan configure configure-check check_target prepare_input prepare_runtime check_input check_example check check_config check_inc_config check_layout check_docs check_tool_specs check_tools test_tools check_checker_specs check_checkers test_checkers check_package package test_mcp run run_inc run_tui run_inc_tui smoke session tmux clean
+    return f""".PHONY: help plan configure configure-check check_target prepare_input check_input check_example check check_config check_inc_config check_layout check_docs check_tool_specs check_tools test_tools check_checker_specs check_checkers test_checkers check_package package test_mcp run run_inc run_tui run_inc_tui smoke session tmux clean
 
 # BEGIN WORKFLOW ENVIRONMENT (generated by setup.py)
 UCAGENT_HOME ?= $(error UCAGENT_HOME is required)
@@ -655,19 +671,20 @@ PYTHON ?= {python}
 MCP_SERVER_PORT ?= -1
 # END WORKFLOW ENVIRONMENT (generated by setup.py)
 
-UCAGENT ?= $(PYTHON) $(UCAGENT_HOME)/ucagent.py
+UCAGENT ?= "$(PYTHON)" -m ucagent
 OUT ?= output
 TARGET ?=
 SMOKE_TARGET ?= {example_target}
 WORKFLOW_WORKSPACE ?= $(CURDIR)
-RUNTIME_DUT := $(OUT)/.runtime_targets/$(TARGET)
 SESSION ?= {session}
 SETUP_SH ?= ./ucagent_setup.sh
 UCAGENT_SETUP_CMD ?= . $(SETUP_SH) && ucagent_env && proxy_on
-RUN_MSG ?= Continue current workflow until all stages complete. Write all output files under output/$(TARGET). The variable OUT is the output root (output/) and DUT is the target name ($(TARGET)); use {{OUT}}/{{DUT}} for output paths. Never reuse names or results from unrelated tasks.
+RUN_MSG ?= Continue current workflow until all stages complete. Write all output files under $(OUT)/$(TARGET). The variable OUT is the output root ($(OUT)/) and DUT is the target name ($(TARGET)); use {{OUT}}/{{DUT}} for output paths. Never reuse names or results from unrelated tasks.
 SMOKE_MSG ?= Read README.md and guide_doc/overview.md, then set current stage journal, complete the only stage, and exit.
-INC_MSG ?= Resume from saved state and continue until all stages complete.
+INC_MSG ?= Run the incremental workflow for $(TARGET) until all stages complete.
 # Defer interpreter lookup so help and configure work before the first setup.
+run run_tui smoke test_mcp: export WORKFLOW_TOOL_CONFIG := config.yaml
+run_inc run_inc_tui: export WORKFLOW_TOOL_CONFIG := config/inc.yaml
 GENERATED_TOOLS_CMD = $(PYTHON) -c "from tools.mcp_adapters import ADAPTER_CLASS_NAMES; print(','.join('tools.mcp_adapters.' + name for name in ADAPTER_CLASS_NAMES))"
 
 help:
@@ -677,7 +694,6 @@ help:
 \t@echo "  make configure-check   - Validate environment configuration"
 \t@echo "  make check_target      - Validate TARGET is set and safe"
 \t@echo "  make prepare_input     - Validate input/<TARGET> required files"
-\t@echo "  make prepare_runtime   - Prepare the hidden UCAgent runtime package"
 \t@echo "  make check_input       - Validate one target input"
 \t@echo "  make check_example     - Validate the bundled runnable example"
 \t@echo "  make check             - Run all workflow checks"
@@ -719,11 +735,6 @@ prepare_input: check_target
 {required_checks}
 {json_checks}
 
-prepare_runtime: prepare_input
-\t@runtime="$(RUNTIME_DUT)"; \\
-\tmkdir -p "$$runtime"; \\
-\ttouch "$$runtime/__init__.py"
-
 check_input: prepare_input
 \t@echo "[PASS] input/$(TARGET) has required files"
 
@@ -753,7 +764,7 @@ check_tools:
 \t$(PYTHON) .workflow/checkers/tool_static_checker.py .workflow/tool_specs tools
 
 test_tools:
-\t$(PYTHON) .workflow/checkers/tool_direct_runner.py .workflow/tool_specs
+\t$(PYTHON) .workflow/checkers/tool_direct_runner.py config.yaml
 
 check_checker_specs:
 \t$(PYTHON) .workflow/checkers/checker_spec_checker.py .workflow/checker_specs
@@ -772,105 +783,101 @@ package:
 
 test_mcp:
 \t@test -f $(SETUP_SH) || (echo "missing $(SETUP_SH); initialize UCAgent setup first" && exit 1)
-\t@mkdir -p .workflow/logs .workflow/tool_tests/cases output/mcp_test_agent
+\t@mkdir -p .workflow/logs .workflow/tool_tests/cases output/tool_tests
 \t$(UCAGENT_SETUP_CMD) && $(PYTHON) .workflow/tool_tests/run_mcp_tests.py
 
-run: prepare_runtime
+run: prepare_input
 \t@test -f $(SETUP_SH) || (echo "missing $(SETUP_SH); initialize UCAgent setup first" && exit 1)
 \t@echo "Starting UCAgent workflow in non-TUI loop mode..."
-\t@echo "workspace: $(CURDIR)"
+\t@echo "source and management root: $(WORKFLOW_WORKSPACE)"
 \t@echo "TARGET: $(TARGET)"
-\t@echo "output: $(OUT)/$(TARGET)"
+\t@echo "output in task: $(OUT)/$(TARGET)"
 \t@mkdir -p $(OUT)
 \t$(UCAGENT_SETUP_CMD) && {{ \\
-\tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )"; \\
-\t$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \\
+\tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )" || exit $$?; \\
+\t"$(PYTHON)" -m ucagent.interfaces.cli.automatic $(UCAGENT) -- run "$(WORKFLOW_WORKSPACE)" --root "$(WORKFLOW_WORKSPACE)" --prepare '{{"project_layout":true}}' --dut $(TARGET) \\
 \t\t--config ./config.yaml \\
+\t\t--override vmanager.progress_file=workflow-default-$(TARGET).json \\
 \t\t--output $(OUT) \\
 \t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
-\t\t--mcp-server-port $(MCP_SERVER_PORT) \\
-\t\t-s -hm --loop --loop-msg "$(RUN_MSG)" --no-embed-tools --exit-on-completion; \\
-\tstatus=$$?; \\
-\t$(PYTHON) -c "import json,sys; sys.exit(0 if json.load(open('.ucagent/ucagent_info.json')).get('all_completed') else 1)" && exit 0; \\
-\texit $$status; \\
+\t\t--mcp-port $(MCP_SERVER_PORT) \\
+\t\t--stream --loop --loop-msg "$(RUN_MSG)" --embed-tools off --exit-on-completion; \\
 \t}}
 
-run_tui: prepare_runtime
+run_tui: prepare_input
 \t@test -f $(SETUP_SH) || (echo "missing $(SETUP_SH); initialize UCAgent setup first" && exit 1)
 \t@echo "Starting UCAgent workflow TUI..."
 \t@echo "TARGET: $(TARGET)"
 \t@mkdir -p $(OUT)
 \t$(UCAGENT_SETUP_CMD) && {{ \\
-\tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )"; \\
-\t$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \\
+\tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )" || exit $$?; \\
+\t$(UCAGENT) run "$(WORKFLOW_WORKSPACE)" --root "$(WORKFLOW_WORKSPACE)" --prepare '{{"project_layout":true}}' --dut $(TARGET) \\
 \t\t--config ./config.yaml \\
+\t\t--override vmanager.progress_file=workflow-default-$(TARGET).json \\
 \t\t--output $(OUT) \\
 \t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
-\t\t--mcp-server-port $(MCP_SERVER_PORT) \\
-\t\t-s -hm --no-embed-tools --tui --no-history; \\
+\t\t--mcp-port $(MCP_SERVER_PORT) \\
+\t\t--stream --embed-tools off --ui tui; \\
 \t}}
 
 smoke: TARGET := $(SMOKE_TARGET)
-smoke: prepare_runtime
+smoke: prepare_input
 \t@test -f $(SETUP_SH) || (echo "missing $(SETUP_SH); initialize UCAgent setup first" && exit 1)
 \t@echo "Running non-interactive UCAgent smoke workflow..."
 \t@echo "SMOKE_TARGET: $(SMOKE_TARGET)"
-\t@mkdir -p $(OUT) .workflow/logs
+\t@mkdir -p $(OUT) .workflow/logs .ucagent
 \t$(UCAGENT_SETUP_CMD) && {{ \\
-\tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )"; \\
-\t$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \\
+\tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )" || exit $$?; \\
+\t"$(PYTHON)" -m ucagent.interfaces.cli.automatic --log .ucagent/smoke.log $(UCAGENT) -- run "$(WORKFLOW_WORKSPACE)" --root "$(WORKFLOW_WORKSPACE)" --prepare '{{"project_layout":true}}' --dut $(TARGET) \\
 \t\t--config ./config.yaml \\
+\t\t--override vmanager.progress_file=workflow-smoke-$(TARGET).json \\
 \t\t--output $(OUT) \\
 \t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
-\t\t--mcp-server-port $(MCP_SERVER_PORT) \\
-\t\t-s --loop --loop-msg "$(SMOKE_MSG)" --no-embed-tools --no-history --exit-on-completion 2>&1 \\
-\t\t| tee .workflow/logs/smoke.log; \\
+\t\t--mcp-port $(MCP_SERVER_PORT) \\
+\t\t--stream --loop --loop-msg "$(SMOKE_MSG)" --embed-tools off --exit-on-completion; \\
 \t}}
-\t@chmod -R u+w .
-\t@grep -E "All stages completed|ToolExit|Verify Agent finished" .workflow/logs/smoke.log >/dev/null
 
-run_inc: prepare_runtime
+run_inc: prepare_input
 \t@test -f $(SETUP_SH) || (echo "missing $(SETUP_SH); initialize UCAgent setup first" && exit 1)
 \t@echo "Starting incremental UCAgent workflow in non-TUI loop mode..."
 \t@echo "TARGET: $(TARGET)"
-\t@echo "output: $(OUT)/$(TARGET)"
+\t@echo "output in task: $(OUT)/$(TARGET)"
 \t@mkdir -p $(OUT)
 \t$(UCAGENT_SETUP_CMD) && {{ \\
-\tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )"; \\
-\t$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \\
+\tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )" || exit $$?; \\
+\t"$(PYTHON)" -m ucagent.interfaces.cli.automatic $(UCAGENT) -- run "$(WORKFLOW_WORKSPACE)" --root "$(WORKFLOW_WORKSPACE)" --prepare '{{"project_layout":true}}' --dut $(TARGET) \\
 \t\t--config ./config/inc.yaml \\
+\t\t--override vmanager.progress_file=workflow-inc-$(TARGET).json \\
 \t\t--output $(OUT) \\
 \t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
-\t\t--mcp-server-port $(MCP_SERVER_PORT) \\
-\t\t-s -hm --loop --loop-msg "$(INC_MSG)" --no-embed-tools --exit-on-completion; \\
-\tstatus=$$?; \\
-\t$(PYTHON) -c "import json,sys; sys.exit(0 if json.load(open('.ucagent/ucagent_info.json')).get('all_completed') else 1)" && exit 0; \\
-\texit $$status; \\
+\t\t--mcp-port $(MCP_SERVER_PORT) \\
+\t\t--stream --loop --loop-msg "$(INC_MSG)" --embed-tools off --exit-on-completion; \\
 \t}}
 
-run_inc_tui: prepare_runtime
+run_inc_tui: prepare_input
 \t@test -f $(SETUP_SH) || (echo "missing $(SETUP_SH); initialize UCAgent setup first" && exit 1)
 \t@echo "Starting incremental UCAgent workflow TUI..."
 \t@echo "TARGET: $(TARGET)"
 \t@mkdir -p $(OUT)
 \t$(UCAGENT_SETUP_CMD) && {{ \\
-\tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )"; \\
-\t$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) \\
+\tgenerated_tools="$$( $(GENERATED_TOOLS_CMD) )" || exit $$?; \\
+\t$(UCAGENT) run "$(WORKFLOW_WORKSPACE)" --root "$(WORKFLOW_WORKSPACE)" --prepare '{{"project_layout":true}}' --dut $(TARGET) \\
 \t\t--config ./config/inc.yaml \\
+\t\t--override vmanager.progress_file=workflow-inc-$(TARGET).json \\
 \t\t--output $(OUT) \\
 \t\t--guide-doc-path ./guide_doc/ \\
 \t\t--append-py-path . \\
 \t\t--ex-tools "$$generated_tools" \\
-\t\t--mcp-server-port $(MCP_SERVER_PORT) \\
-\t\t-s -hm --no-embed-tools --tui --no-history; \\
+\t\t--mcp-port $(MCP_SERVER_PORT) \\
+\t\t--stream --embed-tools off --ui tui; \\
 \t}}
 
 session:
@@ -903,16 +910,11 @@ def generate_runtime_config(data: dict[str, Any]) -> str:
     """Emit a framework-only smoke task and keep build metadata in its specification."""
     workflow = data["workflow"]
     raw_config = data.get("config", {})
-    raw_tools = raw_config.get("tools")
-    if isinstance(raw_tools, dict):
-        tools = raw_tools
-    elif isinstance(raw_tools, list):
-        tools = {"GeneratedTools": raw_tools}
-    else:
-        tools = {}
+    tools = raw_config.get("tools", {})
+    registrations(tools)
     config = {
         "applications": [],
-        "runtime_options": {
+        "template_overwrite": {
             "workflow_mode": "empty",
             "guide_docs": raw_config.get("guide_docs", ["guide_doc/overview.md"]),
         },
@@ -1050,14 +1052,14 @@ def generate_guidedoc_overview(data: dict[str, Any]) -> str:
 
 ## 输出
 
-业务产物写入 `output/<TARGET>/`。骨架阶段只核对文档，不生成业务产物。计划输出：
+业务产物写入 Master 分配的编号任务目录内的 `output/<TARGET>/`。骨架阶段只核对文档，不生成业务产物。计划输出：
 
 {_format_named_items(outputs) if outputs else '本计划没有声明输出文件。'}
 
 ## 使用方法
 
 在工作流根目录执行 `make configure`、`make configure-check`。用 `TARGET` 选择 `input/<TARGET>/`，
-例如 `input/{target}/`。生成并注册业务工具后运行示例，在 `output/` 下核对本目标的结果：
+例如 `input/{target}/`。生成并注册业务工具后运行示例，在本次编号任务目录的 `output/` 下核对本目标的结果：
 
 ```bash
 make check
@@ -1100,8 +1102,8 @@ def generate_guidedoc_tool_generation(data: dict[str, Any]) -> str:
 4. tool spec 通过后，再创建 `tools/<tool_name>.py`。
 5. 运行 `make check_tools`，根据错误码修复工具结构。
 6. 运行 `make test_tools`，根据 direct runner 日志修复行为。
-7. 运行 `make test_mcp`，启动独立 UCAgent MCP 服务并通过 MCP 调用基础生成工具。
-8. 全部通过后，把工具注册到 `config.yaml` 的 `tools.GeneratedTools`。
+7. 确认工具已注册到 `config.yaml` 的 `tools.GeneratedTools`，并按需启用。
+8. 运行 `make test_mcp`，启动独立 UCAgent MCP 服务并通过 MCP 调用已启用的工具。
 9. 最后运行 `make check`。
 
 推荐优先使用工具生成器完成第 4 步和第 7 步：
@@ -1193,11 +1195,11 @@ output/mcp_test_result.log
 
 1. 完成 `ucagent_setup.sh` 和 Makefile 初始化后，运行 `make test_mcp`。
 2. 确认测试使用动态空闲端口启动子 UCAgent，不与当前 Agent 共用 MCP 端口。
-3. 确认 MCP `list_tools` 返回 `read_text_file_tool`、`write_text_file_tool`、`run_command_tool`。
-4. 确认测试脚本通过 MCP `call_tool` 分别调用三个工具，并精确检查返回值和文件副作用。
+3. 确认 MCP `list_tools` 返回配置中启用的所有生成工具。
+4. 确认测试脚本通过 MCP `call_tool` 逐个调用已启用的生成工具，并精确检查返回值和文件副作用。
 5. 读取 `output/mcp_test_result.log`，确认所有 MCP 测试均为 `[PASS]`。
 6. 读取 `.workflow/logs/tool_mcp_run.log`，确认请求确实进入子 UCAgent 的 MCP Server。
-7. 确认测试脚本向子 UCAgent 发送 `q` 正常退出，并出现文件权限恢复日志。
+7. 确认测试脚本向 Console 发送 `stop` 并等待本次编号任务退出。
 8. MCP 测试完成后再次运行 `make check`，确认没有残留只读权限或运行中进程。
 9. 如果任一步失败，读取上述日志，修复 adapter、注册、启动参数或工具实现，然后重新执行完整闭环。
 
@@ -1302,11 +1304,11 @@ def generate_guidedoc_operation(data: dict[str, Any]) -> str:
 
 ## 输出
 
-所有工作流产物写入 `output/`。
+以本次编号任务目录为根，工作流产物写入 `output/`。
 
 ## 使用方法
 
-以 `input/{target}/` 为例，完成工具和运行配置后，用 `TARGET` 选择 `input/<TARGET>/` 并在 `output/` 核对产物。
+以 `input/{target}/` 为例，完成工具和运行配置后，用 `TARGET` 选择 `input/<TARGET>/` 并在本次编号任务目录的 `output/` 核对产物。
 
 ```bash
 make check_example
@@ -1484,16 +1486,9 @@ import sys
 from pathlib import Path
 import yaml
 
-REQUIRED_FIELDS = ["applications", "runtime_options", "common", "tools", "mission", "stage"]
-KNOWN_EXTENSIONLESS_FILES = {"Makefile", "Dockerfile", "requirements"}
+from runtime_contract import ConfigGenerationError, concrete_file, input_types, runtime_shape, validate_bindings
 PLACEHOLDER_RE = re.compile(r"(?<!\{)\{([A-Za-z_][A-Za-z0-9_]*)\}(?!\})")
 BUILTIN_PLACEHOLDERS = {"DUT", "OUT", "Version"}
-
-def _is_concrete_file_path(value):
-    if not isinstance(value, str) or not value.strip() or value.endswith("/"):
-        return False
-    basename = Path(value.removeprefix("./").rstrip("/")).name
-    return bool(Path(basename).suffix) or basename in KNOWN_EXTENSIONLESS_FILES
 
 def _walk_strings(value, location=""):
     if isinstance(value, str):
@@ -1519,29 +1514,23 @@ def main():
     if not isinstance(data, dict):
         print("CFG-002: config.yaml 顶层必须是 mapping")
         return 1
-    missing = [key for key in REQUIRED_FIELDS if key not in data]
-    if missing:
-        print(f"CFG-003: config.yaml 缺少必要字段: {', '.join(missing)}")
+    try:
+        runtime_shape(data)
+        spec = Path(__file__).resolve().parents[1] / "workflow_spec.yaml"
+        plan = yaml.safe_load(spec.read_text(encoding="utf-8"))
+        if not isinstance(plan, dict):
+            raise ValueError("The central workflow specification must be a mapping")
+        types = input_types(plan)
+        if data["template_overwrite"].get("workflow_mode") != "empty":
+            validate_bindings(data, plan)
+    except (ConfigGenerationError, OSError, ValueError, yaml.YAMLError) as exc:
+        print(f"CFG-003: {exc}")
         return 1
-    metadata = data["runtime_options"]
-    if data["applications"] != [] or set(data).intersection({"workflow", "paths", "model", "checkers", "guide_docs"}):
-        print("CFG-003: use applications: [] and keep build metadata in the spec, not at config root")
-        return 1
+    metadata = data["template_overwrite"]
     if (not isinstance(metadata, dict) or metadata.get("workflow_mode") not in ("empty", "default", "inc", "eval")
             or not isinstance(metadata.get("guide_docs"), list)
             or any(not isinstance(item, str) or not item.strip() for item in metadata["guide_docs"])):
-        print("CFG-003: runtime_options requires workflow_mode (empty/default/inc/eval) and guide_docs as a list of nonempty paths")
-        return 1
-    tools = data.get("tools")
-    if not isinstance(tools, dict):
-        print("CFG-004: config.tools 必须是 mapping")
-        return 1
-    generated_tools = tools.get("GeneratedTools", [])
-    if not isinstance(generated_tools, list):
-        print("CFG-005: config.tools.GeneratedTools 必须是 list")
-        return 1
-    if not isinstance(data.get("stage"), list) or not data["stage"]:
-        print("CFG-006: config.stage 必须是非空 list")
+        print("CFG-003: template_overwrite requires workflow_mode (empty/default/inc/eval) and guide_docs as a list of nonempty paths")
         return 1
     template = data.get("template_overwrite", {})
     if not isinstance(template, dict):
@@ -1565,7 +1554,7 @@ def main():
             if not isinstance(paths, list):
                 print(f"CFG-008: {stage.get('name', '?')}.{field} 必须是 list")
                 return 1
-            invalid = [value for value in paths if not _is_concrete_file_path(value)]
+            invalid = [value for value in paths if not concrete_file(value, types)]
             if invalid:
                 print(
                     f"CFG-008: {stage.get('name', '?')}.{field} "
@@ -1646,6 +1635,7 @@ from pathlib import Path
 import yaml
 
 from guidedoc_contract import missing_guide_sections
+from runtime_contract import required_inputs
 
 USER_DOC_RULES = {
     "README.md": ("文档地图", "快速入口"),
@@ -1679,18 +1669,8 @@ def main():
     spec = Path(sys.argv[2]) if len(sys.argv) > 2 else root / ".workflow/workflow_spec.yaml"
     try:
         contract = yaml.safe_load(spec.read_text(encoding="utf-8"))["runtime_contract"]
-        inputs = contract["required_input"]
-        if not isinstance(inputs, list) or not inputs:
-            raise ValueError("required_input must be a nonempty list")
-        required = set()
-        for entry in inputs:
-            item = entry["path"] if isinstance(entry, dict) else entry
-            if not isinstance(item, str) or not item.strip():
-                raise ValueError("expected nonempty input paths")
-            item = item.strip()
-            kind = str(entry.get("type", "")).strip().lower() if isinstance(entry, dict) else ""
-            kind = kind or ("file" if Path(item).suffix else "directory")
-            required.add(({"directory": "d", "file": "f"}[kind], item))
+        required = {({"directory": "d", "file": "f"}[kind], item)
+                    for item, kind, _ in required_inputs(contract)}
     except (OSError, KeyError, TypeError, ValueError, yaml.YAMLError) as error:
         print(f"DOC-004: check {spec} runtime_contract.required_input: {error}")
         return 1
@@ -1801,16 +1781,12 @@ def check_one(path):
     if entry_path.stem != data["name"]:
         return False, f"TOOL-SPEC-011: 工具名和文件名不一致: {data['name']} vs {entry_path.name}"
 
-    canonical_inputs = data.get("inputs")
-    legacy_inputs = data.get("input")
-    if canonical_inputs is not None and legacy_inputs is not None and canonical_inputs != legacy_inputs:
-        return False, f"TOOL-SPEC-007: input 与 inputs 定义冲突: {path}"
-    spec_inputs = canonical_inputs if canonical_inputs is not None else legacy_inputs
+    spec_inputs = data.get("inputs")
     if not isinstance(spec_inputs, list):
-        return False, f"TOOL-SPEC-007: input/inputs 格式错误: {path}"
+        return False, f"TOOL-SPEC-007: inputs 格式错误: {path}"
     for item in spec_inputs:
         if not isinstance(item, dict):
-            return False, f"TOOL-SPEC-007: input/inputs 条目必须是 mapping: {path}"
+            return False, f"TOOL-SPEC-007: inputs 条目必须是 mapping: {path}"
         input_name = str(item.get("name", "")).strip()
         input_type = str(item.get("type", "")).strip().lower()
         if input_name == "params" and input_type in {"string", "str"}:
@@ -1974,12 +1950,10 @@ def check_one(spec_path):
         return False, f"TOOL-STATIC-011: 工具 name 与 tool_spec.name 不一致: {tool.name} vs {spec.get('name')}"
     if not isinstance(tool.input_schema, dict):
         return False, "TOOL-STATIC-009: input_schema 必须是 dict"
-    canonical_inputs = spec.get("inputs")
-    legacy_inputs = spec.get("input")
-    if canonical_inputs is not None and legacy_inputs is not None and canonical_inputs != legacy_inputs:
-        return False, f"TOOL-STATIC-012: input 与 inputs 定义冲突: {spec_path}"
-    spec_inputs = canonical_inputs if canonical_inputs is not None else legacy_inputs
-    spec_input_names = [item.get("name") for item in (spec_inputs or []) if isinstance(item, dict)]
+    spec_inputs = spec.get("inputs")
+    if not isinstance(spec_inputs, list):
+        return False, f"TOOL-STATIC-012: inputs 必须是列表: {spec_path}"
+    spec_input_names = [item.get("name") for item in spec_inputs if isinstance(item, dict)]
     missing_inputs = [name for name in spec_input_names if name not in tool.input_schema]
     if missing_inputs:
         return False, f"TOOL-STATIC-012: input_schema 与 tool_spec.inputs 不一致: {', '.join(missing_inputs)}"
@@ -2042,15 +2016,6 @@ def _load_yaml(path):
     if not isinstance(data, dict):
         raise ValueError(f"tool_spec 顶层必须是 mapping: {path}")
     return data
-
-
-def _spec_paths(target):
-    path = Path(target)
-    if path.is_file():
-        return [path]
-    if path.is_dir():
-        return sorted(path.glob("*.yaml"))
-    return [path]
 
 
 def _import_module(path):
@@ -2141,12 +2106,12 @@ def check_one(spec_path):
 
 
 def main():
-    target = sys.argv[1] if len(sys.argv) > 1 else ".workflow/tool_specs"
-    paths = _spec_paths(target)
+    from runtime_contract import registered_specs
+    target = sys.argv[1] if len(sys.argv) > 1 else "config.yaml"
+    config = _load_yaml(Path(target))
+    paths = [Path(spec["_spec_path"]) for spec in registered_specs(Path.cwd(), config["tools"])]
     if not paths:
-        msg = f"[PASS] no tool specs declared yet: {target}"
-        print(msg)
-        _log(msg)
+        print(f"No enabled tool registrations in {target}")
         return 0
     ok = True
     for path in paths:
@@ -2193,7 +2158,7 @@ def check_one(path):
             return False, f"CHECKER-SPEC-006: invalid inline source: {path}: {exc}"
         class_node = next((node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == entry["class_name"]), None)
         method = next((node for node in class_node.body if isinstance(node, ast.FunctionDef) and node.name == entry["method"]), None) if class_node else None
-        if class_node is None or method is None or not ast.get_docstring(method):
+        if class_node is None or not ast.get_docstring(class_node) or method is None or not ast.get_docstring(method):
             return False, f"CHECKER-SPEC-007: inline source requires entry class and documented method: {path}"
         fixtures = spec.get("fixtures")
         if not isinstance(fixtures, list) or not fixtures:
@@ -2360,253 +2325,6 @@ if __name__ == "__main__":
 '''
 
 
-MCP_TOOL_ADAPTERS = r'''# -*- coding: utf-8 -*-
-"""UCAgent MCP adapters for the generated plain-Python base tools."""
-
-from __future__ import annotations
-
-import json
-import os
-
-from pydantic import BaseModel, Field
-from ucagent import UCTool
-
-from tools.read_text_file_tool import ReadTextFileTool
-from tools.run_command_tool import RunCommandTool
-from tools.write_text_file_tool import WriteTextFileTool
-
-
-def _result_text(result: dict) -> str:
-    return json.dumps(result, ensure_ascii=False, sort_keys=True)
-
-
-class ReadTextFileMCPArgs(BaseModel):
-    path: str = Field(description="Text file path relative to the workflow root.")
-
-
-class ReadTextFileMCPTool(UCTool):
-    name: str = "read_text_file_tool"
-    description: str = "Read a text file inside the generated workflow."
-    args_schema: type[BaseModel] = ReadTextFileMCPArgs
-
-    def _run(self, path: str, run_manager=None) -> str:
-        return _result_text(ReadTextFileTool(root_dir=os.getcwd()).run(path=path))
-
-
-class WriteTextFileMCPArgs(BaseModel):
-    path: str = Field(description="Text file path relative to the workflow root.")
-    content: str = Field(description="Text content to write.")
-    overwrite: bool = Field(default=False, description="Allow replacing an existing file.")
-
-
-class WriteTextFileMCPTool(UCTool):
-    name: str = "write_text_file_tool"
-    description: str = "Write a text file inside the generated workflow."
-    args_schema: type[BaseModel] = WriteTextFileMCPArgs
-
-    def _run(self, path: str, content: str, overwrite: bool = False, run_manager=None) -> str:
-        return _result_text(
-            WriteTextFileTool(root_dir=os.getcwd()).run(path=path, content=content, overwrite=overwrite)
-        )
-
-
-class RunCommandMCPArgs(BaseModel):
-    command: str = Field(description="Whitelisted command to run without a shell.")
-    cwd: str = Field(default=".", description="Working directory relative to the workflow root.")
-    timeout: int = Field(default=30, description="Timeout in seconds.")
-
-
-class RunCommandMCPTool(UCTool):
-    name: str = "run_command_tool"
-    description: str = "Run a whitelisted command inside the generated workflow."
-    args_schema: type[BaseModel] = RunCommandMCPArgs
-
-    def _run(self, command: str, cwd: str = ".", timeout: int = 30, run_manager=None) -> str:
-        return _result_text(
-            RunCommandTool(root_dir=os.getcwd()).run(command=command, cwd=cwd, timeout=timeout)
-        )
-'''
-
-
-MCP_TOOL_TEST_RUNNER = r'''# -*- coding: utf-8 -*-
-"""Start UCAgent MCP, call generated base tools, validate results, and stop it."""
-
-from __future__ import annotations
-
-import asyncio
-import json
-import os
-import socket
-import subprocess
-import sys
-import time
-from pathlib import Path
-
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
-
-
-ROOT = Path.cwd().resolve()
-LOG_PATH = ROOT / ".workflow/logs/tool_mcp_run.log"
-RESULT_LOG_PATH = ROOT / "output/mcp_test_result.log"
-ADAPTERS = ",".join(
-    [
-        "tools.mcp_adapters.ReadTextFileMCPTool",
-        "tools.mcp_adapters.WriteTextFileMCPTool",
-        "tools.mcp_adapters.RunCommandMCPTool",
-    ]
-)
-REQUIRED_TOOLS = {"read_text_file_tool", "write_text_file_tool", "run_command_tool"}
-
-
-def _record(message: str) -> None:
-    print(message)
-    with RESULT_LOG_PATH.open("a", encoding="utf-8") as result_log:
-        result_log.write(message + "\n")
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
-def _ucagent_command(port: int) -> list[str]:
-    ucagent_home = Path(os.environ.get("UCAGENT_HOME", Path.home() / "FDocB/UCAgent"))
-    ucagent_py = ucagent_home / "ucagent.py"
-    if not ucagent_py.is_file():
-        raise RuntimeError(f"UCAgent entry not found: {ucagent_py}")
-    return [
-        sys.executable,
-        str(ucagent_py),
-        "./",
-        "smoke",
-        "--config",
-        "./config.yaml",
-        "--output",
-        "output/mcp_test_agent",
-        "--guide-doc-path",
-        "./guide_doc/",
-        "--mcp-server-no-file-tools",
-        "--mcp-server-host",
-        "127.0.0.1",
-        "--mcp-server-port",
-        str(port),
-        "--ex-tools",
-        ADAPTERS,
-        "--append-py-path",
-        ".",
-        "-s",
-        "-hm",
-        "--no-embed-tools",
-        "--no-history",
-    ]
-
-
-def _decode_result(result) -> dict:
-    texts = [item.text for item in result.content if hasattr(item, "text")]
-    if not texts:
-        raise AssertionError("MCP result contains no text")
-    value = json.loads(texts[0])
-    if not isinstance(value, dict):
-        raise AssertionError(f"MCP result is not a dict: {value!r}")
-    return value
-
-
-async def _call_and_check(port: int) -> None:
-    url = f"http://127.0.0.1:{port}/mcp"
-    deadline = time.monotonic() + 30
-    last_error = None
-    while time.monotonic() < deadline:
-        try:
-            async with streamable_http_client(url) as (read_stream, write_stream):
-                async with ClientSession(read_stream, write_stream, read_timeout_seconds=3) as session:
-                    await session.initialize()
-                    listed = await session.list_tools()
-                    names = {tool.name for tool in listed.tools}
-                    missing = sorted(REQUIRED_TOOLS - names)
-                    if missing:
-                        raise AssertionError(f"Generated MCP tools not registered: {missing}")
-
-                    read_result = _decode_result(
-                        await session.call_tool("read_text_file_tool", {"path": "input/example/README.md"})
-                    )
-                    expected_content = (ROOT / "input/example/README.md").read_text(encoding="utf-8")
-                    assert read_result["ok"] is True
-                    assert read_result["data"]["content"] == expected_content
-                    assert read_result["data"]["char_count"] == len(expected_content)
-
-                    write_path = "output/mcp_write_text_file.txt"
-                    write_content = "written through UCAgent MCP\n"
-                    write_result = _decode_result(
-                        await session.call_tool(
-                            "write_text_file_tool",
-                            {"path": write_path, "content": write_content, "overwrite": True},
-                        )
-                    )
-                    assert write_result["ok"] is True
-                    assert (ROOT / write_path).read_text(encoding="utf-8") == write_content
-
-                    run_result = _decode_result(
-                        await session.call_tool("run_command_tool", {"command": "pwd", "cwd": ".", "timeout": 10})
-                    )
-                    assert run_result["ok"] is True
-                    assert Path(run_result["data"]["stdout"].strip()).resolve() == ROOT
-
-                    _record("[PASS] MCP list_tools registered generated base tools")
-                    _record("[PASS] MCP call read_text_file_tool")
-                    _record("[PASS] MCP call write_text_file_tool")
-                    _record("[PASS] MCP call run_command_tool")
-                    return
-        except Exception as exc:
-            last_error = exc
-            await asyncio.sleep(0.5)
-    raise RuntimeError(f"MCP server did not become testable: {last_error}")
-
-
-def main() -> int:
-    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    RESULT_LOG_PATH.unlink(missing_ok=True)
-    os.environ["NO_PROXY"] = "127.0.0.1,localhost"
-    os.environ["no_proxy"] = "127.0.0.1,localhost"
-    port = _free_port()
-    command = _ucagent_command(port)
-    with LOG_PATH.open("w", encoding="utf-8") as log:
-        process = subprocess.Popen(
-            command,
-            cwd=ROOT,
-            stdin=subprocess.PIPE,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        try:
-            asyncio.run(_call_and_check(port))
-        finally:
-            try:
-                if process.poll() is None and process.stdin is not None:
-                    process.stdin.write("q\n")
-                    process.stdin.flush()
-                    process.wait(timeout=15)
-            except (BrokenPipeError, subprocess.TimeoutExpired):
-                process.terminate()
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait(timeout=5)
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-'''
-
-
-MCP_TOOL_ADAPTERS = SPEC_DRIVEN_MCP_TOOL_ADAPTERS
-MCP_TOOL_TEST_RUNNER = SPEC_DRIVEN_MCP_TOOL_TEST_RUNNER
-
-
 WORKFLOW_INSTALLER = r'''#!/usr/bin/env python3
 """Prepare and deploy portable full or partial snapshots of this workflow."""
 
@@ -2614,11 +2332,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
 
 
+TASK_DIRECTORY = re.compile(__TASK_PATTERN__)
 ROOT = Path(__file__).resolve().parent
 INSTALL_ROOT = ROOT / ".install"
 PACKAGES_ROOT = INSTALL_ROOT / "packages"
@@ -2628,14 +2348,12 @@ IGNORED_TOP_LEVEL = {
     ".git",
     ".pytest_cache",
     ".ucagent",
-    "GuideDocs",
     "__pycache__",
     "output",
     "reports",
     "tmp",
-    "output",
 }
-IGNORED_PARTS = {"__pycache__", ".pytest_cache", "logs", "temp"}
+IGNORED_PARTS = {"__pycache__", ".pytest_cache", "logs"}
 FORBIDDEN_FILES = {
     "guide_doc/tool_generation_guide.md",
     "guide_doc/checker_generation_guide.md",
@@ -2664,19 +2382,26 @@ def _preserved_logs_path(rel: Path) -> bool:
     return False
 
 
+def _project_paths():
+    """Prune task workspaces before descending into the source tree."""
+    for child in sorted(ROOT.iterdir()):
+        if child.name in IGNORED_TOP_LEVEL or child.is_symlink() or TASK_DIRECTORY.match(child.name):
+            continue
+        yield child
+        if child.is_dir():
+            yield from sorted(child.rglob("*"))
+
+
 def _relative_files(mode: str) -> list[Path]:
     files: list[Path] = []
-    for path in sorted(ROOT.rglob("*")):
+    for path in _project_paths():
         if not path.is_file() or path.is_symlink():
             continue
         rel = path.relative_to(ROOT)
         rel_text = rel.as_posix()
         if rel_text in FORBIDDEN_FILES:
             continue
-        if rel.parts[0] in IGNORED_TOP_LEVEL or (
-            any(part in IGNORED_PARTS for part in rel.parts)
-            and not _preserved_logs_path(rel)
-        ):
+        if any(part in IGNORED_PARTS for part in rel.parts) and not _preserved_logs_path(rel):
             continue
         if rel_text == ".install/packages" or rel_text.startswith(".install/packages/"):
             continue
@@ -2690,7 +2415,7 @@ def _relative_files(mode: str) -> list[Path]:
 
 def _relative_directories(mode: str) -> list[Path]:
     directories: set[Path] = {Path("output"), Path("tmp")}
-    for path in sorted(ROOT.rglob("*")):
+    for path in _project_paths():
         if not path.is_dir() or path.is_symlink():
             continue
         rel = path.relative_to(ROOT)
@@ -2699,10 +2424,7 @@ def _relative_directories(mode: str) -> list[Path]:
             continue
         if rel_text == ".workflow/local" or rel_text.startswith(".workflow/local/"):
             continue
-        if rel.parts[0] in IGNORED_TOP_LEVEL or (
-            any(part in IGNORED_PARTS for part in rel.parts)
-            and not _preserved_logs_path(rel)
-        ):
+        if any(part in IGNORED_PARTS for part in rel.parts) and not _preserved_logs_path(rel):
             continue
         if mode == "partial" and any(rel_text == prefix or rel_text.startswith(prefix + "/") for prefix in PARTIAL_EXCLUDES):
             continue
@@ -2770,6 +2492,8 @@ def check(require_packages: bool = False) -> dict[str, int]:
         directories = package_directories.get(mode)
         if not isinstance(directories, list):
             raise RuntimeError(f"invalid package directory entry: {mode}")
+        if any(TASK_DIRECTORY.match(rel) for rel in files + directories):
+            raise RuntimeError(f"{mode} package contains a managed task")
         missing_files = [rel for rel in files if not (PACKAGES_ROOT / mode / rel).is_file()]
         if missing_files:
             raise RuntimeError(f"{mode} package files missing: {missing_files[:5]}")
@@ -2850,7 +2574,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-'''
+'''.replace('__TASK_PATTERN__', repr(TASK_DIRECTORY.pattern))
 
 
 WORKFLOW_INSTALL_README = r'''
@@ -2898,129 +2622,6 @@ WORKFLOW_INSTALL_MANIFEST = r'''{
 '''
 
 
-READ_TEXT_FILE_TOOL_SPEC = r'''name: read_text_file_tool
-description: "读取工作流目录内的文本文件，并返回文件内容、行数和字符数。"
-
-entry:
-  file: tools/read_text_file_tool.py
-  class_name: ReadTextFileTool
-  method: run
-
-inputs:
-  - name: path
-    type: path
-    required: true
-    description: "需要读取的文本文件路径，相对于工作流根目录。"
-
-outputs:
-  type: dict
-  required_keys:
-    - ok
-    - data
-    - errors
-    - warnings
-    - meta
-  data_required_keys:
-    - content
-    - line_count
-    - char_count
-
-tests:
-  - name: basic_read
-    input:
-      path: input/example/README.md
-    expected:
-      ok: true
-      return_type: dict
-      required_keys:
-        - ok
-        - data
-        - errors
-        - warnings
-        - meta
-      data_required_keys:
-        - content
-        - line_count
-        - char_count
-'''
-
-
-READ_TEXT_FILE_TOOL = r'''# -*- coding: utf-8 -*-
-from pathlib import Path
-
-
-class ReadTextFileTool:
-    name = "read_text_file_tool"
-    description = "读取工作流目录内的文本文件，并返回文件内容、行数和字符数。"
-
-    input_schema = {
-        "path": {
-            "type": "path",
-            "required": True,
-            "description": "需要读取的文本文件路径，相对于工作流根目录。",
-        }
-    }
-
-    output_schema = {
-        "type": "dict",
-        "required_keys": ["ok", "data", "errors", "warnings", "meta"],
-        "data_required_keys": ["content", "line_count", "char_count"],
-    }
-
-    def __init__(self, root_dir="."):
-        self.root_dir = Path(root_dir).resolve()
-
-    def _safe_resolve(self, path):
-        candidate = Path(path)
-        if candidate.is_absolute() or ".." in candidate.parts:
-            raise ValueError(f"Unsafe path outside workflow root: {path}")
-        target = (self.root_dir / candidate).resolve()
-        if target != self.root_dir and not str(target).startswith(str(self.root_dir) + "/"):
-            raise ValueError(f"Unsafe path outside workflow root: {path}")
-        return target
-
-    def run(self, path: str) -> dict:
-        try:
-            target = self._safe_resolve(path)
-            if not target.exists():
-                return {
-                    "ok": False,
-                    "data": {},
-                    "errors": [{"code": "READ-FILE-001", "message": f"File not found: {path}"}],
-                    "warnings": [],
-                    "meta": {"path": path},
-                }
-            if not target.is_file():
-                return {
-                    "ok": False,
-                    "data": {},
-                    "errors": [{"code": "READ-FILE-002", "message": f"Path is not a file: {path}"}],
-                    "warnings": [],
-                    "meta": {"path": path},
-                }
-            content = target.read_text(encoding="utf-8")
-            return {
-                "ok": True,
-                "data": {
-                    "content": content,
-                    "line_count": len(content.splitlines()),
-                    "char_count": len(content),
-                },
-                "errors": [],
-                "warnings": [],
-                "meta": {"path": path},
-            }
-        except Exception as exc:
-            return {
-                "ok": False,
-                "data": {},
-                "errors": [{"code": "READ-FILE-999", "message": str(exc)}],
-                "warnings": [],
-                "meta": {"path": path},
-            }
-'''
-
-
 def generate_docs_quickstart(data: dict[str, Any]) -> str:
     """List the bundled example inputs and commands to check the configured workspace."""
     contract = data.get("runtime_contract", {})
@@ -3060,7 +2661,7 @@ def generate_ucagent_setup(data: dict[str, Any]) -> str:
     return """#!/usr/bin/env bash
 
 # BEGIN WORKFLOW ENVIRONMENT (generated by setup.py)
-export UCAGENT_HOME="${UCAGENT_HOME:-$HOME/FDocB/UCAgent}"
+export UCAGENT_HOME="${UCAGENT_HOME:?set UCAGENT_HOME to the package import root}"
 export UCAGENT_VENV="${UCAGENT_VENV:-$UCAGENT_HOME/.venv}"
 export WORKFLOW_BUILD_PROXY_ENABLED="${WORKFLOW_BUILD_PROXY_ENABLED:-0}"
 export WORKFLOW_BUILD_HTTP_PROXY="${WORKFLOW_BUILD_HTTP_PROXY:-}"
@@ -3100,10 +2701,10 @@ def generate_environment_schema(data: dict[str, Any]) -> str:
             "format_version": 1,
             "settings": {
                 "ucagent_home": {
-                    "description": "UCAgent source directory",
+                    "description": "Python import root containing the ucagent package",
                     "type": "path",
                     "required": True,
-                    "default": "~/FDocB/UCAgent",
+                    "default": "",
                     "environment": "UCAGENT_HOME",
                     "targets": ["makefile", "shell"],
                     "variable": "UCAGENT_HOME",
@@ -3112,7 +2713,7 @@ def generate_environment_schema(data: dict[str, Any]) -> str:
                     "description": "UCAgent Python virtual environment",
                     "type": "path",
                     "required": True,
-                    "default": "~/FDocB/UCAgent/.venv",
+                    "default": "",
                     "environment": "UCAGENT_VENV",
                     "targets": ["makefile", "shell"],
                     "variable": "UCAGENT_VENV",
@@ -3456,7 +3057,7 @@ def generate_output_readme(data: dict[str, Any]) -> str:
     return """
 # Output
 
-Generated artifacts are written under `output/<TARGET>/`. Runtime output is not
+In the numbered task directory, generated artifacts are written under `output/<TARGET>/`. Runtime output is not
 part of the source input contract or migration history.
 """
 
@@ -3470,7 +3071,7 @@ def generate_docs_readme(data: dict[str, Any]) -> str:
 
 在工作流根目录运行 `make configure`，用 `make configure-check` 确认 Python 与 UCAgent 路径。
 执行 `make check` 验证工程，再用 `make check_example` 核对示例输入。两项检查都通过后，
-按 [快速启动](01快速启动.md) 运行示例。若 `config.yaml` 的 `runtime_options.workflow_mode`
+按 [快速启动](01快速启动.md) 运行示例。若 `config.yaml` 的 `template_overwrite.workflow_mode`
 仍是 `empty`，本次只验证环境和阶段入口，不能据此认定业务已经完成。
 
 ## 文档地图
@@ -3528,7 +3129,7 @@ def generate_docs_developer(kind: str) -> str:
     """Document the shipped test infrastructure with its exact source before business docs are written."""
     if kind == "tools":
         noun, path, source, function = "工具", "tools/mcp_adapters.py", MCP_TOOL_ADAPTERS, "_load_specs"
-        analysis = """适配器按文件名读取 `.workflow/tool_specs/` 下的 YAML，把每项声明与实际来源路径绑定。
+        analysis = """适配器按所选配置中 `tools.GeneratedTools` 的顺序加载启用的声明，逐项核对名称和入口文件。
 如果找不到声明，或者某份文件不是映射，加载就会中止。先核对报错文件的结构、入口和参数，
 再看 `config.yaml` 中的 `tools.GeneratedTools` 是否已登记需要启用的工具。
 
@@ -3571,97 +3172,71 @@ pydantic>=2.0
 """
 
 
-def render_file_by_template(path: str, template: str, data: dict[str, Any], report: BuildReport) -> str:
-    if path == "README.md" or template == "readme_basic":
-        return generate_readme(data)
-    if path == "Makefile" or template == "makefile_basic":
-        return generate_makefile(data)
-    if path == "config.yaml" or template in {"config_basic", "config_inc_basic", "config_empty_basic"}:
-        return generate_runtime_config(data)
-    if path == "guide_doc/overview.md" or template == "guidedoc_overview":
-        return generate_guidedoc_overview(data)
-    if path == "guide_doc/tool_generation.md" or template == "guidedoc_tool_generation":
-        return generate_guidedoc_tool_generation(data)
-    if path == "guide_doc/checker_generation.md" or template == "guidedoc_checker_generation":
-        return generate_guidedoc_checker_generation(data)
-    if path == "guide_doc/operation.md" or template == "guidedoc_operation":
-        return generate_guidedoc_operation(data)
-    if path == "guide_doc/environment_setup.md" or template == "guidedoc_environment_setup":
-        return generate_guidedoc_environment_setup(data)
-    if template == "resource_template":
-        return generate_resource_template(data)
-    if template == "suggestion_template":
-        return generate_suggestion_template(data)
-    if path == "input/example/input_example.json" or template == "json_empty":
-        return generate_input_example(data)
-    if path == "requirements.txt" or template == "requirements_txt":
-        return generate_requirements_txt(data)
-    if path == "setup.py" or template == "workflow_environment_setup":
-        return WORKFLOW_ENVIRONMENT_SETUP
-    if path == "config/environment.schema.yaml" or template == "environment_schema":
-        return generate_environment_schema(data)
-    if path == "ucagent_setup.sh" or template == "ucagent_setup":
-        return generate_ucagent_setup(data)
-    if path == "input/README.md" or template == "input_readme":
-        return generate_input_readme(data)
-    if path == "input/example/README.md" or template == "input_example_readme":
-        return generate_input_example_readme(data)
-    if path == "input/example/data/__init__.py" or template == "init_py":
-        return generate_input_example_init(data)
-    if path == "output/README.md" or template == "output_readme":
-        return generate_output_readme(data)
-    if path == "docs/README.md" or template == "docs_readme":
-        return generate_docs_readme(data)
-    if path == "docs/01快速启动.md" or template == "docs_quickstart":
-        return generate_docs_quickstart(data)
-    if path == "docs/02输入输出.md" or template == "docs_input_output":
-        return generate_docs_input_output(data)
-    if path == "docs/03步骤及检查.md" or template == "docs_stages_checks":
-        return generate_docs_stages(data)
-    if path == "docs/04开发者文档-tools.md" or template == "docs_developer_tools":
-        return generate_docs_developer("tools")
-    if path == "docs/05开发者文档-checkers.md" or template == "docs_developer_checkers":
-        return generate_docs_developer("checkers")
-    if path == ".workflow/tool_specs/read_text_file_tool.yaml" or template == "read_text_file_tool_spec":
-        return READ_TEXT_FILE_TOOL_SPEC
-    if path == "tools/read_text_file_tool.py" or template == "read_text_file_tool":
-        return READ_TEXT_FILE_TOOL
-    if path == ".workflow/workflow_spec.yaml" or template == "workflow_spec_basic":
-        return generate_workflow_spec(data)
-    if path == ".workflow/acceptance_rules.yaml" or template == "acceptance_rules_basic":
-        return yaml_dump(runtime_acceptance(data))
-    if path == ".workflow/checkers/tool_spec_checker.py" or template == "tool_spec_checker":
-        return TOOL_SPEC_CHECKER
-    if path == ".workflow/checkers/config_syntax_checker.py" or template == "checker_config_syntax":
-        return CONFIG_SYNTAX_CHECKER
-    if path == ".workflow/checkers/layout_checker.py" or template == "checker_layout":
-        return LAYOUT_CHECKER
-    if path == ".workflow/checkers/guidedoc_basic_checker.py" or template == "checker_guidedoc_basic":
-        return GUIDEDOC_BASIC_CHECKER
-    if path == ".workflow/checkers/tool_static_checker.py" or template == "tool_static_checker":
-        return TOOL_STATIC_CHECKER
-    if path == ".workflow/checkers/tool_direct_runner.py" or template == "tool_direct_runner":
-        return TOOL_DIRECT_RUNNER
-    if path == ".workflow/checkers/checker_spec_checker.py" or template == "checker_spec_checker":
-        return CHECKER_SPEC_CHECKER
-    if path == ".workflow/checkers/checker_static_checker.py" or template == "checker_static_checker":
-        return CHECKER_STATIC_CHECKER
-    if path == ".workflow/checkers/checker_direct_runner.py" or template == "checker_direct_runner":
-        return CHECKER_DIRECT_RUNNER
-    if path == "tools/mcp_adapters.py" or template == "mcp_tool_adapters":
-        return MCP_TOOL_ADAPTERS
-    if path == ".workflow/tool_tests/run_mcp_tests.py" or template == "mcp_tool_test_runner":
-        return MCP_TOOL_TEST_RUNNER
-    if path == "install.py" or template in {"workflow_installer", "install_basic"}:
-        return WORKFLOW_INSTALLER
-    if path == ".install/README.md" or template == "workflow_install_readme":
-        return WORKFLOW_INSTALL_README
-    if path == ".install/manifest.json" or template == "workflow_install_manifest":
-        return WORKFLOW_INSTALL_MANIFEST
-    if template == "empty":
-        return ""
-    report.warnings.append(f"Unknown template {template!r} for {path}, generated empty file.")
-    return ""
+def _template_renderer(path: str, template: str | None, data: dict[str, Any]):
+    """Resolve the declared template and ensure fixed paths have the expected role."""
+    templates = {
+        "readme_basic": ("README.md", lambda: generate_readme(data)),
+        "makefile_basic": ("Makefile", lambda: generate_makefile(data)),
+        "config_basic": ("config.yaml", lambda: generate_runtime_config(data)),
+        "guidedoc_overview": ("guide_doc/overview.md", lambda: generate_guidedoc_overview(data)),
+        "guidedoc_tool_generation": ("guide_doc/tool_generation.md", lambda: generate_guidedoc_tool_generation(data)),
+        "guidedoc_checker_generation": ("guide_doc/checker_generation.md", lambda: generate_guidedoc_checker_generation(data)),
+        "guidedoc_operation": ("guide_doc/operation.md", lambda: generate_guidedoc_operation(data)),
+        "guidedoc_environment_setup": ("guide_doc/environment_setup.md", lambda: generate_guidedoc_environment_setup(data)),
+        "json_empty": ("input/example/input_example.json", lambda: generate_input_example(data)),
+        "requirements_txt": ("requirements.txt", lambda: generate_requirements_txt(data)),
+        "workflow_environment_setup": ("setup.py", lambda: WORKFLOW_ENVIRONMENT_SETUP),
+        "environment_schema": ("config/environment.schema.yaml", lambda: generate_environment_schema(data)),
+        "ucagent_setup": ("ucagent_setup.sh", lambda: generate_ucagent_setup(data)),
+        "input_readme": ("input/README.md", lambda: generate_input_readme(data)),
+        "input_example_readme": ("input/example/README.md", lambda: generate_input_example_readme(data)),
+        "init_py": ("input/example/data/__init__.py", lambda: generate_input_example_init(data)),
+        "output_readme": ("output/README.md", lambda: generate_output_readme(data)),
+        "docs_readme": ("docs/README.md", lambda: generate_docs_readme(data)),
+        "docs_quickstart": ("docs/01快速启动.md", lambda: generate_docs_quickstart(data)),
+        "docs_input_output": ("docs/02输入输出.md", lambda: generate_docs_input_output(data)),
+        "docs_stages_checks": ("docs/03步骤及检查.md", lambda: generate_docs_stages(data)),
+        "docs_developer_tools": ("docs/04开发者文档-tools.md", lambda: generate_docs_developer("tools")),
+        "docs_developer_checkers": ("docs/05开发者文档-checkers.md", lambda: generate_docs_developer("checkers")),
+        "read_text_file_tool_spec": (".workflow/tool_specs/read_text_file_tool.yaml", lambda: READ_TEXT_FILE_TOOL_SPEC),
+        "read_text_file_tool": ("tools/read_text_file_tool.py", lambda: READ_TEXT_FILE_TOOL),
+        "workflow_spec_basic": (".workflow/workflow_spec.yaml", lambda: generate_workflow_spec(data)),
+        "acceptance_rules_basic": (".workflow/acceptance_rules.yaml", lambda: yaml_dump(runtime_acceptance(data))),
+        "tool_spec_checker": (".workflow/checkers/tool_spec_checker.py", lambda: TOOL_SPEC_CHECKER),
+        "checker_config_syntax": (".workflow/checkers/config_syntax_checker.py", lambda: CONFIG_SYNTAX_CHECKER),
+        "checker_layout": (".workflow/checkers/layout_checker.py", lambda: LAYOUT_CHECKER),
+        "checker_guidedoc_basic": (".workflow/checkers/guidedoc_basic_checker.py", lambda: GUIDEDOC_BASIC_CHECKER),
+        "tool_static_checker": (".workflow/checkers/tool_static_checker.py", lambda: TOOL_STATIC_CHECKER),
+        "tool_direct_runner": (".workflow/checkers/tool_direct_runner.py", lambda: TOOL_DIRECT_RUNNER),
+        "checker_spec_checker": (".workflow/checkers/checker_spec_checker.py", lambda: CHECKER_SPEC_CHECKER),
+        "checker_static_checker": (".workflow/checkers/checker_static_checker.py", lambda: CHECKER_STATIC_CHECKER),
+        "checker_direct_runner": (".workflow/checkers/checker_direct_runner.py", lambda: CHECKER_DIRECT_RUNNER),
+        "mcp_tool_adapters": ("tools/mcp_adapters.py", lambda: MCP_TOOL_ADAPTERS),
+        "mcp_tool_test_runner": (".workflow/tool_tests/run_mcp_tests.py", lambda: MCP_TOOL_TEST_RUNNER),
+        "workflow_installer": ("install.py", lambda: WORKFLOW_INSTALLER),
+        "workflow_install_readme": (".install/README.md", lambda: WORKFLOW_INSTALL_README),
+        "workflow_install_manifest": (".install/manifest.json", lambda: WORKFLOW_INSTALL_MANIFEST),
+        "resource_template": (None, lambda: generate_resource_template(data)),
+        "suggestion_template": (None, lambda: generate_suggestion_template(data)),
+        "empty": (None, lambda: ""),
+    }
+    fixed = {target: key for key, (target, _) in templates.items() if target is not None}
+    fixed.update({"config/inc.yaml": "config_basic", "eval.yaml": "config_basic"})
+    expected = fixed.get(path)
+    if template is None:
+        template = expected or "empty"
+    # Operation guides are named per business stage. All other fixed paths keep their role.
+    stage_guide = template == "guidedoc_operation" and path.startswith("guide_doc/") and path.endswith(".md")
+    if (not isinstance(template, str) or template not in templates
+            or (expected and template != expected)
+            or (not expected and templates[template][0] is not None and not stage_guide)):
+        raise WorkflowBuildError("BUILD-CFG-008", f"Invalid template for {path}: {template!r}")
+    return templates[template][1]
+
+
+def render_file_by_template(path: str, template: str | None, data: dict[str, Any], report: BuildReport) -> str:
+    """Render the selected template using the same rules as the read-only plan check."""
+    return _template_renderer(path, template, data)()
 
 
 def generate_internal_checkers(root: Path, overwrite: bool, report: BuildReport) -> None:
@@ -3672,6 +3247,8 @@ def generate_internal_checkers(root: Path, overwrite: bool, report: BuildReport)
         report.created_dirs.append(".workflow/tool_tests/logs")
     write_file(root, ".workflow/checkers/config_syntax_checker.py", CONFIG_SYNTAX_CHECKER, overwrite, report)
     write_file(root, ".workflow/checkers/layout_checker.py", LAYOUT_CHECKER, overwrite, report)
+    shared = Path(__file__).resolve().parent.parent / "runtime_contract.py"
+    write_file(root, ".workflow/checkers/runtime_contract.py", shared.read_text(encoding="utf-8"), overwrite, report)
     contract = Path(__file__).resolve().parent.parent / "workflow_guidedoc_generator/contract.py"
     write_file(root, ".workflow/checkers/guidedoc_contract.py", contract.read_text(encoding="utf-8"), overwrite, report)
     write_file(root, ".workflow/checkers/guidedoc_basic_checker.py", GUIDEDOC_BASIC_CHECKER, overwrite, report)
@@ -3752,7 +3329,7 @@ def build_workflow(config_path: str | Path, base_dir: str | Path | None = None) 
                 rel_path = item["path"]
                 if rel_path == ".workflow/build_report.md":
                     continue
-                content = render_file_by_template(rel_path, item.get("template", "empty"), data, report)
+                content = render_file_by_template(rel_path, item.get("template"), data, report)
                 write_file(root, rel_path, content, overwrite, report)
         ensure_runtime_example(root, data, overwrite, report)
         generate_internal_checkers(root, overwrite, report)

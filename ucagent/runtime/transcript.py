@@ -4,7 +4,7 @@ import os
 import re
 from pathlib import Path
 
-from ucagent.util.redaction import REDACTED, redact_config
+from ucagent.util.redaction import REDACTED, public_text, redact_config
 
 
 def event_channel(event):
@@ -28,12 +28,26 @@ def event_channel(event):
     return "console"
 
 
-_CREDENTIAL = re.compile(r"""(?ix)(?:\b(?:password|passwd|secret|authorization|(?:api|access|private)[_-]?key|token)\b["']?\s*[:=]|--(?:password|passwd|token|api-key|access-key|key)(?:\s+|=)|://[^/\s]+@)""")
+def failure_message(error):
+    """Expose one bounded diagnostic without tracebacks, raw model input or secrets."""
+    from pydantic import ValidationError
+    if isinstance(error, ValidationError):
+        problem = error.errors(include_input=False, include_context=False, include_url=False)[0]
+        return f"Invalid {'.'.join(map(str, problem['loc'])) or 'configuration'} ({problem['type']})"[:500]
+    line = next((s.strip() for s in str(error).splitlines() if s.strip()), "")
+    if (not line or line.startswith(("Traceback ", 'File "')) or public_text(line) != line
+            or re.search(r"(?i)\b[\w.-]*_(?:token|secret|password|api_key|access_key)\b|\bbearer\s", line)):
+        return "Diagnostic withheld. Check the execution settings and private logs."
+    return "".join(c for c in redact_config(line) if c.isprintable())[:500]
 
 
-def public_text(text):
-    """Withhold credential-bearing records, including quoted values and command flags."""
-    return REDACTED + "\n" if _CREDENTIAL.search(text) else text
+def record_failure(task, phase, error, next_action):
+    """Keep the first cause and execution identity independent of receipt settlement."""
+    if not task.get("error"):
+        task["error"] = failure_message(error)
+    task.setdefault("failure", {"phase": phase, "client_id": task["client_id"],
+                                "message": task["error"], "next_action": next_action})
+    return task["error"]
 
 
 def command_receipt(command, line, result):
@@ -43,7 +57,7 @@ def command_receipt(command, line, result):
     data = redact_config(result)
     value = json.dumps(data, ensure_ascii=False, default=str)
     text = f"ucagent> {line}\n{value}\n"
-    if _CREDENTIAL.search(text):
+    if public_text(text) != text:
         return REDACTED + "\n", None
     return text, {"line": line, "result": data}
 

@@ -157,7 +157,7 @@ def supervisor_tools(agent):
         ("ListSubProfiles", "List configured Sub profiles and their available capabilities.", NoArgs, "profiles"),
         ("CurrentTips", "Read the active stage and trusted split-task acceptance contracts.", NoArgs, "tips"),
         ("ReportStageIssue", "Report a suspected stage definition, Checker, or contract problem to Global and continue authorized work.", StageIssueArgs, "report_stage_issue"),
-        ("StartWorkflow", "Start the configured Super model's planning/execution loop. Requires a non-blank supervisor backend.", WorkflowArgs, "start_workflow"),
+        ("StartWorkflow", "Start planning and execution when the Super model is enabled. Otherwise plan externally and submit work with the delegation tools.", WorkflowArgs, "start_workflow"),
         ("PauseWorkflow", "Request an external pause after checking delegation and authorized alternatives. Supply conditions whose necessity and absence can be verified from the task contract, actual Checker result or a registered trusted probe. A missing preference or self-reported difficulty is not an external dependency. Unsupported requests keep planning active.", PauseArgs, "pause_workflow"),
     ]
     return tools + [SupervisorTool(name=name, description=description, args_schema=schema,

@@ -9,6 +9,7 @@ import sqlite3
 import weakref
 import heapq
 
+from ucagent.core.agent.settings import skills_enabled
 from ucagent.util.output import AGENT_ACTOR
 from ucagent.util.functions import format_stage_elapsed
 
@@ -139,6 +140,11 @@ class SubDisplay:
                 self.baseline.executemany("INSERT INTO files(path,stamp,size) VALUES(?,?,?)", self._files())
             self._scan_generation = 0
 
+    def tool_snapshot(self):
+        """Read activity without scanning the workspace or consulting the backend."""
+        return [{"name": tool.name, "call_count": tool.call_count,
+                 "is_hot": self.ended_at is None and tool.is_hot()} for tool in self.sub.test_tools]
+
     def snapshot(self, *, final=False):
         """Read actual sub counters and scoped progress; scan files at most once a second."""
         sub, now = self.sub, time.monotonic()
@@ -171,8 +177,7 @@ class SubDisplay:
                     self._cleanup()
                     self.baseline = None
             files = [{**row, "age_seconds": max(0, time.time() - row["mtime"])} for row in self.changed]
-            tools = [{"name": tool.name, "call_count": tool.call_count,
-                      "is_hot": False if self.ended_at else tool.is_hot()} for tool in sub.test_tools]
+            tools = self.tool_snapshot()
             duration = max(0, (self.ended_at or now) - (sub.record.started or now))
             budget = sub.record.budget
             stats = {"Run Time": f"{duration:.1f}s", "LLM": "—", "Token Speed": "—", "Idle": "—",
@@ -207,4 +212,4 @@ class SubDisplay:
                                   "captured_at": time.time(),
                                   "changed_files": files, "tools": tools, "statistics": stats,
                                   "backend": sub.cfg.agent.backend.key_name,
-                                  "use_skills": sub.cfg.get_value("skill.use_skill", False)})
+                                  "use_skills": skills_enabled(sub.cfg)})

@@ -13,10 +13,10 @@ The CMD service and applications can run on Linux hosts or Docker containers wit
 
 The CMD service can still start if Xpra is missing, and other APIs remain available. The management page will display prompts indicating missing programs or resources. The `status` endpoint checks executables, versions, and explicitly configured resource paths; when actually creating a session, it further checks whether the server and HTML5 service can start.
 
-Follow the CMD service's startup and authentication settings, for example, execute in Console:
+Xpra uses CMD authentication. From Master, open **Xpra** on the task page. To choose a direct address and password for a managed task, include this option at launch.
 
 ```text
-cmd_api_start --passwd your-password
+--cmd-api --cmd-listen 127.0.0.1:8765 --cmd-password-file ./cmd.password
 ```
 
 Direct access to `http://127.0.0.1:8765/api/xpra/` uses the same HTTP Basic authentication as the other CMD APIs (when no password is set on the CMD service, Xpra also allows passwordless access). HTML5 pages, static assets, and WebSockets follow the same policy, and passwords never appear in connection URLs. After signing in to CMD or Master on the management page, clicking **Open** verifies access from the session ID in the URL and connects automatically without re-entering an Xpra host, port, username, or password—though an unauthenticated browser must still sign in at the entry point first.
@@ -28,50 +28,51 @@ Because some browsers omit Basic auth headers during WebSocket handshakes, the d
 Place the following settings in the UCAgent configuration file. The CMD service uses the resolved configuration; restart the UCAgent process running CMD after editing the file:
 
 ```yaml
-cmd_api:
-  xpra:
-    executable: xpra
-    max_sessions: 5
-    terminal_command: [xterm, -e]
-    html_dir: null
-    startup_timeout: 20
-    shutdown_timeout: 5
-    presets:
-      - label: Terminal
-        name: Terminal
-        mode: console
-        command: bash -l
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Browser
-        name: Browser
-        mode: gui
-        command: chromium --no-first-run --no-default-browser-check about:blank
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Codex
-        name: Codex
-        mode: console
-        command: codex
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: OpenCode
-        name: OpenCode
-        mode: console
-        command: opencode
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Qwen Code
-        name: Qwen Code
-        mode: console
-        command: qwen
-        cwd: .
-        env: {}
-        idle_timeout: -1
+services:
+  cmd:
+    xpra:
+      executable: xpra
+      max_sessions: 5
+      terminal_command: [xterm, -e]
+      html_dir: null
+      startup_timeout: 20
+      shutdown_timeout: 5
+      presets:
+        - label: Terminal
+          name: Terminal
+          mode: console
+          command: bash -l
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Browser
+          name: Browser
+          mode: gui
+          command: chromium --no-first-run --no-default-browser-check about:blank
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Codex
+          name: Codex
+          mode: console
+          command: codex
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: OpenCode
+          name: OpenCode
+          mode: console
+          command: opencode
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Qwen Code
+          name: Qwen Code
+          mode: console
+          command: qwen
+          cwd: .
+          env: {}
+          idle_timeout: -1
 ```
 
 | Field | Purpose |
@@ -180,7 +181,7 @@ Interface failures return structured diagnostics via `detail`:
   "detail": {
     "error_code": "XPRA_SESSION_LIMIT",
     "message": "The maximum number of active Xpra sessions has been reached.",
-    "next_action": "Delete an unused session or increase cmd_api.xpra.max_sessions."
+    "next_action": "Delete an unused session or increase services.cmd.xpra.max_sessions."
   }
 }
 ```
@@ -222,7 +223,7 @@ UCAGENT_RUN_XPRA_INTEGRATION=1 python -m pytest -q tests/test_api_xpra_full_runt
 
 The test builds a real DUT package from Adder RTL using Picker and Verilator, then loads the default workflow through the UCAgent CLI to verify CMD API and Xpra alongside both Web Terminal and Web Console modes—covering Console command execution, terminal I/O, authenticated Master proxying after heartbeat registration, GUI and Console session lifecycle, and process cleanup on clean exit.
 
-It uses the built-in `blank` backend without making model requests, and runs only when explicitly enabled; standard unit tests do not require a local Xpra server.
+It runs without requesting model work, and runs only when explicitly enabled; standard unit tests do not require a local Xpra server.
 
 ## Live and archived workspaces
 

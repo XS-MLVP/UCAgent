@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from ucagent.core.task.contracts import SubConcurrency
 from ucagent.core.agent.settings import AgentSettings, agent_patch, resolve_agent_config, execution_config
 
 
@@ -26,10 +27,10 @@ class Limits(StrictModel):
     sub_model_rounds: int = Field(default=0, ge=0, strict=True)
     sub_tool_calls: int = Field(default=0, ge=0, strict=True)
     sub_timeout_seconds: float = Field(default=0, ge=0, allow_inf_nan=False)
-    task_max_attempts: int = Field(default=2, gt=0, le=10, strict=True)
+    task_max_attempts: int = Field(default=5, gt=0, le=10, strict=True)
     planning_revisions: int = Field(default=0, ge=0, le=20, strict=True)
     tool_error_streak: int = Field(default=8, gt=0, le=100, strict=True)
-    backend_error_streak: int = Field(default=3, gt=0, le=100, strict=True)
+    backend_error_streak: int = Field(default=5, gt=0, le=100, strict=True)
 
 
 class SubProfile(StrictModel):
@@ -82,7 +83,7 @@ class TaskContract(StrictModel):
 class DelegationSettings(StrictModel):
     """Run-level concurrency and profile settings; loaded only in multi mode."""
 
-    max_parallel_subs: int = Field(default=5, ge=1, le=128, strict=True)
+    max_parallel_subs: SubConcurrency = 5
     default_profile: str = "default"
     delegation_scope: Literal["auto", "stage", "subtree"] = "auto"
     limits: Limits = Field(default_factory=Limits)
@@ -159,8 +160,8 @@ def profile_backend_config(cfg, profile):
 
 def load_settings(cfg, workspace):
     """Resolve delegation settings for a Super that can dispatch Subs."""
-    from ucagent.core.multi_agent.mode import agent_role
-    if agent_role(cfg) != "super" or cfg.get_value("runtime_options.agent_mode", "single") == "single":
+    from ucagent.core.agent.mode import agent_role
+    if agent_role(cfg) != "super":
         return None
     cfg = execution_config(cfg)
     raw = cfg.get_value("multi.super.delegation", {})
@@ -172,13 +173,11 @@ def load_settings(cfg, workspace):
     selected = cfg.get_value("agent.backend.key_name", "opencode")
     from ucagent.core.backends import get_backend_class
     from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
-    if selected != "blank" and not get_backend_class(cfg).capabilities.managed_sessions:
+    if not get_backend_class(cfg).capabilities.managed_sessions:
         raise ValueError(f"Super backend {selected!r} does not implement managed Agent sessions")
     for name, profile in settings.profiles.items():
         resolved = profile_backend_config(cfg, profile)
         profile.agent.setdefault("backend", {})["key_name"] = resolved.agent.backend.key_name
-        if profile.backend == "blank":
-            raise ValueError(f"Sub profile {name}: blank cannot execute a sub")
         backend_class = UCAgentCmdLineBackend if profile.command else get_backend_class(resolved)
         if not backend_class.capabilities.managed_sessions:
             raise ValueError(f"Backend {profile.backend!r} does not implement managed Agent sessions")

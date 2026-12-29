@@ -7,10 +7,21 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+import sys
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from ucagent.util.asset_cache import CopiedAssets, guide_cache_path
+from ucagent.util.persistence import directory_scope
+from ucagent.util.workspace_identity import read_workspace_identity
 
 
 def _workspace_path(value: str) -> Path:
-    workspace = Path(value).expanduser().resolve(strict=True)
+    selected = Path(value).expanduser()
+    if not value.strip() or selected.is_symlink():
+        raise ValueError("Select the actual task directory, not a symlink or empty path")
+    workspace = selected.resolve(strict=True)
     if not workspace.is_dir():
         raise ValueError(f"workspace is not a directory: {workspace}")
     root = Path(workspace.anchor).resolve()
@@ -18,21 +29,6 @@ def _workspace_path(value: str) -> Path:
     if workspace in {root, home}:
         raise ValueError("workspace must not be the filesystem root or user home directory")
     return workspace
-
-
-def _relative_cache_path(value: str) -> Path:
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError("guide-doc-cache must be a non-empty relative path")
-    path = Path(value.strip())
-    if path.is_absolute() or any(part in {"", ".", ".."} for part in path.parts):
-        raise ValueError(
-            "guide-doc-cache must be a normalized relative path without '.' or '..'"
-        )
-    if "guide" not in path.name.casefold() or path.parts[0] == ".ucagent":
-        raise ValueError(
-            "guide-doc-cache must identify a guide_doc-style cache outside .ucagent"
-        )
-    return path
 
 
 def _validate_target(workspace: Path, target: Path) -> None:
@@ -46,17 +42,34 @@ def _validate_target(workspace: Path, target: Path) -> None:
             raise ValueError(f"cache parent must not be a symlink: {current}")
 
 
-def refresh_workspace_assets(workspace_value: str, guide_doc_cache: str) -> list[str]:
-    """Delete only copied Skills and guide_doc caches under one workspace."""
-
+def refresh_workspace_assets(workspace_value: str, guide_doc_cache: str | None = None,
+                             *, dut: str | None = None) -> list[str]:
+    """Hold the exclusive task lock across validation and both cache removals."""
     workspace = _workspace_path(workspace_value)
-    guide_path = _relative_cache_path(guide_doc_cache)
+    with directory_scope(workspace, exclusive=True, create=False):
+        identity = read_workspace_identity(workspace)
+        if not identity or identity["kind"] != "workflow" or not identity["prepared"]:
+            raise ValueError("Select a prepared numbered task directory")
+        if dut is not None and identity["dut"] != dut:
+            raise ValueError(f"Selected task belongs to DUT {identity['dut']}, not {dut}")
+        inventory = CopiedAssets(workspace)
+        if inventory.guide is None:
+            raise ValueError("No copied asset inventory. Start this task and stop it before refreshing.")
+        guide_path = Path(inventory.guide)
+        if guide_doc_cache is not None and guide_cache_path(guide_doc_cache) != inventory.guide:
+            raise ValueError("Guide cache does not match the task's installed guide path")
+        return _remove_caches(workspace, guide_path, inventory)
+
+
+def _remove_caches(workspace, guide_path, inventory):
     targets = (
         workspace / ".ucagent" / "skills",
         workspace.joinpath(*guide_path.parts),
     )
     for target in targets:
         _validate_target(workspace, target)
+        if target.is_dir() and not target.is_symlink():
+            inventory.check_tree(target)
         if target.exists() and not target.is_symlink() and not target.is_dir():
             raise ValueError(f"cache target is not a directory or symlink: {target}")
 
@@ -71,6 +84,8 @@ def refresh_workspace_assets(workspace_value: str, guide_doc_cache: str) -> list
             messages.append(f"removed cache directory: {relative}")
         else:
             messages.append(f"cache already absent: {relative}")
+        inventory.forget_tree(target)
+    inventory.save()
     return messages
 
 
@@ -82,15 +97,16 @@ def parse_args() -> argparse.Namespace:
         )
     )
     parser.add_argument("--workspace", required=True)
-    parser.add_argument("--guide-doc-cache", default="guide_doc")
+    parser.add_argument("--guide-doc-cache")
+    parser.add_argument("--dut")
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
     try:
-        messages = refresh_workspace_assets(args.workspace, args.guide_doc_cache)
-    except (OSError, ValueError) as error:
+        messages = refresh_workspace_assets(args.workspace, args.guide_doc_cache, dut=args.dut)
+    except (OSError, ValueError, RuntimeError) as error:
         print(f"Error: {error}")
         return 2
     for message in messages:

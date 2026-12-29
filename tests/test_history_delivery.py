@@ -11,7 +11,7 @@ from test_master_managed import managed, prepare
 from test_multi_launch import process_fixture
 from test_runtime_operations import runtime as operations_runtime
 from ucagent.core.multi_agent.super_agent.service import MultiAgentService
-from ucagent.runtime.agent_events import InboxFull
+from ucagent.runtime.global_session.events import InboxFull
 from ucagent.util.record_store import RecordDatabase
 
 

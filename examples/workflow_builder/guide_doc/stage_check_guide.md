@@ -12,7 +12,7 @@
 
 | 现象 | 已确认根因 | 正确处理 |
 |---|---|---|
-| 业务检查通过但 `Complete` 报 `.ucagent/history/... Permission denied` | 外层历史快照不可写 | 保留业务产物，请操作者通过 `make run` 重启；运行 Agent 不读写外层 `.ucagent/` |
+| 业务检查通过但 `Complete` 报 `.ucagent/history/... Permission denied` | 外层历史快照不可写 | 保留业务产物，请操作者排查权限后用 `ucagent resume TASK --root DIR` 续跑原任务；运行 Agent 不读写外层 `.ucagent/` |
 | 当前阶段聚合 Check 只报告 living plan 缺记录 | 当前阶段唯一记录尚未通过 WorkflowPlanAppender 追加，LivingPlanChecker 按顺序先终止 | 先运行阶段规定的确定性 Make/测试入口收集证据，追加包含五个标题的当前记录，再调用聚合 Check |
 | 修改维护者 guide_doc 后，workspace 仍显示旧内容 | 启动入口没有同步静态指导，已有副本不会自动刷新 | 修复父 Makefile 的 `prepare_input` 同步并重启；不得在运行中直接编辑 workspace 内的静态 FAQ |
 
@@ -33,7 +33,7 @@
 |------|------|
 | **检查对象** | `{WFGEN_DIR}/requirements_manifest.yaml` |
 | **通过条件** | manifest 包含全部必需列表；`source_requirement` 指向需求文档；每个需求章节都有证据；每个 `required_stages` 条目用 `{name, label, config}` 显式绑定 `required_configs` 中的具体文件；GuideDoc 按精确阶段名声明覆盖；六份 docs、`config.yaml` 与 `config/inc.yaml`、15 个 Make 目标和固定环境/迁移交付路径齐全 |
-| **失败条件** | 必需列表缺失或为空；阶段缺少 name、label 或 config；config 未在 required_configs 声明；章节无证据；minimum_counts 低于固定下限；GuideDoc 阶段遗漏；用户文档、配置或交付项使用说明文字而非 `{path: ...}`；出现已取消的 quickstart.md |
+| **失败条件** | 必需列表缺失或为空；阶段缺少 name、label 或 config；config 未在 required_configs 声明；章节无证据；minimum_counts 低于固定下限；GuideDoc 阶段遗漏；用户文档、配置或交付项使用说明文字而非 `{path: ...}` |
 | **修复** | 在需求清单中把主流程、增量流程绑定到 `config.yaml`、`config/inc.yaml`，按需把评估阶段绑定到实际交付的 `eval.yaml`；一份 GuideDoc 可用 `stages` 覆盖多个相关阶段 |
 
 **Checker 2：workflow_implementation_plan_check**
@@ -51,7 +51,7 @@
 |------|------|
 | **检查对象** | `input_example_manifest.yaml` + 只读 `input/test_input/` |
 | **通过条件** | source_dir、copy_mode、required_input 和资源映射有效；required_input/source_path 均是相对 source_dir 的真实路径 |
-| **失败条件** | 用户输入缺失；required_input 原样复制 input/<TARGET> 前缀；source_path 重复 source_dir 前缀；copy_tree/self_contained 与目录存在性冲突 |
+| **失败条件** | 用户输入缺失；required_input 原样复制 input/<TARGET> 前缀；source_path 重复 source_dir 前缀；copy_tree 的来源目录或资源引用无效 |
 | **修复** | 修正清单中的相对路径，不得创建或修改 `input/test_input/` 来迁就检查 |
 
 ---
@@ -178,7 +178,7 @@
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | `{TEST_WORKFLOW_ROOT}/` 的运行时就绪状态 |
-| **通过条件** | `setup.py`、`config/environment.schema.yaml` 和 `ucagent_setup.sh` 存在；环境程序支持交互与 `--set`/`--config`/`--check`/`--dry-run`/`--non-interactive`，Makefile 和 shell 各有唯一受控区块，临时执行两次结果幂等；Makefile 包含 `configure:`/`configure-check:`/`run:`/`prepare_input:`/`prepare_runtime:`/`check_input:`/`check_example:`/`smoke:`/`session:`/`tmux:`/`test_mcp:`，定义 `WORKFLOW_WORKSPACE ?= $(CURDIR)`，所有运行目标使用 `$(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)`，动态传入 `tools.mcp_adapters` 的 `--ex-tools`，并引用 `ucagent_env`/`proxy_on`/`--config`/`--output`/`--guide-doc-path`/`--append-py-path`/`--loop`/`--exit-on-completion`；用户输入不要求 `data/__init__.py`，隐藏运行包位于 `output/.runtime_targets/` 且不得作为 UCAgent workspace 或 DUT 参数；`config.yaml` 包含 `applications: []` 和 `mission`/`stage`/`template`/`write_dirs`/`un_write_dirs`，其中 `tools` 是 mapping 而 `tools.GeneratedTools` 是记录 list；`runtime_contract` 验证通过；`make check_example` 和 `make check` exit 0 |
+| **通过条件** | `setup.py`、`config/environment.schema.yaml` 和 `ucagent_setup.sh` 存在；环境程序支持交互与 `--set`/`--config`/`--check`/`--dry-run`/`--non-interactive`，Makefile 和 shell 各有唯一受控区块，临时执行两次结果幂等；Makefile 包含 `configure:`/`configure-check:`/`run:`/`prepare_input:`/`check_input:`/`check_example:`/`smoke:`/`session:`/`tmux:`/`test_mcp:`，定义 `WORKFLOW_WORKSPACE ?= $(CURDIR)`，所有运行目标使用 `run "$(WORKFLOW_WORKSPACE)" --root "$(WORKFLOW_WORKSPACE)" --dut $(TARGET) 并用 --prepare 启用 project_layout`，动态传入 `tools.mcp_adapters` 的 `--ex-tools`，并引用 `ucagent_env`/`proxy_on`/`--config`/`--output`/`--guide-doc-path`/`--append-py-path`/`--loop`/`--exit-on-completion`；所有运行目标依赖 `prepare_input`，产物位于本次编号任务目录中；`config.yaml` 包含 `applications: []` 和 `mission`/`stage`/`template`/`write_dirs`/`un_write_dirs`，其中 `tools` 是 mapping 而 `tools.GeneratedTools` 是记录 list；`runtime_contract` 验证通过；`make check_example` 和 `make check` exit 0 |
 | **失败条件** | 任一必需文件/脚本内容/Makefile 目标/config 字段缺失；runtime_contract 任意项失败 |
 | **修复** | 按 `guide_doc/stages/07_initialize_smoke_workflow.md` 修复入口；用 `setup.py` 更新其受控区块，生成配置保持 `un_write_dirs: []` |
 
@@ -245,7 +245,7 @@
 | 维度 | 说明 |
 |------|------|
 | **检查对象** | 生成的 `config.yaml`、`config/inc.yaml` 和按需生成的 `eval.yaml` |
-| **通过条件** | mode 正确；main/inc task 至少 100 有效字符；引用、输出与 Checker 注册由 workflow_spec 注入且完全一致；不存在 `config/default.yaml` 或 `config/empty.yaml` |
+| **通过条件** | mode 正确；main/inc task 至少 100 有效字符；引用、输出与 Checker 注册由 workflow_spec 注入且完全一致 |
 | **失败条件** | mode 或阶段数错误；task 不足 100；路径非法；阶段契约与 workflow_spec 不一致 |
 | **修复** | task 修 config spec；Checker、引用或输出规划修 workflow_build.yaml 并重新构建，禁止只改最终配置 |
 
@@ -357,7 +357,7 @@
 |------|------|
 | **检查对象** | README.md / docs/*.md / requirements.txt / Makefile |
 | **通过条件** | README 包含运行契约；`docs/01快速启动.md` 包含 `setup.py`、`make configure`、`make configure-check` 和可执行示例命令；输入输出文档区分业务输入与 `.workflow/local/environment.yaml`；固定用户文档齐全且满足有效正文长度，开发者文档逐项覆盖工具和 Checker；requirements.txt 覆盖 Python 与系统依赖；Makefile 包含完整目标链并动态注册工具 |
-| **失败条件** | 内容缺失；Makefile 目标不完整；`TARGET` 有默认值；仍使用 `$(UCAGENT) ./ $(TARGET)` |
+| **失败条件** | 内容缺失；Makefile 目标不完整；`TARGET` 有默认值；实际启动命令缺少来源、管理根、项目布局或目标名称 |
 | **修复** | 按 `runtime_contract` 要求补全内容和 Makefile 目标 |
 
 ---

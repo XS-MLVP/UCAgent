@@ -47,14 +47,14 @@ Check that both `Adder.v` and `README.md` appear. Stay in the directory containi
 ## 2. Start Global and submit the task
 
 ```bash
-ucagent --agent-mode multi --backend opencode --tui --log
+ucagent global --backend opencode --ui tui --log
 ```
 
 `Global · Idle` and an empty agent tree mean Global is waiting for your request. Enter `/help` for a list of commands. Type the following in the bottom input and press **Enter**:
 
 > Use ToffeeUT to verify Adder. Check the high bit and carry-out.
 
-![Global with the Agents tree on the right and the Adder request in the bottom input before submission](global-adder-en.png)
+Use `/agents` to list tasks and `/stop TASK_ID` to stop one.
 
 If asked, specify `Adder/` under the launch directory, top module `Adder` and requirements file `Adder/README.md`. Global copies the inputs into a separate task directory under `workspace/`. The originals remain in `Adder/`.
 
@@ -62,9 +62,9 @@ If asked, specify `Adder/` under the launch directory, top module `Adder` and re
 
 Select the Super responsible for Adder in the **Agents** tree. You can also enter `/agents` to list tasks, then `/open task-1` to open one. Replace `task-1` with your task ID, the part before the first `@`.
 
-In the screenshot, **Mission** at the top left shows `Super · task-1@Adder@toffee-ut@ut`. The corresponding directory is `workspace/task-1@Adder@toffee-ut@ut/`. The first stage inventories the inputs and defines the verification scope. **Message** on the right shows the instructions, and **Console** below displays the logs.
+**Mission** at the top left shows `Super · task-1@Adder@toffee-ut@ut`. The corresponding directory is `workspace/task-1@Adder@toffee-ut@ut/`. The first stage inventories the inputs and defines the verification scope. **Message** on the right shows the instructions, and **Console** below displays the logs.
 
-![Adder Super page with the full directory name and current stage in Mission, Message on the right, and Console below](global-super-adder.png)
+Use `pause` to pause work. Ctrl+C cancels the foreground operation.
 
 Press **Esc** to return to Global and **wait for the task result notification** (`Idle` only means Global itself is free for your next message). If you run into trouble:
 
@@ -127,4 +127,4 @@ If the test is missing, ask Global to cover this boundary. This may create a new
 
 **You are done** when you can identify the run, exact test ID, expected and observed values, and what remains untested. The RTL has a deliberate defect. The number of tests depends on the verification plan.
 
-Enter `/quit` in Global when finished. Next, [review delivery scope](06_summary.md) or [try your own DUT](02_normal_mode.md).
+Enter `/quit` on Global home to return to Console, then `q` to close this controller. Accepted tasks continue running. Next, [review delivery scope](06_summary.md) or [try your own DUT](02_normal_mode.md).

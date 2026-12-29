@@ -67,14 +67,14 @@ def operation_owner(registry):
 def test_aliases_resolve_to_same_spec_and_dispatch_to_injected_owner(registry, tmp_path):
     """Business aliases share handlers and never create a second runtime path."""
     recorder = Recorder()
-    registry.executors.update({"operations": recorder, "host": recorder})
+    registry.executors.update({"operations": recorder, "host": recorder, "view": recorder})
     session = CommandSession(tmp_path)
-    for alias, canonical in [("c", "continue"), ("cont", "continue"), ("nr", "next_round"),
+    for alias, canonical in [("c", "loop"), ("cont", "loop"), ("continue", "loop"), ("nr", "next_round"),
                              ("q", "quit"), ("exit", "quit")]:
         assert registry.resolve(alias) is registry.resolve(canonical)
         result = registry.execute(alias, session)
         assert result.command == canonical
-        assert recorder.calls[-1] == (canonical, {"force": False} if canonical == "quit" else {}, session)
+        assert recorder.calls[-1] == (canonical, {"message": ""} if canonical == "loop" else {}, session)
         assert result.as_dict()["data"]["received"] == canonical
     assert registry.resolve("nrm") is registry.resolve("next_round_with_message")
     assert registry.resolve("message_config") is registry.resolve("messages_config")
@@ -105,7 +105,7 @@ def test_registration_conflicts_are_rejected_atomically(registry):
 
 
 @pytest.mark.parametrize("line", ["!echo secret", "echo hello", "p 1+1", "print(1)", "__import__('os')",
-                                   "export_agent agent", "export_checker 0 ck", "exit_unset", "where", "step"])
+                                   "unknown_operation arg", "unregistered_verb"])
 def test_unknown_inputs_never_execute_or_fall_through_to_shell(registry, tmp_path, line):
     """Unknown commands leave owners, session history and filesystem untouched."""
     owner = Recorder()
@@ -207,7 +207,7 @@ def test_help_uses_explicit_catalog_and_aliases(registry, tmp_path):
     rows = registry.execute("help", session).data
     assert len({row["name"] for row in rows}) == len(rows)
     assert all(row["summary"] and row["owner"] for row in rows)
-    assert not {"export_agent", "p", "where"} & {row["name"] for row in rows}
+    assert {row["name"] for row in rows} == {row["name"] for row in registry.describe()}
     json.dumps(rows)
 
 
@@ -301,7 +301,7 @@ def test_new_components_have_explicit_imports_and_no_expression_execution():
                 assert node.func.id not in {"eval", "exec", "__import__"}
     process = subprocess.run(
         [sys.executable, "-c", "import sys; import ucagent.runtime.control.controller; import ucagent.runtime.control.commands; "
-         "assert 'ucagent.verify_pdb' not in sys.modules; assert 'ucagent.core.agent.execution' not in sys.modules"],
+         "assert 'ucagent.core.agent.execution' not in sys.modules"],
         cwd=root, capture_output=True, text=True, timeout=30,
     )
     assert process.returncode == 0, process.stderr

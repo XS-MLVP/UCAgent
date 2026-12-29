@@ -18,6 +18,8 @@ from ucagent import Checker
 
 
 class {entry["class_name"]}(Checker):
+    {spec["description"]!r}
+
     name = {spec["name"]!r}
     description = {spec.get("description", "")!r}
 {class_body}

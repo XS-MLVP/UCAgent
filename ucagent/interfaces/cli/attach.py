@@ -1,29 +1,68 @@
-"""Connect a TUI to a workspace without constructing a workflow."""
+"""Attach a terminal to an existing execution without constructing a workflow."""
 
 
 def add_attach_arguments(parser):
-    """Select a workspace, optional managed actor and optional archived controller."""
-    parser.add_argument("workspace", help="Single or multi workspace root")
-    parser.add_argument("--agent", help="Super task ID in the Global tree")
-    parser.add_argument("--sub", help="Sub ID under the selected Super")
-    parser.add_argument("--execution", help="Saved workspace execution ID")
+    """Select a task by ID or path and optionally open a saved Sub attempt."""
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("agent", nargs="?", metavar="TASK", help="Task ID from ucagent tasks")
+    target.add_argument("--path", metavar="PATH", help="Open a task directory or Global root directly, without --root")
+    parser.add_argument("--sub", metavar="ID", help="Open a Sub. Back returns to its Super")
+    parser.add_argument("--execution", metavar="ID", help="Select a saved execution by client ID")
+    parser.add_argument("--attempt", type=int, metavar="N", help="Select a Sub attempt from 1 (requires --sub and --execution)")
 
 
-def attach(workspace, agent=None, sub=None, execution=None):
+def attach(workspace, agent=None, sub=None, execution=None, attempt=None):
     """Open a non-owning TUI and leave the original controller running on detach."""
     from ucagent.interfaces.server.workspace_client import WorkspaceClient
     from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
     from ucagent.interfaces.terminal.tui.global_app import AttachApp, GlobalApp
 
-    client = WorkspaceClient(workspace, client_id=execution)
-    if agent and client.role != "global":
-        raise ValueError("--agent requires a multi workspace")
-    if client.role == "global" and not agent:
-        GlobalApp(remote=client).run()
+    from pathlib import Path
+    from ucagent.util.workspace_identity import read_workspace_identity, workspace_entry_path
+    from ucagent.interfaces.server.api_master.task_client import MasterTaskClient
+    from ucagent.runtime.task_contracts import TaskNotFound
+    from ucagent.runtime.views.saved_task import SavedTaskViews
+    from ucagent.interfaces.terminal.remote import attach_terminal
+
+    if attempt is not None and (not sub or not execution or attempt < 1):
+        raise ValueError("--attempt requires --sub, --execution and a positive number")
+    path = workspace_entry_path(workspace)
+    identity = read_workspace_identity(path)
+    task_dir = identity and identity["kind"] == "workflow"
+    if task_dir and agent and agent != identity["task_id"]:
+        raise ValueError("Task ID does not match the selected task directory")
+    task_id = identity["task_id"] if task_dir else agent
+    root = path.parent if task_dir else path
+    if task_id:
+        manager = MasterTaskClient.discover(root)
+        try:
+            current = manager.task(task_id) if manager else None
+        except TaskNotFound:
+            current = None
+        if current and task_dir and Path(current["workspace_dir"]).resolve() != path:
+            raise ValueError("Task directory does not match the registered execution")
+        if (current and current.get("cmd_api", {}).get("status") == "running"
+                and execution in (None, current["client_id"])):
+            attach_terminal(manager, current, "tui", sub=sub, attempt=attempt)
+            return
+        views = SavedTaskViews(root, task_id, execution)
+        if task_dir and views.workspace != path:
+            raise ValueError("Task directory does not match the saved execution")
+        view = SuperAgentView(views, task_id)
+        view.initial_snapshot()
+        if sub:
+            view = SubAgentView(view, sub, client_id=execution or (current or {}).get("client_id"), attempt=attempt)
+            view.snapshot()
+        AttachApp(view).run()
         return
-    view = SuperAgentView(client, agent or client.task_id)
-    view.initial_snapshot()
-    if sub:
-        view = SubAgentView(view, sub)
-        view.snapshot()
-    AttachApp(view).run()
+
+    if sub or attempt is not None:
+        raise ValueError("Select a Super task before opening a Sub")
+    client = WorkspaceClient(path, client_id=execution)
+    if client.role != "global":
+        raise ValueError("Select a numbered task or Global root")
+    if client.transport:
+        from ucagent.interfaces.terminal.remote import global_terminal
+        global_terminal(client)
+    else:
+        GlobalApp(remote=client).run()

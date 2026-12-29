@@ -102,27 +102,30 @@ def main() -> None:
             "fixture_paths: [.workflow/tool_tests/cases/ExampleTool/pass.json]\n",
             encoding="utf-8",
         )
-        (wfgen / "mcp_baseline_evidence.yaml").write_text(
-            "stage: verify_generated_tools_through_mcp\nstatus: passed\n"
-            "generated_at: '2026-08-03T00:00:00Z'\nconfigured_generated_tools: []\n"
-            "mcp_result: {}\nservice_lifecycle: {}\npost_mcp_static_check: {}\n"
-            "failure_summary: []\n",
-            encoding="utf-8",
-        )
+        guide = Path(__file__).resolve().parents[1] / "guide_doc/stages/08_verify_generated_tools_through_mcp.md"
+        example = guide.read_text(encoding="utf-8").split("```yaml\n", 1)[1].split("```", 1)[0]
+        (wfgen / "mcp_baseline_evidence.yaml").write_text(example, encoding="utf-8")
         (wfgen / "operator_notes.yaml").write_text(
             "notes:\n  - This file has no fixed WFB contract.\n", encoding="utf-8"
         )
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
-        backup = workspace / "tmp/change_history/deploy-config/before/config.yaml"
+        backup = workspace / "tmp/inc_runs/incremental-1/history/deploy-config/before/config.yaml"
         backup.parent.mkdir(parents=True)
         backup.write_text("stage:\n  - name: previous\n", encoding="utf-8")
         backup_digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+        provenance = [{"id": "decision-flow-1", "decision": "approved", "source_kind": "finding",
+                       "source_report": "eval/flow_report.json", "source_id": "finding-1",
+                       "source_fingerprint": digest, "source_run_id": "flow-1",
+                       "decided_at": "2026-07-29T00:00:00+00:00"}]
         mutate_document(
             workspace,
             "create",
             "eval/applied_changes.json",
             record={
                 "id": "deploy-config",
+                "run_id": "incremental-1",
+                "operation": "deploy",
+                "approval_provenance": provenance,
                 "status": "applied",
                 "workflow_root": "workflow",
                 "approval_ids": ["decision-flow-1"],
@@ -132,10 +135,11 @@ def main() -> None:
                     "target": "config.yaml",
                     "sha256": digest,
                     "approval_ids": ["decision-flow-1"],
+                    "approval_provenance": provenance,
                     "rationale": "Apply the approved configuration contract correction.",
                     "backup": {
                         "existed": True,
-                        "path": "tmp/change_history/deploy-config/before/config.yaml",
+                        "path": "tmp/inc_runs/incremental-1/history/deploy-config/before/config.yaml",
                         "sha256": backup_digest,
                         "created_at": "2026-07-29T00:00:00+00:00",
                     },
@@ -212,16 +216,15 @@ def main() -> None:
             assert 'id="reviewTab"' in page and 'id="designTab"' in page
             assert 'class="console-main"' in page and 'role="tabpanel"' in page
             assert 'id="workflowTreeNav"' in page and 'id="ucagentProgress"' in page
-            assert 'id="documentOutlinePanel"' not in page and 'id="incrementalFileNav"' in page
-            assert 'id="openIncrementalPlanButton"' not in page and 'id="openWorkflowPlanButton"' not in page
+            assert 'id="incrementalFileNav"' in page
             assert 'value="info" checked' in page
             metadata = request_json(base_url, "/api/meta")
             assert metadata["result"]["workspace"] == str(workspace.resolve())
             serve(workspace, "127.0.0.1", server.server_port)
             with urlopen(f"{base_url}/app.js", timeout=5) as response:
                 script = response.read().decode("utf-8")
-            assert "/api/decisions" in script and "/api/repairs/decisions" not in script
-            assert "增量版本管理" in script and "验收修复" not in script
+            assert "/api/decisions" in script and "/api/decisions/bulk" in script
+            assert "增量版本管理" in script
             assert 'item.source_kind === "repair"' in script
             assert "/api/repairs/delete" in script and "删除版本记录" in script
             assert "designPathFromView" in script and "loadDesignSnapshot" in script
@@ -236,21 +239,17 @@ def main() -> None:
             )
             assert state["result"]["incremental"]["latest_run_id"] == "incremental-1"
             assert state["result"]["repairs"][0]["integrity"] == "verified"
-            assert state["result"]["repairs"][0]["run_id"] == "legacy"
+            assert state["result"]["repairs"][0]["run_id"] == "incremental-1"
             workflow_plan = request_json(base_url, "/api/workflow-plan")["result"]
             assert workflow_plan["exists"] and "工作流实施计划" in workflow_plan["content"]
-            artifacts = request_json(base_url, "/api/wfgen-artifacts")["result"]
-            assert {item["path"] for item in artifacts["files"]} == {
-                "input_example_manifest.yaml", "workflow_build.yaml",
-                "requirements_manifest.yaml", "workflow_implementation_plan.md",
-            }
-            assert all(item.get("modified_at") for item in artifacts["files"])
             design = request_json(base_url, "/api/design")["result"]
+            assert all(item.get("modified_at") for item in design["monitored_files"] if item["path"].startswith("wfgen/"))
             assert [item["path"] for item in design["monitored_files"]] == [
                 "wfgen/input_example_manifest.yaml",
                 "wfgen/workflow_build.yaml",
                 "wfgen/requirements_manifest.yaml",
                 "wfgen/workflow_implementation_plan.md",
+                "wfgen/mcp_baseline_evidence.yaml",
                 "eval/applied_changes.json",
                 "eval/incremental_report.json",
             ]
@@ -265,7 +264,7 @@ def main() -> None:
             assert input_editor["schema"]["kind"] == "input_example"
             assert input_editor["save_allowed"] is False
             assert "content" not in input_editor and input_editor["draft"]["source_dir"] == "input/test_input"
-            manifest = request_json(base_url, "/api/wfgen-artifacts/requirements_manifest.yaml")["result"]
+            manifest = request_json(base_url, "/api/design-files/wfgen%2Frequirements_manifest.yaml")["result"]
             assert manifest["parsed"]["required_stages"][0]["name"] == "validate"
             assert manifest["size"] > 0 and manifest["modified_at"]
             expected_kinds = {
@@ -275,11 +274,28 @@ def main() -> None:
                 "workflow_implementation_plan.md": "workflow_implementation_plan",
             }
             for artifact_path, expected_kind in expected_kinds.items():
-                artifact = request_json(base_url, f"/api/wfgen-artifacts/{artifact_path}")["result"]
+                artifact = request_json(base_url, f"/api/design-files/wfgen%2F{artifact_path}")["result"]
                 assert artifact["artifact_kind"] == expected_kind
                 assert artifact["specialized_view"] is True
                 assert isinstance(artifact["structure_issues"], list)
                 assert isinstance(artifact["view_model"], dict)
+            baseline = request_json(base_url, "/api/design-files/wfgen%2Fmcp_baseline_evidence.yaml")["result"]
+            assert baseline["structure_issues"] == [], baseline
+            view = baseline["view_model"]
+            assert {row["name"] for row in view["configured_generated_tools"]} == {
+                row["name"] for row in view["mcp_result"]["calls"]
+            } == {"run_command_tool", "json_result_collector"}
+            assert view["failure_summary"] == [] and view["result_log"].endswith("mcp_test_result.log")
+            evidence = wfgen / "mcp_baseline_evidence.yaml"
+            evidence.write_text(example.replace("failure_summary: []", "unexpected: []")
+                                .replace("status: passed", "status: invalid", 1)
+                                .replace("name: json_result_collector", "name: other", 1), encoding="utf-8")
+            invalid = request_json(base_url, "/api/design-files/wfgen%2Fmcp_baseline_evidence.yaml")["result"]
+            assert {issue["path"] for issue in invalid["structure_issues"]} == {
+                "unexpected", "failure_summary", "status", "mcp_result.calls"
+            }, invalid
+            assert "failure_summary" not in invalid["view_model"]
+            evidence.write_text(example, encoding="utf-8")
             applied_view = request_json(base_url, "/api/design-files/eval%2Fapplied_changes.json")["result"]
             assert applied_view["artifact_kind"] == "applied_changes"
             assert applied_view["view_model"]["change_count"] == 1
@@ -300,7 +316,7 @@ def main() -> None:
                 else:
                     raise AssertionError(f"unsafe preview unexpectedly passed: {unsafe_path}")
             try:
-                request_json(base_url, "/api/wfgen-artifacts/operator_notes.yaml")
+                request_json(base_url, "/api/design-files/wfgen%2Foperator_notes.yaml")
             except HTTPError as exc:
                 assert exc.code == 400
             else:
@@ -317,13 +333,14 @@ def main() -> None:
             assert invalid_progress["state"] == "invalid" and invalid_progress["error"]
             (ucagent / "ucagent_info.json").write_text(json.dumps({
                 "stage_index": 2,
+                "generation": "current-fixture",
                 "all_completed": True,
                 "time_begin": 100.0,
                 "time_end": 110.0,
                 "is_agent_exit": True,
                 "stages_info": {
-                    "0": {"task": {"title": "First"}, "is_completed": True, "check_pass": True},
-                    "1": {"task": {"title": "Final"}, "is_completed": True, "check_pass": True},
+                    "0": {"name": "first", "is_skipped": False, "task": {"title": "First"}, "is_completed": True, "check_pass": True},
+                    "1": {"name": "final", "is_skipped": False, "task": {"title": "Final"}, "is_completed": True, "check_pass": True},
                 },
             }), encoding="utf-8")
             completed_progress = request_json(base_url, "/api/design")["result"]["ucagent"]

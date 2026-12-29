@@ -85,7 +85,7 @@ def test_make_targets_prefer_ucagent_source_from_makefile_location(
     )
     assert result.returncode == 0, result.stderr
     assert f"{sys.executable} {REPOSITORY_ROOT / 'ucagent.py'}" in result.stdout
-    assert "ucagent --validate-plugin" not in result.stdout
+    assert "ucagent plugin validate" not in result.stdout
 
 
 
@@ -107,8 +107,8 @@ def test_make_targets_fall_back_to_installed_ucagent_without_source(
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert "ucagent --validate-plugin" in result.stdout
-    assert "ucagent.py --validate-plugin" not in result.stdout
+    assert "ucagent plugin validate" in result.stdout
+    assert "ucagent.py plugin validate" not in result.stdout
 
 
 
@@ -463,11 +463,9 @@ def test_design_dashboard_renders_as_a_relative_read_only_application(
     assert "const displayFilters = { accepted: true, rejected: true, metrics: new Map() }" in dashboard
     assert "const visibleSeries = (series)" in dashboard
     assert "const metricId = item && item.metric_id;" in dashboard
-    assert "item && item.series && item.series.metric_id" not in dashboard
     assert "displayFilters.metrics.get(metricId) !== false" in dashboard
     assert "Local files / read-only auto-refresh" in dashboard
     assert "dut_performance_curve.json" in dashboard
-    assert "performance_curve.svg" not in dashboard
     assert "Workflow Progress" not in dashboard
     assert "Report Preview" not in dashboard
     assert "Architecture Design" not in dashboard

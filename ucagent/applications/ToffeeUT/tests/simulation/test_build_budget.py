@@ -89,11 +89,11 @@ def test_operator_window_margin_is_checked_before_dispatch(build_tool, window, a
         assert "10860" in result["error"] and "operator" in result["error"].lower()
 
 
-@pytest.mark.parametrize("alias", ["timeout", "ut_build_timeout"])
-def test_no_build_budget_alias_or_envelope_argument(alias):
-    """Keep one public field; do not silently turn build args into framework timeout overrides."""
-    with pytest.raises(ValueError):
-        BuildArgs(source_file="inputs/Block.sv", **{alias: 10800})
+def test_build_budget_is_a_strict_tool_argument():
+    """The tool accepts a builder budget and rejects undeclared arguments."""
+    assert BuildArgs(source_file="inputs/Block.sv", build_timeout=10800).build_timeout == 10800
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        BuildArgs(source_file="inputs/Block.sv", undeclared_option=10800)
 
 
 def test_mcp_streaming_uses_existing_operator_window_and_exact_builder_budget(build_tool, monkeypatch):

@@ -30,7 +30,8 @@ def test_super_and_sub_can_use_different_backends(tmp_path):
     agent = make_agent(tmp_path, config_overrides={"common.agent.backend.key_name": "codex"}, profiles={'default': {'agent': {'backend': {'key_name': 'langchain'}}, 'system': 'Work'}, 'reviewer': {'agent': {'backend': {'key_name': 'claude'}}, 'system': 'Review'}, 'inherited': {'system': 'Follow Super configuration'}})
     try:
         profiles = agent.multi_agent.settings.profiles
-        assert agent.backend.executable == "codex"
+        assert agent.backend is None
+        assert agent.require_backend().executable == "codex"
         assert get_backend_class(profile_backend_config(agent.cfg, profiles["default"])).capabilities.model_rounds
         assert profile_backend_config(agent.cfg, profiles["reviewer"]).agent.backend.key_name == "claude"
         assert profiles["inherited"].backend == "codex"
@@ -39,7 +40,8 @@ def test_super_and_sub_can_use_different_backends(tmp_path):
 
 
 @pytest.mark.parametrize("mode,role,subs,expected", [
-    ("multi", None, 1, "global"),
+    ("multi", "global", 1, "global"),
+    ("multi", None, 1, "super"),
     ("multi", "super", 2, "super"),
     ("single", None, 1, "single"),
 ])
@@ -53,7 +55,8 @@ def test_agent_construction_selects_layer_model(tmp_path, monkeypatch, mode, rol
     agent = make_agent(tmp_path, config_overrides={"common.agent.backend.key_name": "opencode",
         "runtime_options.agent_mode": mode, "agent_run.agent_role": role, "multi.super.delegation.max_parallel_subs": subs})
     try:
-        assert agent.backend.model_name() == f"{expected}-model"
+        assert agent.backend is None
+        assert agent.require_backend().model_name() == f"{expected}-model"
         assert agent.backend.config.agent.openai.openai_api_base == f"https://{expected}.example.invalid/v1"
         assert agent.cfg.common.agent.openai.model_name == "common-model"
         assert "fixture-key" not in Path(agent.runtime_config_path).read_text()
@@ -89,7 +92,7 @@ def test_sub_roles_resolve_connections_independently(tmp_path, monkeypatch):
         assert reviewer.agent.backend.key_name == "codex"
         assert reviewer.agent.openai.model_name == "review-model"
         assert reviewer.agent.openai.openai_api_key == "review-fixture-key"
-        assert agent.backend.config.agent.openai.openai_api_key == "super-fixture-key"
+        assert agent.require_backend().config.agent.openai.openai_api_key == "super-fixture-key"
         assert agent.cfg.common.agent.openai.openai_api_key == 'common-"@-fixture-key'
     finally:
         service.driver.release(lease)

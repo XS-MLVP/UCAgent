@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ucagent.runtime.agent_events import GlobalInbox
+from ucagent.runtime.global_session.events import GlobalInbox
 from ucagent.runtime.events import EventBuffer
 from ucagent.runtime.task_store import TaskStore
 from ucagent.runtime.task_queue import TaskQueue
@@ -96,7 +96,7 @@ def test_master_commit_recovers_one_complete_generation(tmp_path, collection):
     reopened.db.close()
 
 
-@pytest.mark.parametrize("task_id,role", [("task-2", "super"), ("task-1", "global"), ("task-1", None)])
+@pytest.mark.parametrize("task_id,role", [("task-2", "super"), ("task-1", "unknown"), ("task-1", None)])
 def test_master_rejects_incompatible_workspace_without_rewriting_it(tmp_path, task_id, role):
     """Reopening must preserve a mismatched task or unsupported workspace for inspection."""
     from ucagent.util.record_store import RecordDatabase
@@ -117,18 +117,16 @@ def test_master_rejects_incompatible_workspace_without_rewriting_it(tmp_path, ta
         database.close()
 
 
-@pytest.mark.parametrize("filename", [
-    "tasks.json", "agents.json", "workspaces.json", "pending_commit.json", "request_budgets.json",
-])
-def test_master_rejects_json_without_creating_empty_database(tmp_path, filename):
-    """Opening an incompatible management directory preserves every source file."""
-    path = tmp_path / filename
-    atomic_json(path, {"version": 1, "documents": {}})
-    original = path.read_bytes()
-    with pytest.raises(ValueError, match="new management root"):
+def test_master_rejects_corrupted_database_without_replacing_it(tmp_path):
+    """A broken database must remain available for inspection after a failed open."""
+    import sqlite3
+
+    path = tmp_path / "management.sqlite3"
+    original = b"invalid SQLite data" * 20
+    path.write_bytes(original)
+    with pytest.raises(sqlite3.DatabaseError):
         TaskStore(tmp_path)
     assert path.read_bytes() == original
-    assert not (tmp_path / "management.sqlite3").exists()
 
 
 def test_master_rejects_waiting_tasks_without_a_persisted_position(tmp_path):
@@ -159,7 +157,7 @@ def test_queue_reopen_reserves_positions_after_saved_future_sequence(monkeypatch
 
 def test_replies_restore_without_logs_and_old_input_bodies_are_not_archived(tmp_path):
     """A bounded final reply survives restart independently from logs and expires with its turn."""
-    from ucagent.core.multi_agent.global_agent.service import CURRENT_REQUEST
+    from ucagent.runtime.global_session.events import CURRENT_REQUEST
     host = inbox_host()
     inbox = GlobalInbox(host, tmp_path)
     item = inbox.submit("request body", event_id="task:client:done")
@@ -193,7 +191,7 @@ def test_replies_restore_without_logs_and_old_input_bodies_are_not_archived(tmp_
 
 def test_reply_window_marks_truncation_and_preserves_pending_inputs(tmp_path):
     """Only a finished response is bounded; accepted undelivered instructions remain intact."""
-    from ucagent.core.multi_agent.global_agent.service import CURRENT_REQUEST
+    from ucagent.runtime.global_session.events import CURRENT_REQUEST
     host = inbox_host()
     inbox = GlobalInbox(host, tmp_path)
     item = inbox.submit("x" * 64000)

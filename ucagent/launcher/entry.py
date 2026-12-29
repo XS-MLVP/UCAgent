@@ -2,12 +2,17 @@
 # -*- coding: utf-8 -*-
 """Public CLI entrypoint, launch orchestration, error presentation and exit codes."""
 
+from ucagent.core.locales import RESUME_FAILURE
+from dataclasses import replace
+from ucagent.runtime.automatic import completion_channel
 from ucagent.launcher.plan import LaunchRequest
+from ucagent.runtime.transcript import failure_message
 import io
 import os
 import stat
 import sys
 import traceback
+import tempfile
 from typing import Any
 
 from ucagent.interfaces.cli.actions import run_management_commands
@@ -23,12 +28,32 @@ def info(*k, **w):
 
 
 def run(argv=None) -> bool | int | dict[str, Any] | None:
-    """Dispatch management requests and task launches."""
+    """Submit tasks to Master and claim scheduled workers before execution."""
     args = get_args(argv)
     subcommand = getattr(args, "subcommand", None)
-    if subcommand == "clean-workspace":
-        from ucagent.util.workspace_cleanup import clean_workspace
+    if subcommand == "resume":
+        from ucagent.launcher.management import resume_task
         try:
+            return resume_task(**{k: v for k, v in vars(args).items() if k != "subcommand"})
+        except (ValueError, RuntimeError, OSError, KeyError) as error:
+            print(str(error) if RESUME_FAILURE in str(error) else f"{RESUME_FAILURE}{error}", file=sys.stderr)
+            return 1
+    if subcommand in {"tasks", "pause", "continue", "stop", "cancel", "delete"}:
+        from ucagent.launcher.management import manage_task
+        try:
+            return manage_task(subcommand, args.root, getattr(args, "task", ""), confirmed=getattr(args, "yes", False))
+        except (OSError, ValueError, RuntimeError) as error:
+            print(f"Cannot {subcommand}: {error}", file=sys.stderr)
+            return 1
+    if subcommand == "clean-workspace":
+        from ucagent.launcher.management import manage_task
+        from ucagent.util.workspace_cleanup import clean_workspace, has_task_store
+        from ucagent.util.workspace_identity import is_numbered_task_id
+        from pathlib import Path
+        try:
+            target = Path(args.workspace).expanduser().absolute()
+            if is_numbered_task_id(target.name.partition("@")[0]) and has_task_store(target.parent):
+                return manage_task("delete", target.parent, target.name)
             removed = clean_workspace(args.workspace)
         except (OSError, ValueError, RuntimeError) as error:
             info(f"Cleanup refused or failed: {error}")
@@ -37,48 +62,61 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         return True
     if subcommand == "attach":
         from ucagent.interfaces.cli.attach import attach
-        return attach(args.workspace, args.agent, args.sub, args.execution)
-    if subcommand == "prepare-workspace":
-        from ucagent.launcher.prepare_workspace import prepare_workflow_workspace
-        options = vars(args).copy()
-        del options["subcommand"]
-        target = prepare_workflow_workspace(**options)
-        info(f"Prepared workspace: {target}")
-        return
-    if run_management_commands(args):
-        return True
+        return attach(args.workspace, args.agent, args.sub, args.execution, args.attempt)
+    if subcommand == "master":
+        from ucagent.launcher.management import management_request, run_management
+        return run_management(management_request(args))
+    if subcommand == "hook":
+        from ucagent.interfaces.cli.actions import hook_message
+        return hook_message(args.key)
+    if subcommand == "doctor":
+        from ucagent.interfaces.cli.actions import do_check
+        return do_check()
+    if subcommand == "config" and not getattr(args, "emulate_config", False):
+        from ucagent.core.configuration.explain import configuration_command
+        return configuration_command(args)
+    if subcommand in ("apps", "plugins", "plugin", "upgrade"):
+        return run_management_commands(args)
 
-    if args.explain_config:
+    if args.preview:
+        from contextlib import redirect_stdout
         import json
-        from ucagent.core.agent.configuration import resolve_task_configuration
-        from ucagent.core.agent.settings import explain_agent_config
-        request = parse_launch_options(args)
-        options = request["task_options"]
-        prepared = resolve_task_configuration(
-            options["workspace"], options["dut_name"], options.get("output"),
-            options.get("config_file"), options.get("cfg_override"),
-            plugin_selectors=request["plugin_selectors"], applications=request["applications"],
-        )
-        info(json.dumps(explain_agent_config(prepared.cfg,
-            None if args.explain_config == "current" else args.explain_config), ensure_ascii=False, indent=2))
-        return True
+        from ucagent.launcher.submission import preview_cli
+        with redirect_stdout(sys.stderr):
+            preview = preview_cli(LaunchRequest(**parse_launch_options(args)), args)
+        info(json.dumps(preview, ensure_ascii=False, indent=2))
+        return 0
 
-    if args.web_console is not None and \
-       args.web_console_session_host is None and \
-       args.web_console_session_port is None:
-        from ucagent.interfaces.server.api_terminal import _serve_web_console
-        try:
-            return _serve_web_console(args._task_arguments,
-                                      application=args._application_prefix, spec=args.web_console,
+    if args.web_console_session_host is None and args.web_console_session_port is None and not args.emulate_config:
+        from ucagent.util.config import get_config, discovery_overrides
+        from contextlib import redirect_stdout
+        # Granted workers receive an explicit UI from their owner. Do not discover
+        # another project in the worker directory before reading the private grant.
+        cfg = None
+        if args.ui is None or (args.ui == "web" and not (args.web_listen or os.environ.get("UCAGENT_WEB_CONSOLE"))):
+            with redirect_stdout(sys.stderr):
+                cfg = get_config(args.config, discovery_overrides(args.override), args.workspace, discovery=True)
+        if (args.ui or cfg.get_value("ui.mode")) == "web":
+            if args.global_session:
+                raise ValueError("Global uses a local terminal. Choose --ui tui, console or none.")
+            from ucagent.util.credentials import credential
+            from ucagent.interfaces.server.api_terminal import _serve_web_console
+            spec = os.environ.pop("UCAGENT_WEB_CONSOLE", None) or args.web_listen or "{}:{}".format(
+                cfg.get_value("services.web_console.host", "127.0.0.1"), cfg.get_value("services.web_console.port", 0))
+            if args.web_password_file:
+                spec += " " + credential(args.web_password_file)
+            return _serve_web_console(args._task_arguments, application=None, spec=spec,
                                       capture_path=args.web_console_capture_path)
-        except Exception as e:
-            info(f"Failed to start Web UI: {e}")
-            sys.exit(1)
 
+        if args.web_listen or args.web_password_file:
+            raise ValueError("Web listener options require --ui web")
+
+    os.environ.pop("UCAGENT_FAILURE_FD", None)
     # The Web Console wrapper forwards this descriptor; only the actual Agent consumes it.
     from ucagent.util.config import LAUNCH_CONFIG, validate_launch_config
     import json
     context_token = None
+    receipt_directory = None
     descriptor = os.environ.pop("UCAGENT_LAUNCH_CONFIG_FD", None)
     if descriptor is not None:
         with os.fdopen(int(descriptor), "r", encoding="utf-8") as stream:
@@ -87,8 +125,42 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
         context_token = LAUNCH_CONFIG.set(context)
 
     from ucagent.launcher.launch import run_application
+    from ucagent.launcher.submission import claim_worker, submit_cli, worker_launch
     try:
-        return run_application(LaunchRequest(**parse_launch_options(args)))
+        worker_fd = os.environ.pop("UCAGENT_WORKER_FD", None)
+        cluster_worker = os.environ.pop("UCAGENT_CLUSTER_WORKER", None)
+        if worker_fd is not None or cluster_worker is not None:
+            if worker_fd is not None:
+                with os.fdopen(int(worker_fd), "r", encoding="utf-8") as stream:
+                    worker = json.load(stream)
+            else:
+                worker = json.loads(cluster_worker)
+                if worker.get("launch") or worker.get("agent_role") != "single":
+                    raise ValueError("Cluster execution requires a scheduled Single task")
+            args.workspace, args.source = args.source, None
+            claim_worker(worker, args)
+            if cluster_worker and worker.get("launch_config"):
+                context = worker["launch_config"]
+                validate_launch_config(context)
+                # Only the network report crosses back to Master. No management store mount.
+                if any("agent_run.result_path" in item for item in context["overrides"]):
+                    receipt_directory = tempfile.TemporaryDirectory(prefix="ucagent-receipt-")
+                    context["overrides"].append({"agent_run.result_path": os.path.join(
+                        receipt_directory.name, "run_result.json")})
+                context_token = LAUNCH_CONFIG.set(context)
+            if worker.get("launch"):
+                return run_application(worker_launch(worker))
+            # Keep the private owner credential out of argv, separate from operator observers.
+            args.master.insert(0, worker["master"].split())
+        request = LaunchRequest(**parse_launch_options(args))
+        if worker_fd is not None or cluster_worker is not None:
+            request = replace(request, workflow_owner_url="http://" + worker["master"].split()[0])
+        else:
+            if args.internal_super or args.internal_switch_config:
+                raise ValueError("Internal launch requires a grant from the scheduling Master")
+            if not request.global_session and not request.emulate_config:
+                return submit_cli(request, args)
+        return run_application(request)
     except ApplicationWorkspaceArchiveError:
         raise
     except Exception as exc:
@@ -96,13 +168,15 @@ def run(argv=None) -> bool | int | dict[str, Any] | None:
             try:
                 os.makedirs(os.path.dirname(os.path.abspath(capture_path)), exist_ok=True)
                 with open(capture_path, "a", encoding="utf-8", errors="replace") as fh:
-                    fh.write(f"UCAgent encountered an error: {exc}\n{traceback.format_exc()}")
+                    fh.write(f"UCAgent encountered an error: {failure_message(exc)}\n")
             except OSError:
                 pass
         raise
     finally:
         if context_token is not None:
             LAUNCH_CONFIG.reset(context_token)
+        if receipt_directory is not None:
+            receipt_directory.cleanup()
 
 
 class _MasterDiagnosticPipe(io.FileIO):
@@ -128,8 +202,13 @@ def main() -> None:
                 pipe = _MasterDiagnosticPipe(stream.fileno(), "wb", closefd=False)
                 setattr(sys, name, io.TextIOWrapper(pipe, encoding=stream.encoding, errors=stream.errors,
                                                    write_through=True))
+    diagnostic = os.environ.get("UCAGENT_FAILURE_FD")
+    if diagnostic is not None:
+        diagnostic = os.fdopen(int(diagnostic), "wb")
+        os.set_inheritable(diagnostic.fileno(), False)
     try:
-        result = run()
+        with completion_channel():
+            result = run()
         if result is True:
             return
         if type(result) is int:
@@ -141,10 +220,15 @@ def main() -> None:
         info("\nUCAgent interrupted by user.")
         sys.exit(1)
     except Exception as e:
-        info(f"UCAgent encountered an error: {e}")
-        info(traceback.format_exc(), end="")
+        message = failure_message(e)
+        if diagnostic is not None and os.fstat(diagnostic.fileno()).st_size == 0:
+            diagnostic.write(message.encode("utf-8")[:2048])
+        info(f"UCAgent encountered an error: {message}")
         sys.exit(1)
-    info("UCAgent is exited.")
+    finally:
+        if diagnostic is not None:
+            os.environ.pop("UCAGENT_FAILURE_FD", None)
+            diagnostic.close()
 
 
 if __name__ == "__main__":

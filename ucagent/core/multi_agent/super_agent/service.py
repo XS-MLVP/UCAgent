@@ -167,7 +167,8 @@ class MultiAgentService(RecoveryControl):
         self._workflow_stop = threading.Event()
         self._feedback = None
         self._stage_issues = {}
-        self._instruction = agent.cfg.get_value("multi.super.launch.loop_msg", None)
+        self._instruction = agent.cfg.get_value("agent_run.resume.goal", agent.cfg.get_value("multi.super.execution.loop_msg"))
+        self.resume_guidance = agent.cfg.get_value("agent_run.resume.guidance")
         self.operator_instructions = []
         self._supervisor_question = None
         self.init_recovery()
@@ -190,8 +191,9 @@ class MultiAgentService(RecoveryControl):
         self.history_id = saved["history_id"] if saved else uuid4().hex
         if not re.fullmatch(r"[a-f0-9]{32}", self.history_id):
             raise ValueError("Invalid multi-agent history identity")
-        history_path = self.workspace / ".ucagent" / "multi_agent" / "history" / (self.history_id + ".sqlite3")
+        history_path = self.workspace / ".ucagent" / "sessions" / "history" / (self.history_id + ".sqlite3")
         self.history_db = RecordDatabase(history_path)
+        self.notice_outbox = None
         self.past_subs = self.history_db.collection("subs", index=lambda row: {"owner": row["plan_id"], "client": row.get("client_id", ""), "business": row["sub_id"]})
         self.history_meta = self.history_db.collection("metadata")
         self.past_plans = self.history_db.collection("plans")
@@ -312,6 +314,22 @@ class MultiAgentService(RecoveryControl):
         state = copy.deepcopy(manager.ucagent_info.get("multi_agent"))
         if state is None:
             return
+        if manager._saved_info_truncated_by_force:
+            # Delegation leases and feedback describe the discarded stage attempt. Preserve
+            # cumulative charges, review requirements, history and monotonic Sub numbering.
+            state.update(previous_result=None, pending_submission=None, resume_required=False, subs={})
+            # Never revive the discarded Sub lease. A pending grant still needs the
+            # charged budget identity, even if the selected stage is earlier.
+            issue = state["issue"]
+            if issue and (issue["kind"] == "operator" or (
+                    issue["stage_index"] != manager.stage_index and issue["kind"] not in {"budget", "review"})):
+                state["issue"] = None
+            pending = (state["issue"] or {}).get("sub_id")
+            state["sub_budgets"] = {key: value for key, value in state["sub_budgets"].items() if key == pending}
+            state["accepted_at_pause"] = {key: value for key, value in state["accepted_at_pause"].items()
+                                          if int(key) < manager.stage_index}
+            state["stage_issues"] = [item for item in state["stage_issues"]
+                                     if item["stage_index"] < manager.stage_index]
         self._totals = state["totals"]
         self._budget_clock_base = state["budget_clock"]
         self._budget_clock_started = time.monotonic()
@@ -342,7 +360,7 @@ class MultiAgentService(RecoveryControl):
                 self._restored_sub_budgets.pop(key, None)
         self._sub_sequences = {int(key): value for key, value in state["sub_sequences"].items()}
         self._stage_issues = {(row["stage_index"], row["kind"], row["evidence"]): row for row in state["stage_issues"]}
-        self.operator_instructions = state["instructions"]
+        self.operator_instructions = [row for row in state["instructions"] if not row.get("execution_only")]
         self._instruction = state["instruction"]
         self._supervisor_failure_streaks = state["supervisor_failure_streaks"]
         self._replanned_execution_failures = {tuple(key) for key in state["replanned_execution_failures"]}
@@ -364,6 +382,9 @@ class MultiAgentService(RecoveryControl):
             if sum(row["state"] == "queued" for row in self.operator_instructions) >= 100:
                 raise ValueError("Operator guidance queue is full; wait for a planning boundary")
             item = {"id": uuid4().hex, "message": message, "state": "queued"}
+            if self.resume_guidance == message:
+                item["execution_only"] = True
+                self.resume_guidance = None
             self.operator_instructions.append(item)
             self.past_instructions[item["id"]] = item
             self.save_state()
@@ -546,6 +567,28 @@ class MultiAgentService(RecoveryControl):
             self._supervisor_failure_streaks[category] = 0
             self.emit("execution_failure_streak_reset", category=category)
 
+    def bind_notice_outbox(self, outbox):
+        """Include any restored, still-open decision when an execution starts reporting."""
+        with self._cv:
+            self.notice_outbox = outbox
+            if self.issue:
+                self._record_notice("workflow_attention", {"issue": self.issue})
+
+    def _record_notice(self, kind, data):
+        """Write important transitions to the acknowledged history stream before publishing them."""
+        event = {"workflow_attention": "requested", "stage_issue": "stage_issue",
+                 "workflow_resumed": "resolved", "workflow_failed": "workflow_failed"}.get(kind)
+        if not event or not self.notice_outbox:
+            return
+        issue = data.get("issue") or {}
+        source = issue.get("id") or data.get("issue_id") or "failure"
+        sub = self.records.get(issue.get("sub_id"))
+        self.notice_outbox.publish(event=event, source_id=source,
+            kind=issue.get("kind", event), stage_index=issue.get("stage_index"),
+            sub_id=issue.get("sub_id"), sub_attempt=sub.sub_attempt if sub else None,
+            next_action=(issue.get("next_action") or "")[:600] or None,
+            summary=issue.get("summary") or data.get("action") or event)
+
     def emit(self, kind, **data):
         """Retain bounded structured events and wake attached runtime views."""
         with self._cv:
@@ -554,6 +597,7 @@ class MultiAgentService(RecoveryControl):
                          "sub_attempt": record.sub_attempt} if record is not None else
                         {"backend": self.agent.cfg.agent.backend.key_name, "session_id": self.agent.session_id.hex})
             event = {"event": kind, "time": time.time(), **identity, **data}
+            self._record_notice(kind, data)
             self._events.append(event)
             from .view import sub_output
             with sub_output(self.agent, record) if record is not None else nullcontext():
@@ -1476,12 +1520,13 @@ class MultiAgentService(RecoveryControl):
         """A successful control tool, not provider text, decides whether Super must yield."""
         return bool(self.planning and (self.planning["submitted"] or self.planning["paused"]))
 
+    def check_model_permission(self):
+        if not getattr(self.agent, "agent_model_enabled", True):
+            raise ValueError("Super model execution is disabled. External planners can use SubAgentTool.")
+
     def plan_turn(self, *, final=False, chat=None):
         """Run one real bounded Super model turn; only its tools may produce a plan."""
-        from ucagent.core.backends.blank import BlankBackend
-        if isinstance(self.agent.backend, BlankBackend):
-            raise ValueError("Automatic multi-agent planning requires a non-blank Super backend; "
-                             "an external MCP Super may submit plans through SubAgentTool instead")
+        self.check_model_permission()
         with self._cv:
             if self.planning is not None:
                 raise RuntimeError("A supervisor planning turn is already active")
@@ -1515,6 +1560,7 @@ class MultiAgentService(RecoveryControl):
             if chat is not None:
                 prompt = "Answer the user about the current task. This is a read-only conversation: do not dispatch, pause, cancel or advance work. Explain verified facts and distinguish reports from evidence."
                 context.update(user_instruction=chat, recovery=self.recovery_status(), phase="chat")
+            self.agent.execution_session.acquire()
             messages = [self.agent.backend.get_system_message(prompt),
                         self.agent.backend.get_human_message(json.dumps(context, ensure_ascii=False, default=str),
                                                              display_text=planning_message(context))]
@@ -1555,12 +1601,12 @@ class MultiAgentService(RecoveryControl):
                 self.planning = None
                 self.emit("supervisor_finished", stage_index=turn["stage_index"],
                           backend_turns=turn.get("backend_turns", 0),
-                          model_rounds=turn["rounds"] if self.agent.backend.capabilities.model_rounds else None,
+                          model_rounds=turn["rounds"] if self.agent.backend and self.agent.backend.capabilities.model_rounds else None,
                           tool_calls=turn["calls"], failed=failed)
 
     def start_workflow(self, instruction=None, *, _admitted=False):
         """Start one managed Super loop; MCP clients need not poll to advance it."""
-        from ucagent.core.backends.blank import BlankBackend
+        self.check_model_permission()
         if self.issue:
             return self.status()
         if not _admitted:
@@ -1572,8 +1618,6 @@ class MultiAgentService(RecoveryControl):
                 return self.status()
             if self._workflow_lock.locked() or (self.workflow_thread and self.workflow_thread.is_alive()):
                 return self.status()
-            if isinstance(self.agent.backend, BlankBackend):
-                raise ValueError("StartWorkflow requires a non-blank Super backend; external MCP planners use SubAgentTool")
             if self.agent.is_work_busy():
                 raise RuntimeError("A model operation is already active")
             self.agent.set_break(False)
@@ -1593,6 +1637,7 @@ class MultiAgentService(RecoveryControl):
 
     def run_workflow(self, message=None):
         """Own the Super planning/result loop and retain ownership through model shutdown."""
+        self.check_model_permission()
         if self.issue:
             return self.status()
         self.execution_gate()

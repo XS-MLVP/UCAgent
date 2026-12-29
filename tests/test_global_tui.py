@@ -1,6 +1,7 @@
 """Interactive Global layout, persistent Agent pages and message identity routing."""
 import asyncio
 import json
+import logging
 from pathlib import Path
 import pytest
 from textual.widgets import Input, Tree, Static, RichLog
@@ -11,17 +12,17 @@ from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentV
 from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
 from ucagent.interfaces.terminal.presentation import format_result, format_operation
 from ucagent.runtime.session import RuntimeSession
-from ucagent.runtime.agent_events import GlobalInbox, atomic_json
+from ucagent.runtime.global_session.events import GlobalInbox, atomic_json
 from test_runtime_host import make_host
 from test_global_agent import runtime, start
 
 @pytest.fixture
 def global_session(runtime, tmp_path):
-    host, _ = make_host(tmp_path / "global-host", mode="console")
+    host, _ = make_host(tmp_path / "global-host", mode="console", global_service=runtime)
     host.agent_sessions = runtime
     runtime.host = host
     runtime.events = host.events
-    runtime.inbox = GlobalInbox(host, runtime.root, service=runtime.service)
+    runtime.inbox = GlobalInbox(host, runtime.root, delivering=runtime.delivering)
     seen = []
     host.agent.one_loop = lambda text=None: seen.append(text)
     frontend = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
@@ -30,7 +31,7 @@ def global_session(runtime, tmp_path):
     host.request_shutdown(); host.wait(3)
 
 def test_global_shutdown_before_mount(global_session):
-    """A Web stop may close a Global view before its refresh timer exists."""
+    """Shutdown can close a Global view before its refresh timer exists."""
     session, _, _ = global_session
     app = GlobalApp(session)
     app.on_unmount()
@@ -213,7 +214,7 @@ async def test_independent_super_sub_pages_and_draft(global_session):
     runtime.events.append("CHILD NOISE\n", source="agent", kind="message", scope="task")
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
-        await pilot.pause(.3)
+        await asyncio.wait_for(app.refresh_global(), timeout=5)
         text = panel_text(app.query_one("#global-conversation", MessagesPanel))
         assert "GLOBAL CHAT" in text and "CHILD NOISE" not in text
         node = app.query_one("#agent-tree", Tree).root.children[0]
@@ -309,12 +310,19 @@ async def test_attach_only_opens_an_existing_view(global_session, navigation, ro
                                       "SUB DETAILS" if role == "sub" else "SUPER DETAILS")
         await pilot.pause()
         assert len(runtime.client.rows) == 1
+        if role == "sub":
+            if navigation == "keyboard":
+                await pilot.press("escape")
+            else:
+                assert await pilot.click("#agent-back")
+            await wait_for_agent_messages(pilot, agent_id, "SUPER DETAILS")
+        await pilot.press("escape")
+        assert app.is_running and app.screen.is_task_root
+        assert not app.screen.query("#agent-tree")
         if navigation == "keyboard":
-            await pilot.press("escape")
+            await pilot.press("ctrl+q")
         else:
-            footer = app.screen.query_one("#agent-footer")
-            back = next(key for key in footer.query("FooterKey") if key.key == "escape")
-            assert await pilot.click(back)
+            assert await pilot.click("#agent-back")
         await pilot.pause()
         assert not app.is_running
     assert runtime.agent_status(agent_id)["status"] == "running"
@@ -329,11 +337,12 @@ async def test_interrupt_targets_the_visible_agent(global_session):
     class View(SuperAgentView):
         def cancel_operation(self):
             calls.append(self.task_id)
-            return {"state": "paused"}
+            return {"cancelled": True}
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
         app.open_view(View(runtime.task_views, agent_id))
-        page = app.pages[agent_id]
+        page = app.screen
+        assert page.view.task_id == agent_id
         async with asyncio.timeout(5):
             while app.screen is not page or not page.snapshot_data or page.snapshot_data.get("readonly"):
                 await pilot.pause(.02)
@@ -732,7 +741,8 @@ def test_super_live_events_keep_generation_per_view():
     view.events_since(0, view="activity")
     view.events_since(0, view="raw")
     view.events_since(7, view="activity")
-    assert calls[-1] == {"view": "activity", "after": 7, "sub_id": "", "generation": "activity-generation"}
+    assert calls[-1] == {"view": "activity", "after": 7, "sub_id": "", "generation": "activity-generation",
+                         "expected_client_id": "client-1"}
 
 
 @pytest.mark.asyncio
@@ -838,7 +848,8 @@ async def test_global_messages_only_include_conversation_and_published_thinking(
             info("TOOL DIAGNOSTIC")
         with output_context(source="backend", kind="log"):
             info("BACKEND DIAGNOSTIC")
-        frontend.host.service_message("SERVICE DIAGNOSTIC")
+        with frontend.host.capture_output():
+            logging.getLogger("uvicorn.error").warning("SERVICE DIAGNOSTIC")
         with output_context(source="backend", kind="reasoning"):
             frontend.host.message_echo("[Thinking] inspect the requirements", end="")
         with output_context(source="backend", kind="message"):
@@ -890,9 +901,14 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         """Use the archived transcript for exactly the selected historical execution."""
         if path.endswith("/subs"):
             return {"subs": [{key: old[key] for key in ("sub_id", "client_id", "status", "sub_attempt")}], "cursor": "old", "has_more": False}
+        if path.endswith("/execution/client-1"):
+            return {"task": {**task, "client_id": "client-1", "process_status": "stopped",
+                             "children": [old], "cmd_api": {}}}
         if "/sub/client-1/" in path:
             return {"sub": old}
         if path.endswith("/events"):
+            if not params.get("sub_id"):
+                return {"available": True, "data": [], "cursor": 0, "has_more": False}
             event_reads.append(dict(params))
             text = "Message from client-1" if params["view"] == "message" else "Saved command from client-1"
             return {"available": True, "data": [{"id": 1, "text": text}], "cursor": 1, "has_more": False}
@@ -916,7 +932,7 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         await parent_page.refresh_snapshot()
         tree = parent_page.query_one("#sub-tree", Tree)
         old_node = next(node for node in tree.root.children if node.data == ("client-1", sub_id))
-        new_node = next(node for node in tree.root.children if node.data == ("client-2", sub_id))
+        assert any(node.data == ("client-2", sub_id) for node in tree.root.children)
         assert "Verified" in old_node.label.plain
         await parent_page.on_tree_node_selected(Tree.NodeSelected(old_node))
         await wait_for_agent_messages(pilot, sub_id, "Original result")
@@ -935,16 +951,34 @@ async def test_historical_sub_selection_is_readonly_and_keeps_original_client(gl
         with pytest.raises(ValueError, match="read-only"):
             old_page.view.submit_input("do not send to replacement")
         await pilot.press("escape")
-        await parent_page.on_tree_node_selected(Tree.NodeSelected(new_node))
-        await wait_for_agent_messages(pilot, sub_id, "Message from client-2")
-        assert app.screen is not old_page
-        assert "Message from client-1" not in panel_text(app.screen.messages_panel)
-        await pilot.press("escape")
-        await parent_page.on_tree_node_selected(Tree.NodeSelected(old_node))
+        await pilot.pause(.2)
+        assert app.screen.snapshot_data["client_id"] == "client-1"
+        assert app.screen.snapshot_data["readonly"]
+        with pytest.raises(ValueError, match="read-only"):
+            app.screen.view.submit_input("stop", command=True)
+        archived = app.screen
+        saved_node = next(node for node in archived.query_one("#sub-tree", Tree).root.children
+                          if node.data == ("client-1", sub_id))
+        await archived.on_tree_node_selected(Tree.NodeSelected(saved_node))
         await pilot.pause(.2)
         assert app.screen is old_page
         assert panel_text(old_page.messages_panel).count("Original result") == 1
         assert sum(row["client_id"] == "client-1" for row in event_reads) == 2
+        await pilot.press("escape")
+        assert app.screen is archived
+        await pilot.press("escape")
+        assert len(app.screen_stack) == 1
+        app.open_agent(task_id)
+        await pilot.pause(.2)
+        current = app.screen
+        await current.refresh_snapshot()
+        assert current.snapshot_data["client_id"] == "client-2"
+        new_node = next(node for node in current.query_one("#sub-tree", Tree).root.children
+                        if node.data == ("client-2", sub_id))
+        await current.on_tree_node_selected(Tree.NodeSelected(new_node))
+        await wait_for_agent_messages(pilot, sub_id, "Message from client-2")
+        assert app.screen is not old_page
+        assert "Message from client-1" not in panel_text(app.screen.messages_panel)
 
 
 @pytest.mark.parametrize("empty", [False, True])
@@ -1115,7 +1149,7 @@ async def test_preparing_page_displays_diagnostics_then_follows_live_events(glob
 
 
 @pytest.mark.asyncio
-async def test_global_continue_command_reports_pending_then_running(global_session):
+async def test_global_resume_command_reports_pending_then_running(global_session):
     """The user continues by task ID; the UI does not claim a queued process is running."""
     frontend, runtime, _ = global_session
     task_id = start(runtime)["task_id"]
@@ -1126,8 +1160,13 @@ async def test_global_continue_command_reports_pending_then_running(global_sessi
     async with app.run_test(size=(120, 38)) as pilot:
         app.query_one("#global-input", Input).value = f"/continue {task_id}"
         await pilot.press("enter")
+        assert "Super has exited" in panel_text(app.query_one("#global-conversation", MessagesPanel))
+        assert not any(c[1] == "/api/relaunch" for c in runtime.client.calls)
+        app.query_one("#global-input", Input).value = f"/resume {task_id} --max-subs 2"
+        await pilot.press("enter")
         text = panel_text(app.query_one("#global-conversation", MessagesPanel))
         assert "pending (starting)" in text
+        assert next(c[2] for c in runtime.client.calls if c[1] == "/api/relaunch")["max_subs"] == 2
         assert len([c for c in runtime.client.calls if c[1] == "/api/relaunch"]) == 1
         row.update(process_status="running", cmd_api={"status": "running"})
         await asyncio.to_thread(runtime.tick)
@@ -1260,7 +1299,7 @@ async def test_older_hidden_pages_release_their_widgets(global_session):
             app.screen.action_back()
             await pilot.pause(.05)
             await app.release_hidden_pages()
-        assert list(app.pages) == tasks[-2:]
+        assert [page.view.task_id for page in app.pages.values()] == tasks[-2:]
         assert all(not app.is_screen_installed(task_id) for task_id in tasks[:-2])
 
 
@@ -1284,7 +1323,7 @@ async def test_evicted_page_restores_draft_and_messages(global_session):
             app.screen.action_back()
             await pilot.pause(.05)
             await app.release_hidden_pages()
-        assert tasks[0] not in app.pages
+        assert tasks[0] not in [page.view.task_id for page in app.pages.values()]
         app.open_agent(tasks[0])
         await wait_for_agent_messages(pilot, tasks[0], 'SUPER DETAILS')
         assert app.screen.query_one('#console-input', Input).value == 'Keep this unfinished guidance'
@@ -1579,7 +1618,7 @@ async def test_global_pause_continue_and_end_have_distinct_states(global_session
         field.value = '/continue ' + task_id
         await pilot.press('enter')
         assert task['execution'] == 'running' and task['client_id'] == original_client
-        field.value = '/cancel ' + task_id
+        field.value = '/stop ' + task_id
         await pilot.press('enter')
         assert task['process_status'] == 'stopping'
         await app.refresh_global()

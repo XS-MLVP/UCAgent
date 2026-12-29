@@ -18,6 +18,7 @@ from ucagent.runtime.control.commands import CommandResult, completion_base
 from ucagent.runtime.control.controller import ControlError
 from ucagent.runtime.output import StreamBridge
 from ucagent.runtime.session import RuntimeSession
+from ucagent.runtime.task_contracts import TaskUnavailable
 
 
 class Console:
@@ -32,7 +33,9 @@ class Console:
         while isinstance(self.output, StreamBridge):
             self.output = self.output._original
         self.prompt = self.frontend.prompt
+        self.has_operations = hasattr(self.frontend, "completed_output")
         self.tui_factory = tui_factory
+        self.detached = False
         self._control_id = "console:" + uuid4().hex
 
     def execute_line(self, line, *, confirmed=False):
@@ -42,13 +45,63 @@ class Console:
         if sessions is not None:
             if not line:
                 return None
+            if line in {"/help", "help"}:
+                return CommandResult("navigation", "tui · q · /agents · /pause TASK · /stop TASK · /continue TASK · /resume TASK [options]")
+            if line == "/agents":
+                from ucagent.core.orchestration.display import session_summary
+                try:
+                    return CommandResult("agents", session_summary(sessions.views.tasks()))
+                except (TaskUnavailable, ValueError) as error:
+                    raise ControlError("global", str(error)) from error
+            head = line.removeprefix("/").split(maxsplit=1)[0]
+            if head == "loop" or (not line.startswith("/") and head in {"continue", "c", "cont"}):
+                raise ControlError("unsupported_mode", "Open a Single or Super task to run loop. Enter a message for Global.")
+            if line.startswith("/resume"):
+                import shlex
+                from ucagent.interfaces.cli.resume import resume_arguments
+                words = shlex.split(line)
+                if len(words) < 2:
+                    raise ControlError("invalid_argument", "Use /resume TASK_ID [options] to resume a stopped task.")
+                try:
+                    options = resume_arguments(words[1:], global_session=True)
+                    task_id = options.pop("task")
+                    task = sessions.agent_status(task_id, live=False)
+                    return CommandResult("resume_workflow", sessions.resume_workflow(
+                        task_id, expected_client_id=task["client_id"], options=options))
+                except (TaskUnavailable, ValueError) as error:
+                    raise ControlError("invalid_target", str(error)) from error
+            if head in {"stop", "pause", "continue"} and (line.startswith("/") or head == "stop"):
+                words = line.split()
+                if len(words) != 2 or not line.startswith("/"):
+                    raise ControlError("invalid_argument", f"Use /{head} TASK_ID to {head} one task.")
+                try:
+                    task = sessions.agent_status(words[1], live=False)
+                    controls = {
+                        "pause": ("pause_workflow", sessions.pause_workflow),
+                        "stop": ("cancel_workflow", sessions.cancel_workflow),
+                        "continue": ("continue_workflow", sessions.continue_workflow),
+                    }
+                    result_name, handler = controls[head]
+                    return CommandResult(result_name, handler(words[1], expected_client_id=task["client_id"]))
+                except (TaskUnavailable, ValueError) as error:
+                    raise ControlError("invalid_target", str(error)) from error
             if line.startswith("/"):
                 line = line[1:]
-            elif line.split(maxsplit=1)[0] not in {"q", "quit", "exit", "shutdown", "stop_tasks", "tui", "clear", "help"}:
-                return CommandResult("message", sessions.submit_input(line))
+            elif line.split(maxsplit=1)[0] not in {"q", "quit", "exit", "stop_tasks", "tui", "clear", "help"}:
+                return CommandResult("message", sessions.submit_input(line, session_id=self.frontend.session.id))
         name, *tail = line.strip().split(maxsplit=1) or [""]
+        if name.lower().removeprefix("/") in {"q", "quit", "exit"}:
+            if tail:
+                raise ControlError("invalid_argument", "Use q without arguments to leave this console.")
+            self.detached = True
+            if sessions is not None:
+                self.host.request_shutdown("operator_exit")
+            elif not self.has_operations and hasattr(self.host, "shutdown"):
+                self.host.shutdown()
+            return None
         if name in {"tui", "clear"}:
-            self.frontend.registry.resolve(name).parse(tail[0] if tail else "")
+            if tail:
+                raise ControlError("invalid_argument", f"{name} takes no arguments.")
             if name == "tui":
                 if self.tui_factory is None:
                     raise ControlError("unavailable", "No TUI frontend is configured.")
@@ -86,9 +139,10 @@ class Console:
             self.output.write(f"\x1b[{remaining}D")
         self.output.flush()
 
-    def _flush_output(self, *, clear_input=None):
+    def flush_output(self, *, clear_input=None):
         """Display streamed output and operation results between input keystrokes."""
-        text = self.frontend.drain_output() + self.frontend.completed_output()
+        drain = getattr(self.frontend, "drain_console", self.frontend.drain_output)
+        text = drain() + (self.frontend.completed_output() if self.has_operations else "")
         if not text:
             return False
         self.frontend.record_console_output(text)
@@ -112,7 +166,7 @@ class Console:
             self.output.write(prompt)
             self.output.flush()
             while self.host.snapshot()["instance"] in {"ready", "closing"}:
-                self._flush_output()
+                self.flush_output()
                 if select.select([fd], [], [], 0.1)[0]:
                     return self.input.readline()
             return ""
@@ -138,7 +192,7 @@ class Console:
             prompt = set_cell_size(prompt, prompt_width)
 
         def running_status():
-            if spinner is None or not (commands := self.frontend.get_running_commands()):
+            if not self.has_operations or spinner is None or not (commands := self.frontend.get_running_commands()):
                 return ()
             frame = spinner.render(monotonic()).plain
             capacity = max(1, rows - 2)
@@ -169,13 +223,17 @@ class Console:
         history_index = history_length = len(self.frontend.history)
         try:
             tty.setcbreak(fd, termios.TCSANOW)
+            # Read the key in this terminal, independently of process-group signal delivery.
+            settings = termios.tcgetattr(fd)
+            settings[6][termios.VINTR] = os.fpathconf(fd, "PC_VDISABLE")
+            termios.tcsetattr(fd, termios.TCSANOW, settings)
             # A visible prompt promises that control keys will reach our reader.
             displayed_status = running_status()
             show_status()
             self.output.write(prompt)
             self.output.flush()
             while self.host.snapshot()["instance"] in {"ready", "closing"}:
-                had_output = self._flush_output(clear_input=clear_input)
+                had_output = self.flush_output(clear_input=clear_input)
                 status = running_status()
                 if had_output or status != displayed_status:
                     if not had_output:
@@ -196,7 +254,11 @@ class Console:
                         self.output.write(prompt + text)
                     self.output.write("\n")
                     return text + "\n"
-                if value in (b"\x7f", b"\x08"):
+                if value == b"\x03":
+                    if not hasattr(self.frontend, "cancel_foreground") or not self.frontend.cancel_foreground():
+                        text, cursor = "", 0
+                        decoder.reset()
+                elif value in (b"\x7f", b"\x08"):
                     if cursor:
                         text = text[:cursor - 1] + text[cursor:]
                         cursor -= 1
@@ -272,17 +334,20 @@ class Console:
         """Read a TTY or pipe until EOF or host shutdown; UI never installs process signals."""
         if self.host.snapshot()["instance"] not in {"ready", "closing"}:
             return
-        if self.host.snapshot()["instance"] == "ready":
+        if self.has_operations and self.host.snapshot()["instance"] == "ready":
             self.host.attach_control(self._control_id, interrupt=self.frontend.cancel_foreground)
+        self.detached = False
         self.host.output.install()
         self.host.output.terminal_attached = True
-        self.host.startup.release()
+        if self.has_operations:
+            self.frontend.release_startup()
         try:
             while self.host.snapshot()["instance"] in {"ready", "closing"}:
-                prompt = "(closing: q=status, q force=terminate) " if self.host.snapshot()["instance"] == "closing" else self.frontend.prompt
+                prompt = "(closing: stop for status, q to leave) " if self.host.snapshot()["instance"] == "closing" else self.frontend.prompt
                 self.prompt = prompt
                 line = self._readline(prompt)
                 if not line:
+                    self.detached = True
                     return
                 self.frontend.record_console_command(line.strip())
                 try:
@@ -295,10 +360,13 @@ class Console:
                     else:
                         self.output.write(f"{error.code}: {error}\n")
                         continue
+                if self.detached:
+                    return
                 self.display_result(result)
                 self.output.flush()
         finally:
-            self._flush_output()
+            self.flush_output()
             self.host.output.terminal_attached = False
             self.frontend.save_cmd_history()
-            self.host.detach_control(self._control_id)
+            if self.has_operations:
+                self.host.detach_control(self._control_id)

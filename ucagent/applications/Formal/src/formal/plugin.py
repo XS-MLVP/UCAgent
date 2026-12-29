@@ -4,6 +4,7 @@ from pathlib import Path
 
 from ucagent import Plugin, PluginWorkflow
 
+from ._distribution import REQUIRES_UCAGENT, __version__
 from .preparation import formal_context, prepare_formal, validate_formal_source
 
 from .checkers import (
@@ -27,8 +28,8 @@ def get_plugin() -> Plugin:
     """Return the Formal workflow plugin descriptor."""
     return Plugin(
         name="formal",
-        version="0.1.0",
-        requires_ucagent=">=2.6.0,<4.0.0",
+        version=__version__,
+        requires_ucagent=REQUIRES_UCAGENT,
         description="Formal (SVA) verification workflow",
         root=root,
         checkers=(

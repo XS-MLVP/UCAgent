@@ -1,5 +1,6 @@
 """Exercise scope inheritance, sparse transport and explicit launch configuration."""
 
+from master_workspace_fixture import yaml_worker_args
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ from ucagent.core.agent.settings import (
     child_launch_config, explain_agent_config,
     resolve_agent_config, validate_scopes,
 )
-from ucagent.core.multi_agent.global_agent.session_contracts import SuperProfile
+from ucagent.core.task.profiles import WorkflowLaunchProfile
 from ucagent.interfaces.cli.arguments import get_args
 from ucagent.interfaces.cli.options import parse_launch_options
 from ucagent.launcher.plan import LaunchRequest
@@ -25,9 +26,9 @@ def config_with_scopes():
             "connection": {"model_name": "shared", "api_key": "test-only-shared"},
             "cmd_timeout": 20, "conversation_summary": {"max_keep_msgs": 60}}},
         "single": {"agent": {"connection": {"model_name": "single"}, "cmd_timeout": 3}},
-        "multi": {
-            "global": {"agent": {"connection": {"model_name": "global"},
+        "global": {"agent": {"connection": {"model_name": "global"},
                                   "conversation_summary": {"max_keep_msgs": 40}}},
+        "multi": {
             "super": {"agent": {"openai": {"model_name": "super"},
                                  "cmd_timeout": 7, "session": {"yield_timeout_seconds": 2}}},
             "sub": {"agent": {"conversation_summary": {"max_keep_msgs": 0},
@@ -71,7 +72,7 @@ def test_profile_and_child_process_preserve_sparse_parent_overrides(tmp_path, mo
     """Child files override inherited declarations while untouched descendant values survive."""
     monkeypatch.setenv("HOME", str(tmp_path))
     parent = resolve_agent_config(config_with_scopes(), "global")
-    context = json.loads(json.dumps(child_launch_config(parent)))
+    context = json.loads(json.dumps(child_launch_config(parent, "multi")))
     child = tmp_path / "child.yaml"
     child.write_text("applications: []\ncommon:\n  agent:\n    cmd_timeout: 35\nmulti:\n  super:\n    agent:\n      session: {yield_timeout_seconds: 4}\n")
     token = LAUNCH_CONFIG.set(context)
@@ -81,7 +82,7 @@ def test_profile_and_child_process_preserve_sparse_parent_overrides(tmp_path, mo
         LAUNCH_CONFIG.reset(token)
     assert resolved.agent.openai.model_name == "super"
     assert resolved.agent.cmd_timeout == 7  # The Super scope remains more specific than common.
-    assert resolved.agent.conversation_summary.max_keep_msgs == 40
+    assert resolved.agent.conversation_summary.max_keep_msgs == 60
     sub = resolve_agent_config(resolved, "sub", profile_agent={
         "openai": {"model_name": "reviewer"}, "rate_limiter": {"enabled": False}})
     assert sub.agent.openai.model_name == "reviewer"
@@ -95,7 +96,7 @@ def test_profile_and_child_process_preserve_sparse_parent_overrides(tmp_path, mo
 def test_empty_connection_defaults_do_not_erase_provider_fields(scope):
     """Empty environment-backed connection defaults mean inherit at every layer."""
     cfg = config_with_scopes()
-    path = "single" if scope == "single" else f"multi.{scope}"
+    path = scope if scope in {"single", "global"} else f"multi.{scope}"
     cfg.set_value(f"{path}.agent.connection", {"model_name": "", "api_base": None})
     cfg.set_value(f"{path}.agent.openai.model_name", "explicit")
     assert resolve_agent_config(cfg, scope).agent.openai.model_name == "explicit"
@@ -104,7 +105,7 @@ def test_empty_connection_defaults_do_not_erase_provider_fields(scope):
 def test_connection_and_provider_override_in_layer_order():
     """A later native provider field wins over an earlier generic connection shorthand."""
     cfg = config_with_scopes()
-    cfg.set_value("multi.global.agent.connection.api_base", "https://global.invalid/v1")
+    cfg.set_value("global.agent.connection.api_base", "https://global.invalid/v1")
     cfg.set_value("multi.super.agent.openai.openai_api_base", "https://super.invalid/v1")
     parent = resolve_agent_config(cfg, "super")
     assert parent.agent.openai.openai_api_base == "https://super.invalid/v1"
@@ -132,7 +133,7 @@ def test_invalid_execution_fields_fail_before_runtime(field, value):
 @pytest.mark.parametrize("scope,patch", [
     ("single", {"policy": {}}), ("multi.super", {"unknown": True}),
     ("multi.sub", {"delegation": {"max_parallel_subs": 2}}),
-    ("multi.global", {"policy": {"unknown": 1}, "launch_profiles": {"standard": {}}}),
+    ("global", {"policy": {"unknown": 1}}), ("global", {"unknown_section": {}}),
 ])
 def test_scope_ownership_is_validated_even_when_inactive(scope, patch):
     """An inactive scope cannot hide an invalid field until much later in the run."""
@@ -178,27 +179,27 @@ def test_explain_retains_source_and_redacts_backend_and_provider_arguments(monke
 def test_profile_transport_keeps_omitted_values_and_targeted_child_settings():
     """Master command preparation preserves inherited defaults and explicit false/zero values."""
     from ucagent.interfaces.server.api_master.managed import ManagedWorkflowMixin
-    profile = SuperProfile.model_validate({"super": {"agent": {"cmd_timeout": 0},
-        "launch": {"loop": False, "exit_on_completion": False}}, "task": {"skill.use_skill": False}})
-    assert profile.config_overrides() == {"multi.super.agent.cmd_timeout": 0,
-        "multi.super.launch.loop": False, "multi.super.launch.exit_on_completion": False,
-        "skill.use_skill": False}
+    profile = WorkflowLaunchProfile.model_validate({"super": {"agent": {"cmd_timeout": 0},
+        "execution": {"loop": False, "exit_on_completion": False}}, "task": {"skill.enabled": False}})
+    assert profile.config_overrides("multi") == {"multi.super.agent.cmd_timeout": 0,
+        "multi.super.execution.loop": False, "multi.super.execution.exit_on_completion": False,
+        "skill.enabled": False}
     assert profile.describe()["backend"] is None
     assert profile.describe()["max_parallel_subs"] is None
     req = {"agent_role": "super", "profile": profile.model_dump(exclude_unset=True),
            "task_id": "task", "client_id": "client", "workspace_id": "ws", "instruction": "work",
-           "backend": "opencode", "loop": True, "no_embed_tools": True,
+           "backend": "opencode", "loop": True, "embed_tools": "on",
            "execution_config": {"layers": [{"source": "parent.yaml", "kind": "file",
-               "values": {"multi": {"global": {"agent": {"cli_backend": {"extra_args": "-m inherited"}}}}}}],
+               "values": {"common": {"agent": {"cli_backend": {"extra_args": "-m inherited"}}}}}],
                "overrides": [{"multi.sub.agent.cmd_timeout": 5}]}}
     result = ManagedWorkflowMixin._managed_launch_request(SimpleNamespace(_db_dir="/tmp/test-db"), req)
-    assert "backend" not in result and "no_embed_tools" not in result
+    assert "backend" not in result and "embed_tools" not in result
     assert result["use_skill"] is False
     assert "override" not in result
     context = result["launch_config"]
-    assert context["overrides"][0]["multi.super.launch.loop"] is False
+    assert context["overrides"][0]["multi.super.execution.loop"] is False
     assert context["overrides"][1]["multi.sub.agent.cmd_timeout"] == 5
-    assert context["layers"][0]["values"]["multi"]["global"]["agent"]["cli_backend"]["extra_args"] == "-m inherited"
+    assert context["layers"][0]["values"]["common"]["agent"]["cli_backend"]["extra_args"] == "-m inherited"
 
 
 def test_global_explicit_scope_overrides_survive_child_selection(monkeypatch, tmp_path):
@@ -206,7 +207,7 @@ def test_global_explicit_scope_overrides_survive_child_selection(monkeypatch, tm
     monkeypatch.setenv("HOME", str(tmp_path))
     cfg = get_config(None, [{"multi.sub.agent.cmd_timeout": 9},
         {"common.agent.cli_backend.extra_args": "-m shared"}, {"output": "out"}], str(tmp_path))
-    assert child_launch_config(resolve_agent_config(cfg, "global"))["overrides"] == [
+    assert child_launch_config(resolve_agent_config(cfg, "global"), "multi")["overrides"] == [
         {"multi.sub.agent.cmd_timeout": 9}, {"common.agent.cli_backend.extra_args": "-m shared"}]
 
 
@@ -214,13 +215,13 @@ def test_cli_false_values_override_yaml_and_final_plan(tmp_path, monkeypatch):
     """Explicit negative launch flags take effect after the workflow and file layers."""
     monkeypatch.setenv("HOME", str(tmp_path))
     config = tmp_path / "launch.yaml"
-    config.write_text("applications: []\nsingle:\n  launch:\n    loop: true\n    exit_on_completion: true\n"
+    config.write_text("applications: []\nsingle:\n  execution:\n    loop: true\n    exit_on_completion: true\n"
                       "  direct:\n    force_todo: true\n    use_todo_tools: true\n")
-    request = LaunchRequest(**parse_launch_options(get_args([str(tmp_path), "DUT", "--config", str(config),
-        "--no-loop", "--no-exit-on-completion", "--no-force-todo", "--no-use-todo-tools"])))
+    request = LaunchRequest(**parse_launch_options(get_args([*yaml_worker_args(tmp_path), "--config", str(config),
+        "--no-loop", "--no-exit-on-completion", "--no-force-todo", "--no-todo-tools"])))
     prepared, plan, _ = prepare_launch(request)
     assert not any(cmd.startswith("loop") for cmd in plan.commands)
-    assert prepared.cfg.get_value("single.launch.exit_on_completion") is False
+    assert prepared.cfg.get_value("single.execution.exit_on_completion") is False
     assert prepared.cfg.get_value("single.direct.force_todo") is False
     assert prepared.cfg.get_value("single.direct.use_todo_tools") is False
 
@@ -251,7 +252,9 @@ def test_sub_roles_own_trace_clients_and_tool_limits(tmp_path, monkeypatch):
         "multi.sub.agent.call_time_out": 37, "multi.sub.agent.tool_block_log_count": 4})
 
     def work(sub):
-        """Complete actual file artifacts using the role's bound tools."""
+        """Initialize tracing at the role's first model use, then exercise its bound tools."""
+        assert sub.backend is None and sub._release_trace is None
+        sub.execution_session.acquire()
         subs.append(sub)
         tool(sub, "EditTextFile", path=sub.record.spec.outputs[0], content="evidence")
         tool(sub, "SubmitTaskResult", summary="Wrote required evidence")
@@ -288,8 +291,8 @@ def test_explain_cli_does_not_create_runtime_resources(tmp_path, monkeypatch):
     construct = Mock(side_effect=AssertionError("inspection must not construct an Agent"))
     output = Mock()
     monkeypatch.setattr("ucagent.core.agent.execution.VerifyAgent", construct)
-    monkeypatch.setattr("ucagent.launcher.entry.info", output)
-    assert run([str(tmp_path), "DUT", "--config", str(config), "--explain-config"]) is True
+    monkeypatch.setattr("ucagent.core.configuration.explain.print", output, raising=False)
+    assert run(["config", "explain", "--root", str(tmp_path), "--config", str(config)]) is True
     construct.assert_not_called()
     report = json.loads(output.call_args.args[0])
     assert report["scope"] == "single"
@@ -306,7 +309,7 @@ def test_target_config_inherits_parent_common_without_masking_child_workflow(tmp
     parent = resolve_agent_config(get_config(str(parent_file), workspace=str(tmp_path)), "global")
     child_file = tmp_path / "child.yaml"
     child_file.write_text("common:\n  agent:\n    cmd_timeout: 31\n")
-    token = LAUNCH_CONFIG.set(child_launch_config(parent))
+    token = LAUNCH_CONFIG.set(child_launch_config(parent, "multi"))
     try:
         child = get_config(str(child_file), workspace=str(tmp_path))
     finally:
@@ -330,16 +333,78 @@ def test_shared_checker_circuit_rejects_invalid_startup_limits(threshold):
 
 
 @pytest.mark.parametrize("path,value", [
-    ("multi.sub.roles", {}),
-    ("multi.super.delegation.default_role", "worker"),
-    ("multi.super.delegation.max_subagents", 2),
-    ("multi.super.prompts.supervisor", "Plan work"),
-    ("multi.sub.prompts.worker", "Execute work"),
-    ("agent_run.role", "super"),
+    ("multi.sub.unrecognized", {}),
+    ("multi.super.delegation.unknown", True),
+    ("multi.super.misspelled", "bad"),
+    ("agent_run.invalid", "super"),
 ])
-def test_superseded_multi_names_fail_instead_of_being_silently_ignored(path, value):
-    """Removed configuration names cannot appear accepted while canonical defaults run."""
+def test_unknown_scope_names_fail(path, value):
+    """Reject unknown fields before the controller executes."""
     cfg = config_with_scopes()
     cfg.set_value(path, value)
     with pytest.raises(ValueError):
         validate_scopes(cfg)
+
+
+@pytest.mark.parametrize("path, invalid", [
+    ("skill.enabled", "false"), ("plugin.unknown_probe", []), ("tools.unknown_probe", {}),
+    ("services.cmd.xpra.presets", [{"label": "test", "command": "bash", "unknown_probe": True}]),
+    ("services.cmd.xpra.max_sessions", True), ("services.cmd.waveform_viewers", {"bad": {"kind": "web", "url": "//foreign/"}}),
+    ("guide_doc.enable", 1), ("tui.unknown_probe", 4), ("services.cmd.unknown_probe", "value"),
+    ("vmanager.llm_suggestion.check_pass_refinement.enable", "false"),
+    ("services.mcp.port", True), ("stage[0].ignore", 0), ("stage[0].skip", "false"),
+    ("stage[0].checker[0].unknown_probe", False), ("stage[0].stage[0].force_use_skill", "false"),
+])
+def test_task_declaration_precedes_runtime_side_effects(tmp_path, path, invalid):
+    """A misspelled nested option or ambiguous flag must fail at admission."""
+    from ucagent.core.agent.configuration import resolve_task_configuration
+
+    config = tmp_path / "job.yaml"
+    config.write_text("""applications: []
+stage:
+  - name: group
+    desc: Group
+    task: []
+    stage: [{name: leaf, desc: Leaf, task: []}]
+    checker: [{name: sample, clss: Sample}]
+""")
+    with pytest.raises(ValueError, match=path.rsplit(".", 1)[1]):
+        resolve_task_configuration(tmp_path, "DUT", config_file=config, cfg_override={path: invalid})
+    assert not (tmp_path / ".ucagent").exists()
+
+
+@pytest.mark.parametrize("key, value, valid", [
+    ("skill.enabled", "false", False), ("stage[0].skip", "true", False),
+    ("services.cmd.xpra.max_sessions", False, 3), ("services.master.port", -1, 8800),
+    ("single.execution.loop", "false", False), ("single.direct.use_todo_tools", "true", True),
+    ("multi.super.agent.rate_limiter.enabled", 1, False), ("common.agent.cmd_timeout", -1, 10),
+    ("runtime_options.agent_mode", "unknown", "single"), ("runtime_options.required_mcp_tools", False, []),
+    ("management.max_task_count", 0, 1), ("global.policy.max_parallel_supers", False, 3),
+    ("management.web.ui.stream", "false", False), ("multi.super.delegation.max_parallel_subs", True, 2),
+])
+def test_invalid_layer_cannot_be_hidden_by_an_override(tmp_path, key, value, valid):
+    """A newer valid declaration must not erase a malformed earlier user setting."""
+    from ucagent.core.agent.configuration import resolve_task_configuration
+
+    source = tmp_path / "job.yaml"
+    source.write_text("applications: []\nstage: [{name: test, desc: Test, task: []}]\n")
+    with pytest.raises(ValueError, match=key.split(".")[-1]):
+        resolve_task_configuration(tmp_path, "DUT", config_file=source, cfg_override=[{key: value}, {key: valid}])
+    assert not (tmp_path / ".ucagent").exists()
+
+
+def test_stage_requirements_apply_to_the_resolved_declaration(tmp_path):
+    """Sparse layers can complete a stage, but every executed stage needs its own task."""
+    from ucagent.core.agent.configuration import resolve_task_configuration
+
+    source = tmp_path / "job.yaml"
+    source.write_text("applications: []\nstage: [{name: job, desc: Job}]\n")
+    with pytest.raises(ValueError, match=r"stage\.0\.task"):
+        resolve_task_configuration(tmp_path, "DUT", config_file=source)
+    prepared = resolve_task_configuration(tmp_path, "DUT", config_file=source, cfg_override={"stage[0].task": []})
+    assert prepared.cfg.stage[0].task == []
+    with pytest.raises(ValueError, match="skip"):
+        resolve_task_configuration(tmp_path, "DUT", config_file=source, cfg_override=[
+            {"stage": [{"name": "job", "skip": "false"}]}, {"stage": []},
+        ])
+    assert not (tmp_path / ".ucagent").exists()

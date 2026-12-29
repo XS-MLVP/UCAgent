@@ -37,13 +37,14 @@ def test_same_name_configs_and_default_checkpoint_are_independent(tmp_path):
     assert len(backups) == 6
 
 
-def test_switch_preserves_malformed_progress(tmp_path):
+@pytest.mark.parametrize("contents", ["{incomplete", ""])
+def test_switch_preserves_malformed_progress(tmp_path, contents):
     """An unreadable checkpoint cannot be silently replaced with an empty one."""
     path = tmp_path / "ucagent_info.json"
-    path.write_text("{incomplete")
+    path.write_text(contents)
     with pytest.raises(ValueError):
         switch_progress_config(path, "other.yaml", launch_root=tmp_path)
-    assert path.read_text() == "{incomplete"
+    assert path.read_text() == contents
 
 
 @pytest.mark.parametrize("running", [True, False])
@@ -80,8 +81,8 @@ def test_web_switch_to_scoped_workflow_preserves_default_progress(web_master, tm
         client = None
         for options in ({"force_stage_index": 1}, {"config": str(scoped)}, {"config": None}):
             response = browser.post("/api/relaunch", json={"task_id": task_id,
-                "expected_client_id": client, "backend": "blank", "loop": False,
-                "no_embed_tools": True, "web_console": False, **options})
+                "expected_client_id": client, "backend": "langchain", "loop": False,
+                "embed_tools": "off", "web_console": False, **options})
             assert response.status_code == 200, response.text
             task = response.json()["task"]
             task_id, client = task["task_id"], task["client_id"]

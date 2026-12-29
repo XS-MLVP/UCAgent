@@ -476,9 +476,9 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
         dut_name="Sbuffer",
         output=output_dir,
         cfg_override=[
-            {"common.agent.backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "langchain"},
             {"common.agent.langfuse.enable": False},
-            {"skill.use_skill": enabled},
+            {"skill.enabled": enabled},
         ],
         no_embed_tools=True,
         no_history=True,
@@ -501,7 +501,7 @@ def test_fresh_agent_stages(workspace, monkeypatch, enabled, workflow, output_di
         assert not (workspace / "rendered/chip_design_document_template_zh.md").exists()
         assert {"ListSkill", "SetSkillUsage"} <= set(agent.cfg.tools.selected_tools)
         assert [len(stage.skill_list) for stage in agent.stage_manager.stages] == [int(enabled)] * 3 + [0, 0]
-        assert agent.cfg.skill.use_skill is enabled
+        assert agent.cfg.skill.enabled is enabled
         assert (workspace / ".ucagent/skills").exists() is enabled
         for index, stage in enumerate(agent.stage_manager.stages):
             assert agent.stage_manager.stage_index == index

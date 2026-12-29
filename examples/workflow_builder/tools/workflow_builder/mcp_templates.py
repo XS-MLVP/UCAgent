@@ -2,7 +2,7 @@
 """Generated-workflow templates for spec-driven MCP tool testing."""
 
 MCP_TOOL_ADAPTERS = r'''# -*- coding: utf-8 -*-
-"""Create UCAgent MCP adapters dynamically from every generated tool spec."""
+"""Create UCAgent MCP adapters dynamically from enabled tool registrations."""
 
 from __future__ import annotations
 
@@ -19,22 +19,13 @@ from ucagent import UCTool
 
 
 ROOT = Path.cwd().resolve()
-SPEC_DIR = ROOT / ".workflow/tool_specs"
-TYPE_MAP = {
-    "string": str,
-    "str": str,
-    "path": str,
-    "int": int,
-    "integer": int,
-    "float": float,
-    "number": float,
-    "bool": bool,
-    "boolean": bool,
-    "dict": dict[str, Any],
-    "mapping": dict[str, Any],
-    "list": list[Any],
-    "array": list[Any],
-}
+import sys
+
+sys.path.insert(0, str(ROOT / ".workflow/checkers"))
+try:
+    from runtime_contract import registered_specs
+finally:
+    sys.path.pop(0)
 
 
 def _class_token(name: str) -> str:
@@ -44,16 +35,12 @@ def _class_token(name: str) -> str:
 
 
 def _load_specs() -> list[dict[str, Any]]:
-    specs = []
-    for path in sorted(SPEC_DIR.glob("*.yaml")):
-        value = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(value, dict):
-            raise RuntimeError(f"tool spec must be a mapping: {path}")
-        value["_spec_path"] = path
-        specs.append(value)
-    if not specs:
-        raise RuntimeError(f"no tool specs found under {SPEC_DIR}")
-    return specs
+    """Resolve the selected runtime configuration's enabled adapters."""
+    path = ROOT / os.environ.get("WORKFLOW_TOOL_CONFIG", "config.yaml")
+    if path.resolve() != path or not path.is_relative_to(ROOT):
+        raise ValueError("Tool configuration must be in the workflow")
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return registered_specs(ROOT, config["tools"])
 
 
 def _field_definition(item: dict[str, Any]):
@@ -68,16 +55,13 @@ def _field_definition(item: dict[str, Any]):
 
 
 def _spec_inputs(spec: dict[str, Any]) -> list[dict[str, Any]]:
-    canonical = spec.get("inputs")
-    legacy = spec.get("input")
-    if canonical is not None and legacy is not None and canonical != legacy:
+    inputs = spec.get("inputs")
+    if (not isinstance(inputs, list)
+            or any(not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                   or not item["name"].isidentifier() for item in inputs)
+            or len({item["name"] for item in inputs}) != len(inputs)):
         raise RuntimeError(
-            f"conflicting input and inputs fields: {spec.get('_spec_path')}"
-        )
-    inputs = canonical if canonical is not None else legacy
-    if not isinstance(inputs, list):
-        raise RuntimeError(
-            f"tool spec input/inputs must be a list: {spec.get('_spec_path')}"
+            f"tool spec inputs must be a list: {spec.get('_spec_path')}"
         )
     return inputs
 
@@ -96,7 +80,6 @@ def _build_adapter(spec: dict[str, Any]) -> tuple[str, type[UCTool]]:
     fields = {
         str(item["name"]): _field_definition(item)
         for item in inputs
-        if isinstance(item, dict) and isinstance(item.get("name"), str)
     }
     args_model = create_model(f"{token}MCPArgs", **fields)
 
@@ -131,8 +114,11 @@ def _build_adapter(spec: dict[str, Any]) -> tuple[str, type[UCTool]]:
 
 TOOL_NAMES: list[str] = []
 ADAPTER_CLASS_NAMES: list[str] = []
-for _spec in _load_specs():
+SPECS = _load_specs()
+for _spec in SPECS:
     _adapter_name, _adapter = _build_adapter(_spec)
+    if _adapter_name in globals():
+        raise ValueError(f"Duplicate generated adapter name: {_adapter_name}")
     globals()[_adapter_name] = _adapter
     TOOL_NAMES.append(str(_spec["name"]))
     ADAPTER_CLASS_NAMES.append(_adapter_name)
@@ -149,7 +135,6 @@ import importlib
 import json
 import os
 import socket
-import stat
 import subprocess
 import sys
 import time
@@ -164,7 +149,6 @@ from mcp.client.streamable_http import streamable_http_client
 ROOT = Path.cwd().resolve()
 LOG_PATH = ROOT / ".workflow/logs/tool_mcp_run.log"
 RESULT_LOG_PATH = ROOT / "output/mcp_test_result.log"
-SPEC_DIR = ROOT / ".workflow/tool_specs"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 ADAPTER_MODULE = importlib.import_module("tools.mcp_adapters")
@@ -173,20 +157,9 @@ ADAPTERS = ",".join(
 )
 
 
-def _load_specs() -> list[dict[str, Any]]:
-    specs = []
-    for path in sorted(SPEC_DIR.glob("*.yaml")):
-        value = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(value, dict):
-            raise AssertionError(f"tool spec must be a mapping: {path}")
-        value["_spec_path"] = path.relative_to(ROOT).as_posix()
-        specs.append(value)
-    if not specs:
-        raise AssertionError("no generated tool specs found")
-    return specs
-
-
-SPECS = _load_specs()
+SPECS = ADAPTER_MODULE.SPECS
+if not SPECS:
+    raise AssertionError("MCP verification requires at least one enabled tool")
 REQUIRED_TOOLS = {str(spec["name"]) for spec in SPECS}
 
 
@@ -202,45 +175,38 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _restore_writable() -> None:
-    for path in [ROOT, *ROOT.rglob("*")]:
-        try:
-            if not path.is_symlink():
-                path.chmod(path.stat().st_mode | stat.S_IWUSR)
-        except FileNotFoundError:
-            pass
-
-
 def _ucagent_command(port: int) -> list[str]:
-    ucagent_home = Path(os.environ.get("UCAGENT_HOME", Path.home() / "FDocB/UCAgent"))
-    ucagent_py = ucagent_home / "ucagent.py"
-    if not ucagent_py.is_file():
-        raise RuntimeError(f"UCAgent entry not found: {ucagent_py}")
     config_path = "./config.yaml"
     return [
         sys.executable,
-        str(ucagent_py),
-        "./",
-        "example",
+        "-m", "ucagent", "run",
+        "./", "--root", "./", "--prepare", json.dumps(dict(project_layout=True)),
+        "--dut", "tool_tests",
         "--config",
         config_path,
         "--output",
-        "output/mcp_test_agent",
+        "output",
         "--guide-doc-path",
         "./guide_doc/",
-        "--mcp-server-no-file-tools",
-        "--mcp-server-host",
+        "--backend",
+        "langchain",
+        "--override",
+        "runtime_options.agent_model_enabled=False",
+        "--override",
+        "vmanager.progress_file=workflow-mcp-example.json",
+        "--cmd-api", "--cmd-listen",
+        "127.0.0.1:0",
+        "--mcp", "restricted",
+        "--mcp-host",
         "127.0.0.1",
-        "--mcp-server-port",
+        "--mcp-port",
         str(port),
         "--ex-tools",
         ADAPTERS,
         "--append-py-path",
         ".",
-        "-s",
-        "-hm",
-        "--no-embed-tools",
-        "--no-history",
+        "--stream", "--ui", "console",
+        "--embed-tools", "off",
     ]
 
 
@@ -346,7 +312,9 @@ def main() -> int:
         os.environ.pop(key, None)
     port = _free_port()
     command = _ucagent_command(port)
-    with LOG_PATH.open("w", encoding="utf-8") as log:
+    import tempfile
+    (ROOT / ".ucagent").mkdir(exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=ROOT / ".ucagent", delete=False, encoding="utf-8") as log:
         process = subprocess.Popen(
             command,
             cwd=ROOT,
@@ -360,7 +328,7 @@ def main() -> int:
         finally:
             try:
                 if process.poll() is None and process.stdin is not None:
-                    process.stdin.write("q\n")
+                    process.stdin.write("stop\n")
                     process.stdin.flush()
                     process.wait(timeout=15)
             except (BrokenPipeError, subprocess.TimeoutExpired):
@@ -371,7 +339,10 @@ def main() -> int:
                     process.kill()
                     process.wait(timeout=5)
             finally:
-                _restore_writable()
+                log.flush()
+                os.replace(log.name, LOG_PATH)
+        if process.returncode != 0:
+            raise RuntimeError(f"MCP test worker exited with status {process.returncode}")
     return 0
 
 

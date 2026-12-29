@@ -35,7 +35,7 @@ def application(root, simulator="vcs"):
 def test_provider_page_uses_generic_authenticated_xpra_api(tmp_path, simulator):
     """Coverage needs no special request schema, routes, config or resolver."""
     server = ControlApiServer(Controller(SimpleNamespace(
-        workspace=str(tmp_path), cfg=Config({"cmd_api": {"xpra": {}}}))),
+        workspace=str(tmp_path), cfg=Config({'services': {'cmd': {'xpra': {}}}}))),
         sock="", password="coverage-password")
     server._xpra = Sessions()
     client = TestClient(server._app)

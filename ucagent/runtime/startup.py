@@ -25,6 +25,7 @@ class StartupCommands:
     def release(self):
         """Signal that a display is ready; no startup work runs on the calling UI thread."""
         self._ready.set()
+        self.host._wake.set()
 
     def start(self, commands, session, *, wait_for_display=False, interactive=False, default_model=False):
         """Submit initialization once; interactive model loops may coexist with later queries."""
@@ -36,7 +37,11 @@ class StartupCommands:
 
         def initialize(context):
             """Execute startup with bounded cancellation waits and ordered model admission."""
-            while not self._ready.is_set():
+            # A submitting terminal may detach or die before acknowledging the
+            # first screen. It must not permanently suspend a managed task.
+            import time
+            deadline = time.monotonic() + 15
+            while not self._ready.is_set() and time.monotonic() < deadline:
                 context.wait(0.05)
             try:
                 for line in commands:
@@ -53,7 +58,7 @@ class StartupCommands:
                         continue
                     # An interactive loop must not prevent following status/config queries.
                     # A subsequent model command must still wait for the reserved model slot.
-                    if self._model_id is not None and spec.model:
+                    if self._model_id is not None and (spec.model or spec.name == "tool_invoke"):
                         previous = self.wait_for_operation(context, self._model_id)
                         if previous["state"] != "succeeded":
                             raise ControlError("startup_failed", "Previous model operation did not succeed.")
@@ -66,7 +71,7 @@ class StartupCommands:
                         if data["model"]:
                             self.model_started = True
                             self._model_id = data["id"]
-                        if not (interactive and data["model"]):
+                        if not (interactive and data["model"] and spec.model):
                             finished = self.wait_for_operation(context, data["id"], wait_models=not interactive)
                             if finished["state"] != "succeeded":
                                 error = finished.get("error") or {}
@@ -80,7 +85,7 @@ class StartupCommands:
                 multi = getattr(self.host.agent, "multi_agent", None)
                 if (default_model and not self.model_started and self.host.snapshot()["instance"] == "ready"
                         and not (multi and multi.issue)):
-                    result = session.execute_line("continue")
+                    result = session.execute_line("loop")
                     self.model_started = True
                     self.host.output.emit(session.format_result(result) + "\n")
                 return {"model_started": self.model_started}

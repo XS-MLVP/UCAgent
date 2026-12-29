@@ -31,6 +31,8 @@ from ucagent import (
     load_runtime_config,
     prepare_new_task,
     read_workspace_identity,
+    runtime_progress_path,
+    stop_task_execution,
     task_directory,
     to_mcp_tool,
 )
@@ -51,7 +53,7 @@ def test_root_exports_stable_extension_contract():
         Argument, BaseReadWrite, BatchTask, CommandRequirement, CommandSpec, Config,
         Plugin, PluginContext, PluginError, PluginLaunchContext, PluginLaunchHooks,
         PluginWorkflow, PreparationOptions,
-        WorkspacePreparation, load_runtime_config, prepare_new_task, read_workspace_identity, task_directory, to_mcp_tool,
+        WorkspacePreparation, load_runtime_config, prepare_new_task, read_workspace_identity, runtime_progress_path, stop_task_execution, task_directory, to_mcp_tool,
     ))
 
 
@@ -86,13 +88,13 @@ def test_source_tree_runtime_is_independent_of_generated_version(tmp_path, gener
 def test_root_api_contains_only_declared_extension_types_and_metadata():
     """Users see the supported contract without internal UI/runtime aliases."""
     expected = {
-        "VerifyAgent", "AgentBackendBase", "BlankBackend", "Argument", "BaseReadWrite",
+        "VerifyAgent", "AgentBackendBase", "Argument", "BaseReadWrite",
         "BatchTask", "Checker", "CommandRequirement", "CommandSpec", "Config",
         "EmptyArgs", "ManagerTool", "OperationCancelled", "OperationFailure",
         "PLUGIN_API_VERSION", "Plugin", "PluginContext", "PluginError", "PluginWorkflow",
         "PluginLaunchContext", "PluginLaunchHooks",
         "PreparationOptions", "UCTool", "WorkspacePreparation", "load_runtime_config", "to_mcp_tool",
-        "resolve_agent_config", "explain_agent_config", "prepare_new_task", "read_workspace_identity", "task_directory",
+        "resolve_agent_config", "explain_agent_config", "prepare_new_task", "read_workspace_identity", "runtime_progress_path", "stop_task_execution", "task_directory",
         "__version__", "__author__", "__email__", "__description__", "banner", "SOURCE_TREE_RUNTIME",
     }
     assert set(ucagent.__all__) == expected
@@ -117,12 +119,11 @@ for name in json.loads(sys.argv[1]):
 
 def test_extension_errors_and_backend_keep_implementation_identity():
     """Plugin cancellation and failure must be caught by the runtime's exact types."""
-    from ucagent import AgentBackendBase, BlankBackend, OperationCancelled, OperationFailure
+    from ucagent import AgentBackendBase, OperationCancelled, OperationFailure
     from ucagent.runtime.operations import OperationCancelled as Cancelled, OperationFailure as Failure
-    from ucagent.core.backends.blank import BlankBackend as Implementation
+    from ucagent.core.backends.base import AgentBackendBase as Implementation
 
-    assert BlankBackend is Implementation
-    assert issubclass(BlankBackend, AgentBackendBase)
+    assert AgentBackendBase is Implementation
     assert OperationCancelled is Cancelled
     assert OperationFailure is Failure
     with pytest.raises(Cancelled):

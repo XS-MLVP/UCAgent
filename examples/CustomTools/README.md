@@ -32,16 +32,24 @@ class MyCustomTool(UCTool):
 
 #### 测试与验证
 
-在本目录用新工作区加载 [`my_tools.py`](my_tools.py)。仓库文件可直接用于本地和 MCP 调用；无参数工具通过 `EmptyArgs` 声明 schema。以下命令使用框架模式并显式设置空阶段列表，无需 DUT 或模型配置：
+在本目录用新工作区加载 [`my_tools.py`](my_tools.py)。仓库文件可直接用于本地和 MCP 调用；无参数工具通过 `EmptyArgs` 声明 schema。`tools.yaml` 用 `applications: []` 选择框架模式，并定义 `exercise_tool` 阶段。以下命令以本目录为输入，无需模型连接：
 
 ```bash
 workspace=$(mktemp -d)
-ucagent "$workspace" demo --override 'applications=[]' --override 'stage=[]' --backend blank --tui \
+ucagent run . --root "$workspace" --dut demo --config tools.yaml --no-loop --override runtime_options.agent_model_enabled=False --ui tui \
   --append-py-path "$PWD" --ex-tools my_tools.MyCustomTool
 ```
 
-`--append-py-path`（`-app`）加入 Python 模块搜索目录，`--ex-tools`（`-et`）按模块路径和类名加载工具。
+`--append-py-path` 加入 Python 模块搜索目录，`--ex-tools` 按模块路径和类名加载工具。
 
-在 TUI 控制台执行 `tool_list MyCustomTool` 确认工具已注册，再执行 `tool_invoke MyCustomTool`，应返回 `MyCustomTool has been executed successfully.`。通过 MCP 调用时，启动命令另加 `--mcp-server-no-file-tools --mcp-server-port -1`。在控制台输入 `mcp_server_status`，等 `state` 为 `ready` 后，将 `endpoint.url` 加上 `/mcp` 作为客户端地址。
+在 TUI 控制台执行 `tool_list MyCustomTool` 确认工具已注册，再执行 `tool_invoke MyCustomTool`，应返回 `MyCustomTool has been executed successfully.`。通过 MCP 调用时，启动命令另加 `--mcp restricted --mcp-port -1`。在控制台输入 `mcp_server_status`，等 `state` 为 `ready` 后，将 `endpoint.url` 加上 `/mcp` 作为客户端地址。
 
-本目录的 `make mcp_tool` 会先执行 `make init`，重建 `output/` 并清除隐藏的运行状态。`make clean` 会删除整个 `output/`。工作区被占用时，两者都会停止。`make mcp_tool` 会加载默认工作流，单独验证工具时使用以上命令。带参数的工具示例见[定制工具指南](../../docs/content/03_develop/05_customize.md)。
+`make mcp_tool` 以 `output/` 为管理根，通过 `--config ./tools.yaml` 加载任务并注册自定义工具。每次启动都会新建任务。要继续已停止的任务，使用原任务目录和工具参数。以下示例使用 Make 的默认 DUT 名 `fish`，请换成实际任务路径。
+
+```bash
+ucagent resume --path 'output/task-1@fish@ucagent@yaml' --ui tui --no-loop \
+  --override runtime_options.agent_model_enabled=False --mcp restricted --mcp-port -1 \
+  --append-py-path "$PWD" --ex-tools my_tools.MyCustomTool
+```
+
+`make clean` 会删除整个 `output/`，请先停止实例并备份需要保留的结果。带参数的工具示例见[定制工具指南](../../docs/content/03_develop/05_customize.md)。

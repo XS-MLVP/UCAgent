@@ -23,7 +23,7 @@ from ucagent.interfaces.server.api_cmd import ControlApiServer
 def test_console_and_http_share_model_slot_and_keep_queries_responsive(tmp_path):
     """A model waiting in Console rejects HTTP competitors while status and cancellation work."""
     host, runtime = make_host(tmp_path)
-    runtime.agent.cfg.set_value("cmd_api", {"xpra": {}, "waveform_viewers": {}})
+    runtime.agent.cfg.set_value("services.cmd", {"xpra": {}, "waveform_viewers": {}})
     console = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
     server = ControlApiServer(host.controller, registry=host.registry, operations=host.operations,
                               services=host.services, host_control=host, sock="")
@@ -113,7 +113,7 @@ def test_instances_cannot_query_or_cancel_each_others_operations(tmp_path):
 
 
 def test_real_master_stays_alive_without_model_and_shuts_down_via_http(tmp_path):
-    """BlankBackend Master remains available with no stdin and rejects model commands."""
+    """The management console remains available with no stdin and rejects model commands."""
     with socket.socket() as reservation:
         reservation.bind(("127.0.0.1", 0))
         port = reservation.getsockname()[1]
@@ -121,7 +121,12 @@ def test_real_master_stays_alive_without_model_and_shuts_down_via_http(tmp_path)
     saved = task_directory(tmp_path, "task-1", "DUT", "toffee-ut:ut")
     write_workspace_identity(saved, "single", "DUT", task_id="task-1", workflow="toffee-ut:ut", prepared=True)
     (saved / ".ucagent/ucagent_info.json").write_text('{"stage_index": 1, "mission_name": "Saved DUT"}')
-    command = cli_command(tmp_path, backend="blank") + ["--as-master", "127.0.0.1:0", "--export-cmd-api", f"127.0.0.1:{port}"]
+    import sys
+    (tmp_path / "cmd.key").write_text("operator-test")
+    (tmp_path / "dashboard.key").write_text("dashboard-test")
+    command = [sys.executable, "-m", "ucagent", "master", str(tmp_path), "--listen", "127.0.0.1:0",
+               "--cmd-api", "--cmd-listen", f"127.0.0.1:{port}", "--cmd-password-file", str(tmp_path / "cmd.key"),
+               "--password-file", str(tmp_path / "dashboard.key")]
     logfile = tmp_path / "master.log"
     with logfile.open("w") as output:
         process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=output, stderr=output)
@@ -131,7 +136,9 @@ def test_real_master_stays_alive_without_model_and_shuts_down_via_http(tmp_path)
                 while True:
                     assert process.poll() is None and time.monotonic() < deadline, logfile.read_text()
                     try:
-                        if client.get("/api/runtime/status").status_code == 200:
+                        if client.get("/api/runtime/status").status_code == 401:
+                            client.auth = ("", "operator-test")
+                            assert client.get("/api/runtime/status").status_code == 200
                             break
                     except httpx.ConnectError:
                         pass
@@ -140,8 +147,22 @@ def test_real_master_stays_alive_without_model_and_shuts_down_via_http(tmp_path)
                 assert row.status_code == 200 and row.json()["data"]["path"] == saved.name
                 mission = client.get("/api/mission", params={"sub_workspace": saved.name})
                 assert mission.json()["data"]["mission_name"] == "Saved DUT"
-                assert client.get("/api/files").json()["workspace"] == str(tmp_path / ".ucagent/master")
+                assert client.get("/api/files").status_code == 400
+                assert client.get("/api/files", params={"sub_workspace": saved.name}).json()["workspace"] == str(saved)
+                assert client.get("/api/files", params={"sub_workspace": ".ucagent/master_db"}).status_code == 404
+                assert not (tmp_path / ".ucagent/master").exists()
                 assert client.post("/api/cmd", json={"cmd": "nr"}).status_code == 400
+                def command_result(line):
+                    response = client.post("/api/cmd", json={"cmd": line})
+                    assert response.status_code == 200, response.text
+                    return response.json()["data"]
+                assert command_result("master_api_stop")["ok"]
+                assert "tasks" in command_result("master_api_list --tasks")
+                assert command_result("master_api_start 127.0.0.1 0")["ok"]
+                web = command_result("status")["services"]["master_api"]["url"]
+                assert httpx.get(web + "/api/tasks").status_code == 401
+                assert httpx.get(web + "/api/tasks", auth=("", "dashboard-test")).status_code == 200
+                assert "dashboard-test" not in logfile.read_text() and "operator-test" not in logfile.read_text()
                 assert client.get("/api/runtime/status").json()["data"]["instance"] == "ready"
                 assert client.post("/api/cmd", json={"cmd": "quit"}).status_code == 200
             process.wait(timeout=10)
@@ -153,11 +174,11 @@ def test_real_master_stays_alive_without_model_and_shuts_down_via_http(tmp_path)
 
 
 def test_force_exit_requires_explicit_process_owned_action(tmp_path):
-    """Ordinary quit drains; only an explicit force argument calls process termination."""
+    """Only the process owner can request immediate termination."""
     called = []
     host, runtime = make_host(tmp_path, force_exit=called.append)
     host.start()
-    host.registry.execute("q force", runtime.session)
+    host.force_terminate()
     assert called == [130]
     result = host.wait(3)
     assert result["close_reason"] == "forced_exit"
@@ -218,10 +239,6 @@ def test_client_uses_only_selected_state_file(tmp_path, monkeypatch):
     import runpy
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("UCAGENT_CLIENT_STATE", raising=False)
-    obsolete = tmp_path / ".uclient/ucagent.json"
-    obsolete.parent.mkdir()
-    obsolete.write_text('{"target": "unused"}')
-    monkeypatch.setenv("UCAGENT_UCLIENT_STATE", str(obsolete))
     client = runpy.run_path(str(ROOT / "ucagent/scripts/ucagent-client/scripts/ucagent_client.py"))
     assert client["load_state"]() is None
     default = client["save_state"]({"type": "tcp"}, "")
@@ -232,14 +249,14 @@ def test_client_uses_only_selected_state_file(tmp_path, monkeypatch):
     assert client["load_state"]()["target"] == {"type": "unix"}
     assert client["cmd_disconnect"](None) == 0
     assert not selected.exists()
-    assert default.exists() and obsolete.exists()
+    assert default.exists() and default != selected
 
 
 def test_remote_client_can_query_and_cancel_a_real_http_operation(tmp_path):
     """The shipped client and real control listener use the same operation protocol."""
     import sys
     host, runtime = make_host(tmp_path)
-    runtime.agent.cfg.set_value("cmd_api", {"xpra": {}, "waveform_viewers": {}})
+    runtime.agent.cfg.set_value("services.cmd", {"xpra": {}, "waveform_viewers": {}})
     server = ControlApiServer(host.controller, registry=host.registry, operations=host.operations,
                              services=host.services, host_control=host, host="127.0.0.1", port=0, sock="")
     assert host.services.start("cmd", lambda: server)["ok"]
@@ -297,7 +314,7 @@ def test_external_process_calls_real_mcp_check_complete_and_exit(tmp_path):
 
     host, runtime = make_host(tmp_path, exit_on_completion=False)
     runtime.agent.cfg.set_value("mcp_server", {"init_prompt": "External lifecycle test"})
-    runtime.agent.cfg.set_value("master_api.sync_workspace.on_stage_complete", False)
+    runtime.agent.cfg.set_value("services.master.sync_workspace.on_stage_complete", False)
     runtime.control.review_stage(0, runtime.manager.control_revision, True, "Review accepted")
     tools = [ToolDoCheck().set_function(runtime.manager.tool_check),
              ToolDoComplete().set_function(runtime.manager.tool_complete),

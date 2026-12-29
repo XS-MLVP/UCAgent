@@ -63,7 +63,7 @@ fixture 要尽量小、稳定，且一次只暴露一个错误，不依赖公网
 ```make
 all: contract stability checker_descriptions requirement_templates \
      living_plan write_boundaries evaluation_split review_ui \
-     documentation environment_setup
+     documentation environment_setup runtime_directories generated_execution
 
 contract:
 	cd $(ROOT) && PYTHONPATH="..." $(PYTHON) regression/run_delivery_contract_regression.py
@@ -91,7 +91,7 @@ contract:
 
 ## 写入边界与评估拆分回归
 
-`run_write_boundary_regression.py` 验证工作区初始化、history 权限恢复、`tmp/` 清理以及越界写入拦截。扩充清理逻辑时，验证它不会误删 `eval/`、`res/`、`input/`、当前 inc run 或 change history。
+`run_write_boundary_regression.py` 验证工作区初始化、编号任务隔离、`tmp/` 清理以及越界写入拦截。扩充清理逻辑时，验证它不会误删 `eval/`、`res/`、`input/`、当前 inc run 或 change history。
 
 `run_evaluation_split_regression.py` 覆盖 tools/checkers/flow/env 职责拆分、JSON store、审批、增量 run、候选部署与报告聚合。它不启动高成本的模型流程，而是用固定工作区和直接工具调用验证控制逻辑。
 
@@ -145,7 +145,7 @@ Checker 的每条业务规则都需要正向和单一负向证据。先验证类
 
 ## GuideDoc 与 config 测试设计
 
-GuideDoc 测试覆盖显式 section id、旧标题映射、缺失章节、重复章节、marker、有效正文长度和注册（注意用户文档的代码块不计入正文长度）。生成后读回 Markdown，核对里面的命令和路径是否与实际 Makefile/config 对得上。
+GuideDoc 测试覆盖显式 section id、初始骨架的标题检查、正式文档的错误章节 ID、缺失章节、重复章节、marker、有效正文长度和注册（注意用户文档的代码块不计入正文长度）。生成后读回 Markdown，核对里面的命令和路径是否与实际 Makefile/config 对得上。
 
 config 测试覆盖未知 placeholder、双花括号、循环覆盖、父流程路径泄漏、目录 file contract、未来 reference、未知 Checker、参数不匹配和阶段衔接。YAML 能解析只是底线，之后还需跑通静态 config checker。
 
@@ -177,7 +177,8 @@ config 测试覆盖未知 placeholder、双花括号、循环覆盖、父流程�
 
 | 脚本 | 保护的母工作流规范 | 扩展方法 |
 | --- | --- | --- |
-| `run_builder_runtime_directory_regression.py` | 验证 `config.common.agent.loop_settings`、拒绝未限定的配置，以及 Builder 自动创建 `.workflow/tool_tests/logs` | 涉及目录或循环配置时，在隔离工作区验证生成 YAML 和实际路径。 |
+| `run_builder_runtime_directory_regression.py` | 验证 `config.common.agent.loop_settings`、未知配置字段，以及 Builder 自动创建 `.workflow/tool_tests/logs` | 涉及目录或循环配置时，在隔离工作区验证生成 YAML 和实际路径。 |
+| `run_generated_execution_regression.py` | 在空目录生成工作流，直接调用启用的工具并通过 MCP 再次调用。 | 验证重新生成时保留显式选择，错误登记能被发现。 |
 | `run_builder_stability_regression.py` | 限制命令、计划追加、GuideDoc 规范、Tool 生成安全和重复构建稳定性 | 修改已有文件策略、哈希、路径或详细度逻辑时，比较首次、重跑与源码漂移。 |
 | `run_checker_description_regression.py` | 生成 Checker 的类 description、方法 docstring、import 和基本运行协议 | 新增 renderer/rule type 时生成该类型并真实 import，防止再出现 `No description provided` 运行失败。 |
 | `run_delivery_contract_regression.py` | 从中心设计到完整子工作流的广泛交付规范：骨架、config、Tool、Checker、GuideDoc、docs、Make 和迁移 | 只增加真正的跨组件不变量；单模块细节放入组件脚本，避免陈旧提示字符串成为伪规范。 |
@@ -187,15 +188,9 @@ config 测试覆盖未知 placeholder、双花括号、循环覆盖、父流程�
 | `run_living_plan_regression.py` | `workflow_implementation_plan.md` 阶段 marker、必需章节、追加幂等与前序不覆盖 | 新阶段或计划章节要有正常追加、同阶段重试、缺 marker、重复 marker 和覆盖前序负例。 |
 | `run_requirement_template_contract_regression.py` | requirements manifest/输入 guide 模板对 Tool、Checker、环境、文档、模板和需求追踪的表达能力 | 新需求类别增加正向最小映射与单字段缺失负例，不把某业务名当通用必需项。 |
 | `run_review_ui_regression.py` | 控制台 HTTP API、报告筛选/审批/建议/删除、构建设计阅读编辑、工作流树、进度、历史恢复/删除和路径安全 | 前端变化不能只测 DOM；请求 API 后重新读 JSON/YAML/目标文件，同时覆盖 revision 冲突和越界路径 400。 |
-| `run_write_boundary_regression.py` | 母 Agent、评估、增量、history 权限守护和 `tmp/` 清理的可写范围 | 新工具可写根或清理规则增加允许正例和 `..`/绝对路径/符号链接/无关目录不受影响负例。 |
+| `run_write_boundary_regression.py` | 母 Agent、评估、增量、编号任务隔离和 `tmp/` 清理的可写范围 | 新工具可写根或清理规则增加允许正例和 `..`/绝对路径/符号链接/无关目录不受影响负例。 |
 
 ## 当前 regression Makefile 与显式运行
-
-`regression/Makefile` 的 `all` 目前聚合上面列出的十个目标。`run_builder_runtime_directory_regression.py` 暂未加入 `all`，可在 Workflow Builder 根用配好环境的 Python 单独运行：
-
-```bash
-python regression/run_builder_runtime_directory_regression.py
-```
 
 如果某个脚本是必过的交付门禁，应把它正式加进 `regression/Makefile` 的 `all` 并同步更新本清单，而不是靠文档提醒人工多敲一条命令。耗时高、依赖网络/模型或需要专用硬件的测试，则保留独立 target 并写明不进 `all` 的原因。
 

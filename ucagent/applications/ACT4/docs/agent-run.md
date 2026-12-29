@@ -31,19 +31,18 @@ CLI 标识不是原生文件名；组合目标需保留完整范围。生成路�
 
 需要 Python 3.11+、兼容的 UCAgent、可发现的 `act4` 应用及 Git。优先复用已有兼容 Python 环境，
 缺失时在专用虚拟环境中安装；不要为了执行任务替换系统 Python 或直接升级全局环境。
-以下命令从 UCAgent 仓库根目录、在选定 Python 环境内执行；已有兼容安装可跳过对应安装步骤：
+在仓库根目录执行以下命令。开发版先按[同源码配套安装](../../../../docs/content/01_start/00_installation.md#local-wheels)，直接从核对版本开始。单独安装 ACT4 需要已安装 `UCAgent>=2.6.0,<4.0.0`。
 
 ```bash
-python3 -m pip install .
 python3 -m pip install ./ucagent/applications/ACT4
 ucagent --version
-ucagent --list-apps
-ucagent --validate-plugin act4
+ucagent apps
+ucagent plugin validate act4
 command -v codex
 codex --version
 ```
 
-确认 `act4` 列为 application。核对源码时使用 `ucagent --validate-plugin ./ucagent/applications/ACT4`；
+确认 `act4` 列为 application。核对源码时使用 `python3 -m ucagent plugin validate ./ucagent/applications/ACT4`；
 该命令只校验指定源码；`act4-run`、`act4-status` 由安装包提供，等价源码入口见[运行配置](run-configuration.md)。安装态版本及源码发现规则见
 [源码与安装态](development.md#源码与安装态)。应用注册校验不下载编译器或参考模型。
 
@@ -79,7 +78,7 @@ act4-run /absolute/path/run.yaml
 - 如果模型认证、额度或确实缺少的外部输入阻塞任务，给出阶段、具体原因、影响与所需帮助；
   不无限重启。用户要求停止时终止本轮相关进程并保留恢复资料，不误杀其他任务。
 - 中断后，确认旧进程已结束，再使用同一工作区、目标、输出、输入和工作流参数恢复。
-  沿用阶段历史与 journal；不加 `--no-history`，不清空工作区，不重写旧证据。
+  沿用阶段历史与 journal；不清空工作区，不重写旧证据。
 - 只有工作流显示全部阶段完成，且最终产物及其验证记录存在、互相一致，才能报告工作流完成。
   单独的退出码、已有 `final.md` 或生成了一个压缩包都不足以证明本轮完成。
 - 两个生成流程连续 3 轮无进展默认暂停；先处理相同诊断的根因，不自动反复重启。

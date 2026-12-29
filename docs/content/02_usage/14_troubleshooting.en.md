@@ -11,7 +11,7 @@ An unresponsive interface does not necessarily mean the model disconnected—the
 - Save the last successful operation, the first explicit error, and the output paths for that execution (`client_id`) rather than only copying the final model reply.
 - Keep `.ucagent` and existing checkpoints intact for diagnosis; do not delete them or manually rewrite receipts. Before sharing logs or configuration, strip out full settings, `connection.json`, API keys, MCP tokens, and client login files.
 
-See the [State and Evidence Index](13_global_agent.md#state-and-evidence-index) for Global directories, and [Runtime Control](10_runtime_control.md#4-http-queries-and-control) for operation queries and cancellation in single mode. To inspect resolved Agent settings and their sources without starting models or services, append `--explain-config` to the original launch command.
+See the [State and Evidence Index](13_global_agent.md#state-and-evidence-index) for Global directories, and [Runtime Control](10_runtime_control.md#4-http-queries-and-control) for operation queries and cancellation in single mode. To inspect resolved Agent settings and their sources without starting models or services, run `ucagent config explain --role single` separately.
 
 ## Identify the Failure Layer
 
@@ -55,8 +55,9 @@ If Adder fails to build or produces no test results, run the [repository regress
 | --- | --- |
 | Switch Console/TUI | Keeps the same instance running without creating a new task |
 | `ucagent attach` | Connects to a local session or reads saved state; does not rerun workflows or adopt processes whose host exited |
-| `MessageSuper` | Delivers supplemental guidance for the next planning boundary; use the dedicated controls for reviews, budget grants, or recovery |
-| `ContinueSuper` | Preserves the original task, files, history, and budgets; resumes live work or relaunches an exited process automatically |
+| `MessageWorkflowTask` | Delivers supplemental guidance for the next planning boundary; use the dedicated controls for reviews, budget grants, or recovery |
+| `ContinueWorkflowTask` | Continue a live Super or a Single |
+| `ResumeWorkflowTask` | Restart an exited Super, preserving the task, files, history and budget. Select a starting stage for completed work |
 | Restart single | Restores stage progress from workspace persistence; full model history, old operation IDs, and in-flight calls may not resume |
 
 Cancellation relies on cooperative signals and process cleanup: once a cancel request is accepted, active tools or simulations may still take a few seconds to exit. Wait until the previous execution has stopped completely before starting another task in the same workspace.

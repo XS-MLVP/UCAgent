@@ -1,6 +1,6 @@
 """RTL2Spec plugin for evidence-backed XiangShan and generic RTL documents."""
 
-__version__ = "0.7.0"
+from ._distribution import __version__
 
 __all__ = ["generate_documents", "revise_documents", "publish_revision"]
 

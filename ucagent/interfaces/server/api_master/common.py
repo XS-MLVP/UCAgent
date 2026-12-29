@@ -9,11 +9,13 @@ import os
 import pathlib
 import re
 import shlex
-import socket
 import time
 from typing import Any, Deque, Dict, List, Optional, Tuple
+from ucagent.core.task.launch import normalize_launch_mode as _normalize_launch_mode
+from ucagent.runtime.task_contracts import safe_task_name as _safe_name  # noqa: F401
 from ucagent.util.config import load_yaml_with_env_vars
-from ucagent.util.functions import find_available_port, is_port_free, replace_bash_var
+from ucagent.util.functions import replace_bash_var
+from ucagent.runtime.services import web_console_address as _resolve_web_console_spec
 from ucagent.util.log import echo_g
 
 
@@ -27,11 +29,60 @@ except ImportError:  # pragma: no cover - optional dependency checked at runtime
     _Header = HTMLResponse = JSONResponse = HTTPBasic = HTTPBasicCredentials = BaseModel = Field = None
 
 
-class StaleExecution(ValueError):
-    """The requested operation conflicts with the task's current execution or controller."""
+def validate_task_arguments(args):
+    """Extra form arguments cannot replace the validated workflow, its role or private channel."""
+    if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+        raise ValueError("launch_options.extra_args must be an array of command-line arguments")
+    if not args:
+        return
+    import argparse
+    from ucagent.interfaces.cli.arguments import build_argument_parser
+    # Only supplemental task options can be appended to a validated worker
+    # command. Identity, services and execution policy belong to the form.
+    supplemental = {
+        "stream_output", "log", "log_file", "msg_file", "seed", "sys_tips", "ref",
+        "no_write", "gen_instruct_file", "guide_doc_path", "ex_tools",
+        "append_py_path", "enable_context_manage_tools", "meta",
+    }
+    parser = build_argument_parser(discovery=True)
+    # Parse the run grammar without defaults so inherited preferences do not
+    # count as explicit form arguments, including paired boolean switches.
+    for action in parser._actions:
+        action.default = argparse.SUPPRESS
+    parser._defaults.clear()
+    try:
+        supplied, extras = parser.parse_known_args(args)
+    except argparse.ArgumentError as error:
+        raise ValueError("Invalid command-line arguments in extra_args") from error
+    if extras or vars(supplied).keys() - supplemental:
+        raise ValueError("Use the dedicated launch fields for task settings. Extra Args accepts only supplemental task options.")
+    return vars(supplied)
 
 
-_ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+def normalize_log_arguments(req):
+    """Resolve supplemental log flags before defaults and per-execution paths are bound."""
+    args = req.get("extra_args", [])
+    options = validate_task_arguments(args) or {}
+    fields = {"log", "log_file", "msg_file"} & options.keys()
+    if not fields:
+        return
+    for key in fields:
+        if key in req and req[key] != options[key]:
+            raise ValueError(f"Conflicting explicit values for {key}")
+        req[key] = options[key]
+    # The CLI parser already checked the grammar (no abbreviated flags).
+    remaining = []
+    arguments = iter(args)
+    for arg in arguments:
+        flag, sep, _ = arg.partition("=")
+        if flag in {"--log-file", "--msg-file"}:
+            if not sep:
+                next(arguments)
+        elif flag not in {"--log", "--no-log"}:
+            remaining.append(arg)
+    req["extra_args"] = remaining
+
+
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"}
 _TEXT_EXTS = {
     ".txt", ".md", ".rst", ".py", ".js", ".ts", ".css", ".html", ".htm",
@@ -43,7 +94,6 @@ _TEXT_EXTS = {
 }
 _LAUNCH_CLEANUP_INTERVAL_SECONDS = 30
 _PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"]
-_LAUNCH_MODES = ("process", "docker", "docker_swarm", "k8s")
 _LAUNCH_MODE_LABELS = {
     "process": "Process",
     "docker": "Docker",
@@ -78,10 +128,6 @@ _SWARM_SERVICE_EXITED_STATES = {
 }
 
 
-def _strip_ansi(text: str) -> str:
-    return _ANSI_RE.sub("", text)
-
-
 def _master_log(msg: str) -> None:
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
     echo_g(f"[Master {ts}] {msg}")
@@ -89,26 +135,6 @@ def _master_log(msg: str) -> None:
 
 def _now() -> float:
     return time.time()
-
-
-def _safe_name(name: str, fallback: str) -> str:
-    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (name or "").strip())
-    return cleaned or fallback
-
-
-def _as_bool(value: Any, default: bool = False) -> bool:
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return default
-    if isinstance(value, (int, float)):
-        return bool(value)
-    raw = str(value).strip().lower()
-    if raw in {"1", "true", "yes", "y", "on"}:
-        return True
-    if raw in {"0", "false", "no", "n", "off"}:
-        return False
-    return default
 
 
 def _parse_docker_timestamp(value: Any) -> float:
@@ -268,15 +294,6 @@ def _rewrite_html(content: str, replacements: Dict[str, str]) -> str:
     return content
 
 
-def _split_master_spec(spec: str) -> Tuple[str, str]:
-    parts = spec.strip().split()
-    if not parts:
-        return "", ""
-    host_port = parts[0]
-    access_key = parts[1] if len(parts) > 1 else ""
-    return host_port, access_key
-
-
 def _parse_service_spec(spec: str, default_host: str, default_port: int) -> Tuple[str, int, str]:
     raw = (spec or "").strip()
     if not raw:
@@ -296,22 +313,22 @@ def _parse_service_spec(spec: str, default_host: str, default_port: int) -> Tupl
 
 
 def _merge_launch_default_args(req: Dict[str, Any], default_args: Dict[str, Any]) -> Dict[str, Any]:
+    """Default absent options while preserving explicit empty collections, zero and False."""
     merged = dict(default_args or {})
     for key, value in (req or {}).items():
+        if key in merged and (value is None or isinstance(value, str) and not value.strip()):
+            if key not in {"force_stage_index", "config"}:
+                continue
         merged[key] = value
-    for key, value in (default_args or {}).items():
-        if key not in merged:
-            merged[key] = value
-            continue
-        current = merged.get(key)
-        if current is None:
-            # An explicit null stage means resume saved progress, including on repeated normalization.
-            if key != "force_stage_index" or key not in (req or {}):
-                merged[key] = value
-        elif isinstance(current, str) and not current.strip():
-            merged[key] = value
-        elif isinstance(current, (list, tuple)) and not current:
-            merged[key] = value
+    if merged.get("mcp_server") is False:
+        merged["mcp_server_no_file_tools"] = False
+    if req.get("log") is None and (req.get("log_file") or req.get("msg_file")):
+        merged["log"] = True
+    if merged.get("log") is False:
+        for key in ("log_file", "msg_file"):
+            if req.get(key):
+                raise ValueError("Enable logging before selecting a log file")
+            merged.pop(key, None)
     return merged
 
 
@@ -343,7 +360,7 @@ def _config_default_env_keys(config_files: List[str]) -> set:
             data = load_yaml_with_env_vars(config_file) or {}
         except Exception:
             continue
-        configured = data.get("launch", {}).get("default_env", []) if isinstance(data, dict) else []
+        configured = data.get("deployment", {}).get("default_env", []) if isinstance(data, dict) else []
         if not isinstance(configured, list):
             continue
         keys.clear()
@@ -374,7 +391,7 @@ def _config_default_env_bool_literals(config_files: List[str]) -> Dict[str, str]
                 node = yaml.compose(replace_bash_var(fh.read(), os.environ, yaml_quoted=True))
         except Exception:
             continue
-        launch_node = _yaml_mapping_node_value(node, "launch")
+        launch_node = _yaml_mapping_node_value(node, "deployment")
         default_env_node = _yaml_mapping_node_value(launch_node, "default_env")
         if getattr(default_env_node, "id", "") != "sequence":
             continue
@@ -400,7 +417,7 @@ def _workspace_sync_ignore_patterns_from_cfg(cfg: Any) -> List[str]:
     if cfg is None:
         return []
     try:
-        value = cfg.get_value("master_api.sync_workspace.ignore_patterns", [])
+        value = cfg.get_value("services.master.sync_workspace.ignore_patterns", [])
     except AttributeError:
         return []
     value = _plain_config_value(value)
@@ -427,141 +444,24 @@ def _normalize_cluster_master_ip_config(value: Any) -> Any:
         hosts = dict(default_hosts)
         for item in value if isinstance(value, list) else [value]:
             if not isinstance(item, dict):
-                raise ValueError("launch.cluster.master_ip entries must map launch modes to host names")
+                raise ValueError("deployment.cluster.master_ip entries must map launch modes to host names")
             for key, host in item.items():
                 mode = _normalize_launch_mode(key)
                 if not isinstance(host, str) or not host.strip():
-                    raise ValueError(f"Set a host name for launch.cluster.master_ip mode {mode}")
+                    raise ValueError(f"Set a host name for deployment.cluster.master_ip mode {mode}")
                 hosts[mode] = host.strip()
         return hosts
     host = str(value or "").strip()
     return host or default_hosts
 
 
-def _normalize_launch_mode(value: Any) -> str:
-    """Validate the executor identifier shared by configuration and launch requests."""
-    mode = str(value).strip()
-    if mode not in _LAUNCH_MODES:
-        raise ValueError(
-            f"Unsupported launch_mode '{value}'. Supported values: {', '.join(_LAUNCH_MODES)}"
-        )
-    return mode
-
-
-def _normalize_launch_mode_list(value: Any) -> List[str]:
-    if value in (None, ""):
-        raw_items: List[Any] = ["process"]
-    elif isinstance(value, str):
-        raw_items = [value]
-    elif isinstance(value, (list, tuple, set)):
-        raw_items = list(value)
-    else:
-        raw_items = [value]
-    modes: List[str] = []
-    for item in raw_items:
-        mode = _normalize_launch_mode(item)
-        if mode not in modes:
-            modes.append(mode)
-    return modes or ["process"]
-
-
 def _valid_env_name(name: str) -> bool:
     return bool(re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", str(name or "")))
 
 
-def _launch_env_reference_key(value: Any) -> str:
-    match = re.match(r"^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$", str(value or "").strip())
-    return match.group(1) if match else ""
-
-
-def _resolve_launch_env_references(values: Dict[str, Any], base_env: Dict[str, Any]) -> Dict[str, str]:
-    raw_values = {
-        str(key): str(value)
-        for key, value in (values or {}).items()
-        if str(key).strip()
-    }
-    base_values = {str(key): str(value) for key, value in (base_env or {}).items()}
-    resolved: Dict[str, str] = {}
-
-    def resolve_key(key: str, seen: set) -> Optional[str]:
-        if key in resolved:
-            return resolved[key]
-        if key not in raw_values:
-            return base_values.get(key)
-        value = raw_values[key]
-        ref_key = _launch_env_reference_key(value)
-        if not ref_key:
-            resolved[key] = value
-            return value
-        if ref_key in seen:
-            resolved[key] = value
-            return value
-        ref_value = resolve_key(ref_key, seen | {key})
-        if ref_value is None:
-            resolved[key] = value
-            return value
-        resolved[key] = ref_value
-        return ref_value
-
-    for key in raw_values:
-        resolve_key(key, set())
-    return resolved
-
-
 def _parse_web_terminal_spec(spec: str) -> Tuple[str, int, str]:
-    return _parse_service_spec(spec, "127.0.0.1", 8818)
-
-
-def _resolve_web_console_spec(spec: Any, *, bind_automatically: bool = False) -> Tuple[str, int, str]:
-    """Resolve the requested address, deferring automatic binds to managed child listeners."""
-    raw = "" if spec in (None, True, "__default__", "__bare__", "__enabled__") else str(spec).strip()
-    if not raw or raw == "-1":
-        host = "localhost"
-        port = 8000
-        password = ""
-    else:
-        addr_part = raw
-        password = ""
-        # Support format: [ip[:port]] [password] (space separated)
-        if " " in addr_part:
-            addr_part, password = addr_part.split(" ", 1)
-            password = password.strip()
-            addr_part = addr_part.strip()
-
-        # Parse address part
-        parts = addr_part.split(":", 1)
-        if len(parts) < 2:
-            raise ValueError(
-                "Invalid --web-console value. Expected format: [host[:port]] [password]"
-            )
-        host = parts[0].strip()
-        if not host:
-            raise ValueError(
-                "Invalid --web-console value. host cannot be empty."
-            )
-        try:
-            port = int(parts[1].strip())
-        except ValueError as exc:
-            raise ValueError(
-                "Invalid --web-console value. Port must be an integer."
-            ) from exc
-        if port == -1:
-            port = 0 if bind_automatically else find_available_port(start_port=8000, end_port=65535)
-        elif port < 1 or port > 65535:
-            raise ValueError(
-                "Invalid --web-console value. Port must be in range 1..65535."
-            )
-        elif not is_port_free(host, port):
-            raise ValueError(f"Port {port} on host '{host}' is unavailable for --web-console.")
-    if raw in {"", "-1"}:
-        if bind_automatically:
-            port = 0
-        elif not is_port_free(host, port):
-            port = find_available_port(start_port=port, end_port=65535)
-    if bind_automatically and not port and host.lower() == "localhost":
-        # Multiple localhost addresses can each receive a different ephemeral port.
-        host = "127.0.0.1"
-    return host, port, password
+    from ucagent.runtime.services import DEFAULT_WEB_TERMINAL
+    return _parse_service_spec(spec, *DEFAULT_WEB_TERMINAL)
 
 
 def _copy_jsonable(value: Any) -> Any:

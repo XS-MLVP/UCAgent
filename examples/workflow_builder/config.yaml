@@ -53,10 +53,10 @@ mission:
         8. 按文件所有权和副作用安排并发：互不依赖的只读操作，以及分别只写入不同工具源码、不同测试夹具、不同文档 spec 或不同 Markdown 的生成操作，允许在同一 assistant 回复中并行调用工具。发起前必须确认每个调用的输入和输出路径互不重叠，并在回复中列出本批次的文件集合。禁止并发修改或同时由多个调用修改 config.yaml、config/inc.yaml、eval.yaml、workflow_spec.yaml、requirements_manifest.yaml、workflow_implementation_plan.md、同一个注册表、同一份 spec、同一测试日志或同一目录的聚合索引。会更新注册表的 WorkflowToolGenerator/WorkflowGuideDocGenerator 必须每个批次只调用一次，并传入该批次全部 spec_paths；全量检查、WorkflowPlanAppender、SetCurrentStageJournal、Check 和 Complete 是必须等待前序并行任务全部结束后的串行收敛点。若后端报告 missing tool responses，立即停止并改为较小批次或单调用恢复，不得重放可能已部分写入的整批操作。
         9. 主工作流不得运行生成工作流的完整 default/inc 子流程；需要运行时评估时使用外层独立 eval_run.yaml，其子流程必须通过 ChildWorkflowSupervisor 启动和观察。
         10. 每个阶段的 reference_files 都是必须读取的输入证据；必须逐项用 ReadTextFile 精确读取配置中声明的路径，不能用搜索、替代路径、复制文件或产物字段代替。
-        11. 生成或修改子工作流 config.yaml、config/inc.yaml 或可选 eval.yaml 时，每个阶段 task 至少包含 100 个有效中英文或数字字符；标点、空白、Markdown、YAML 和路径符号不计入。禁止生成重复的 config/default.yaml 或 config/empty.yaml。reference_files、output_files 和 Checker 注册必须来自 workflow_spec，不得在 config spec 中另行设计。
+        11. 生成或修改子工作流 config.yaml、config/inc.yaml 或可选 eval.yaml 时，每个阶段 task 至少包含 100 个有效中英文或数字字符；标点、空白、Markdown、YAML 和路径符号不计入。reference_files、output_files 和 Checker 注册必须来自 workflow_spec，不得在 config spec 中另行设计。
         12. workflow_spec 与运行配置中的 reference_files、output_files 只能声明具体文件，禁止目录和目录形状路径；reference_files 还必须能够证明是固定交付文件、用户明确必需的输入文件或前序阶段已经生成的文件，不确定是否存在的路径不得填写。
         13. 需要运行子工作流内的 make、pytest 或批处理验证时，必须调用 WorkflowCommandRunner。只允许执行其白名单目标；Python/Shell 临时脚本必须创建在 {TEST_WORKFLOW_ROOT}/tmp/ 下，验证后删除。禁止在 wfgen、子工作流根目录、.workflow 或迁移包中创建临时脚本。
-        14. `.ucagent/` 是外层运行时私有状态，运行 Agent 禁止使用 PathList、ReadTextFile、EditTextFile、DeleteFile 或其他工具读取、修改、删除其中任何内容。历史权限、恢复和清理由父 Makefile 管理；`Complete` 报历史权限错误时不得自行修理 `.ucagent/history`，应保留业务产物并等待外层监督者重启。
+        14. `.ucagent/` 是外层运行时私有状态，运行 Agent 禁止使用 PathList、ReadTextFile、EditTextFile、DeleteFile 或其他工具读取、修改、删除其中任何内容。Master 按编号任务管理历史和恢复；`Complete` 报历史权限错误时不得自行修理 `.ucagent/history`，应保留业务产物并等待外层监督者重启。
         15. 需要判断 YAML 根类型、阶段容器、发布树洁净度或迁移 manifest 与真实包目录是否一致时，优先调用只读 WorkflowArtifactInspector；已有 inspector 或 WorkflowCommandRunner 白名单目标能够取证时，禁止另写一次性 Python/Shell 审查脚本。
         16. `.workflow/acceptance_rules.yaml` 是公开交付文件和目录的唯一权威清单。迁移、洁净度和临时部署审查必须读取该文件，不得在临时脚本、install.py 或阶段记录中另写一套必需文件清单；full/partial 的工具与 Checker 排除边界属于迁移模式安全策略，不得用 acceptance 放宽。
 template: ''
@@ -66,7 +66,7 @@ stage:
   task:
   - 第1步（必须首先执行）：只调用 ReadTextFile 读取 {DESC_FILE}；它是唯一需求入口。在成功读取前禁止读取其他参考文档、搜索、测试或 Check。
   - 第2步：读取 guide_doc/stages/00_extract_requirements_and_plan.md，严格按其中的最小通过版本、完整示例、输入路径规则和常见问题处理流程执行；随后用 PathList(path='{TEST_INPUT_DIR}', depth=-1) 枚举示例输入并用 GetFileInfo 建立完整路径、类型和大小清单，禁止调用不存在的 ListFiles。只全文读取运行契约要求的文本文件、示例入口和直接引用文件；知识库、大型文本、素材说明和代码按相关性每批最多 2 个文件读取并立即记录摘要，禁止为建立清单而全文读取全部输入。
-  - 第3步：创建 {WFGEN_DIR}/requirements_manifest.yaml、{WFGEN_DIR}/input_example_manifest.yaml 和 {WFGEN_DIR}/workflow_implementation_plan.md。requirements_manifest 的每个 required_stages 条目必须同时写精确 name、非空 label 和具体 config；标准、评估、增量阶段分别绑定 config.yaml、config/eval.yaml、config/inc.yaml，config 必须逐字匹配 required_configs 中已声明的具体文件，禁止省略后依赖 config.yaml 默认值。计划必须把用户需求扩展成可实施的工程设计而不是复述原文：每个 required_stage 使用精确英文名三级标题并至少写 200 个有效字符；每个 required_tool、固定基础设施 run_command_tool 与 required_checker 使用精确名称三级标题并至少 300 个有效正文字符。组件正文内部禁止再使用二级至六级标题，解析器从当前组件标题读取到下一个二级至六级标题为止，否则会在子标题处截断；内部结构统一使用加粗行内标记。Checker 正文必须逐字出现“使用阶段、检查对象、检查内容或验证内容、通过条件、失败条件、实现文件或入口类或 do_check、关键分支或判定流程或检查流程、异常或错误处理或失败传播、测试或 fixture 或回归、扩展点或调整方式或可配置”。“关键判定分支”不等于连续的“关键分支”，不得用它替代必需标记。Python 标准库不得列入 required_python_dependencies；禁止生成 quickstart.md、config/default.yaml 或 config/empty.yaml。
+  - 第3步：创建 {WFGEN_DIR}/requirements_manifest.yaml、{WFGEN_DIR}/input_example_manifest.yaml 和 {WFGEN_DIR}/workflow_implementation_plan.md。requirements_manifest 的每个 required_stages 条目必须同时写精确 name、非空 label 和具体 config；标准、评估、增量阶段分别绑定 config.yaml、eval.yaml、config/inc.yaml，config 必须逐字匹配 required_configs 中已声明的具体文件，禁止省略后依赖 config.yaml 默认值。计划必须把用户需求扩展成可实施的工程设计而不是复述原文：每个 required_stage 使用精确英文名三级标题并至少写 200 个有效字符；每个 required_tool、固定基础设施 run_command_tool 与 required_checker 使用精确名称三级标题并至少 300 个有效正文字符。组件正文内部禁止再使用二级至六级标题，解析器从当前组件标题读取到下一个二级至六级标题为止，否则会在子标题处截断；内部结构统一使用加粗行内标记。Checker 正文必须逐字出现“使用阶段、检查对象、检查内容或验证内容、通过条件、失败条件、实现文件或入口类或 do_check、关键分支或判定流程或检查流程、异常或错误处理或失败传播、测试或 fixture 或回归、扩展点或调整方式或可配置”。“关键判定分支”不等于连续的“关键分支”，不得用它替代必需标记。Python 标准库不得列入 required_python_dependencies。Python 依赖逐项填写 package，系统依赖逐项填写 name 和 install，可选文本字段为 version 和 purpose。
   - 第4步：严格仿照阶段指导中的 workflow_implementation_plan.md 最小可通过示例，对每个 manifest 阶段、工具和 Checker 逐项完成标题边界、有效字符数和精确标记自审；全部架构正文最终定稿后，才调用 WorkflowPlanAppender 为 extract_requirements_and_plan 追加包含五个必需三级标题的 Stage 00 记录。Appender 生成的 SHA256 覆盖此前全部字节，追加后禁止修改记录之前的任何正文，也禁止手填或替换摘要。在三份产物齐全且追加成功前禁止 Check，也不得创建 workflow_build.yaml 或 Checker 源码。
   - 第5步：运行本阶段 Check，读取并处理全部结构化结果；通过后用 SetCurrentStageJournal 记录需求数量、输入语义、示例来源、规划路径和 Checker 证据，再 Complete。
   reference_files:
@@ -143,13 +143,13 @@ stage:
     否则会改变末尾换行或其他字节。
   - 第2.1步（关键）：检查 WorkflowBuilder 返回的 copied_example_files 数量，并逐项核对
     {TEST_INPUT_DIR}/ 中全部源文件在 {TEST_WORKFLOW_ROOT}/input/example/ 保持相对路径和字节内容完全一致。
-    resource_paths 只决定文件落点，不允许改写正文。源目录对应位置不得残留空 JSON、占位文字、
+    resource_paths 用于核对输入中的原始引用，复制时保持相对路径和字节。源目录对应位置不得残留空 JSON、占位文字、
     示例提示或 rtl/README.md。
   - 第2.2步（关键）：覆盖完成后，读取 {TEST_WORKFLOW_ROOT}/input/example/ 下的每个
     runtime_contract.required_input 文件。如果其中任何文件内部引用了其他文件路径（例如 JSON 中的
     path/image 字段、Markdown 中的相对链接），必须逐一核对被引用的路径在 input/example/ 下
-    真实存在且不逃逸目录。如果不对应，回到 input_example_manifest 的 resource_paths 修正复制落点并
-    重新调用 Builder，禁止修改复制后的用户源文件。
+    真实存在且不逃逸目录。如果清单有误，按源树修正 resource_paths 并重新调用 Builder。源文件的引用失效时，
+    报告具体路径并停止，禁止修改用户源文件。
   - 第3步：检查 WorkflowBuilder 工具返回信息，确认 root 为 {TEST_WORKFLOW_ROOT}。
   - 第4步：确认 {TEST_WORKFLOW_ROOT}/Makefile、docs/01快速启动.md、requirements.txt、config.yaml、guide_doc/overview.md、
     guide_doc/operation.md（或规划的业务阶段指南）、input/README.md、input/example/README.md 和 .workflow/build_report.md 已生成；
@@ -408,21 +408,16 @@ stage:
   - 第2.1步：调用 WorkflowEnvironmentPreflight(workflow_root='{TEST_WORKFLOW_ROOT}', include_tmux=true)，核对当前 Python、UCAGENT_HOME、UCAGENT_VENV、进程代理和 tmux 全局代理。发现 socks:// ALL_PROXY、缺失环境文件或解释器路径失效时，先修正 setup.py/ucagent_setup.sh 的通用配置逻辑并重新预检；禁止只在当前 shell 临时 unset 后宣称环境可迁移。
   - 第3步：修改 {TEST_WORKFLOW_ROOT}/Makefile，保留 configure/configure-check/check/check_config/check_inc_config/check_layout/check_docs/clean，
     并新增真正可用的 run、session、tmux 目标；禁止删除或手工改写 setup.py 管理的受控区块。
-  - 第3.1步：Makefile 必须提供 check_target、prepare_input 和 prepare_runtime。prepare_input 只校验
-    runtime_contract.required_input；prepare_runtime 在 output/.runtime_targets/<TARGET>/ 创建 UCAgent 所需的隐藏
-    __init__.py；该隐藏路径只能供运行时包初始化使用，禁止作为 UCAgent 的 workspace 或 DUT 参数。Makefile 必须定义
-    WORKFLOW_WORKSPACE ?= $(CURDIR)，并让 run/run_inc/run_tui/smoke 使用 $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)
-    启动 UCAgent。不得写成 $(UCAGENT) ./ $(TARGET)，不得建立根目录 TARGET 软链接，不得要求用户输入包含
-    data/__init__.py 或 Python/DUT 包。run、run_inc 和 run_tui 必须依赖 prepare_runtime。
+  - 第3.1步：Makefile 定义 WORKFLOW_WORKSPACE ?= $(CURDIR)。prepare_input 依赖 check_target 并逐项校验 runtime_contract.required_input。run、run_inc、run_tui、run_inc_tui 和 smoke 均依赖 prepare_input。使用 run "$(WORKFLOW_WORKSPACE)" --root "$(WORKFLOW_WORKSPACE)" --dut $(TARGET) 并用 --prepare 启用 project_layout。Master 创建编号任务目录并按项目布局准备输入。
   - >-
-    第4步：修改 {TEST_WORKFLOW_ROOT}/config.yaml，保留 applications: []、runtime_options.workflow_mode、runtime_options.guide_docs 和 common.agent.loop_settings，并补充 mission、template、stage、write_dirs、un_write_dirs、tools.GeneratedTools。
+    第4步：修改 {TEST_WORKFLOW_ROOT}/config.yaml，保留 applications: []、template_overwrite.workflow_mode、template_overwrite.guide_docs 和 common.agent.loop_settings，并补充 mission、template、stage、write_dirs、un_write_dirs、tools.GeneratedTools。
     tools 顶层必须是 mapping，但 tools.GeneratedTools 必须是由 name/spec/file/enabled 记录组成的 list，禁止改成以工具名为键的
     mapping；该列表由 WorkflowToolGenerator(update_config=true) 维护。
     un_write_dirs 必须设为空列表 []。生成的工作流不得设置任何写保护目录（子工作流被强制停止时权限无法恢复，
     会导致后续 make check/smoke/package 全部失败）；写保护由最终用户自行配置。注意 tools 必须是
     mapping，不能是 list；工具注册放在 tools.GeneratedTools。
   - 第5步：确认 Makefile 的 run 目标会先 source ./ucagent_setup.sh，再执行 ucagent_env 和 proxy_on，然后通过
-    $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET) 启动 UCAgent，且 --output 指向 output。run/run_inc/run_tui/smoke
+    run "$(WORKFLOW_WORKSPACE)" --root "$(WORKFLOW_WORKSPACE)" --dut $(TARGET) 并用 --prepare 启用 project_layout 启动 UCAgent，且 --output 指向 output。run/run_inc/run_tui/smoke
     必须从 tools.mcp_adapters.ADAPTER_CLASS_NAMES
     动态生成 --ex-tools 参数，确保 config.tools.GeneratedTools 在真实运行 Agent 中可见；不得只在 make test_mcp 中注册工具。
   - 第6步：仅在 {TEST_WORKFLOW_ROOT} 目录内运行 make check 和 make check_example，确认 bundled example
@@ -434,10 +429,9 @@ stage:
   - 第8步：启动后使用 ChildWorkflowSupervisor(action='status' 或 'capture') 进行简要观察；总观察时间控制在
     60 秒左右，只验证工作流能启动、进入阶段并持续运行，不要求完整跑完。
   - 第9步：约 60 秒后调用 ChildWorkflowSupervisor(action='stop', workflow_root='{TEST_WORKFLOW_ROOT}',
-    run_id='<前一步返回的 run_id>') 主动停止子工作流，确认权限恢复。
+    run_id='<前一步返回的 run_id>') 主动停止子工作流，确认编号任务已停止并且监听端口已释放。
   - 在首次调用 Check 之前，必须先完成本阶段业务工作并通过独立命令取得真实验证证据，再调用 WorkflowPlanAppender(plan_path='{WFGEN_DIR}/workflow_implementation_plan.md', stage_name='initialize_smoke_workflow', stage_record='<包含五个必需三级标题且正文充分的本阶段记录>') 追加规划；追加成功后禁止再修改前序记录或当前记录，随后才允许调用 Check。禁止用 EditTextFile 的 write/replace 模式覆盖规划。
-  - 第10步：如果 UCAgent 已启动，手动读取 README.md 和 guide_doc/overview.md，设置阶段日志并 Complete；退出时先
-    Ctrl+C 再 q。
+  - 第10步：如果 UCAgent 已启动，手动读取 README.md 和 guide_doc/overview.md，设置阶段日志并 Complete；人工停机时输入 stop 并等待任务退出。
   - 第11步：使用 SetCurrentStageJournal 记录初始化结果、运行命令、ChildWorkflowSupervisor 观察结果和是否成功启动。
   - 第12步：使用 Complete 工具完成阶段。
   reference_files:
@@ -481,17 +475,15 @@ stage:
     直接 UCAgent 运行依赖 BaseTool.run 自动生成 ToolMessage，MCP 测试依赖该 ToolMessage 的 text 内容解析 JSON。
   - 第2步：确认测试职责属于当前构建 Agent：必须验证工具后再交付给未来运行生成工作流的 Agent，不能把验证责任留给下一层。
   - 第2.1步【硬性约束】：本阶段严禁在 {TEST_WORKFLOW_ROOT} 下启动任何 TUI 会话（禁止 make run_tui、make run、make tmux
-    或任何 --tui 参数）。子 UCAgent 必须由 Check 工具或 make test_mcp 以 headless 模式启动。在子工作流中开
-    TUI 会导致 Ctrl+C 冲突和文件权限残留，直接造成 checker 失败。
-  - 第3步：使用 Check 工具触发本阶段的 checker（checker 内部会自动执行 make test_mcp，启动子 UCAgent MCP Server
-    并完成 list_tools 和 call_tool 验证）。如果 Check 不可用，才允许手动运行 make test_mcp，但仍禁止 TUI。
+    或任何 --ui tui 参数）。子 UCAgent 必须由 Check 工具或 make test_mcp 通过受管 Console 启动。由测试脚本控制标准输入并确认停机。
+  - 第3步：使用 WorkflowCommandRunner(workflow_root='{TEST_WORKFLOW_ROOT}', command='make test_mcp') 启动子 UCAgent MCP Server，验证 list_tools 和 call_tool。
   - 第4步：使用 ReadTextFile 读取 {TEST_WORKFLOW_ROOT}/output/mcp_test_result.log，确认 list_tools 以及 config.yaml 中当前所有启用的
     GeneratedTools 均有对应的 MCP call PASS；不得写死工具数量或适配器类名。
-  - 第3.1步：读取 checker 返回的 direct/MCP 结果和真实日志后，创建 {WFGEN_DIR}/mcp_baseline_evidence.yaml，记录已测工具名、direct 结果、MCP 结果、日志路径、失败摘要和生成时间；该文件是后续 smoke 基线阶段的确定引用，不能只写 passed 布尔值。
   - 第5步：使用 ReadTextFile 读取 {TEST_WORKFLOW_ROOT}/.workflow/logs/tool_mcp_run.log，确认请求确实进入子
-    UCAgent，并确认子 UCAgent 通过 q 正常退出且恢复文件权限。
-  - 第6步：MCP 测试完成后再次运行 make check，确认没有残留只读权限、端口占用或运行中子 UCAgent。
-  - 第7步：如果测试失败，必须根据两个日志修复 adapter、注册、启动参数或工具实现，然后重新运行 Check（或 make test_mcp）和 make check，直到通过。
+    UCAgent，并确认子 UCAgent 收到 stop 后退出，任务已经停机。
+  - 第6步：MCP 测试完成后通过 WorkflowCommandRunner 运行 make check，读取 .workflow/logs/tool_direct_run.log，确认没有残留只读权限、端口占用或运行中子 UCAgent。
+  - 按 guide_doc/stages/08_verify_generated_tools_through_mcp.md 的完整示例，用本轮直接测试、MCP 调用、停机和静态检查的实际结果创建 {WFGEN_DIR}/mcp_baseline_evidence.yaml，记录日志路径、失败摘要和生成时间。
+  - 第7步：如果测试失败，必须根据两个日志修复 adapter、注册、启动参数或工具实现，然后通过 WorkflowCommandRunner 重新运行 make test_mcp 和 make check，按实测结果更新摘要。
   - 在首次调用 Check 之前，必须先完成本阶段业务工作并通过独立命令取得真实验证证据，再调用 WorkflowPlanAppender(plan_path='{WFGEN_DIR}/workflow_implementation_plan.md', stage_name='verify_generated_tools_through_mcp', stage_record='<包含五个必需三级标题且正文充分的本阶段记录>') 追加规划；追加成功后禁止再修改前序记录或当前记录，随后才允许调用 Check。禁止用 EditTextFile 的 write/replace 模式覆盖规划。
   - 第8步：使用 SetCurrentStageJournal 记录 MCP 工具发现、全部当前启用工具调用、退出清理和测试后 make check 的结果。
   - 第9步：使用 Complete 工具完成阶段。
@@ -502,8 +494,7 @@ stage:
   - '{TEST_WORKFLOW_ROOT}/.workflow/tool_tests/run_mcp_tests.py'
   - '{TEST_WORKFLOW_ROOT}/tools/mcp_adapters.py'
   - '{TEST_WORKFLOW_ROOT}/Makefile'
-  # The checker creates and then validates the MCP logs. Declaring either log as
-  # a stage output would block the checker before it can run make test_mcp.
+  # Check reruns the tests. The stage keeps the summary, not mutable test logs.
   output_files:
   - '{WFGEN_DIR}/workflow_implementation_plan.md'
   - '{WFGEN_DIR}/mcp_baseline_evidence.yaml'
@@ -553,9 +544,9 @@ stage:
   - 第0步：读取本阶段静态指导文档和配置列出的全部 reference_files；该指导文档由维护者维护，运行中禁止修改。
   - 读取 requirements_manifest、原始需求和 .workflow/workflow_spec.yaml。
   - 对每个业务输入区分“用户提供的原始输入”和“工作流生成的派生信息”。阶段 task 必须明确如何从原始输入提取、归纳、规划或设计派生结果；禁止假设用户已经提供最终结构、逐项方案、分析结果或设计配置。
-  - 生成 config.yaml、config/inc.yaml 以及按需生成的 eval.yaml 时，每个阶段的 task 合计至少包含 100 个有效正文字符，并具体说明输入、操作顺序、调用工具、生成产物、Checker 检查内容和失败处理。禁止为了兼容旧结构再生成 config/default.yaml 或 config/empty.yaml。
+  - 生成 config.yaml、config/inc.yaml 以及按需生成的 eval.yaml 时，每个阶段的 task 合计至少包含 100 个有效正文字符，并具体说明输入、操作顺序、调用工具、生成产物、Checker 检查内容和失败处理。
   - 如果输入包含可用资源清单，配置必须把它描述为候选资源而非强制使用清单；资源选择、处理方式和新增图形需求由业务阶段决定，除非原始需求明确规定。
-  - '创建 .workflow/config_specs/main.yaml 和 inc.yaml；main 声明 mode: default 并直接生成根级 config.yaml，inc 声明 mode: inc 并生成 config/inc.yaml。只有需求确实需要独立评估流程时才增加 .workflow/config_specs/eval.yaml 和根级 eval.yaml，并在 manifest、Makefile 与文档中同步登记。最终配置的阶段必须位于 YAML 根级 stage，禁止写成 workflow.stages。'
+  - '创建 .workflow/config_specs/main.yaml 和 inc.yaml；main 声明 mode: default 并直接生成根级 config.yaml，inc 声明 mode: inc 并生成 config/inc.yaml。只有需求确实需要独立评估流程时才增加 .workflow/config_specs/eval.yaml 和根级 eval.yaml，并在 manifest、Makefile 与文档中同步登记。最终配置的阶段必须位于 YAML 根级 stage。'
   - 按 guide_doc/config_generation_guide.md 的路径示例，在子工作流的 task、reference_files、output_files 和 checker 参数中保留单层花括号包裹的 DUT、OUT 变量。附加路径变量通过 template_overwrite 声明。
   - 子工作流配置中的所有路径都以生成后的 {TEST_WORKFLOW_ROOT} 自身为根。内部静态文件必须写成
     .workflow/workflow_spec.yaml、guide_doc/... 或 config/...，严禁把 Builder 访问候选目录时使用的
@@ -591,10 +582,10 @@ stage:
   desc: 生成并检查主流程、增量流程和可选评估配置
   task:
   - 第0步：读取本阶段静态指导文档和配置列出的全部 reference_files；该指导文档由维护者维护，运行中禁止修改。
-  - 分别调用 WorkflowConfigGenerator，并明确传入 workflow_spec_path='.workflow/workflow_spec.yaml'，由 main spec 直接生成 config.yaml，由 inc spec 生成 config/inc.yaml；仅在 manifest 明确登记时才生成 eval.yaml。禁止先生成 config/default.yaml 再复制，也禁止生成 config/empty.yaml。
+  - 分别调用 WorkflowConfigGenerator，并明确传入 workflow_spec_path='.workflow/workflow_spec.yaml'，由 main spec 直接生成 config.yaml，由 inc spec 生成 config/inc.yaml；仅在 manifest 明确登记时才生成 eval.yaml。
   - 确认主配置和增量配置均使用根级 stage，并分别覆盖 manifest 中对应 config 路径的阶段；main/inc 每个 task 的有效正文长度必须至少 100，Checker、
     reference_files、output_files 必须与 workflow_spec 的同名阶段完全一致；工具注册和 template_overwrite 仍由 config spec 提供。
-  - 搜索全部生成配置，确认不存在 {TARGET}；使用 example 作为示例目标实际启动时，所有输入路径必须展开到 input/example/，所有输出与
+  - 核对全部生成配置中的变量均已声明；使用 example 作为示例目标实际启动时，所有输入路径必须展开到 input/example/，所有输出与
     checker 路径必须展开到 output/example/。
   - 搜索全部生成配置的 task、reference_files、output_files 和 checker 参数，确认不存在 .//workflow/、./workflow/
     或 workflow/ 父目录前缀；内部文件必须相对子工作流根目录引用。发现泄漏时回到 .workflow/config_specs 修正后重新调用生成器，
@@ -693,7 +684,7 @@ stage:
   - 第0步：读取本阶段静态指导文档和配置列出的全部 reference_files；该指导文档由维护者维护，运行中禁止修改。
   - 运行 make check_tool_specs、make check_tools、make test_tools 和 make test_mcp。
   - 【硬性约束】本阶段严禁在 {TEST_WORKFLOW_ROOT} 下启动任何 TUI 会话（禁止 make run_tui、make run、make tmux
-    或任何 --tui 参数）。子 UCAgent 必须由 make test_mcp 以 headless 模式启动。TUI 会造成 Ctrl+C 冲突和文件权限残留。
+    或任何 --ui tui 参数）。子 UCAgent 必须由 make test_mcp 使用受管 Console 启动，由测试入口发送 stop 并等待退出。
   - 禁止重写、替换或手写 {TEST_WORKFLOW_ROOT}/.workflow/tool_tests/run_mcp_tests.py；该文件必须保持由 WFB
     mcp_tool_test_runner 模板生成的 streamable HTTP 客户端实现，必须使用 mcp.client.streamable_http.streamable_http_client
     和 mcp.ClientSession。若 make test_mcp 失败，只能修工具 spec、工具实现、adapter 注册或环境端口问题；不得改成
@@ -825,14 +816,8 @@ stage:
   - README 和 docs/01快速启动.md 必须明确每个输入是原始材料、可选资源还是配置，并说明哪些结构、分析和设计由工作流自动产生。不得通过示例或模板暗示用户需要预先完成工作流本身的职责。
   - 生成并完善 docs/01快速启动.md；内容必须以 input/example/ 为唯一快速开始示例，按顺序给出 make check、make check_example、make
     run TARGET=example，并明确输出位于 output/。禁止写入无法直接执行的占位命令。
-  - 完善 Makefile，TARGET 默认值必须为空，必须保留 configure、configure-check 和 setup.py 受控环境区块，并包含 check_target、prepare_input、prepare_runtime 和 check_input；
-    run/run_inc/run_tui 必须依赖 prepare_runtime；check_example 必须逐项校验 runtime_contract.required_input
-    并验证 JSON 等结构化输入。用户输入不得被要求包含 data/__init__.py；UCAgent 运行包只能位于
-    output/.runtime_targets/。Makefile 必须定义 WORKFLOW_WORKSPACE ?= $(CURDIR)，所有 UCAgent 启动命令必须使用
-    $(UCAGENT) $(WORKFLOW_WORKSPACE) $(TARGET)，禁止使用 $(UCAGENT) ./ $(TARGET)。smoke 必须使用独立
-    SMOKE_TARGET；requirements_manifest.required_make_targets 全部可用。
-  - 确认 run/run_inc/run_tui/smoke 均通过 tools.mcp_adapters 动态传入 --ex-tools；运行结束时若
-    .ucagent/ucagent_info.json 的 all_completed=true，Makefile 必须返回 0，即使 UCAgent 的 Exit 路径返回了中断状态。
+  - 完善 Makefile，TARGET 默认值留空，保留 configure、configure-check 和 setup.py 受控环境区块。check_input 和所有运行目标依赖 prepare_input，prepare_input 依赖 check_target。check_example 逐项校验 runtime_contract.required_input 及 JSON 等结构化输入。定义 WORKFLOW_WORKSPACE ?= $(CURDIR)，用 run "$(WORKFLOW_WORKSPACE)" --root "$(WORKFLOW_WORKSPACE)" --dut $(TARGET) 并用 --prepare 启用 project_layout。smoke 使用独立 SMOKE_TARGET。确认 requirements_manifest.required_make_targets 全部可用。
+  - 确认 run/run_inc/run_tui/smoke 均通过 tools.mcp_adapters 动态传入 --ex-tools；run、run_inc 和 smoke 使用 ucagent.interfaces.cli.automatic 启动，只有本次任务完成并正常退出才成功。
   - 确认 tools/mcp_adapters.py 保持 WFB 模板契约。不能覆盖 BaseTool.run，不能注册 run 函数覆盖项；_run
     返回 json.dumps(result, ensure_ascii=False, sort_keys=True)，让 BaseTool 在直接 UCAgent 运行时包装成
     ToolMessage。
@@ -940,7 +925,7 @@ stage:
   - 确认 requirements_manifest.milestones.release_ready=true 后，运行 python install.py
     --prepare both 和 python install.py --check。
   - 确认 full 包包含最终工具、checker、spec、测试、guide_doc、模板和配置；partial 包排除工具/checker及其 spec/test。
-  - 确认两种包都不包含 .ucagent、.git、缓存、运行日志、output/ 和 reports/ 下的运行文件、旧 GuideDocs、.install/packages
+  - 确认两种包都不包含 .ucagent、.git、缓存、运行日志、output/ 和 reports/ 下的运行文件、.install/packages
     嵌套内容；同时确认 requirements.txt、完整 docs/、可运行 input/example/、acceptance_rules 要求的空 output/ 等目录和测试夹具日志被保留。
   - 调用 WorkflowArtifactInspector(action='migration_manifest') 比对 manifest 声明与 full/partial 真实文件树；再以 acceptance_rules.yaml 核对两种模式的必需公开文件和目录。禁止复制 checker 的文件清单编写一次性比较脚本。
   - 在生成包后立即完成 full/partial 边界预检：partial 不得包含 PARTIAL_EXCLUDES 中的 tools、checkers、tool_specs、tool_tests、checker_specs、checker_tests；full/partial 都必须包含 acceptance_rules 声明的必需文件和目录。若预检失败，先修正本阶段的打包逻辑并重新 package/check_package，禁止把问题拖到下一阶段。

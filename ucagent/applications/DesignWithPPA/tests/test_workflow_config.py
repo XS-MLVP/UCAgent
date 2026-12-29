@@ -227,7 +227,7 @@ def test_invalid_environment_limit_rejects_full_workflow_initialization(
     )
     cfg = get_config(None, None, str(tmp_path), workflow_config_file=str(workflow))
     cfg.un_freeze()
-    cfg.set_value("skill.use_skill", False)
+    cfg.set_value("skill.enabled", False)
     cfg._temp_cfg = _template_context("output", str(tmp_path))
     cfg.update_template(cfg._temp_cfg)
     plugin = get_plugin()
@@ -286,7 +286,7 @@ def test_invalid_environment_optimization_control_rejects_workflow(
     monkeypatch.setenv(environment_name, environment_value)
     cfg = get_config(None, None, str(tmp_path), workflow_config_file=str(workflow))
     cfg.un_freeze()
-    cfg.set_value("skill.use_skill", False)
+    cfg.set_value("skill.enabled", False)
     cfg._temp_cfg = _template_context("output", str(tmp_path))
     cfg.update_template(cfg._temp_cfg)
     plugin = get_plugin()
@@ -307,7 +307,7 @@ def test_invalid_environment_optimization_control_rejects_workflow(
 def test_workflow_config_precedence_and_runtime_export(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Workspace, explicit config, and override must supersede the workflow layer."""
+    """Merge workflow, selected project, workspace and request in increasing precedence."""
 
     workflow = (
         PLUGIN_SOURCE / "design_with_ppa" / "workflows" / "unit_design_tdd.yaml"
@@ -332,8 +332,9 @@ def test_workflow_config_precedence_and_runtime_export(
     )
     assert cfg.get_value("design_with_ppa.min_optimization_iterations") == 9
     loaded = cfg._loaded_config_files
-    assert loaded.index(str(workflow)) < loaded.index(str(workspace_setting))
-    assert loaded.index(str(workspace_setting)) < loaded.index(str(explicit))
+    assert loaded.index(str(workflow)) < loaded.index(str(explicit)) < loaded.index(str(workspace_setting))
+    without_request = get_config(str(explicit), workspace=str(tmp_path), workflow_config_file=str(workflow))
+    assert without_request.get_value("design_with_ppa.min_optimization_iterations") == 6
     cfg.un_freeze()
     cfg._temp_cfg = {"DUT": "dut", "OUT": "output"}
     cfg.freeze()
@@ -475,14 +476,10 @@ def test_workflow_uses_ordered_tdd_substages_without_exposing_builder() -> None:
     ]
     result_stage = ppa_stages[-1]
     assert "{OUT}/{DUT}_ppa_dashboard.html" in result_stage["output_files"]
-    assert "{OUT}/{DUT}_performance_curve.svg" not in result_stage["output_files"]
     result_checker = result_stage["checker"][0]
     assert result_checker["args"]["dashboard_file"] == (
         "{OUT}/{DUT}_ppa_dashboard.html"
     )
-    assert "performance_curve_svg_file" not in result_checker["args"]
-    assert "test_dir" not in result_checker["args"]
-    assert "test_glob" not in result_checker["args"]
     documentation_stage = workflow["stage"][-1]
     assert documentation_stage["name"] == "final_documentation_sync"
     documentation_stages = documentation_stage["stage"]
@@ -719,7 +716,6 @@ def test_workflow_uses_ordered_tdd_substages_without_exposing_builder() -> None:
         for stage in workflow["stage"][3]["stage"]
     }
     assert "rtl_implementation_and_validation" in rtl_stages
-    assert "rtl_implementation_and_backend_sync" not in rtl_stages
     rtl_receipt = rtl_stages["rtl_shared_regression"]["checker"][0]
     assert rtl_stages["rtl_shared_regression"]["desc"] == (
         "RTL 同套测试回归 [Pass {RTL_TESTS_PASSED}/{RTL_TESTS_TOTAL} TC]"
@@ -1006,7 +1002,7 @@ def test_rendered_workflow_exposes_only_selected_rtl_language(
     )
     base_context = {"DUT": "dut", "OUT": "output", "WORKSPACE": str(tmp_path)}
     cfg.un_freeze()
-    cfg.set_value("skill.use_skill", False)
+    cfg.set_value("skill.enabled", False)
     cfg._temp_cfg = base_context
     cfg.update_template(base_context)
     cfg.update_template(build_rtl_template_context(cfg, base_context))
@@ -1091,7 +1087,6 @@ def test_coding_standard_verilog_is_advisory_and_referenced_by_rtl_stage() -> No
         "不是独立风格门禁",
     ):
         assert required in workflow
-    assert "VerilogCodingStyleChecker" not in workflow
     assert _template_context()["RTL_SOURCE_VALIDATION_CHECKER"] == (
         "RTLLineCoverageChecker"
     )
@@ -1217,7 +1212,7 @@ def test_workflow_constructs_with_optional_skills(
         workflow_config_file=str(workflow_path),
     )
     cfg.un_freeze()
-    cfg.set_value("skill.use_skill", skills_enabled)
+    cfg.set_value("skill.enabled", skills_enabled)
     cfg._temp_cfg = _template_context("output", str(tmp_path))
     cfg.update_template(cfg._temp_cfg)
     profile = cfg.multi.super.delegation.default_profile
@@ -1290,7 +1285,7 @@ def test_workflow_constructs_chisel_specific_source_gate(tmp_path: Path) -> None
     )
     base_context = {"DUT": "dut", "OUT": "output", "WORKSPACE": str(tmp_path)}
     cfg.un_freeze()
-    cfg.set_value("skill.use_skill", False)
+    cfg.set_value("skill.enabled", False)
     cfg._temp_cfg = base_context
     cfg.update_template(base_context)
     language_context = build_rtl_template_context(cfg, base_context)

@@ -21,7 +21,7 @@ CASE_TOOLS = ('ReadTextFile', 'PathList', 'SearchText', 'FindFiles', 'GetFileInf
 
 def supports_case_tools(cfg):
     """Return whether the configured backend can enforce the CASE tool restrictions."""
-    return resolve_agent_config(cfg).get_value('agent.backend.key_name') in {'langchain', 'blank', 'opencode'}
+    return resolve_agent_config(cfg).get_value('agent.backend.key_name') in {'langchain', 'opencode'}
 
 
 def prepare_case_context(cfg, context, *, mode):
@@ -61,7 +61,7 @@ def prepare_case_context(cfg, context, *, mode):
     cfg.set_value('tools.selected_tools', list(CASE_TOOLS))
     cfg.set_value('tools.mcp_only', True)
     cfg.set_value('manager_tools', [])
-    cfg.set_value('skill.use_skill', False)
+    cfg.set_value('skill.enabled', False)
     scope = hashlib.sha256(json.dumps([project, dut, sorted(bindings)]).encode()).hexdigest()[:24]
     cfg.set_value('vmanager.progress_file', f'toffee-ut-{mode}-{scope}.json')
     cfg.freeze()

@@ -368,7 +368,7 @@ def test_candidates_and_coverage_recheck_use_discovered_rtl_and_current_profile(
     (folder / 'Demo.v').write_text('module Demo(input clk, input fifoPush, input fpu_valid); // error\n'
                                   'always_comb case (clk) default: first = 1; endcase endmodule\n')
     pack = _write_fake_pack(tmp_path, 'extra', 'L-EXTRA-CHECK', hints=['fpu_valid'])
-    cfg = _FakeCfg({'runtime_options.ut_lemma_pack_paths':[str(pack)], 'skill.use_skill':skills,
+    cfg = _FakeCfg({'runtime_options.ut_lemma_pack_paths':[str(pack)], 'skill.enabled':skills,
                     'runtime_options.ut_lemma_layers':['ut', 'formal']})
     tool = UTProject(workspace=str(tmp_path), project='ut_project', dut='Demo', cfg=cfg)
     assert 'lemma_view' in to_mcp_tool(tool).parameters['properties']

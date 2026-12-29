@@ -163,7 +163,7 @@ def test_launch_flags_preserve_top_level_files_and_resolve_child_settings(tmp_pa
     monkeypatch.chdir(tmp_path)
     try:
         with ExitStack() as cleanup:
-            launch = request(tmp_path, "--agent-mode", "multi", *flags)
+            launch = request(tmp_path, *flags)
             prepare_launch(launch, cleanup=cleanup)
             files = log.multi_log_settings()
             if not flags:
@@ -217,7 +217,7 @@ def test_partial_logging_initialization_closes_open_handlers(tmp_path, monkeypat
     bad.mkdir()
     try:
         with pytest.raises(IsADirectoryError), ExitStack() as cleanup:
-            prepare_launch(request(tmp_path, "--agent-mode", "multi", "--msg-file", str(bad)), cleanup=cleanup)
+            prepare_launch(request(tmp_path, "--msg-file", str(bad)), cleanup=cleanup)
         assert not log.get_log_logger().handlers
         assert not log.multi_log_settings()
     finally:

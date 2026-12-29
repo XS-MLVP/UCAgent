@@ -35,7 +35,7 @@ make configure-show
 
 ## 端口或工具依赖缺失
 
-母 `setup.py` 的 `MCP_SERVER_PORT` 和 `EVAL_UI_PORT` 接受 1 到 65535；UCAgent CLI 传入 `--mcp-server-port -1` 会自动选可用端口，是否起服务由 MCP 开关决定。用 `tmux -V` 检查会话与子流程监督依赖。LibreOffice、Verilator 等外部工具按具体业务需要再装，版本和安装步骤以生成工作流的 `requirements.txt` 与环境文档为准。
+母 `setup.py` 的 `MCP_SERVER_PORT` 和 `EVAL_UI_PORT` 接受 1 到 65535；UCAgent CLI 传入 `--mcp-port -1` 会自动选可用端口，是否起服务由 MCP 开关决定。用 `tmux -V` 检查会话与子流程监督依赖。LibreOffice、Verilator 等外部工具按具体业务需要再装，版本和安装步骤以生成工作流的 `requirements.txt` 与环境文档为准。
 
 ## 虚拟环境与系统 Python 混用
 

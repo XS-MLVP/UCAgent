@@ -9,6 +9,7 @@ import shutil
 import subprocess
 
 import pytest
+import yaml
 
 from ucagent.core.plugins import load_plugin
 from ucagent.interfaces.cli.arguments import get_args
@@ -19,22 +20,51 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTENT = ROOT / "docs/content"
 
 
+def test_documented_shell_commands_parse_with_the_public_cli(tmp_path, monkeypatch):
+    """Catch invalid commands in guides and example READMEs without running their workloads."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    pages = [*ROOT.glob("README*.md"), *CONTENT.rglob("*.md"), *ROOT.glob("examples/*/README.md"),
+             ROOT / "ucagent/SKILL.md", *ROOT.glob("examples/**/USAGE.md"),
+             *ROOT.glob("ucagent/applications/*/README.md"), *ROOT.glob("ucagent/applications/*/docs/*.md"),
+             *ROOT.glob("ucagent/plugins/*/README.md")]
+    invocation = re.compile(r"\s*(?:\$ )?(?:\w+=\S+\s+)*(?:ucagent|\S+/ucagent|python3? (?:-m ucagent|\S*ucagent\.py)) (.+)")
+    commands = set()
+    for page in pages:
+        source = page.read_text(encoding="utf-8")
+        for block in re.findall(r"```(?:bash|sh|shell|console)\n(.*?)```", source, re.DOTALL):
+            for line in block.replace("\\\n", " ").splitlines():
+                match = invocation.fullmatch(line)
+                if not match:
+                    continue
+                argv = shlex.split(match[1], comments=True)
+                try:
+                    args = get_args(argv)
+                except SystemExit as exit:
+                    assert exit.code == 0 and {"--help", "-h", "--version"}.intersection(argv), (page, line)
+                else:
+                    commands.add(args.subcommand)
+    assert {"run", "plan", "master", "global", "config", "apps"} <= commands
+
+
 @pytest.mark.parametrize("locale", ("", ".en"))
 def test_documented_toffeeut_workflow_matches_configuration(locale):
     """Check the documented ToffeeUT defaults against the workflow."""
-    assert load_yaml_with_env_vars(str(ROOT / "ucagent/core/locales/zh.yaml"))["applications"] == ["toffee-ut"]
+    assert load_yaml_with_env_vars(str(ROOT / "ucagent/setting.yaml"))["applications"] == ["toffee-ut"]
     selector = "ucagent/applications/ToffeeUT/src/toffee_ut/workflows/ut.yaml"
     toffeeut = load_yaml_with_env_vars(str(ROOT / selector))
     assert len(toffeeut["stage"]) == 21 and toffeeut["output"] == "ut_project"
     assert toffeeut["runtime_options"]["ut_line_coverage"] is None
     single = (CONTENT / f"01_start/02_normal_mode{locale}.md").read_text(encoding="utf-8")
-    assert "ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder" in single
+    assert "ucagent plan Adder --app toffee-ut:ut" in single
+    assert "ucagent run Adder --app toffee-ut --single" in single
     assert f"`workspace/task-1@Adder@toffee-ut@ut/{toffeeut['output']}/docs/Report.md`" in single
     reference = (CONTENT / f"04_case/toffee_ut/options{locale}.md").read_text(encoding="utf-8")
     stages = reference.split("{#ut-stages}", 1)[1]
     assert re.findall(r"^\| `([a-z_]+)` \|", stages, re.MULTILINE) == [s["name"] for s in toffeeut["stage"]]
     assert "runtime_options.ut_line_coverage" in reference
-    assert "NEED_REF_MODEL=true" not in reference
+    assert yaml.safe_load(next(block for block in re.findall(r"```yaml\n(.*?)```", reference, re.S)
+                               if "target_configs:" in block))["management"]["target_configs"]["toffee-ut:ut"] == "/abs/ut-followup.yaml"
 
 
 @pytest.mark.parametrize("locale", ("", ".en"))
@@ -47,7 +77,11 @@ def test_toffeeut_guides_launch_the_workflows_offered_in_the_overview(locale):
         assert f"]({workflow.name}.md)" in overview
         page = (guides / f"{workflow.name}{locale}.md").read_text(encoding="utf-8")
         commands = re.findall(r"^(?:python -m )?ucagent (.+)$", page.replace("\\\n", " "), re.MULTILINE)
-        selections = [get_args(shlex.split(line)).applications for line in commands if "--agent-mode" in line]
+        launches = [get_args(shlex.split(line)) for line in commands if "--single" in line or "--multi" in line]
+        for launch in launches:
+            if workflow.in_place_for:
+                assert launch.task_path and launch.source is None
+        selections = [launch.applications for launch in launches]
         assert selections, workflow.name
         for selection in selections:
             if selection == [app.name]:
@@ -63,8 +97,8 @@ def test_global_quickstart_waits_for_input_without_restricting_the_catalog(local
     startup = re.search(r"```bash\n(ucagent .*?)\n```", source, re.DOTALL)
     assert startup, "Missing the Global startup command"
     args = get_args(shlex.split(startup[1].replace("\\\n", " "))[1:])
-    assert args.agent_mode == "multi" and args.backend == "opencode" and args.tui
-    assert args.workspace is None and args.dut is None and args.applications is None
+    assert args.global_session and args.agent_mode is None and args.backend == "opencode" and args.ui == "tui"
+    assert args.workspace == "workspace" and args.dut is None and args.applications is None
     assert args.log
     assert not args.loop and not args.loop_msg
     assert not args.override and not args.plugin
@@ -74,11 +108,14 @@ def test_global_quickstart_waits_for_input_without_restricting_the_catalog(local
     ("01_start/01_modes_overview", {"opencode"}),
     ("01_start/02_normal_mode", {"opencode"}),
     ("01_start/03_mcp_mode", {"opencode", "codex"}),
-    ("02_usage/03_option", {"blank"}),
+    ("02_usage/03_option", {None}),
 ))
 @pytest.mark.parametrize("locale", ("", ".en"))
-def test_startup_mcp_examples_select_toffeeut_with_file_tools(page, backends, locale):
+def test_startup_mcp_examples_select_toffeeut_with_file_tools(page, backends, locale, tmp_path, monkeypatch):
     """Managed OpenCode uses private MCP; manual clients need a listener and file tools."""
+    # Example paths are relative. Never resolve them against a developer's actual workspaces.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
     source = (CONTENT / f"{page}{locale}.md").read_text()
     checked = set()
     for block in re.findall(r"```bash\n(.*?)```", source, re.DOTALL):
@@ -86,16 +123,15 @@ def test_startup_mcp_examples_select_toffeeut_with_file_tools(page, backends, lo
             tokens = shlex.split(line, comments=True)
             if not tokens or tokens[0] != "ucagent":
                 continue
-            if "--backend" not in tokens and not {"--mcp-server", "--mcp-server-no-file-tools"}.intersection(tokens):
+            if "--backend" not in tokens and "--mcp" not in tokens:
                 continue
             args = get_args(tokens[1:])
-            if not (args.mcp_server or args.mcp_server_no_file_tools or
-                    (args.backend == "opencode" and args.agent_mode != "multi")):
+            if not (args.mcp in ("full", "restricted") or
+                    (args.backend == "opencode" and not args.global_session)):
                 continue
             assert args.applications in (["toffee-ut"], ["toffee-ut:ut"])
-            assert not args.mcp_server_no_file_tools
-            assert bool(args.mcp_server) == (args.backend != "opencode")
-            if args.mcp_server:
+            assert args.mcp == (None if args.backend == "opencode" else "full")
+            if args.mcp:
                 assert not args.loop
             checked.add(args.backend)
     assert checked == backends
@@ -105,22 +141,22 @@ def test_startup_mcp_examples_select_toffeeut_with_file_tools(page, backends, lo
 @pytest.mark.parametrize(("target", "variables", "loop", "backend"), (
     ("test_Adder", ("BACKEND=",), True, None),
     ("test_multi_Adder", ("BACKEND=", 'PREPARE_OPTIONS={"fixture":"abc"}'), True, None),
-    ("test_with_master_Adder", ("BACKEND=",), True, None),
-    ("test_Adder", ("BACKEND=codex", "LOOP=", "ARGS=--mcp-server-port -1"), False, "codex"),
+    ("test_with_master_Adder", ("BACKEND=", "MASTER_IP=127.0.0.1"), True, None),
+    ("test_Adder", ("BACKEND=codex", "LOOP=", "ARGS=--mcp-port -1"), False, "codex"),
 ))
 def test_documented_make_targets_keep_mcp_and_startup_options(target, variables, loop, backend):
     """Check the real Make recipes and CLI parser without preparing workspaces."""
     result = subprocess.run(
-        ["make", "--no-print-directory", "-n", target, "CMD=ucagent", "MASTER_IP=127.0.0.1", *variables],
+        ["make", "--no-print-directory", "-n", target, "CMD=ucagent", *variables],
         cwd=ROOT, capture_output=True, text=True, check=True, timeout=20,
     )
-    assert "--source" in result.stdout and "prepare-task-workspace" not in result.stdout
+    assert result.stdout.count(" run ") == 1
     launch = result.stdout.split("&& ", 1)[-1].strip()
     commands = shlex.split(launch)
     assert commands and commands[0] == "ucagent", result.stdout
     args = get_args(commands[1:])
-    assert args.dut == "Adder" and args.tui and args.human and args.stream_output
-    assert args.mcp_server and not args.mcp_server_no_file_tools
+    assert args.dut == "Adder" and args.ui == "tui" and args.stream_output
+    assert args.mcp == "full"
     assert bool(args.loop) is loop and args.backend == backend
     assert args.applications == ["toffee-ut:ut"]
     if backend is None:
@@ -129,12 +165,12 @@ def test_documented_make_targets_keep_mcp_and_startup_options(target, variables,
     else:
         assert args.mcp_server_port == -1
     if target == "test_multi_Adder":
-        assert args.agent_mode == "multi"
+        assert args.agent_mode == "multi" and args.max_parallel_subs == 2
         assert args.prepare_options == {"fixture": "abc"}
         assert (ROOT / args.workspace).resolve() == ROOT / "workspace"
         assert (ROOT / args.source).resolve() == ROOT / "examples/Adder"
     if target == "test_with_master_Adder":
-        assert args.master == [["127.0.0.1"]] and args.export_cmd_api == ""
+        assert args.master == [["127.0.0.1"]] and args.cmd_api is True
 
 
 @pytest.mark.parametrize("source", sorted(
@@ -175,7 +211,7 @@ def test_documented_checker_stage_enforces_section_order(tmp_path, monkeypatch, 
     report = tmp_path / "output/Calculator_documentation.md"
     report.parent.mkdir()
     agent = VerifyAgent(str(tmp_path), "Calculator", None, config_file=str(config), no_embed_tools=True,
-                        cfg_override=[{"common.agent.backend.key_name": "blank"},
+                        cfg_override=[{"common.agent.backend.key_name": "langchain"},
                                       {"common.agent.langfuse.enable": False}])
     host = RuntimeHost(agent)
     host.start()
@@ -215,7 +251,6 @@ def test_documented_framework_imports_exist(page, locale):
 def test_multi_examples_validate_current_profiles_and_task_references(locale):
     """Copyable Multi configuration and delegation examples use the executable public contract."""
     import json
-    import yaml
     from ucagent.core.agent.settings import merge_settings, validate_scopes
     from ucagent.core.multi_agent.super_agent.contracts import TaskPlan
     from ucagent.util.config import Config
@@ -242,12 +277,64 @@ def test_multi_examples_validate_current_profiles_and_task_references(locale):
 def test_workflow_chaining_example_uses_current_super_input_contract(locale):
     """The documented input mapping pins an accepted task execution using the public schema."""
     import json
-    from ucagent.core.multi_agent.global_agent.session_contracts import SuperRequest
+    from ucagent.core.orchestration.session_contracts import OrchestrationRequest
 
     source = (CONTENT / f"02_usage/12_workflow_handoff{locale}.md").read_text()
     example = re.search(r"```json\n(.*?)```", source, re.DOTALL)
     assert example
-    request = SuperRequest.model_validate(json.loads(example[1]))
+    request = OrchestrationRequest.model_validate(json.loads(example[1]))
     assert set(request.inputs) == {"inputs/payload.json"}
     reference = request.inputs["inputs/payload.json"]
     assert reference.task_id and reference.client_id and reference.path == "result_a/payload.json"
+
+
+@pytest.mark.parametrize("locale", ["", ".en"])
+@pytest.mark.parametrize("page", [
+    "01_start/01_modes_overview", "01_start/02_normal_mode", "01_start/03_mcp_mode",
+    "01_start/05_architecture", "02_usage/01_direct", "02_usage/03_option",
+    "02_usage/04_tui", "02_usage/07_web_master", "02_usage/10_runtime_control",
+])
+def test_adder_quickstarts_use_source_inputs(page, locale, tmp_path, monkeypatch):
+    """Parse both languages from an empty project before any numbered workspace exists."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    doc = (CONTENT / f"{page}{locale}.md").read_text().replace("\\\n", " ")
+    launches = []
+    for command in re.findall(r"^ucagent (.+)$", doc, re.MULTILINE):
+        tokens = shlex.split(command, comments=True)
+        if "Adder" not in tokens or tokens[0] in {"global", "attach"}:
+            continue
+        args = get_args(tokens)
+        assert args.dut == "Adder" and args.source == "Adder"
+        assert args.workspace == "workspace"
+        assert args.applications in (["toffee-ut"], ["toffee-ut:ut"])
+        launches.append(args)
+    assert launches
+    if page.endswith("01_modes_overview"):
+        assert {args.agent_mode for args in launches} == {"single", "multi"}
+    if page.endswith("02_normal_mode"):
+        assert [bool(args.preview) for args in launches] == [True, False]
+    if page.endswith("04_tui"):
+        assert launches[0].ui == "tui" and not launches[0].loop
+    assert not (tmp_path / "workspace").exists()
+
+
+@pytest.mark.parametrize("locale", ["", ".en"])
+def test_reference_examples_and_embedding_choices(locale, tmp_path, monkeypatch):
+    """Parse complete command lines and the inline embedding examples in both guides."""
+    monkeypatch.chdir(tmp_path)
+    reference = (CONTENT / f"02_usage/03_option{locale}.md").read_text()
+    commands = re.findall(r"^ucagent (.+)$", reference, re.MULTILINE)
+    parsed = [get_args(shlex.split(line)) for line in commands]
+    assert {"plan", "run", "global", "master", "tasks", "attach", "resume", "config"} <= {
+        args.subcommand for args in parsed}
+    assert any(args.subcommand == "global" and args.once and args.loop_msg for args in parsed)
+    assert any(args.subcommand == "resume" and args.preview for args in parsed)
+    for page in ("02_usage/01_direct", "02_usage/05_faq", "03_develop/06_tool_list"):
+        text = (CONTENT / f"{page}{locale}.md").read_text()
+        snippets = re.findall(r"`([^`\n]*--embed-tools [^`\n]+)`", text)
+        modes = {get_args(["run", "Example", *shlex.split(snippet)]).embed_tools for snippet in snippets}
+        assert "on" in modes, page
+        if page.endswith("05_faq"):
+            assert modes == {"auto", "on", "off"}
+    assert not (tmp_path / "workspace").exists()

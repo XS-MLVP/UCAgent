@@ -1,7 +1,7 @@
 """Construct Agent-owned stages, tools and backends without depending on application startup."""
 
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import ExitStack, chdir
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -17,7 +17,7 @@ import ucagent.core.tools
 import ucagent.util.functions as fc
 from ucagent.core.agent.settings import execution_config, resolve_agent_config, DirectSettings, launch_settings
 from ucagent.util.config import Config
-from ucagent.core.backends import get_backend, run_backend_startup
+from ucagent.core.backends import get_backend_class
 from ucagent.core.agent.configuration import resolve_task_configuration
 from ucagent.core.process import ProcessDispatcher
 from ucagent.core.workspace.assets import prepare_resources
@@ -89,6 +89,11 @@ def initialize_agent(agent, parameters):
     try:
         history = prepare_task(agent, options)
         agent.processes = options.processes if options.processes is not None else ProcessDispatcher()
+        agent.config_walkthrough = options._emulate_config
+        if agent.config_walkthrough:
+            # Resolve and copy caller-relative inputs before running stage hooks
+            # and checker commands in the disposable workspace.
+            agent._startup_cleanup.enter_context(chdir(agent.workspace))
         assemble_stage_tools(agent, options, history)
         assemble_tools(agent, options)
         initialize_execution(agent, options)
@@ -117,13 +122,19 @@ def prepare_task(agent, options):
         template_context_factory=options.template_context_factory,
         plugin_runtime_config_keys=options.plugin_runtime_config_keys, seed=options.seed,
     )
+    from ucagent.core.agent.stages import saved_stage_skips, validate_stage_selection
+    validate_stage_selection(prepared.cfg, options.stage_skip_list, options.stage_unskip_list,
+                             options.force_stage_index, check_runnable=False)
     agent.cfg = resolve_agent_config(prepared.cfg)
     from ucagent.core.agent.settings import agent_scope, scope_path
     scope = scope_path(agent_scope(agent.cfg))
     agent.cfg.un_freeze()
-    for name in ("no_embed_tools", "exit_on_completion"):
-        if getattr(options, name) is not None:
-            agent.cfg.set_value(f"{scope}.launch.{name}", getattr(options, name))
+    if options.enable_context_manage_tools is not None:
+        if type(options.enable_context_manage_tools) is not bool:
+            raise ValueError("enable_context_manage_tools must be a boolean")
+        agent.cfg.set_value("tools.context_management", options.enable_context_manage_tools)
+    if options.exit_on_completion is not None:
+        agent.cfg.set_value(f"{scope}.execution.exit_on_completion", options.exit_on_completion)
     if scope == "single":
         for name in ("interaction_mode", "force_todo", "use_todo_tools"):
             if getattr(options, name) is not None:
@@ -136,25 +147,36 @@ def prepare_task(agent, options):
         if getattr(options, name) is None:
             setattr(options, name, getattr(direct, name))
     launch = launch_settings(agent.cfg)
-    for name in ("no_embed_tools", "exit_on_completion"):
-        if getattr(options, name) is None:
-            setattr(options, name, getattr(launch, name))
+    if options.no_embed_tools is None:
+        from ucagent.core.configuration.resolver import embedding_enabled
+        options.no_embed_tools = not embedding_enabled(agent.cfg)
+    if options.exit_on_completion is None:
+        options.exit_on_completion = launch.exit_on_completion
     progress_file = agent.cfg.get_value('vmanager.progress_file', None)
-    state_dir = Path(agent.workspace) / ".ucagent"
-    obsolete = [state_dir / "multi_checkpoint.json", *state_dir.glob("batch_checkpoint_*.json")]
-    if any(path.exists() for path in obsolete):
-        raise ValueError("Task recovery requires unified workflow progress. Use the UCAgent version "
-                         "that created this workspace or start a new task workspace; "
-                         "separate recovery files are not imported or overwritten.")
     saved_info = {} if options.no_history else fc.load_ucagent_info(agent.workspace, file_name=progress_file)
+    if not isinstance(saved_info, dict) or type(saved_info.get("stage_index", 0)) is not int:
+        raise ValueError("Invalid saved stage_index or progress data. Review the task before continuing.")
+    if saved_info:
+        for key, expected in (("dut_name", options.dut_name), ("task_id", agent.cfg.get_value("agent_run.task_id")),
+                              ("workspace_id", agent.cfg.get_value("agent_run.workspace_id"))):
+            if saved_info.get(key) != expected:
+                raise ValueError(f"Saved progress has a different {key}. Reopen the matching task workspace.")
     saved_workflow = saved_info.get("workflow_ref")
-    if saved_workflow and saved_workflow != prepared.workflow_ref:
+    if (saved_workflow or "stages_info" in saved_info) and saved_workflow != (prepared.workflow_ref or ""):
         raise ValueError(
             f"Workspace progress belongs to {saved_workflow!r}, but this launch selected "
             f"{prepared.workflow_ref or prepared.workflow_config_file or 'no application workflow'!r}. "
             "Use a separate workspace for new work, or reopen this workspace with the workflow and UCAgent version that created it."
         )
+    from ucagent.core.agent.stages import stage_plan_digest
+    agent.stage_plan_digest = stage_plan_digest(agent.cfg)
+    if "stages_info" in saved_info and saved_info.get("stage_plan_digest") != agent.stage_plan_digest:
+        raise ValueError("Saved stage plan differs from the selected workflow. Reopen its matching configuration "
+                         "or use a fresh workspace.")
     force_stage_index_explicit = options.force_stage_index is not None
+    if force_stage_index_explicit:
+        validate_stage_selection(prepared.cfg, options.stage_skip_list, options.stage_unskip_list,
+                                 options.force_stage_index, saved_skips=saved_stage_skips(saved_info))
     if not force_stage_index_explicit:
         options.force_stage_index = saved_info.get('stage_index', 0)
         if options.force_stage_index > 0:
@@ -164,10 +186,13 @@ def prepare_task(agent, options):
     if options.meta:
         agent.meta.update(copy.deepcopy(options.meta))
     agent.global_catalog = prepared.global_catalog
-    from ucagent.core.multi_agent.super_agent.contracts import load_settings
-    agent.multi_agent_settings = load_settings(agent.cfg, agent.workspace)
-    from ucagent.core.multi_agent.global_agent.session_contracts import load_global_settings
-    agent.global_agent_settings = load_global_settings(agent.cfg)
+    agent.multi_agent_settings = agent.global_agent_settings = None
+    if agent_scope(agent.cfg) == "super":
+        from ucagent.core.multi_agent.super_agent.contracts import load_settings
+        agent.multi_agent_settings = load_settings(agent.cfg, agent.workspace)
+    elif agent_scope(agent.cfg) == "global":
+        from ucagent.core.orchestration.session_contracts import load_global_settings
+        agent.global_agent_settings = load_global_settings(agent.cfg)
     agent_run_id = agent.cfg.get_value("agent_run.task_id", None)
     if agent.global_agent_settings is not None:
         agent.message_sender = "Global"
@@ -211,7 +236,7 @@ def assemble_stage_tools(agent, options, history):
     """Bind stage history and inspection tools after workflow resources are available."""
     saved_info, force_stage_index_explicit, plugin_python_import_roots = history
     agent.tool_skill = []
-    if agent.cfg.skill.use_skill:
+    if agent.cfg.skill.enabled:
         agent.tool_skill = [ListSkill(agent.workspace).bind(agent), RunSkillScript(agent.workspace).bind(agent)]
     agent.thread_id = options.thread_id if options.thread_id is not None else random.randint(100000, 999999)
     agent.dut_name = options.dut_name
@@ -249,7 +274,7 @@ def assemble_stage_tools(agent, options, history):
         agent._default_system_prompt = agent.cfg.get_value("multi.super.prompt", "")
     if getattr(agent, "global_agent_settings", None) is not None:
         agent._default_system_prompt = agent.cfg.get_value(
-            "multi.global.prompts.system",
+            "global.prompts.system",
             "You are a persistent Global Agent. Start trusted workflows on demand and report verified results.",
         )
     agent.tool_list_base = [agent.tool_read_text, RoleInfo(agent._default_system_prompt)]
@@ -257,11 +282,14 @@ def assemble_stage_tools(agent, options, history):
         from ucagent.core.backends import get_backend_class
         if agent.multi_agent_settings is not None and not get_backend_class(agent.cfg).capabilities.model_rounds:
             raise ValueError("Managed external backends do not implement internal embedding tools; "
-                             "pass --no-embed-tools to select an all-external execution path")
-        agent.tool_reference = SemanticSearchInGuideDoc(agent.cfg.agent.embed, workspace=agent.workspace, doc_path='guide_doc')
+                             "pass --embed-tools off to select an all-external execution path")
+        if agent.cfg.guide_doc.enable:
+            agent.tool_reference = SemanticSearchInGuideDoc(
+                agent.cfg.agent.embed, workspace=agent.workspace, doc_path=agent.cfg.guide_doc.path)
+            agent.tool_list_base.append(agent.tool_reference)
         agent.tool_memory_put = MemoryPut().set_store(agent.cfg.agent.embed)
         agent.tool_memory_get = MemoryGet().set_store(store=agent.tool_memory_put.get_store())
-        agent.tool_list_base += [agent.tool_reference, agent.tool_memory_put, agent.tool_memory_get]
+        agent.tool_list_base += [agent.tool_memory_put, agent.tool_memory_get]
     agent.cwd_read_only_files = apply_file_protection(agent.cfg, agent.workspace, options.no_write_targets, agent.prepared_resources.permissions)
 
 
@@ -354,13 +382,8 @@ def assemble_tools(agent, options):
 
 def initialize_execution(agent, options):
     """Initialize task execution state and interaction strategy before backend binding."""
-    agent.max_token = agent.cfg.get_value('agent.conversation_summary.max_tokens', None)
-    if agent.max_token is None:
-        agent.max_token = agent.cfg.get_value('agent.conversation_summary.model_context_size', 204800)
-    agent.max_summary_tokens = agent.cfg.get_value('agent.conversation_summary.max_summary_tokens', 8 * 1024)
-    agent.context_management_strategy = agent.cfg.get_value('agent.conversation_summary.context_management_strategy', 'TrimAndSummaryMiddleware')
-    agent.max_keep_msgs = agent.cfg.get_value('agent.conversation_summary.max_keep_msgs', 200)
-    agent.tail_keep_msgs = agent.cfg.get_value('agent.conversation_summary.tail_keep_msgs', 20)
+    from ucagent.core.agent.settings import initialize_message_limits
+    initialize_message_limits(agent)
     agent.message_echo_handler = None
     agent.update_handler = None
     agent._time_start = time.time()
@@ -378,7 +401,6 @@ def initialize_execution(agent, options):
     agent._stalled_rounds = 0
     agent._last_stall_signature = None
     agent._continue_msg = None
-    agent._mcps_logger = None
     agent._exit_on_completion = options.exit_on_completion
     agent._is_work_busy = False
     agent.interaction_mode = options.interaction_mode
@@ -396,12 +418,18 @@ def initialize_execution(agent, options):
 
 def assemble_backend(agent, options):
     """Bind the backend and context tools before initializing the active stage and telemetry."""
-    backend_config = execution_config(agent.cfg)
-    agent.backend = get_backend(agent, backend_config)
-    agent._startup_cleanup.callback(close_agent_resource, agent, "model connections", agent.backend.close)
-    agent.message_manage_node = agent.backend.get_message_manage_node()
+    from ucagent.core.agent.session import AgentSession, BackendStartup
+    agent.backend = None
+    agent.backend_class = get_backend_class(agent.cfg)
+    agent.agent_model_enabled = agent.cfg.get_value("runtime_options.agent_model_enabled", True)
+    agent.backend_startup = BackendStartup() if options._run_backend_startup else None
+    agent.message_manage_node = None
+    if hasattr(agent.backend_class, "create_context"):
+        from ucagent.core.backends.langchain.middleware.messages import MessageStatistic
+        agent.message_statistic = MessageStatistic()
+        agent.message_manage_node = agent.backend_class.create_context(agent, agent.message_statistic)
     agent.context_tools = []
-    if options.enable_context_manage_tools:
+    if agent.cfg.get_value("tools.context_management", False):
         if agent.message_manage_node is not None:
             agent.context_tools = [ArbitContextSummary().bind(agent.message_manage_node)]
         else:
@@ -417,36 +445,31 @@ def assemble_backend(agent, options):
     agent.test_tools = fc.get_tools_from_cfg(tools, agent.cfg.tools.as_dict())
     # ExitStack must drain workers before shutting down their shared trace exporter.
     agent.session_id = uuid4()
-    langfuse_cfg = agent.cfg.get_value('agent.langfuse', {})
-    trace_models = agent.backend.capabilities.model_rounds
-    startup_configs = [backend_config]
-    if agent.multi_agent_settings is not None:
-        from ucagent.core.multi_agent.super_agent.contracts import profile_backend_config
-        for profile in agent.multi_agent_settings.profiles.values():
-            if not profile.command:
-                profile_config = profile_backend_config(agent.cfg, profile)
-                if all(profile_config.agent.as_dict() != item.agent.as_dict() for item in startup_configs):
-                    startup_configs.append(profile_config)
-    if options._run_backend_startup:
-        for startup_config in startup_configs:
-            run_backend_startup(agent.workspace, startup_config)
-    agent.langfuse_enable = langfuse_cfg.get_value('enable', False) is True and trace_models
-    if agent.langfuse_enable:
-        public_key = langfuse_cfg.get_value('public_key', '')
-        secret_key = langfuse_cfg.get_value('secret_key', '')
-        base_url = langfuse_cfg.get_value('base_url', '')
-        from ucagent.core.agent.telemetry import acquire_trace_client
-        agent.langfuse, release_trace = acquire_trace_client(Langfuse, public_key=public_key, secret_key=secret_key, base_url=base_url)
-        agent._startup_cleanup.callback(close_agent_resource, agent, "Langfuse shutdown", release_trace)
-        agent.langfuse_handler = CallbackHandler(public_key=public_key)
+    agent.langfuse_enable = False
 
-    from ucagent.core.agent.session import AgentSession
-    from ucagent.core.backends.blank import BlankBackend
+    def configure(backend, resources):
+        backend.set_debug(options.debug)
+        langfuse_cfg = agent.cfg.get_value("agent.langfuse", Config())
+        agent.langfuse_enable = langfuse_cfg.get_value("enable", False) is True and backend.capabilities.model_rounds
+        if agent.langfuse_enable:
+            public_key = langfuse_cfg.get_value('public_key', '')
+            secret_key = langfuse_cfg.get_value('secret_key', '')
+            base_url = langfuse_cfg.get_value('base_url', '')
+            from ucagent.core.agent.telemetry import acquire_trace_client
+            agent.langfuse, release_trace = acquire_trace_client(Langfuse, public_key=public_key, secret_key=secret_key, base_url=base_url)
+            resources.callback(close_agent_resource, agent, "Langfuse shutdown", release_trace)
+            agent.langfuse_handler = CallbackHandler(public_key=public_key)
+
+    def close_session():
+        if getattr(agent, "execution_session", None) is not None:
+            agent.execution_session.close()
+
+    agent._startup_cleanup.callback(close_agent_resource, agent, "model connections", close_session)
     if getattr(agent, "global_agent_settings", None) is not None:
-        from ucagent.core.multi_agent.global_agent.service import GlobalAgentService
+        from ucagent.core.orchestration.service import GlobalAgentService
         from ucagent.core.tools.global_agent import global_tools
-        agent.global_service = GlobalAgentService(agent, agent.global_agent_settings, catalog=agent.global_catalog)
-        agent.test_tools = global_tools(agent)
+        agent.global_service = GlobalAgentService(agent.global_agent_settings, agent.global_catalog)
+        agent.test_tools = global_tools(agent.global_service)
     elif agent.multi_agent_settings is not None:
         from ucagent.core.multi_agent.super_agent.service import MultiAgentService
         from ucagent.core.tools.delegation import supervisor_tools
@@ -455,19 +478,17 @@ def assemble_backend(agent, options):
         agent.multi_agent = MultiAgentService(agent, agent.multi_agent_settings)
         agent._startup_cleanup.callback(close_agent_resource, agent, "Sub-Agent shutdown", agent.multi_agent.drain)
         agent.test_tools = supervisor_tools(agent)
-        AgentSession(agent, directory=Path(agent.workspace) / ".ucagent" / "multi_agent" / agent.session_id.hex / "super",
+        AgentSession(agent, configure=configure, directory=Path(agent.workspace) / ".ucagent" / "sessions" / agent.session_id.hex / "super",
                      before_turn=agent.multi_agent.before_backend_turn, before_model=agent.multi_agent.before_model,
                      yielded=agent.multi_agent.yielded, endpoint_factory=lambda: agent.multi_agent.endpoint_factory,
                      yield_timeout_seconds=agent.cfg.agent.session.yield_timeout_seconds)
-    if agent.multi_agent_settings is None and not isinstance(agent.backend, BlankBackend):
+    if agent.multi_agent_settings is None:
         from ucagent.core.agent.settings import SessionSettings
         cli = agent.cfg.get_value("agent.session", {})
         settings = SessionSettings.model_validate(cli.as_dict() if hasattr(cli, "as_dict") else cli)
-        role = "global" if agent.global_agent_settings is not None else "super"
-        AgentSession(agent, directory=Path(agent.workspace) / ".ucagent" / "multi_agent" / agent.session_id.hex / role,
+        role = "global" if agent.global_agent_settings is not None else "single"
+        AgentSession(agent, configure=configure, directory=Path(agent.workspace) / ".ucagent" / "sessions" / agent.session_id.hex / role,
                      yield_timeout_seconds=settings.yield_timeout_seconds)
-    agent.backend.init()
-    agent.backend.set_debug(options.debug)
     agent.set_tool_call_time_out(agent.cfg.get_value('agent.call_time_out', 300))
     agent.set_tool_block_log_count(agent.cfg.get_value('agent.tool_block_log_count', 100))
     agent.set_tool_block_log_intervals(agent.cfg.get_value('agent.tool_block_log_min_interval', 10), agent.cfg.get_value('agent.tool_block_log_max_interval', 0))
@@ -475,6 +496,8 @@ def assemble_backend(agent, options):
         with agent.stage_manager.progress_update(), agent.multi_agent.driver.ownership():
             agent.stage_manager.load_stages()
             agent.multi_agent.restore_state()
+            if not agent.cfg.get_value("agent_run.resume.deferred") and agent.multi_agent.resume_guidance:
+                agent.multi_agent.queue_instruction(agent.multi_agent.resume_guidance)
             # A paused task compares its saved files before checker initialization can write.
             if agent.multi_agent.issue is None:
                 agent.stage_manager.init_current_stage()

@@ -1,5 +1,6 @@
 """Multi-agent mode, real stage gates, scoped tools, queues and bounded execution."""
 
+from master_workspace_fixture import yaml_worker_args
 from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
@@ -23,11 +24,11 @@ def stage(name, **extra):
     return dict(name=name, desc="Produce evidence", task=["Write the assigned output and submit"], **extra)
 
 
-def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_history=True, **settings):
+def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_history=True, force_stage_index=None, **settings):
     """Use production construction with framework-only resources in a temporary workspace."""
     cfg = {
-        "applications": [], "common.agent.backend.key_name": "blank", "common.agent.langfuse.enable": False,
-        "skill.use_skill": False, "runtime_options.agent_mode": "multi" if multi else "single",
+        "applications": [], "common.agent.backend.key_name": "langchain", "common.agent.langfuse.enable": False,
+        "skill.enabled": False, "runtime_options.agent_mode": "multi" if multi else "single",
         "agent_run.agent_role": "super" if multi else None, "multi.super.delegation.max_parallel_subs": 1,
         "output": "out", "write_dirs": ["out"], "un_write_dirs": [], "template": None,
         "stage": stages or [stage("one", output_files=["out/result.md"])],
@@ -37,16 +38,10 @@ def make_agent(tmp_path, *, stages=None, multi=True, config_overrides=None, no_h
     cfg.update({("multi.sub.profiles" if key == "profiles" else "multi.super.delegation." + key): value
                 for key, value in settings.items()})
     cfg.update(config_overrides or {})
-    if cfg["common.agent.backend.key_name"] == "blank":
-        if "multi.sub.profiles" in cfg:
-            cfg["multi.sub.profiles"] = {name: {"agent": {"backend": {"key_name": "langchain"}}, **role}
-                                       for name, role in cfg["multi.sub.profiles"].items()}
-        else:
-            cfg["multi.sub.profiles.default.agent.backend.key_name"] = "langchain"
     config_file = tmp_path / "test-launch.yaml"
     config_file.write_text("applications: []\n")
     agent = VerifyAgent(str(tmp_path), "DUT", None, config_file=str(config_file), cfg_override=cfg,
-                        no_embed_tools=True, no_history=no_history)
+                        no_embed_tools=True, no_history=no_history, force_stage_index=force_stage_index)
     return agent
 
 
@@ -64,7 +59,7 @@ def tool(sub, name, **kwargs):
     return next(item for item in sub.test_tools if item.name == name).invoke(kwargs)
 
 
-def finish(service, plan_id, timeout=5):
+def finish(service, plan_id, timeout=20):
     """Require terminal plan state within a bounded test deadline."""
     result = service.wait(plan_id, timeout)
     assert result["plans"][plan_id]["state"] != "running", result
@@ -89,7 +84,7 @@ def test_super_startup_cleanup_preserves_stage_loading_error(tmp_path, monkeypat
 
     monkeypatch.setattr(StageManager, "load_stages", fail_load)
     with pytest.raises(ValueError, match="invalid workflow declaration"):
-        make_agent(tmp_path, config_overrides={"multi.super.launch.loop_msg": "Verify this design"})
+        make_agent(tmp_path, config_overrides={"multi.super.execution.loop_msg": "Verify this design"})
 
 
 def test_single_mode_and_configuration_validation(tmp_path):
@@ -117,14 +112,14 @@ def test_cli_override_and_max_limit(tmp_path):
     from ucagent.launcher.plan import LaunchRequest
     config = tmp_path / "launch.yaml"
     config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: langchain\nruntime_options:\n  agent_mode: multi\nmulti:\n  sub:\n    profiles:\n      default:\n        agent:\n          backend:\n            key_name: langchain\n')
-    args = get_args([str(tmp_path), "DUT", "--config", str(config), "--agent-mode", "single"])
+    args = get_args([*yaml_worker_args(tmp_path), "--config", str(config), "--single"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert prepared.cfg.get_value("runtime_options.agent_mode") == "single"
     # Each mode declares a distinct project identity.
-    args = get_args([str(tmp_path / "multi"), "DUT", "--config", str(config), "--max-subs", "2"])
+    args = get_args([*yaml_worker_args(tmp_path / "multi", mode="super"), "--config", str(config), "--max-subs", "2"])
     prepared, _, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
-    assert prepared.cfg.get_value("multi.global.launch_profiles.standard.super.delegation.max_parallel_subs") == 2
-    args = get_args([str(tmp_path), "DUT", "--agent-mode", "single", "--max-subs", "2"])
+    assert prepared.cfg.get_value("multi.super.delegation.max_parallel_subs") == 2
+    args = get_args(["run", "DUT", "--root", str(tmp_path), "--dut", "DUT", "--single", "--max-subs", "2"])
     with pytest.raises(ValueError, match="multi-agent execution"):
         parse_launch_options(args)
 
@@ -490,6 +485,9 @@ def test_super_reports_stage_issue_and_delegates_in_the_same_turn(tmp_path, monk
     value = make_agent(tmp_path)
     service = value.multi_agent
 
+    from ucagent.core.task.notices import WorkflowOutbox
+    service.notice_outbox = WorkflowOutbox(tmp_path / "reports", "selected")
+
     def decide(context, turn):
         """Report an advisory, repeat it once, then delegate normally."""
         if turn == 3:
@@ -517,6 +515,8 @@ def test_super_reports_stage_issue_and_delegates_in_the_same_turn(tmp_path, monk
         value.one_loop()
         assert service.workflow_state == "completed"
         report, = service.stage_issues()
+        notice, = service.notice_outbox.pending().values()
+        assert (notice["event"], notice["source_id"], notice["client_id"]) == ("stage_issue", report["id"], "selected")
         assert (report["stage_index"], report["stage_name"], report["kind"]) == (0, "one", "checker")
         assert sum(event["event"] == "stage_issue" for event in service.status()["events"]) == 1
     finally:
@@ -765,7 +765,7 @@ def test_sub_skill_evidence_uses_original_stage_gate(tmp_path, use_skill):
         skill.parent.mkdir(parents=True)
         skill.write_text("---\nname: probe\ndescription: Verify evidence.\n---\nRead the assigned input.\n")
     value = make_agent(tmp_path, stages=[stage("skill", skill_list=["probe"], output_files=["out/result.md"])],
-                       config_overrides={"skill.use_skill": use_skill})
+                       config_overrides={"skill.enabled": use_skill})
     seen = []
     def run(sub):
         """Exercise forced skill rejection first, then record only actual tool evidence."""

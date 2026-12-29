@@ -54,7 +54,6 @@ class ConsoleInput(Vertical):
     """Input and suggestion area for the console."""
 
     BINDINGS: ClassVar[list[Binding]] = [
-        Binding("escape", "clear_and_ready", "Clear input", show=False),
         Binding("shift+left", "clear_input", "Clear input", show=False),
         Binding("tab", "handle_tab", "Command Completion", show=False, priority=True),
         Binding("shift+tab", "handle_shift_tab", "Focus Previous", show=False, priority=True),
@@ -151,11 +150,6 @@ class ConsoleInput(Vertical):
 
     def action_clear_input(self) -> None:
         self.clear_input()
-
-    def action_clear_and_ready(self) -> None:
-        self.clear_input()
-        self.clear_suggestions()
-        self.focus_input()
 
     def action_handle_tab(self) -> None:
         if self.input_has_focus():

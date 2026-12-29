@@ -15,7 +15,7 @@ def test_mission_info_returns_stage_outcomes_as_detached_data():
              "need_fail_llm_suggestion": False, "need_pass_llm_suggestion": False,
              "needs_human_check": index == 1} for index in range(3)]
     manager = SimpleNamespace(
-        stage_index=1, stages=stages, get_current_stage=lambda: stages[1],
+        stage_index=1, stages=stages, get_current_stage=lambda: stages[1], control_revision=4,
         status=Mock(return_value={"stage_list": rows}),
         llm_fail_suggestion=None, llm_pass_suggestion=None,
     )
@@ -31,6 +31,7 @@ def test_mission_info_returns_stage_outcomes_as_detached_data():
     manager.status.assert_called_once_with(include_details=False)
     assert result["mission_name"] == "Polling regression"
     assert result["current_index"] == 1
+    assert result["control_revision"] == 4
     assert [stage["outcome"] for stage in result["stages"]] == [
         {"changed_files": ["stage-0.txt"]},
         {"changed_files": ["stage-1.txt"]},

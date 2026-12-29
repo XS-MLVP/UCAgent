@@ -74,5 +74,4 @@ make -C examples/workflow_builder/workspace/workflow check_example
 
 最终运行配置必须使用 UCAgent 的单层占位符 `{DUT}`、`{OUT}`，不得使用
 `{{DUT}}`。根级 `config.yaml` 是主流程入口，`config/inc.yaml` 是增量入口；只有业务
-确实需要独立评估时才增加 `eval.yaml`，禁止复制出 `config/default.yaml` 或
-`config/empty.yaml`。
+确实需要独立评估时才增加 `eval.yaml`。

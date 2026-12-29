@@ -14,16 +14,15 @@ Python 发行包名为 `ucagent-design-with-ppa`，插件 ID 为 `design-with-pp
 
 ## 构建与安装
 
-使用同一检出的配套源码时，从 UCAgent 仓库根目录安装和验证。核心已声明 `uc-toffee[runner]` 和 `pylibfst`，另装 `vcdvcd`。若源码的核心版本号尚未达到应用声明的下限，这里的 `--no-deps` 可避免 pip 换成另一份核心：
+仓库中的 Make 示例通过搜索路径加载应用源码。在独立环境中从 UCAgent 仓库根目录安装框架和额外依赖，避免同一应用 ID 同时命中安装包和源码。要在仓库外运行开发版，请另用一个环境按[同源码配套安装](../../../docs/content/01_start/00_installation.md#local-wheels)。
 
 ```bash
 python3 -m pip install -e . 'vcdvcd>=2.3.5,<3'
-python3 -m pip install --no-deps -e ./ucagent/applications/DesignWithPPA
 make -C ucagent/applications/DesignWithPPA validate
 ```
 
 在同一 Python 环境安装和启动 `ucagent`。安装包通过 `ucagent.plugins` 注册应用；
-启动时使用 `--application design-with-ppa:unit-design-tdd` 或 `--application design-with-ppa:repo-module-tdd`。
+启动时使用 `--app design-with-ppa:unit-design-tdd` 或 `--app design-with-ppa:repo-module-tdd`。
 
 若环境中已安装符合 `UCAgent>=2.6.0,<4.0.0` 的核心，也可从仓库根目录构建并安装独立 wheel：
 
@@ -32,8 +31,8 @@ cd ucagent/applications/DesignWithPPA
 python3 -m pip install build
 python3 -m build .
 python3 -m pip install dist/ucagent_design_with_ppa-*.whl
-ucagent --list-apps
-ucagent --validate-plugin design-with-ppa
+ucagent apps
+ucagent plugin validate design-with-ppa
 ```
 
 设计工作流使用 Picker 和 Verilator 构建 RTL 仿真，使用 Yosys 做综合检查或模块接口提取。Verilog 模式的行覆盖率还需要 `verilator_coverage`；Chisel 模式使用锁定的 Chisel 7.15.0（Scala 2.13.18）、JDK 17 及 Mill 0.4.2。
@@ -79,16 +78,15 @@ sudo cmake --install build
 
 ## 运行设计案例
 
-从安装包运行时，将案例目录复制到一个新工作区，作为与 DUT 同名的子目录。安装包的案例位于
+从安装包运行时，将案例目录作为 `SOURCE` 传给 `ucagent run`，由 Master 自动准备到管理根 `workspace/` 下的编号任务目录。安装包的案例位于
 Python 环境数据目录的 `share/ucagent-design-with-ppa/cases/`：
 
 ```bash
 data_dir=$(python3 -c 'import sysconfig; print(sysconfig.get_path("data"))')
-mkdir -p workspace
-cp -R "$data_dir/share/ucagent-design-with-ppa/cases/LowPrecisionMatMul2x2" workspace/
 DESIGN_WITH_PPA_NO_REGRESSION_METRICS=performance,area,timing,power \
-ucagent workspace LowPrecisionMatMul2x2 --application design-with-ppa:unit-design-tdd \
-  --output design --backend opencode --mcp-server-no-file-tools --tui --loop
+ucagent run "$data_dir/share/ucagent-design-with-ppa/cases/LowPrecisionMatMul2x2" \
+  --root workspace --dut LowPrecisionMatMul2x2 --app design-with-ppa:unit-design-tdd \
+  --output design --backend opencode --mcp restricted --ui tui --loop
 ```
 
 该案例要求所有可比指标不退化，所以上述命令保护四类指标。同一套单元测试分别验证 Python

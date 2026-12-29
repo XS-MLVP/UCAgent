@@ -1,14 +1,25 @@
 
 # Terminal user interface (TUI)
 
-Use the terminal UI to monitor progress, read model and tool messages and enter commands. Pass `--tui` at launch or enter `tui` in the ordinary Console.
+Use the terminal UI to monitor progress, read model and tool messages and enter commands. Pass `--ui tui` at launch or enter `tui` in the ordinary Console.
 
 ## Identify your screen
 
-- **Agents tree:** You are in the multi-agent interface. Talk to [Global](13_global_agent.md) or select an existing task to inspect progress.
-- **Mission and Console:** You are viewing execution details. If you came from the Agents tree, press `Esc` to return to Global. The single-mode view below shows how to inspect stages, run commands and control execution.
+- **Agents tree:** You are in the Global orchestration interface. Talk to [Global](13_global_agent.md) or select an existing task to inspect progress.
+- **Mission and Console** show execution details. A directly opened Single or Super is the root of its own TUI.
 
-From a second terminal, run `ucagent attach workspace/task-1@Adder@toffee-ut@ut` for an existing single project or `ucagent attach workspace` for Global. The attached window has its own draft, history and scroll position. Escape returns from a detail page. Ctrl-Q detaches from Global. Closing an attached window leaves the owner running. See [Global Agent](13_global_agent.md) for direct Super and Sub selection.
+| Entry | Return path |
+|---|---|
+| Select a Sub directly in Global or through its Super | Sub → parent Super → Global → Global Console |
+| Select a Sub in a direct Super or use `ucagent attach TASK --sub ID` | Sub → parent Super → Super Console |
+| Select a Single in Global | Single → Global → Global Console |
+| Open a Single directly | Single → Single Console |
+
+The same Sub has the same title, layout, help and input behavior across entry points. Guidance goes through its Super and targets the selected attempt. Historical attempts are read-only.
+
+Use `ucagent attach --path workspace/task-1@Adder@toffee-ut@ut` or `ucagent attach task-1 --root workspace` for either Single or Super. Run `ucagent attach --path workspace` for Global. Each terminal has its own working directory, draft, foreground operation and scroll position. Detaching leaves the task running. Select a saved execution with `--execution CLIENT_ID`. See [Global Agent](13_global_agent.md).
+
+To inspect a particular Sub attempt, run `ucagent attach task-1 --root workspace --sub stage-001-prepare-sub-001 --execution CLIENT_ID --attempt 2`. Substitute the recorded task, Sub and execution IDs. Attempt numbers start at 1 and require both `--sub` and `--execution`. Missing history produces an error instead of selecting another attempt.
 
 ## Interface Components
 
@@ -16,7 +27,13 @@ From a second terminal, run `ucagent attach workspace/task-1@Adder@toffee-ut@ut`
 
 ![Single-task TUI showing the inventory stage in Mission and Adder RTL and specification paths in Console](../01_start/single-adder.png)
 
-To reproduce this view, [prepare a single workspace](../01_start/02_normal_mode.md#22-prepare-the-unit-testing-workspace) and run `ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single --backend opencode --tui` in a terminal in the project directory. Enter `tool_invoke UTProject {"action":"inspect"}` at the bottom. Check for `Adder/Adder.v` and `Adder/README.md` in the output, then enter `loop` to start model-driven verification. For a task already started in Global, open it from the **Agents** tree instead of starting another process.
+To reproduce this view, [prepare the DUT inputs](../01_start/02_normal_mode.md#21-prepare-the-dut) and start a new task from the project directory.
+
+```bash
+ucagent run Adder --app toffee-ut --single --backend opencode --ui tui
+```
+
+Enter `tool_invoke UTProject {"action":"inspect"}` and check for `Adder/Adder.v` and `Adder/README.md`. Enter `loop` to start verification. For a running task, attach to it or open it from the Global **Agents** tree.
 
 - Mission Panel (Left)
 
@@ -42,7 +59,7 @@ To reproduce this view, [prepare a single workspace](../01_start/02_normal_mode.
 
 ToffeeUT stage titles show the latest verified counts. For example, `[场景: 86 | 矩阵: 156]` means 86 scenarios and 156 matrix cells. During test implementation, `[场景: 43/86 | 本批: 3/10]` means 43 of 86 active scenarios have execution and required comparison evidence, including 3 of the 10 in the current batch. Verified failures count toward progress. See the full run’s PASS and FAIL counts for outcomes. Batch progress initializes on stage entry and updates on `Check` and `Complete`.
 
-The standalone TUI refreshes stage durations every second. Super/Sub pages advance an active stage timer from the latest snapshot while waiting for remote updates and stop estimating once disconnected. Completed stage durations stay fixed, and polling the stage list does not read artifact history.
+The Single task TUI refreshes stage durations every second. Super/Sub pages advance an active stage timer from the latest snapshot while waiting for remote updates and stop estimating once disconnected. Completed stage durations stay fixed, and polling the stage list does not read artifact history.
 
 To keep the UI responsive, messages and console output are rendered in slices with bounded buffers:
 
@@ -53,7 +70,7 @@ To keep the UI responsive, messages and console output are rendered in slices wi
 
 CLI task inputs use the same concise display previews as LangChain while still sending the full context to the model. JSON entered by the user or read from a file is shown verbatim.
 
-These bounds apply only to UI rendering and scrollback—model context, Check/Complete evidence, and raw operation results remain intact. For results larger than 64 KiB, notifications include a retrieval hint; if the CMD API is enabled on that instance, fetch the full payload from `GET /api/operations/{operation_id}`. (`--tui` alone does not start HTTP; see [Runtime Control](10_runtime_control.md) to enable it.)
+These bounds apply only to UI rendering and scrollback—model context, Check/Complete evidence, and raw operation results remain intact. For results larger than 64 KiB, notifications include a retrieval hint; if the CMD API is enabled on that instance, fetch the full payload from `GET /api/operations/{operation_id}`. The launcher sets up local control for managed tasks. Set `--cmd-api` at launch to choose a browser address as described in [Runtime Control](10_runtime_control.md).
 
 Large outputs arrive in batches and scrollback is finite. Whether earlier output can be recovered from disk depends on runtime log archival; see [troubleshooting](14_troubleshooting.md#responsiveness-and-memory) for test log locations.
 
@@ -61,13 +78,13 @@ Large outputs arrive in batches and scrollback is finite. Whether earlier output
 
 **Global Operations**
 
-- Enter: execute a registered command. In the **single TUI**, `quit/exit/q` or Ctrl+Q returns to Console while tasks and services keep running. Use `shutdown` to close the instance.
-- On the **Global home screen**, Ctrl+Q returns to Console and `/quit` exits the Global process (bare `q`, `quit`, and `exit` are sent as chat messages). On a **Super/Sub detail screen**, both Esc and `/quit` return to the parent screen.
-- Ctrl+C: request cancellation of this session's foreground operation. Idle Ctrl+C leaves the UI open.
+- Press Enter to run a command in a Single or Super task. `loop [instruction]` starts or continues the model loop, `pause` requests a safe pause, and `stop` closes the instance.
+- On a child page, press Esc, enter `back` or click **Back** to go up one level. `q`, `quit`, `exit` and Ctrl+Q also go up one level. At the root they return to Console, as does **Close TUI**.
+- `Ctrl+C` cancels only this session's active foreground operation. The UI stays open when idle. Use `pause` to pause a task started from another terminal.
 - Esc:
   - Closes the help panel if it is open.
   - Returns to the latest message when the Message panel has focus.
-  - In a single task, clears the draft when the input line has focus, even while paging.
+  - Dismiss completion or exit paging before going back. Esc stays on the root page.
 - Tab: Focus the input or complete the command. Press repeatedly to browse candidates. Shift+Tab moves to the previous focusable widget.
 - Shift+Left / Shift+Right: Select text when the input line has focus. With output focus, Shift+Right clears the display but does not delete log files.
 
@@ -96,14 +113,15 @@ Press PageDown to the end to resume following the latest output and keep your dr
 - Ctrl+T: Opens the theme selector dialog. Press Enter to confirm the selected theme, or Esc to cancel and restore the original theme.
 - F1: Shows/hides the shortcut key help panel.
 
-After leaving TUI, enter `tui` in the same Console to reopen the view. In ordinary Console, `q`, `quit`, and `exit` close the instance. Pressing Enter on an empty TUI input does not repeat the previous command.
+Closing the TUI of a live task opened with `--ui tui` or `ucagent attach` also returns to Console. Enter `tui` to reopen the task root or `q` to disconnect. Reconnect with `ucagent attach --path <task-directory>`. Empty TUI input never repeats the previous command. See [runtime control](10_runtime_control.md).
 
 ## Commands and Usage
 
 - Commands: Type a command such as `loop`, `task_status`, `current_tips`, or `help`, then press Enter.
+- Use `config_explain skill.enabled` in a task to see the current value and its source. It reads the resolved task configuration without reloading files.
 - History Commands: Use Up / Down to select a historical command, then press Enter to execute.
 - Clear output: Enter `clear` to clear Console Output while keeping the Message panel and log files.
-- Background commands: Append `&` to run work in the background for this session; completion notices appear in Output. This does not increase model concurrency, and Ctrl+C still targets active foreground work only.
+- Background commands: Append `&` to run work in the background for this session; completion notices appear in Output. This does not increase model concurrency, and Ctrl+C still targets active foreground work only. On writable Single and Super pages, try `sleep 9 &`. A Sub page sends guidance to its Super and keeps the ampersand in the message.
 - System commands: Run shell commands explicitly with `shell <command>`. Unknown commands fail with an error; Python expression evaluation is not supported.
 - Active operations appear above the command input. `list_demo_cmds` lists configured example commands.
 
@@ -126,7 +144,7 @@ messages_config max_tokens 131072
 
 `status` displays the message compression status using only three compact fields: `ProviderTokens` displays server-side cumulative tokens as `input/output/total`, `Context` displays estimated tokens and message count as `current value/threshold`, and `Compression` displays the reason for the most recent compression and the size before and after. If the server does not return usage, `ProviderTokens` displays `unavailable`; use `messages_config` to view detailed configuration.
 
-Messages and Console Output follow the latest content by default. After scrolling manually, scroll to the end to resume following. Check the focus before pressing Esc: it clears drafts when the input line has focus.
+Messages and Console Output follow the latest content by default. After scrolling manually, scroll to the end to resume following.
 
 ## Using with Web Master
 

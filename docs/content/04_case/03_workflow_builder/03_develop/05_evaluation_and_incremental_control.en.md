@@ -30,7 +30,7 @@ Read and write reports and approvals through the structured APIs, and update sch
 
 `IncrementalCandidateStager` copies deployed files into the current attempt's `candidate/` directory. The deployer validates candidates and their projected effects, archives prior versions, and replaces formal files atomically via same-directory temporary files. Final static audits, `make check`, and targeted tests then run against the deployed `workflow/`.
 
-Replaced files are archived under `tmp/inc_runs/<run_id>/history/<change_id>/before/<target>`, and `eval/applied_changes.json` records the target, backup path, hash, timestamp, and run ID. An explicit restore archives the displaced current file under `tmp/change_history/<restore_id>/before/<target>`, which may also hold earlier archives.
+Replaced files are archived under `tmp/inc_runs/<run_id>/history/<change_id>/before/<target>`, and `eval/applied_changes.json` records the target, backup path, hash, timestamp, and run ID. An explicit restore archives the displaced current file under `tmp/inc_runs/<restore_id>/history/before/<target>`.
 
 ## State Machine Termination Conditions
 
@@ -132,7 +132,7 @@ approved = {
 }
 if not approval_ids or any(item not in approved for item in approval_ids):
     raise IncrementalDeploymentError(
-        "every deployment requires a current provenance-bound approval; legacy or stale approvals must be renewed"
+        "every deployment requires a current provenance-bound approval"
     )
 ```
 

@@ -81,7 +81,7 @@ def validate_build_config(data: dict[str, Any]) -> None:
 
 加载函数只接收 YAML mapping，避免后续代码在 list 或标量上抛出一堆莫名其妙的属性错误。`get_nested()` 按点路径读取字段，出错时能直接定位到 `workflow.name` 或 `runtime_contract`。`validate_build_config()` 先检查外层结构，再检查语义约束，最后进入中心 workflow spec 校验。`REQUIRED_FIELDS` 里只放 Builder 运行真正依赖的字段。
 
-根级 `tmp` 约束用来统一临时文件位置：所有组件共用一个受控的临时目录，防止 `.workflow/temp` 死灰复燃。这类跨组件约束放在最早的中心校验里直接拦截，比在文档里反复提醒可靠得多。
+所有组件共用根级 `tmp/` 存放临时文件，在 `directories.public` 中声明该目录。
 
 ## 中心 workflow spec 校验
 
@@ -241,7 +241,7 @@ _rollback_targets(workspace, target_root, archived)
 
 | 步骤 | 主要目的 | 关键工具与检查 | 二次开发注意事项 |
 | --- | --- | --- | --- |
-| `10 design_complete_runtime_configs` | 根据中心 spec 设计最终默认流程、增量流程及可选评估配置，明确所有变量、阶段、GuideDoc 和 Checker 注入。 | 输出 config specs 与计划记录；本阶段主要由 living plan 保证设计追加。 | 增加 config 类型时先更新 requirements 和 workflow build schema，不要恢复已废弃的 default/empty 配置。 |
+| `10 design_complete_runtime_configs` | 根据中心 spec 设计最终默认流程、增量流程及可选评估配置，明确所有变量、阶段、GuideDoc 和 Checker 注入。 | 输出 config specs 与计划记录；本阶段主要由 living plan 保证设计追加。 | 增加配置类型时，先在需求清单和构建计划中声明用途与输出路径。 |
 | `11 generate_complete_runtime_configs` | 使用 `WorkflowConfigGenerator` 生成真实 YAML，并通过 `WorkflowArtifactInspector` 自审 placeholder、路径、reference 时序和注册。 | 输出 `config.yaml`、`config/inc.yaml` 等及审计；`WorkflowRuntimeConfigAuditChecker` 阻止未知变量和错误引用。 | 修改 placeholder 规则、阶段注入或 file contract 时，同步更新 config generator 的生成前和生成后校验。 |
 | `12 design_all_business_tool_specs` | 按 `requirements_manifest.required_tools` 为所有业务 Tool 准备 spec 和测试，保留已冻结的 smoke 用例。 | 输出 `.workflow/tool_specs/<name>.yaml`、测试夹具和计划记录。 | 正向、边界和失败测试贴合工具的实际职责。依赖的持久输入夹具放在 `.workflow/tool_tests/cases/`。 |
 | `13 generate_all_business_tools` | 按依赖顺序逐个用 `WorkflowToolGenerator` 生成并注册，再补齐骨架的业务实现。 | 输出工具源码、注册与 generation state。 | 使用 `create_only` 保留已实现的工具。共享 config/state 串行更新。 |

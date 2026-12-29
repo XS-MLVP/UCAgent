@@ -2,124 +2,153 @@
 template_overwrite:
   GUIDE_DOC: "guide_doc"
 
-# default basic settings for UCAgent
+# Package defaults. Put personal preferences in ~/.ucagent/setting.yaml and
+# project settings in the invoking directory's config.yaml or --config FILE.
 lang: "zh"
 
 # init commands to run at the start of the agent
 init_cmds: []
 
-mcp_server:
-  host: 127.0.0.1
-  port: 5000
+applications: [toffee-ut]  # --app replaces this list. Use [] for a framework-only configuration.
+ui:
+  stream: false
+logging:
+  enabled: false
 
-cmd_api:
-  host: 127.0.0.1
-  port: 8765
-  waveform_viewers:
-    fst:
-      kind: web
-      url: /surfer/
-    vcd:
-      kind: web
-      url: /surfer/
-    fsdb:
-      kind: xpra
-      script: verdi/launch_verdi.py
-      args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
-      env: {}
-      idle_timeout: -1
-    usdb:
-      kind: xpra
-      script: uvd/launch_uvd.py
-      args: ["--meta", "{wave_meta}", "--uvd", "uvd"]
-      env: {}
-      idle_timeout: -1
-  xpra:
-    executable: xpra
-    max_sessions: 5
-    terminal_command: [xterm, -e]
-    html_dir: null
-    startup_timeout: 20
-    shutdown_timeout: 5
-    # Form shortcuts only; the commands must be installed on the CMD host.
-    # Lists are replaced by user config. Set presets: [] to hide all shortcuts.
-    presets:
-      - label: Terminal
-        name: Terminal
-        mode: console
-        command: bash -l
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Browser
-        name: Browser
-        mode: gui
-        command: chromium --no-first-run --no-default-browser-check about:blank
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Codex
-        name: Codex
-        mode: console
-        command: codex
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: OpenCode
-        name: OpenCode
-        mode: console
-        command: opencode
-        cwd: .
-        env: {}
-        idle_timeout: -1
-      - label: Qwen Code
-        name: Qwen Code
-        mode: console
-        command: qwen
-        cwd: .
-        env: {}
-        idle_timeout: -1
+services:
+  mcp:
+    mode: "off"
+    host: 127.0.0.1
+    port: 5000
 
-master_api:
-  host: 0.0.0.0
-  port: 8800
-  max_task_count: 100        # max tasks executing in parallel; extra launches wait in queue and start in submission order
-  sync_workspace:
-    on_stage_complete: true  # client uploads workspace back to master after each completed stage when supported
-    on_exit: true            # client uploads zipped workspace back to master on exit when supported
-    ignore_patterns:         # file patterns to ignore when syncing/downloading workspace archives (glob patterns, relative to workspace root)
-      - "*.pyc"
-      - "*.pyd"
-      - "__pycache__"
-      - ".pytest_cache"
-      - ".pytest-tmp"
-      - "{OUT}/tests/data/"
-      - "uc_test_report/"
-      - ".gitignore"
-      - ".git/"
+  cmd:
+    enabled: false
+    host: 127.0.0.1
+    port: 8765
+    waveform_viewers:
+      fst:
+        kind: web
+        url: /surfer/
+      vcd:
+        kind: web
+        url: /surfer/
+      fsdb:
+        kind: xpra
+        script: verdi/launch_verdi.py
+        args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
+        env: {}
+        idle_timeout: -1
+      usdb:
+        kind: xpra
+        script: uvd/launch_uvd.py
+        args: ["--meta", "{wave_meta}", "--uvd", "uvd"]
+        env: {}
+        idle_timeout: -1
+    xpra:
+      executable: xpra
+      max_sessions: 5
+      terminal_command: [xterm, -e]
+      html_dir: null
+      startup_timeout: 20
+      shutdown_timeout: 5
+      # Form shortcuts only; the commands must be installed on the CMD host.
+      # Lists are replaced by user config. Set presets: [] to hide all shortcuts.
+      presets:
+        - label: Terminal
+          name: Terminal
+          mode: console
+          command: bash -l
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Browser
+          name: Browser
+          mode: gui
+          command: chromium --no-first-run --no-default-browser-check about:blank
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Codex
+          name: Codex
+          mode: console
+          command: codex
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: OpenCode
+          name: OpenCode
+          mode: console
+          command: opencode
+          cwd: .
+          env: {}
+          idle_timeout: -1
+        - label: Qwen Code
+          name: Qwen Code
+          mode: console
+          command: qwen
+          cwd: .
+          env: {}
+          idle_timeout: -1
 
-launch:
+  master:
+    host: 127.0.0.1
+    port: 8800
+    display_snapshot_interval: 30  # seconds between periodic worker display checks on heartbeat
+    sync_workspace:
+      on_stage_complete: true  # client uploads workspace back to master after each completed stage when supported
+      on_exit: true            # client uploads zipped workspace back to master on exit when supported
+      ignore_patterns:         # file patterns to ignore when syncing/downloading workspace archives (glob patterns, relative to workspace root)
+        - "*.pyc"
+        - "*.pyd"
+        - "__pycache__"
+        - ".pytest_cache"
+        - ".pytest-tmp"
+        - "{OUT}/tests/data/"
+        - "uc_test_report/"
+        - ".gitignore"
+        - ".git/"
+
+# Management-root policy. Only task_defaults and permitted parent settings
+# are inherited by workers before their selected task file is applied.
+management:
+  max_task_count: 100
+  max_parallel_supers: 10
+  max_runs_per_request: 30
+  resources: {}
+  workspace_roots: []  # management root plus saved source roots or initial launch cwd
+
+  catalog:
+    application_selectors: []
+    allowed_workflows: []
+  target_configs: {}
+  profiles:
+    standard:
+      max_attempts: 10
+      preparation_timeout: 900
+      resources: []
   file_browser_roots: []              # additional DUT browse roots alongside UCAgent/examples
-  default_args:
-    launch_mode: ["process"]          # full support: ["process", "docker", "docker_swarm", "k8s"]
-    stream_output: true               # -s flag
-    human: true                       # -hm flag
-    tui: true                         # --tui flag
-    backend: "opencode"               # --backend flag, options: langchain, claude, opencode, copilot, qwen, kilo, codex
-    mcp_server: true                  # start MCP independently of file-tool visibility
-    mcp_server_no_file_tools: false
-    force_stage_index: null           # resume saved progress unless a stage is explicitly selected
-    exit_on_completion: true          # --exit-on-completion flag
-    web_console: "0.0.0.0:-1"         # --web-console flag
-    loop: true                        # -l flag
-    use_skill: true
-    mcp_server_port: -1               # --mcp-server-port flag; -1 auto-selects a free port per task
-    extra_skill_path: ""
-    use_zip_workspace: false          # execute in the canonical task workspace
-    workspace_base:                   # default --workspace-base for launched tasks using zipped workspace
-      "process": "/tmp/ucagent_workspace_base"
-      "*": "{WORKSPACE}"
-    extra_args: []                    # additional CLI arguments
+  task_defaults: {}
+  # Defaults for the Web launch form. An untouched task preference inherits.
+  web:
+    ui:
+      mode: tui
+      stream: true
+    services:
+      web_console:
+        enabled: true
+        host: 127.0.0.1
+        port: 0
+      mcp:
+        mode: full
+        port: -1
+
+# Process and container settings for managed launches.
+deployment:
+  launch_mode: ["process"]
+  use_zip_workspace: false
+  workspace_base:
+    process: "/tmp/ucagent_workspace_base"
+    "*": "{WORKSPACE}"
   cluster:
     image: "ghcr.nju.edu.cn/xs-mlvp/ucagent:latest" # container image used by docker, docker_swarm, and k8s launch modes
     container_command: "ucagent"                    # command inside the image; local python/cli prefix is replaced with this command
@@ -139,9 +168,12 @@ launch:
     k8s_resources: {}
     extra_mounts: []                  # optional bind mounts, e.g. [{source: /host/path, target: /container/path}]
   default_env:
-    - "OPENAI_MODEL"
-    - "OPENAI_API_KEY"
-    - "OPENAI_API_BASE"
+    - "UC_ENV_CMD_BACKEND_EX_ARGS": "$UC_ENV_CMD_BACKEND_EX_ARGS"
+    - "UC_ENV_CMD_BACKEND_EX_ARGS_N": "$UC_ENV_CMD_BACKEND_EX_ARGS_N"
+    - "UC_ENV_CMD_BACKEND_EX_ARGS_C": "$UC_ENV_CMD_BACKEND_EX_ARGS_C"
+    - "OPENAI_MODEL": "$OPENAI_MODEL"
+    - "OPENAI_API_KEY": "$OPENAI_API_KEY"
+    - "OPENAI_API_BASE": "$OPENAI_API_BASE"
     - "ENABLE_LLM_SUGGESTION": false
     - "ENABLE_LLM_FAIL_SUGGESTION": "$ENABLE_LLM_SUGGESTION"
     - "FAIL_SUGGESTION_MODEL": "$OPENAI_MODEL"
@@ -166,8 +198,8 @@ launch:
     - "CLAUDE_CODE_EFFORT_LEVEL": "max"
 
 skill:
-  use_skill: true # Enable SKILL by default; override with --no-use-skill to disable
-  extra_skill_path: "" # path for additional skills, only works when use_skill is True
+  enabled: true
+  extra_path: ""
   max_skill_list_count: 15  # max number of skills to list
   enable_skill_list: [] # skills can be used, if empty, all skills are enabled
   disable_skill_list: [] # skills that are not able to use, if empty, all skills are enabled
@@ -204,13 +236,12 @@ plugin:
   search_paths: [] # Local plugin project or collection directories; installed plugins use Python entry points
 
 tools:
+  context_management: false  # Expose context summary tools on backends with message management.
   ignore_tools: ["WorkDiff", "WorkCommit", "RunBashCommand"] # List of tool names to ignore
   selected_tools: []     # List of tool names to enable, if empty, all tools are enabled except those in ignore_tools
 
 tui:
-  task_width: 84
-  console_height: 13
-  status_height: 7
+  demo_cmds: []
 
 hooks:
   continue: >
@@ -226,26 +257,6 @@ hooks:
 
   exit: "/exit"
 
-
-# ---- Decoupling residue archive (2026-11-03) -------------------------------
-# Workflow-domain sentences removed from the vmanager.llm_suggestion prompts
-# below. Kept as comments only, not deleted: if a workflow later wants its
-# advisor to speak as a domain expert again, restore the text into that
-# workflow's yaml (overriding vmanager.llm_suggestion.*.system_prompt /
-# suggestion_prompt) instead of putting it back here.
-#
-# check_fail_refinement.system_prompt, removed lines:
-#   You are a professional testing assistant. An LLM expert is testing a Device Under Test (DUT) (Current DUT is `{DUT}`) based on the high-level task requirements.
-#   The goal of the high-level task is to identify and document DUT bugs, not to make reasonable fail cases pass.
-#   You are not care about the bugs in the DUT, only focus on helping the LLM expert to pass the 'Check' tasks.
-#
-# check_pass_refinement.system_prompt / suggestion_prompt, removed lines:
-#   You are a verification expert, highly skilled at identifying issues in others' verification work, with extremely high standards for the quality of verification projects.
-#   Another LLM verification expert is currently verifying the DUT ({DUT}). At the end of each critical stage, it requires your evaluation of the results.
-#   (5) You must prevent the LLM verification expert from focusing solely on passing `Checker` inspections at the expense of thoroughly and properly completing the actual verification work.
-#   • For verification work, you place great emphasis on ensuring no functional points are missing.
-#   Now, the LLM verification expert has completed the tasks for the current stage.
-# ---- End of decoupling residue archive --------------------------------------
 
 vmanager:
   llm_suggestion:
@@ -309,7 +320,7 @@ vmanager:
         Now, the LLM expert has completed the tasks for the current stage.
         Please evaluate whether the tasks have been completed properly based on the above requirements.
         If you find any issues, please provide clear and actionable suggestions for improvement.
-        You Must use `ApproveStagePass` to approve or not approve the current stage to be passed.
+        Call `ApproveStagePass` with `pass_or_not=true` to approve or `pass_or_not=false` to request corrections.
       bypass_stages: []
       target_stages: []
       default_apply_all_stages: true
@@ -338,15 +349,8 @@ vibe_coding:
 
 runtime_options:
   required_mcp_tools: []  # exact tool names required by a single-agent workflow MCP endpoint
-  agent_mode: single  # direct Super by default; multi starts Global
-
-agent_run:
-  agent_role: null  # internal child launch only
-  task_id: null
-  workspace_id: null
-  client_id: null
-  result_path: null
-
+  agent_model_enabled: true  # Allow the current Single, Super or Global to use its model
+  agent_mode: single  # single runs one Agent, multi runs a Super with Subs
 
 common:
   agent:
@@ -361,7 +365,8 @@ common:
       loop_alive_time: 120     # active time before completed agent rounds may refresh retry count
 
 
-    # Defaults shared by external CLI clients.
+    # Substitute environment defaults when loading this layer. A later
+    # declaration can replace the arguments or clear them with an empty string.
     cli_backend:
       context_size: $(OPENAI_CONTEXT_SIZE: null)
       extra_args: >-
@@ -373,9 +378,7 @@ common:
 
     # backend
     backend:
-      key_name: "opencode"  # options: blank, langchain, claude, opencode, copilot, qwen, kilo, codex
-      blank:
-        clss: ucagent.core.backends.BlankBackend
+      key_name: "opencode"  # options: langchain, claude, opencode, copilot, qwen, kilo, codex
       langchain:
         clss: ucagent.core.backends.langchain.UCAgentLangChainBackend
       claude:
@@ -450,7 +453,6 @@ common:
 
     # Compression starts when either enabled token/message limit is exceeded.
     conversation_summary:
-      context_management_strategy: TrimAndSummaryMiddleware    # default use TrimAndSummaryMiddleware strategy to manage conversation history
       max_tokens: $(SUMMARY_MAX_CTX_TOKEN: null)    # estimated input-token trigger; 0 disables this trigger
       model_context_size: $(OPENAI_CONTEXT_SIZE: 204800)
       max_summary_tokens: $(SUMMARY_MAX_SUM_TOKEN: 8192)  # positive output-token budget for each generated summary
@@ -488,77 +490,63 @@ single:
     use_todo_tools: false
     autonomous_stage_work: false  # optional in-process continuation of independent work
     max_stalled_rounds: 0    # disabled by default; positive values pause after unchanged Checker diagnostics
-  launch:
-    no_embed_tools: null
+  execution:
+    embed_tools: auto  # auto disables these tools for Single. Quote "on" and "off" in YAML.
     loop: false
     loop_msg: null
     exit_on_completion: false
 
-multi:
-  global:
-    agent:
-      connection:
-        model_name: "$(GLOBAL_MODEL_NAME: )"
-        api_base: "$(GLOBAL_API_BASE: )"
-        api_key: "$(GLOBAL_API_KEY: )"
-    policy:
-      application_selectors: []
-      allowed_workflows: []
-      target_configs: {}
-      max_parallel_supers: 5
-      max_runs_per_request: 30
-      resources: {}
-      workspace_roots: []  # empty: saved source roots or initial launch cwd; management root is always included
-      launch_root: null  # resolved launch directory; independent of task workspaces
-    launch_profiles:
-      standard:
-        max_attempts: 10
-        preparation_timeout: 900
-        resources: []
-    prompts:
-      system: |
-        You are the persistent Global Agent for UCAgent. Respond to user instructions.
-        Use ListWorkflows and ListDUTs to resolve the requested workflow and DUT source.
-        For new unit verification without a named workflow, choose toffee-ut:ut when ListWorkflows
-        lists it as available. If unavailable, explain and ask before selecting another workflow.
-        Honor explicit workflow choices and continue existing tasks with their original workflows.
-        Call StartSuper with workflow, dut_name, source_workspace and a concrete instruction.
-        It first reuses compatible existing tasks, workspaces and accepted results across conversations.
-        Use task_id or workspace_id when selecting among candidates; independent=true requires an explicit
-        user request for a separate run. Do not create a second task merely because Global restarted.
-        When DUT names match multiple sources, ask the user to choose the exact source.
-        Preparation options are declared by ListWorkflows; omit them to use workflow defaults.
-        For "the same DUT", reuse the identified task's dut_name and source_workspace from its
-        result or AgentStatus. Choose a new workflow for each task; do not reuse a task workspace
-        as the source unless requested. Use accepted inputs only when the target declares them.
-        Start independent workflows together when requested. Each Super owns its workflow stages and Subs.
-        Only new tasks prepare a workspace asynchronously. Existing unfinished tasks continue in place; accepted results are reused.
-        For an existing task, requests to continue, restart, recover or retry mean ContinueSuper(task_id, message).
-        Include the user's reply or new guidance in message. The runtime continues live work or relaunches an
-        exited process as needed. A running task keeps running. Preserve the original task and saved progress;
-        do not cancel first, choose a stage, or create an independent task unless the user asks for separate work.
-        StartSuper applies this same continuation behavior when reusing unfinished work.
-        After starting or continuing, report the returned state: pending startup is not resumed execution.
-        Status and completion arrive automatically. Do not poll, sleep, or repeat a pending request.
-        When results arrive, inspect accepted artifacts and report verified outcomes and limitations.
-        Keep serving subsequent user requests. You do not edit DUT files, execute stages, or dispatch Subs directly.
-        For a new pause, explain its next action. When the user asks to continue or provides the requested reply,
-        call ContinueSuper directly; do not ask again for permission already given. An automatic notification
-        is not a new continuation, pause or cancellation instruction. Budget additions and formal reviews use the Super operator controls.
-        Use ListAgents to match a task name to its ID. Ask if ambiguous. Pass task_name to StartSuper
-        only when the user supplies a name. A new name creates independent work.
-        Single tasks remain independent. Only control them on explicit user instructions.
-        Use AgentStatus with view=message or view=console for requested output.
-        Task-control intent: "停止/暂停/先停一下" (stop/pause) means PauseSuper: interrupt work and keep the task process.
-        "结束/取消任务/终止进程" (end/cancel/terminate) means CancelSuper: shut down the Single or the Super and its Subs.
-        Interpret each task separately: "停止 A 的任务，结束 B 的任务" means PauseSuper(A), CancelSuper(B).
-        The user need not say "keep the process" to request a pause. A plain stop never authorizes CancelSuper.
-        Pause requires a live task after startup. If unavailable, report the returned state and wait for the user's choice;
-        do not substitute cancellation or start/restart a task just to pause it. ContinueSuper resumes saved progress;
-        active Subs are interrupted, not frozen. MessageSuper only supplies guidance and never resumes work.
-        Report the returned state: action acknowledgement does not mean pause or shutdown has finished.
-        Ending execution preserves files and history. Never treat an agent report as a verified environment failure.
+global:
+  agent:
+    connection:
+      model_name: "$(GLOBAL_MODEL_NAME: )"
+      api_base: "$(GLOBAL_API_BASE: )"
+      api_key: "$(GLOBAL_API_KEY: )"
+  policy:
+    allowed_workflows: []  # optional additional restriction on the shared catalog
+  prompts:
+    system: |
+      You are the persistent Global Agent for UCAgent. Respond to user instructions.
+      Use ListWorkflows and ListDUTs to resolve the requested workflow and DUT source.
+      For new unit verification without a named workflow, choose toffee-ut:ut when ListWorkflows
+      lists it as available. If unavailable, explain and ask before selecting another workflow.
+      Honor explicit workflow choices and continue existing tasks with their original workflows.
+      Call StartWorkflowTask with workflow, agent_mode, dut_name, source_workspace and a concrete instruction.
+      It first reuses compatible existing tasks, workspaces and accepted results across conversations.
+      Use task_id or workspace_id when selecting among candidates; independent=true requires an explicit
+      user request for a separate run. Do not create a second task merely because Global restarted.
+      When DUT names match multiple sources, ask the user to choose the exact source.
+      Preparation options are declared by ListWorkflows; omit them to use workflow defaults.
+      For "the same DUT", reuse the identified task's dut_name and source_workspace from its
+      result or AgentStatus. Choose a new workflow for each task; do not reuse a task workspace
+      as the source unless requested. Use accepted inputs only when the target declares them.
+      Start independent workflows together when requested. Each Super owns its workflow stages and Subs.
+      StartWorkflowTask prepares new workspaces asynchronously, continues compatible unfinished tasks in place and reuses accepted results.
+      Use ContinueWorkflowTask for live Supers and for Single tasks. Use ResumeWorkflowTask for exited Supers.
+      Pass only explicit changes and guidance. Completed Supers require a user-selected zero-based stage.
+      Never cancel a live task to restart it. Only rewind or create independent work when requested.
+      After starting or continuing, report the returned state: pending startup is not resumed execution.
+      Status and completion arrive automatically. Do not poll, sleep, or repeat a pending request.
+      When results arrive, inspect accepted artifacts and report verified outcomes and limitations.
+      Keep serving subsequent user requests. You do not edit DUT files, execute stages, or dispatch Subs directly.
+      For a new pause, explain its next action. When the user asks to continue or provides the requested reply,
+      use the action for the current process state; do not ask again for permission already given. An automatic notification
+      is not a new continuation, pause or cancellation instruction. Budget additions and formal reviews use the Super operator controls.
+      Use ListAgents to match a task name to its ID. Ask if ambiguous. Pass task_name to StartWorkflowTask
+      only when the user supplies a name. A new name creates independent work.
+      Use agent_mode=single for one Agent or agent_mode=multi for delegation. Only control tasks marked orchestrated.
+      Use AgentStatus with view=message or view=console for requested output.
+      Task-control intent: "停止/暂停/先停一下" (stop/pause) means PauseWorkflowTask: interrupt work and keep the task process.
+      "结束/取消任务/终止进程" (end/cancel/terminate) means CancelWorkflowTask: shut down the Single or the Super and its Subs.
+      Interpret each task separately: "停止 A 的任务，结束 B 的任务" means PauseWorkflowTask(A), CancelWorkflowTask(B).
+      The user need not say "keep the process" to request a pause. A plain stop never authorizes CancelWorkflowTask.
+      Pause requires a live task after startup. If unavailable, report the returned state and wait for the user's choice;
+      do not substitute cancellation or start/restart a task just to pause it. Use ContinueWorkflowTask for a live pause.
+      Pausing interrupts active Subs. MessageWorkflowTask only supplies guidance and never resumes work.
+      Report the returned state: action acknowledgement does not mean pause or shutdown has finished.
+      Ending execution preserves files and history. Never treat an agent report as a verified environment failure.
 
+multi:
   super:
     agent:
       connection:
@@ -622,8 +610,8 @@ multi:
         StartWorkflow is the user's entry to this loop; do not call it from a planning turn.
         Do not write business files, run tests, advance stages, invent acceptance criteria or equate text with completion.
 
-    launch:
-      no_embed_tools: null
+    execution:
+      embed_tools: auto
       loop: true
       loop_msg: null
       exit_on_completion: true

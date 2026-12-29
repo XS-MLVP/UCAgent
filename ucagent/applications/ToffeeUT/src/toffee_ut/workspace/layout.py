@@ -77,18 +77,19 @@ def project_registration(dut, metadata):
     return row, bench
 
 
-def project_layout(workspace, dut, project="ut_project"):
+def project_layout(workspace, dut, project="ut_project", *, included=None):
     """Use declared testbench, environment, specifications and export names when present."""
     validate_dut_name(dut)
     root = local_path(workspace, project, allow_root=True)
     metadata = local_path(workspace, (Path(project) / "workspace.json").as_posix())
-    registered = metadata.is_file()
+    visible = included if included is not None else lambda path: True
+    registered = visible(metadata) and metadata.is_file()
     row, bench = project_registration(dut, metadata if registered else None)
-    grouped = (root / 'testbenches').exists() or any(
+    grouped = (visible(root / 'testbenches') and (root / 'testbenches').exists()) or any(
         isinstance(path, str) and Path(path).is_relative_to('testbenches')
         for path in (row.get('environment'),))
     base = Path('testbenches') / bench if grouped else Path('.')
-    env = base / ('env.py' if (root / base / 'env.py').is_file() or grouped else 'env/__init__.py')
+    env = base / ('env.py' if grouped or (visible(root / base / 'env.py') and (root / base / 'env.py').is_file()) else 'env/__init__.py')
     result = {"root": root, "dut": dut, "testbench": bench, "registered": registered, "bench": base.as_posix(),
               "environment": row.get("environment", env.as_posix()),
               "tests": row.get("tests", [(base / 'tests').as_posix()]),
@@ -132,7 +133,7 @@ def project_layout(workspace, dut, project="ut_project"):
                 f"请把路径调整到 {base.as_posix()} 及其子目录内。")
         local_path(root, path)
     toml = root / 'toffee.toml'
-    if toml.exists() or toml.is_symlink():
+    if visible(toml) and (toml.exists() or toml.is_symlink()):
         if toml.is_symlink():
             raise ValueError(
                 f"工程根目录的 {toml} 是符号链接（实际为链接，预期为普通文件）。"
@@ -147,7 +148,7 @@ def project_layout(workspace, dut, project="ut_project"):
                 "请保留现有包并修正 dut_package，或先解决登记冲突再接入。")
     config = local_path(workspace, (Path(project) / "ucv.json").as_posix())
     native = {}
-    if config.is_file():
+    if visible(config) and config.is_file():
         value = json.loads(config.read_text())
         if not isinstance(value, dict) or not isinstance(value.get("duts"), dict):
             raise ValueError(

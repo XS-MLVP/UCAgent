@@ -12,7 +12,7 @@ template-check:
 	python3 -c 'from rtl2spec.documents import TEMPLATE, QUALITY_TEMPLATE, markdown_tokens, template_version; print(template_version()); [markdown_tokens(path.read_text(encoding="utf-8")) for path in (TEMPLATE, QUALITY_TEMPLATE)]'
 
 plugin-check:
-	python3 -m ucagent --validate-plugin .
+	python3 -m ucagent plugin validate .
 
 test:
 	python3 -m pytest -q

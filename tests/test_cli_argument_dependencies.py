@@ -1,5 +1,6 @@
 """Validate CLI option dependencies and service startup ordering."""
 
+from master_workspace_fixture import yaml_worker_args
 from ucagent.launcher.plan import LaunchRequest
 import os
 import sys
@@ -42,37 +43,34 @@ def _parse_args(*arguments):
 
 
 def test_skill_support_uses_config_default_and_accepts_explicit_overrides():
-    default_args = _parse_args("workspace", "dut")
-    enabled_args = _parse_args("workspace", "dut", "--use-skill")
-    disabled_args = _parse_args("workspace", "dut", "--no-use-skill")
+    default_args = _parse_args("run", "DUT", "--root", "workspace", "--dut", "dut")
+    enabled_args = _parse_args("run", "DUT", "--root", "workspace", "--dut", "dut", "--skills")
+    disabled_args = _parse_args("run", "DUT", "--root", "workspace", "--dut", "dut", "--no-skills")
 
-    assert default_args.use_skill is True
-    assert default_args._use_skill_explicit is False
+    assert default_args.use_skill is None
     assert enabled_args.use_skill is True
-    assert enabled_args._use_skill_explicit is True
     assert disabled_args.use_skill is False
-    assert disabled_args._use_skill_explicit is True
 
 
 @pytest.mark.parametrize(
     ("arguments", "expected_overrides"),
     [
         ([], []),
-        (["--use-skill"], [{"skill.use_skill": True}]),
-        (["--no-use-skill"], [{"skill.use_skill": False}]),
+        (["--skills"], [{"skill.enabled": True}]),
+        (["--no-skills"], [{"skill.enabled": False}]),
     ],
 )
 def test_skill_cli_only_overrides_config_when_explicit(
     tmp_path, arguments, expected_overrides
 ):
-    with mock.patch("sys.argv", ["ucagent", str(tmp_path), "dut", *arguments]), \
+    with mock.patch("sys.argv", ["ucagent", "run", str(tmp_path / "dut"), "--root", str(tmp_path), "--dut", "dut", *arguments]), \
             mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         run()
 
     assert verify_agent.call_args.kwargs["cfg_override"] == expected_overrides
 
 
-def test_extra_skill_path_enables_skill_support(tmp_path):
+def test_extra_skill_path_preserves_inherited_skill_support(tmp_path):
     skill_path = tmp_path / "extra-skills"
     skill_path.mkdir()
 
@@ -80,48 +78,39 @@ def test_extra_skill_path_enables_skill_support(tmp_path):
         "sys.argv",
         [
             "ucagent",
-            str(tmp_path),
-            "dut",
-            "--extra-skill-path",
+            "run", str(tmp_path / "dut"), "--root", str(tmp_path), "--dut", "dut",
+            "--skill-path",
             str(skill_path),
         ],
     ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         run()
 
     assert verify_agent.call_args.kwargs["cfg_override"] == [
-        {"skill.use_skill": True},
-        {"skill.extra_skill_path": str(skill_path)},
+        {"skill.extra_path": str(skill_path)},
     ]
 
 
 def test_extra_skill_path_rejects_explicitly_disabled_skills(tmp_path):
+    (tmp_path / "extra-skills").mkdir()
     with mock.patch(
         "sys.argv",
         [
             "ucagent",
-            str(tmp_path),
-            "dut",
-            "--no-use-skill",
-            "--extra-skill-path",
+            "run", str(tmp_path / "dut"), "--root", str(tmp_path), "--dut", "dut",
+            "--no-skills",
+            "--skill-path",
             str(tmp_path / "extra-skills"),
         ],
     ), pytest.raises(
-        ValueError, match="--extra-skill-path cannot be used with --no-use-skill"
+        ValueError, match="--skill-path requires --skills"
     ):
         run()
 
 
 def test_langchain_backend_does_not_require_mcp_server():
-    args = _parse_args("workspace", "dut", "--backend", "langchain")
+    args = _parse_args("run", "DUT", "--root", "workspace", "--dut", "dut", "--backend", "langchain")
 
     assert args.backend == "langchain"
-
-
-def test_blank_backend_does_not_require_mcp_server():
-    """BlankBackend is a local no-model backend and has no MCP dependency."""
-    args = _parse_args("workspace", "dut", "--backend", "blank")
-
-    assert args.backend == "blank"
 
 
 def test_command_backend_uses_private_mcp_after_final_config(tmp_path):
@@ -130,37 +119,34 @@ def test_command_backend_uses_private_mcp_after_final_config(tmp_path):
     from ucagent.interfaces.cli.options import parse_launch_options
     config = tmp_path / "launch.yaml"
     config.write_text('applications: []\ncommon:\n  agent:\n    backend:\n      key_name: claude\n')
-    args = _parse_args(str(tmp_path), "DUT", "--config", str(config))
+    args = _parse_args(*yaml_worker_args(tmp_path), "--config", str(config))
     _, plan, _ = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     assert plan.backend == "claude" and plan.model_requested and "mcp" not in plan.services
 
 
-@pytest.mark.parametrize("mcp_option", ["--mcp-server", "--mcp-server-no-file-tools"])
+@pytest.mark.parametrize("mcp_option", ["full", "restricted"])
 def test_non_langchain_backend_accepts_either_mcp_server_option(mcp_option):
     args = _parse_args(
-        "workspace",
-        "dut",
+        "run", "dut",
         "--backend",
         "claude",
-        mcp_option,
+        "--mcp", mcp_option,
     )
 
-    assert args.mcp_server is True or args.mcp_server_no_file_tools is True
+    assert args.mcp == mcp_option
 
 
 def test_non_langchain_backend_allows_embed_tools_when_mcp_is_enabled():
     args = _parse_args(
-        "workspace",
-        "dut",
+        "run", "dut",
         "--backend",
         "codex",
-        "--mcp-server",
-        "--no-embed-tools",
-        "false",
+        "--mcp", "full",
+        "--embed-tools", "on",
     )
 
-    assert args.mcp_server is True
-    assert args.no_embed_tools is False
+    assert args.mcp == "full"
+    assert args.embed_tools == "on"
 
 
 def test_cli_starts_mcp_before_headless_backend_run(tmp_path, cli_runtime):
@@ -170,17 +156,16 @@ def test_cli_starts_mcp_before_headless_backend_run(tmp_path, cli_runtime):
         "sys.argv",
         [
             "ucagent",
-            str(tmp_path),
-            "dut",
+            "run", str(tmp_path / "dut"), "--root", str(tmp_path), "--dut", "dut",
             "--backend",
             "opencode",
-            "--mcp-server-no-file-tools",
-            "--mcp-server-port",
+            "--mcp", "restricted",
+            "--mcp-port",
             "-1",
         ],
     ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         agent = verify_agent.return_value
-        agent.cfg.mcp_server.host = "127.0.0.1"
+        agent.cfg.services.mcp.host = "127.0.0.1"
         lifecycle = []
 
         def start_mcp(**kwargs):
@@ -209,11 +194,10 @@ def test_cli_aborts_before_backend_run_when_mcp_start_fails(tmp_path, cli_runtim
         "sys.argv",
         [
             "ucagent",
-            str(tmp_path),
-            "dut",
+            "run", str(tmp_path / "dut"), "--root", str(tmp_path), "--dut", "dut",
             "--backend",
             "opencode",
-            "--mcp-server-no-file-tools",
+            "--mcp", "restricted",
         ],
     ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         agent = verify_agent.return_value

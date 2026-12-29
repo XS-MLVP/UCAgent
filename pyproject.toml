@@ -76,10 +76,10 @@ exclude = ["ucagent.applications.*", "ucagent.plugins.*"]
 [tool.setuptools.package-data]
 ucagent = [
     "setting.yaml",
+    "config.example.yaml",
     "SKILL.md",
-    "launcher/presets/**/*.yaml",
     "core/locales/*.yaml",
-    "core/multi_agent/global_agent/workflow.yaml",
+    "core/orchestration/global.yaml",
     "core/backends/assets/**/*",
     "interfaces/server/fst_converter/**/*",
     "interfaces/server/static/**/*",

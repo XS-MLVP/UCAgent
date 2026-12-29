@@ -185,7 +185,7 @@ var clog=(...args)=>console.debug(...args), cdebug=(...args)=>console.debug(...a
         for(const name of scripts){
             await new Promise((resolve,reject)=>{
                 const script=document.createElement("script");script.src="js/"+name;
-                script.onload=resolve;script.onerror=()=>reject(new Error("Missing HTML5 resource: "+name+". Install the official xpra-html5 client or correct cmd_api.xpra.html_dir."));
+                script.onload=resolve;script.onerror=()=>reject(new Error("Missing HTML5 resource: "+name+". Install the official xpra-html5 client or correct services.cmd.xpra.html_dir."));
                 document.head.append(script);
             });
         }

@@ -18,7 +18,7 @@ act4-run ucagent/applications/ACT4/examples/generation.yaml --print-command
 每次 `act4-run` 首先打印本轮解析后的配置（含九类策略、来源、限制、工作区）和实际启动参数，不打印 UCAgent 全局配置或认证环境。首次预检的 `--print-command` 用 `<task-directory>` 表示待分配的编号目录，不创建工作区、不启动模型。
 也可用 `python -m ucagent_act4.run_config <run.yaml> --print-command` 调用同一入口。未安装 ACT4 时，从仓库根目录运行模块命令并设置 `PYTHONPATH=ucagent/applications/ACT4/src`。请核对 `command` 与同一环境中 `ucagent --help` 的参数。
 
-检查 `command` 中的 `--application act4:<工作流名>` 是否对应运行 YAML 的 `workflow`，工作区、套件和输出目录是否正确。预检成功后执行：
+检查 `command` 中的 `--app act4:<工作流名>` 是否对应运行 YAML 的 `workflow`，工作区、套件和输出目录是否正确。预检成功后执行：
 
 ```bash
 act4-run ucagent/applications/ACT4/examples/generation.yaml

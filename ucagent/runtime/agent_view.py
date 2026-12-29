@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import time
 
+from ucagent.core.agent.settings import skills_enabled
+from ucagent.runtime.task_contracts import WORKFLOW_MODES
 from ucagent.runtime.views.contracts import PanelSnapshot, TaskSummary
 from ucagent.util.redaction import redact_config
 
@@ -22,6 +24,8 @@ _SUB_FIELDS = (DISPLAY_FIELDS - {"children"}) | {
 
 def task_status(row):
     """Project one primary status without conflating process liveness with execution or acceptance."""
+    if row.get("deleting"):
+        return "deleting"
     process = row.get("process_status")
     outcome = row.get("task_outcome")
     if process in {"stopped", "failed"}:
@@ -35,6 +39,32 @@ def task_status(row):
     if outcome == "succeeded" and row.get("evidence_status") == "accepted":
         return "succeeded"
     return row.get("execution") or process or "unknown"
+
+
+def task_progress(row):
+    """Summarize one execution without treating submission or process exit as acceptance."""
+    status = task_status(row)
+    outcome, evidence = row.get("task_outcome"), row.get("evidence_status")
+    ended = row.get("process_status") in {"failed", "stopped"}
+    if status == "deleting":
+        state = status
+    elif outcome == "cancelled":
+        state = "cancelled"
+    elif row.get("preparation_failure"):
+        state = "preparation_failed"
+    elif evidence in {"rejected", "missing"}:
+        state = "verification_failed"
+    elif outcome == "succeeded" and evidence == "accepted":
+        state = "accepted"
+    elif ended and (evidence in {"pending", "reported"} or outcome == "succeeded"):
+        state = "verifying"
+    elif ended:
+        state = outcome or status
+    else:
+        state = status
+    return {"state": state, "terminal": state == "accepted" or (ended and state != "verifying"),
+            "reason": str(row.get("error") or row.get("preparation_progress") or
+                          ((row.get("recovery") or {}).get("issue") or {}).get("summary") or "")[:500]}
 
 
 def label_sub_agents(children):
@@ -114,7 +144,8 @@ def project_task_status(task, state=None):
     row.pop("runtime_snapshot", None)
     protected = {"task_id", "workspace_id", "client_id", "workflow", "process_status",
                  "task_outcome", "artifacts", "evidence_status", "evidence_revision",
-                 "source_workspace", "workspace_dir", "dut_name", "agent_role", "owner_session_id"}
+                 "source_workspace", "workspace_dir", "dut_name", "agent_role", "owner_session_id",
+                 "request_id", "submission_source", "agent_mode"}
     if row.get("evidence_status") == "accepted":
         protected.add("stages")
     if any(snapshot.get(key) and snapshot[key] != row.get(key) for key in ("task_id", "client_id")):
@@ -129,7 +160,10 @@ def project_task_status(task, state=None):
     if ended:
         freeze_display(row)
     row.update(super_display_name(row))
+    if mode := WORKFLOW_MODES.get(row.get("agent_role")):
+        row["agent_mode"] = mode
     row["status"] = task_status(row)
+    row["progress"] = task_progress(row)
     row["accepted"] = True
     children = {}
     for child in row.get("children", []):
@@ -147,7 +181,7 @@ def panel_snapshot(controller, *, include_outcomes=False) -> PanelSnapshot:
     return {"mission": controller.mission_info(include_outcomes=include_outcomes),
             "statistics": controller.status(),
             "backend": cfg.get_value("agent.backend.key_name", "unknown"),
-            "use_skills": cfg.get_value("skill.use_skill", False),
+            "use_skills": skills_enabled(cfg),
             "tools": controller.tool_list(include_schema=False)}
 
 
@@ -192,7 +226,8 @@ def runtime_agent_summary(host):
     manager = agent.stage_manager
     state = host.snapshot()
     issue = (multi.issue or {}) if multi else {}
-    return {**state, "status": task_status(state), "task_id": agent.cfg.get_value("agent_run.task_id", None),
+    return {**state, "status": task_status(state), "agent_model_enabled": getattr(agent, "agent_model_enabled", True),
+            "task_id": agent.cfg.get_value("agent_run.task_id", None),
             "client_id": agent.cfg.get_value("agent_run.client_id", None),
             "stage_index": manager.stage_index, "stage_count": len(manager.stages),
             "child_count": len(multi.records) if multi else 0,
@@ -204,13 +239,22 @@ def runtime_agent_summary(host):
 def task_summary(task) -> TaskSummary:
     """Project a bounded task-tree row without copying sub history or launch inputs."""
     snapshot = task.get("runtime_snapshot", {})
+    if any(snapshot.get(key) and snapshot[key] != task.get(key) for key in ("task_id", "client_id")):
+        snapshot = {}
     row = {key: task.get(key) for key in (
-        "task_id", "client_id", "workspace_id", "workflow", "dut_name", "task_name", "agent_role",
-        "owner_session_id", "source_workspace", "workspace_dir", "process_status", "task_outcome",
+        "task_id", "client_id", "workspace_id", "workflow", "auxiliary_workflow", "dut_name", "task_name", "agent_role",
+        "owner_session_id", "request_id", "submission_source", "source_workspace", "workspace_dir", "process_status", "task_outcome",
+        "resources", "preparation_failure", "failure", "evidence_error", "exit_code", "awaiting_finalization",
         "evidence_status", "evidence_revision", "business_key", "created_at", "finished_at",
-        "started_at", "launch_mode", "pid", "selected_module", "picker_status", "queue_seq",
-        "registered_to_master", "registered_agent_id") if key in task}
-    for key in ("instance", "execution", "stage_index", "subs_drained", "warnings"):
+        "started_at", "launch_mode", "pid", "queue_seq",
+        "registered_to_master", "registered_agent_id", "receipt_required") if key in task}
+    if "deleting" in task:
+        row["deleting"] = True
+    effective = task.get("cli_args_structured", {}).get("effective_settings", {})
+    if "agent_model_enabled" in effective:
+        row["agent_model_enabled"] = effective["agent_model_enabled"]
+    for key in ("instance", "execution", "stop_reason", "pause_operation_id", "stage_index", "agent_model_enabled",
+                "subs_drained", "warnings", "awaiting_finalization"):
         value = snapshot.get(key, task.get(key))
         if value is not None:
             row[key] = value
@@ -225,7 +269,10 @@ def task_summary(task) -> TaskSummary:
         if task.get(key):
             row[key] = str(task[key])[:1000]
     row.update(super_display_name(row))
+    if mode := WORKFLOW_MODES.get(row.get("agent_role")):
+        row["agent_mode"] = mode
     row["status"] = task_status(row)
+    row["progress"] = task_progress(row)
     row["accepted"] = True
     return copy.deepcopy(row)
 
@@ -242,6 +289,9 @@ def runtime_agent_display(host, task, *, final=False):
                 "task_id": agent.cfg.get_value("agent_run.task_id"),
                 "client_id": agent.cfg.get_value("agent_run.client_id"), "status": view["state"]})
     label_sub_agents(children)
+    if final:
+        for child in children:
+            freeze_display(child)
     for stage in stages:
         stage["time_running"] = (not final and not (multi and multi.issue)
                                  and bool(stage.get("time_start") and not stage.get("time_end")))
@@ -251,7 +301,7 @@ def runtime_agent_display(host, task, *, final=False):
             "mission": {"mission_name": task["mission_name"], "current_index": task["task_index"], "stages": stages},
             "statistics": host.controller.status(),
             "backend": agent.cfg.agent.backend.get_value("key_name", "unknown"),
-            "use_skills": agent.cfg.get_value("skill.use_skill", False),
+            "use_skills": skills_enabled(agent.cfg),
             "tools": [{"name": row["name"], "call_count": row["call_count"],
                        "is_hot": False if final else row["is_hot"]}
                       for row in host.controller.tool_list(include_schema=False)],
@@ -270,3 +320,22 @@ def runtime_sub_snapshot(host, sub_id):
              "task_id": host.agent.cfg.get_value("agent_run.task_id")}
     label_sub_agents([child])
     return project_sub_status(child, host.snapshot())
+
+
+def terminal_status(row):
+    """Distinguish execution activity from a live process, cleanup and receipt collection."""
+    process = row.get("process_status")
+    if process in {"stopped", "failed"}:
+        return "stopped"
+    if process != "running":
+        return task_status(row)
+    if row.get("connection_error"):
+        return "unknown"
+    if row.get("instance") in {"closing", "closed", "failed"}:
+        return "stopping"
+    if row.get("awaiting_finalization"):
+        return "awaiting finalization"
+    state = row.get("execution")
+    if state == "waiting_human" or ((row.get("recovery") or {}).get("issue") and state != "paused"):
+        return "waiting for input"
+    return state or "unknown"

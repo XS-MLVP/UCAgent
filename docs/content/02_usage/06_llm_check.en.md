@@ -28,7 +28,7 @@ export PASS_SUGGESTION_API_KEY="<api_key>"
 export PASS_SUGGESTION_API_BASE="https://<provider>/v1"
 ```
 
-Fail and Pass each have their own OpenAI-compatible connection settings and can use a different model or quota from the main model. For environment variables in Master-managed tasks, configure `launch.default_env` as described in the [Web Master Guide](07_web_master.md).
+Fail and Pass each have their own OpenAI-compatible connection settings and can use a different model or quota from the main model. For environment variables in Master-managed tasks, configure `deployment.default_env` as described in the [Web Master Guide](07_web_master.md).
 
 The same configuration can be written into the project YAML:
 
@@ -89,7 +89,7 @@ Each suggestion configuration supports:
 
 Once the feature is enabled, a stage's `need_fail_llm_suggestion` or `need_pass_llm_suggestion` overrides these filters. Use LFail/LPass on the Agent page, or inspect or set the flags with `lmcheck_fset <index> [true/false/None]` and `lmcheck_pset <index> [true/false/None]` in the Console. `None` restores the global filter. Stage flags cannot start an unconfigured review model.
 
-If `loop` keeps running after a rejection, press `Ctrl+C` to pause and wait for the active operation to finish before toggling flags (retry later on `busy`). Address the reviewer's feedback first; if you determine Pass Check does not fit the stage and disable it, the next `Complete` still runs deterministic Checkers and any mandatory human review, without being blocked by the earlier model rejection.
+If `loop` keeps running after a rejection, enter `pause` to request a pause and wait for the active operation to finish before toggling flags (retry later on `busy`). Address the reviewer's feedback first; if you determine Pass Check does not fit the stage and disable it, the next `Complete` still runs deterministic Checkers and any mandatory human review, without being blocked by the earlier model rejection.
 
 For example, to enable Pass Check just for source review of the specification and test implementation in `toffee-ut:ut`, select those stages and configure the model as in section 1:
 

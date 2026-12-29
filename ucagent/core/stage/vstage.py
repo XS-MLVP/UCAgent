@@ -48,11 +48,6 @@ def coordinated_stage_mutation(kind, *, manager=False):
     return decorate
 
 
-def update_dict(d, u):
-    d.update(u)
-    return d
-
-
 def convert_task_form_cfg(data):
     if isinstance(data, Config):
        return data.as_dict()
@@ -89,6 +84,7 @@ class VerifyStage(object):
                  pre_cmds=None,
                  post_cmds=None,
                  checker_registry=None,
+                 group_only=None,
                  ):
         """
         Initialize the VerifyStage.
@@ -107,8 +103,13 @@ class VerifyStage(object):
         self._hum_check_passed = None
         self._hum_check_msg = ""
         self.desc = description
-        self.task_list = convert_task_form_cfg(task)
-        self._checker = checker
+        self.task_list = convert_task_form_cfg(task if isinstance(task, list) else [task])
+        # Consume the same defaults as configuration validation, including unnamed checkers.
+        from ucagent.core.agent.stages import CheckerBinding
+        self._checker = [
+            CheckerBinding.model_validate(item.as_dict() if isinstance(item, Config) else item)
+            for item in checker
+        ]
         self.workspace = workspace
         self.checker_registry = dict(checker_registry or {})
         self.checker = [
@@ -116,8 +117,8 @@ class VerifyStage(object):
                 self.checker_registry[c.clss]
                 if "." not in c.clss and c.clss in self.checker_registry
                 else import_class_from_str(c.clss, checkers)
-            )(**update_dict(c.args.as_dict(), {"cfg": self.cfg})).set_extra(
-                **c.extra_args.as_dict()
+            )(**{**c.args, "cfg": self.cfg}).set_extra(
+                **c.extra_args
             ).set_workspace(workspace).set_stage(self) for c in self._checker
         ]
         if not self.need_human_check:
@@ -142,6 +143,7 @@ class VerifyStage(object):
             self.tool_read_text.append_callback(self.on_file_read)
         self._is_reached = False
         self.substages = substages if substages is not None else []
+        self._group_only = group_only
         for sub in self.substages:
             sub.parent = self
         self.parent = None
@@ -161,6 +163,7 @@ class VerifyStage(object):
         self.last_do_check_info_pass = None
         self._on_complete_callbacks = []
         self.pre_cmds = pre_cmds
+        self.entry_error = None
         self.post_cmds = post_cmds
         # history version control
         self.hist_src_dir = cfg._temp_cfg["OUT"]
@@ -349,7 +352,7 @@ class VerifyStage(object):
 
     def _sync_workspace_back_on_complete(self, _stage):
         """Save stage state before invoking the injected workspace synchronization callback."""
-        if not self._cfg_bool("master_api.sync_workspace.on_stage_complete", True) or self.vmanager is None:
+        if not self._cfg_bool("services.master.sync_workspace.on_stage_complete", True) or self.vmanager is None:
             return
         callback = self.vmanager.workspace_sync_callback
         if callback is None:
@@ -519,13 +522,21 @@ class VerifyStage(object):
         return self.history_query().historical_file(file_path, suppress_diff=suppress)
 
     def _process_cmds(self, cmd_list, prefix=""):
+        """Report the first blocked command in a walkthrough without changing live hook policy."""
         if not cmd_list:
             return
         info(f"[{self.__class__.__name__}.{self.name}] Processing {len(cmd_list)} {prefix} commands...")
-        for cmd in cmd_list:
-            fc.process_bash_cmd(self.workspace,
-                                cmd,
-                                message, self.vmanager.is_break if self.vmanager else None)
+        agent = getattr(self.vmanager, "agent", None)
+        walkthrough = getattr(agent, "config_walkthrough", False)
+        timeout = self.cfg.get_value("agent.cmd_timeout") if walkthrough else None
+        for number, cmd in enumerate(cmd_list, 1):
+            code, _, cancelled = fc.process_bash_cmd(
+                self.workspace, cmd, message, self.vmanager.is_break if self.vmanager else None,
+                idle_timeout=timeout if isinstance(timeout, (int, float)) else None,
+            )
+            if walkthrough and (cancelled or code):
+                reason = "cancelled" if cancelled else f"exited with status {code}"
+                return f"{prefix} command {number} {reason}. Check stage inputs and command output."
 
     def on_init(self):
         """Restore live checker state; execute entry actions only for a newly reached stage."""
@@ -540,7 +551,9 @@ class VerifyStage(object):
                     on_stage_start = getattr(hook, "on_stage_start", None)
                     if callable(on_stage_start):
                         on_stage_start(self.workspace)
-            self._process_cmds(self.pre_cmds, "Pre-Bash")
+            self.entry_error = self._process_cmds(self.pre_cmds, "Pre-Bash")
+            if self.entry_error:
+                return
         self.refresh_reference_files()
         for c in self.checker:
             c.on_init()
@@ -593,7 +606,7 @@ class VerifyStage(object):
         self.time_end = time.time()
         self.is_complete = True
         self.hist_commit(msg="Stage completed.")
-        if self.vmanager:
+        if self.vmanager and self.vmanager.agent.backend is not None:
             self.vmanager.agent.backend.on_stage_complete(self)
         self._run_on_complete_callbacks()
 
@@ -673,6 +686,8 @@ class VerifyStage(object):
     @coordinated_stage_mutation("skip")
     def set_skip(self, is_skip):
         """Apply a coordinated skip flag to this stage and its substages."""
+        if type(is_skip) is not bool:
+            raise ValueError("Stage skip requires a boolean")
         self.skip = is_skip
         for sb in self.substages:
             sb.set_skip(is_skip)
@@ -680,6 +695,8 @@ class VerifyStage(object):
     @coordinated_stage_mutation("flags")
     def set_llm_pass_suggestion(self, value):
         """Set the coordinated pass-suggestion override; None inherits configuration."""
+        if value is not None and type(value) is not bool:
+            raise ValueError("Stage review override requires a boolean or null")
         self.need_pass_llm_suggestion = value
         if value is None:
             return
@@ -689,6 +706,8 @@ class VerifyStage(object):
     @coordinated_stage_mutation("flags")
     def set_llm_fail_suggestion(self, value):
         """Set the coordinated failure-suggestion override; None inherits configuration."""
+        if value is not None and type(value) is not bool:
+            raise ValueError("Stage review override requires a boolean or null")
         self.need_fail_llm_suggestion = value
         if value is None:
             return
@@ -831,6 +850,8 @@ class VerifyStage(object):
         """
         Set whether human check is needed for all HumanChecker in this stage.
         """
+        if type(need) is not bool:
+            raise ValueError("Stage review requires a boolean")
         self.need_human_check = need
         if need:
             return f"set stage '{self.name}' need human check."
@@ -915,7 +936,7 @@ class VerifyStage(object):
     def skill_usage_diagnostic(self):
         """Inspect required Skill evidence without changing the latest Check result."""
         if not (
-            self.cfg.skill.use_skill
+            self.cfg.skill.enabled
             and getattr(self, "force_use_skill", True)
             and self.skill_list
         ):
@@ -1004,7 +1025,7 @@ class VerifyStage(object):
                     "and no script or artifact mutation is needed. Call `Check` after "
                     "list/read and any applicable work. Then "
                 )
-                if incomplete_skills
+                if any(not state["list"] or not state["read"] for state in incomplete_skills.values())
                 else ""
             )
             + "call `SetSkillUsage` with one current-stage object. For applied methods: "
@@ -1208,7 +1229,11 @@ class VerifyStage(object):
         return ret
 
     def is_group(self):
-        return self.check_size == 0 and len(self.output_files) == 0 and len(self.reference_file_patterns) == 0 and len(self.substages) > 0
+        from ucagent.core.agent.stages import is_group
+        if self._group_only is not None:
+            return self._group_only
+        return is_group(self.substages, self.checker, self.output_files, self.reference_file_patterns,
+                        self.pre_cmds, self.post_cmds)
 
     def get_substage_count(self):
         ret = 0 if self.is_group() else 1
@@ -1233,6 +1258,7 @@ class VerifyStage(object):
                 "name": self.name,
                 "task": self.task_info(),
                 "section_index": self.prefix,
+                "approved": self.get_approved(),
                 "checker": [str(c) for c in self.checker],
                 "reached": self.is_reached(),
                 "is_completed": self.is_completed(),
@@ -1245,6 +1271,17 @@ class VerifyStage(object):
                 "need_fail_llm_suggestion": self.need_fail_llm_suggestion,
                 "need_pass_llm_suggestion": self.need_pass_llm_suggestion,
         })
+
+    def restore_acceptance(self, saved):
+        """Restore a completed stage only after its controls and Skill evidence have been loaded."""
+        if (saved.get("reached") is not True or saved.get("check_pass") is not True
+                or saved.get("approved") is not True or self.meta_get_journal() is None
+                or self.is_hmcheck_needed() and self.get_hmcheck_state()[0] is not True
+                or self.skill_usage_diagnostic() is not None):
+            raise ValueError(f"Stage {self.name!r} lacks completion evidence. Reopen the stage and run Complete.")
+        self.check_pass = True
+        self.set_approved(True)
+        self.is_complete = True
 
     def restore_control_state(self, saved):
         """Restore persisted review and flag values before runtime ownership is bound."""
@@ -1308,7 +1345,7 @@ class VerifyStage(object):
             "reference_files":  {k: ("Readed" if v else "Not Read") for k, v in self.reference_files.items()},
             "output_files":     self.output_files,
         })
-        if self.cfg.skill.use_skill and self.skill_list:
+        if self.cfg.skill.enabled and self.skill_list:
             reasons = self.get_skill_usage_reasons()
             data["skill_list"] = {
                 skill_name: [
@@ -1336,7 +1373,7 @@ class VerifyStage(object):
         return data
     
     def _init_skill_list(self, skill_list):
-        if not self.cfg.skill.use_skill:
+        if not self.cfg.skill.enabled:
             return {}
 
         if skill_list is None:
@@ -1367,11 +1404,12 @@ class VerifyStage(object):
         """Return deduplicated stage-specific and optional general Skill hooks."""
 
         skill_cfg = getattr(getattr(self, "cfg", None), "skill", None)
-        if not bool(getattr(skill_cfg, "use_skill", False)):
+        if not bool(getattr(skill_cfg, "enabled", False)):
             return []
 
         names = list(getattr(self, "skill_list", {}))
-        general_skill_list = getattr(skill_cfg, "general_skill_list", []) or []
+        general_skill_list = (skill_cfg.get_value("general_skill_list", []) if isinstance(skill_cfg, Config)
+                              else getattr(skill_cfg, "general_skill_list", []))
         if not isinstance(general_skill_list, list):
             warning("skill.general_skill_list must be a list; skipping general Skill hooks.")
             return names
@@ -1392,7 +1430,9 @@ def parse_vstage(
 
     if cfg is None:
         return []
-    assert isinstance(cfg, list), "cfg.stage must be a list of VerifyStage configurations."
+    from ucagent.core.agent.stages import is_group, stage_declarations
+    if not prefix:
+        stage_declarations(cfg)
     ret = []
     for i, stage in enumerate(cfg):
         assert hasattr(stage, 'name'), "Each stage configuration must have a 'name' attribute."
@@ -1452,6 +1492,9 @@ def parse_vstage(
             pre_cmds=stage.get_value('pre_cmds', None),
             post_cmds=stage.get_value('post_cmds', None),
             checker_registry=checker_registry,
+            # Ignoring every child must not promote its container to a leaf.
+            group_only=is_group(stage.get_value("stage", []), checker, output_files, reference_files,
+                                stage.get_value("pre_cmds"), stage.get_value("post_cmds")),
         ))
     return ret
 
@@ -1463,6 +1506,7 @@ def get_root_stage(cfg, workspace, tool_read_text, checker_registry=None):
         cfg=cfg,
         workspace=workspace,
         name="root",
+        group_only=True,
         description=cfg.mission.name,
         task=[],
         checker=[],

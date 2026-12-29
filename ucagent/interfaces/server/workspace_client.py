@@ -21,7 +21,7 @@ class WorkspaceClient:
             raise ValueError("No active controller or execution history for this workspace")
         self.client_id = client_id or owner["client_id"]
         self.session_id = uuid4().hex
-        self.task_id = workspace_task_id(self.workspace) if owner["role"] == "single" else workspace_key(self.workspace)
+        self.task_id = owner.get("task_id") or (workspace_task_id(self.workspace) if owner["role"] == "single" else workspace_key(self.workspace))
         self.transport = None
         if self.client_id == owner["client_id"] and "port" in owner:
             self.transport = ApiClient(f"http://127.0.0.1:{owner['port']}", owner["password"])
@@ -47,11 +47,12 @@ class WorkspaceClient:
 
     def submit_input(self, text):
         """Queue one Global message."""
-        return self.request("session/action", body={"action": "message", "message": text})
+        return self.request("session/action", body={"action": "message", "message": text, "session_id": self.session_id})
 
     def cancel_turn(self, operation_id):
         """Interrupt only the observed conversation turn."""
-        return self.request("session/action", body={"action": "interrupt", "operation_id": operation_id})
+        return self.request("session/action", body={"action": "interrupt", "operation_id": operation_id,
+                                                     "session_id": self.session_id})
 
     def control(self, action, task_id, client_id, **fields):
         """Send one explicit action scoped to the selected execution."""
@@ -65,6 +66,16 @@ class WorkspaceClient:
         if not self.transport:
             return archived_actor(self.workspace, self.client_id, task_id)
         return self.request("session/actor", task_id=task_id, live=False)
+
+    def archived_super(self, task_id, client_id):
+        """Fetch only the selected historical parent via the scoped Global route."""
+        if not self.transport:
+            row = self.initial_snapshot(task_id)
+        else:
+            row = self.request("session/actor", task_id=task_id, client_id=client_id, live=False)
+        if row["client_id"] != client_id or not row["readonly"]:
+            raise ValueError("Saved Super is unavailable for this execution")
+        return row
 
     def super_snapshot(self, task_id, *, previous, after, before, cache):
         """Retain only the current page's history cursors in this client."""
@@ -100,7 +111,7 @@ class WorkspaceClient:
             raise ValueError("Single execution changed. Reattach before sending commands.")
         return True
 
-    def send(self, row, text, *, command, session_id):
+    def send(self, row, text, *, command, session_id, foreground=True):
         """Keep page commands separate from guidance delivered through the Super."""
         if row.get("sub_id"):
             return self.control("guide", row["task_id"], row["client_id"], sub_id=row["sub_id"],
@@ -108,8 +119,8 @@ class WorkspaceClient:
         single = row["agent_role"] == "single"
         line = text if command else ("chat " if single else "workflow_message ") + shlex.quote(text)
         if self._direct_single(row):
-            return self.request("cmd", body={"cmd": line, "session_id": session_id})
-        return self.control("command", row["task_id"], row["client_id"], command=line, session_id=session_id)
+            return self.request("cmd", body={"cmd": line, "session_id": session_id, "foreground": foreground})
+        return self.control("command", row["task_id"], row["client_id"], command=line, session_id=session_id, foreground=foreground)
 
     def recover(self, row, request):
         """Preserve the issue and revision observed by the attached user."""
@@ -118,6 +129,12 @@ class WorkspaceClient:
         if self._direct_single(row):
             return self.request("runtime/recover", body=payload)
         return self.control("recover", row["task_id"], row["client_id"], recovery=payload)
+
+    def cancel_foreground(self, row, session_id):
+        """Forward the page identity unchanged through either attachment transport."""
+        if self._direct_single(row):
+            return self.request("operations/foreground/cancel-session", session_id=session_id, body={})
+        return self.control("cancel_foreground", row["task_id"], row["client_id"], session_id=session_id)
 
     def pause(self, row):
         """Target the observed single or managed execution."""

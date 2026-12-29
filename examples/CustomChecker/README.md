@@ -8,9 +8,9 @@ UCAgent 内置了常用的 Checker，但在真实项目中往往需要额外的�
 - [`my_checker.py`](my_checker.py)：示例 Checker 实现，定义了 `MyChecker` 类。
 - [`joke.yaml`](joke.yaml)：任务配置，用 `my_checker.MyChecker` 注册 Checker。
 - [`Makefile`](Makefile)：启动示例的入口。
-- `joke.md`：运行时在 workspace 根目录编写的待检查文本。
+- `joke.md`：运行时在编号任务根目录编写的待检查文本。
 
-`--append-py-path`（简写 `-app`）将指定目录或 Python 文件所在的目录加入模块搜索路径，使任务配置能导入自定义实现。
+`--append-py-path`将指定目录或 Python 文件所在的目录加入模块搜索路径，使任务配置能导入自定义实现。在本目录运行 `ucagent config test joke.yaml --append-py-path .` 可先演练检查器。临时任务没有 `joke.md`，预期输出 `JOKE_UNREADABLE` 并退出 1。
 
 
 ### Checker 要求
@@ -27,11 +27,18 @@ UCAgent 内置了常用的 Checker，但在真实项目中往往需要额外的�
 
     ```bash
     workspace=$(mktemp -d)
-    ucagent "$workspace" fish --config ./joke.yaml --append-py-path "$PWD" \
-      --backend blank --no-embed-tools --tui --mcp-server --mcp-server-port -1
+    ucagent run . --root "$workspace" --dut fish --config ./joke.yaml --append-py-path "$PWD" \
+      --no-loop --override runtime_options.agent_model_enabled=False --embed-tools off --ui tui --mcp full --mcp-port -1
     ```
 
 2. 在控制台执行 `tool_invoke Check`，应看到 `JOKE_UNREADABLE`。用 `mcp_server_status` 查询地址，等 `state` 为 `ready` 后，把 `endpoint.url` 加 `/mcp` 交给[外部客户端](../../docs/content/01_start/03_mcp_mode.md)。
-3. 让客户端按 `CurrentTips` 的要求用 `EditTextFile` 创建工作区根的 `joke.md`。再次调用 `Check`：缺少 Jimmy 时返回 `JOKE_CHARACTER_MISSING`，长度不符时返回 `JOKE_LENGTH`。修正后用 `SetCurrentStageJournal` 记录工作，再调用 `Complete`。
+3. 让客户端按 `CurrentTips` 的要求用 `EditTextFile` 创建编号任务根目录下的 `joke.md`。再次调用 `Check`：缺少 Jimmy 时返回 `JOKE_CHARACTER_MISSING`，长度不符时返回 `JOKE_LENGTH`。修正后用 `SetCurrentStageJournal` 记录工作，再调用 `Complete`。
 
-`make mcp_joke` 会先执行 `make init`，重建本目录的 `output/`，包括清除隐藏的运行状态。`make clean` 会删除整个 `output/`。工作区被占用时，两者都会停止。需要保留已有结果时，使用上面的临时工作区。
+`make mcp_joke` 以 `output/` 为管理根，加载 `joke.yaml`。每次启动都会创建新任务，原文件和状态保留在原任务目录。要继续已停止的任务，在本目录执行以下命令，将路径换成启动时显示的实际目录。
+
+```bash
+ucagent resume --path 'output/task-1@fish@ucagent@yaml' --append-py-path "$PWD" \
+  --no-loop --override runtime_options.agent_model_enabled=False --embed-tools off --ui tui --mcp full --mcp-port -1
+```
+
+`make clean` 会删除整个 `output/`，请先停止实例并备份需要保留的结果。

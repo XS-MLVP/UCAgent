@@ -18,14 +18,14 @@ To turn your own requirements and sample inputs into a new workflow, check out [
 Verify the application in the Python environment you plan to run (using ToffeeUT as an example):
 
 ```bash
-ucagent --list-apps
-ucagent --validate-plugin toffee-ut
+ucagent apps
+ucagent plugin validate toffee-ut
 ```
 
 The first command lists installed application IDs. Replace `toffee-ut` in the second command with your target ID to inspect its `default_workflow` and available `workflows`. ToffeeUT ships with the framework wheel; the other applications require the source tree or a separate install. Before launching, verify model access and prepare the external tools listed in your application guide.
 
 ## Select a workflow for one task
 
-When launching directly, `ucagent toffee-ut <workspace> <DUT>` picks the application's default workflow, while `ucagent <workspace> <DUT> --application toffee-ut:ut` selects it explicitly. Replace the angle-bracket placeholders with your path and DUT name; `{WORKSPACE}`, `{DUT}`, and `{OUT}` inside configuration files expand automatically at runtime.
+When launching directly, `ucagent run <SOURCE> --app toffee-ut` picks the application's default workflow, while `ucagent run <SOURCE> --app toffee-ut:ut` selects it explicitly. Replace the angle-bracket placeholders with your path and DUT name; `{WORKSPACE}`, `{DUT}`, and `{OUT}` inside configuration files expand automatically at runtime.
 
 Passing an explicit workflow overrides the default. To feed outputs from one workflow into another, check the downstream workflow's expected inputs and follow [workflow handoff](../02_usage/12_workflow_handoff.md). To pick up where an interrupted run left off, [resume the original task](../02_usage/00_lifecycle.md).

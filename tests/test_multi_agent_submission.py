@@ -133,7 +133,7 @@ def test_check_keeps_sub_alive_for_skill_evidence_and_journal(tmp_path, use_skil
         skill.parent.mkdir(parents=True)
         skill.write_text("---\nname: probe\ndescription: Verify evidence.\n---\nRead the assigned input.\n")
     agent = make_agent(tmp_path, stages=[stage("evidence", skill_list=["probe"], output_files=["out/result.md"])],
-                       config_overrides={"skill.use_skill": use_skill})
+                       config_overrides={"skill.enabled": use_skill})
 
     def run(sub):
         """Register only real list/read/check evidence and retain the same sub session."""

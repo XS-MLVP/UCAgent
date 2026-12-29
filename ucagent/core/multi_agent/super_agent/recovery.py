@@ -509,7 +509,7 @@ class RecoveryControl:
                     if request.message.strip():
                         self.queue_instruction(request.message)
                     resumed_key = self._queue_missing_submission(target) if target and not changed else None
-                    self.emit("workflow_resumed", issue_id=issue["id"], grant=additions)
+                    self.emit("workflow_resumed", issue_id=issue["id"], action=request.action, grant=additions)
                     if start:
                         return self.start_workflow(_admitted=True)
                 except Exception:

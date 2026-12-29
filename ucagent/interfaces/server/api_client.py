@@ -1,7 +1,10 @@
 """Shared transport for authenticated controller and Master queries."""
+import time
+
 import requests
 
 from ucagent.runtime.task_contracts import TaskUnavailable
+from ucagent.util.timing import slow
 
 
 class RequestError(ValueError):
@@ -22,11 +25,15 @@ class ApiClient:
 
     def request(self, method, path, *, body=None, params=None):
         """Return decoded API data, preserving transport and business failures."""
+        start = time.monotonic()
         try:
             response = requests.request(method, self.url + path, json=body, params=params,
                                         auth=("", self.password), timeout=self.timeout, allow_redirects=False)
-        except (requests.ConnectionError, requests.Timeout) as error:
-            raise TaskUnavailable(f"{method} {path} is unavailable: {error}") from error
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as error:
+            slow("API transport failure", time.monotonic() - start, threshold=0, method=method,
+                 reason=type(error).__name__, timeout=self.timeout)
+            raise TaskUnavailable(f"{method} {path} is unavailable: {type(error).__name__}") from error
+        slow("API request", time.monotonic() - start, threshold=.5, severe=5, method=method, status=response.status_code)
         if response.status_code in {502, 503, 504}:
             raise TaskUnavailable(f"{method} {path}: HTTP {response.status_code}")
         if not 200 <= response.status_code < 300:

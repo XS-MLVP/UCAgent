@@ -243,8 +243,8 @@ def test_declared_manager_tool_must_be_unique_in_task(tmp_path, name_to_register
     plugin = Plugin('probe', '1.0', 'Manager probe', tmp_path, manager_tools=(ConflictingTool,))
     declared = [name_to_register] * (2 if name_to_register == 'ImportProbe' else 1)
     with pytest.raises(ValueError, match=f'Manager tool names conflict.*{name_to_register}'):
-        VerifyAgent(workspace=str(tmp_path), dut_name='empty', output='output', config_file='master.yaml',
-                    cfg_override=[{'common.agent.backend.key_name': 'blank'}, {'manager_tools': declared}],
+        VerifyAgent(workspace=str(tmp_path), dut_name='empty', output='output', config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
+                    cfg_override=[{'common.agent.backend.key_name': 'langchain'}, {'manager_tools': declared}],
                     no_embed_tools=True, no_history=True, plugins=[LoadedPlugin(plugin, 'probe', 'test')])
 
 
@@ -270,9 +270,9 @@ def test_local_plugin_import_root_is_available_to_test_subprocesses(
         workspace=str(workspace),
         dut_name="empty",
         output="output",
-        config_file="master.yaml",
+        config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
         cfg_override=[
-            {"common.agent.backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "langchain"},
             {"guide_doc.enable": False},
             {"common.agent.langfuse.enable": False},
             {"manager_tools": ["ImportProbe"]},
@@ -313,7 +313,7 @@ def test_plugin_import_root_is_available_to_stage_checker_pytest(
 
     cfg = Config(
         {
-            "skill": {"use_skill": False},
+            "skill": {"enabled": False},
             "hist_ignore_pattern": [],
             "stage": [
                 {
@@ -698,7 +698,7 @@ def test_plugin_checker_short_name_is_resolved_without_global_injection(
     registry = create_plugin_checker_registry([loaded])
     cfg = Config(
         {
-            "skill": {"use_skill": False},
+            "skill": {"enabled": False},
             "hist_ignore_pattern": [],
             "stage": [
                 {
@@ -1232,7 +1232,7 @@ def test_cli_discovers_plugin_id_from_configured_collection(
     _write_local_plugin(broken, plugin_name="broken-extension", package_name="broken_extension")
     (broken / "src/broken_extension/provider.py").unlink()
 
-    run(["--config", str(config), "--list-plugins"])
+    run(["plugins", "--config", str(config)])
     listed = capsys.readouterr()
     extensions = {name: (kind, description) for name, kind, description in (
         line.split("\t") for line in listed.out.splitlines()
@@ -1242,28 +1242,24 @@ def test_cli_discovers_plugin_id_from_configured_collection(
     assert "Provider imported" in listed.err
     assert "Cannot inspect 'broken-extension'" in listed.err
 
-    run(["--config", str(config), "--list-apps"])
+    run(["apps", "--config", str(config)])
     applications = capsys.readouterr().out.splitlines()
     assert "sample-app\tapplication\tTemporary plugin." in applications
     assert all(line.split("\t")[1] == "application" for line in applications)
 
     from ucagent.interfaces.cli.arguments import get_args
 
-    args = get_args(["sample-app:analyze", str(tmp_path), "DUT", "--config", str(config)])
+    args = get_args(["run", "--app", "sample-app:analyze", "--root", str(tmp_path), "DUT", "--config", str(config)])
     assert args.applications == ["sample-app:analyze"]
-    args = get_args(["sample-app", str(tmp_path), "DUT", "--config", str(config)])
+    args = get_args(["run", "--app", "sample-app", "--root", str(tmp_path), "DUT", "--config", str(config)])
     assert args.applications == ["sample-app"]
-    args = get_args(["sample-plugin", "DUT", "--config", str(config)])
+    args = get_args(["run", "--root", "sample-plugin", "DUT", "--config", str(config)])
     assert args.applications is None and args.workspace == "sample-plugin"
 
     with mock.patch(
         "sys.argv",
         [
-            "ucagent",
-            "--config",
-            str(config),
-            "--validate-plugin",
-            "sample-plugin",
+            "ucagent", "plugin", "validate", "sample-plugin", "--config", str(config),
         ],
     ):
         run()
@@ -1308,21 +1304,21 @@ def test_extension_help_runs_only_on_request(launch_extensions, capsys):
     set_hooks("sample_app", cli_help=app_help, before_launch=startup)
     set_hooks("sample_plugin", cli_help=plugin_help, before_launch=startup)
 
-    run(["--config", str(config), "--list-plugins"])
+    run(["plugins", "--config", str(config)])
     app_help.assert_not_called()
     plugin_help.assert_not_called()
     capsys.readouterr()
 
     with pytest.raises(SystemExit) as exc:
-        run(["sample-app", "--config", str(config), "--help"])
+        run(["run", "--app", "sample-app", "--config", str(config), "--help"])
     assert exc.value.code == 0
     output = capsys.readouterr().out
-    assert "usage: ucagent sample-app" in output
+    assert "usage: ucagent run" in output
     assert "Application help with a literal 100% value." in output
     app_help.assert_called_once_with()
     plugin_help.assert_not_called()
 
-    assert run(["--config", str(config), "--plugin-help", "sample-plugin"]) is True
+    assert run(["plugin", "show", "sample-plugin", "--config", str(config)]) is True
     assert "sample-plugin (plugin)\nTemporary plugin.\n\nPlugin-specific help." in capsys.readouterr().out
     plugin_help.assert_called_once_with()
     startup.assert_not_called()
@@ -1330,7 +1326,7 @@ def test_extension_help_runs_only_on_request(launch_extensions, capsys):
 
 @pytest.mark.parametrize("exit_code", [None, 0, 7])
 def test_launch_hook_receives_resolved_config_and_controls_startup(
-    launch_extensions, tmp_path, monkeypatch, exit_code,
+    launch_extensions, tmp_path, monkeypatch, exit_code, local_worker,
 ):
     """Check merged values, activation order, and the CLI's exit contract."""
     from ucagent.launcher.entry import main
@@ -1371,8 +1367,8 @@ def test_launch_hook_receives_resolved_config_and_controls_startup(
     set_hooks("sample_plugin", before_launch=inspect)
     set_hooks("sample_app", before_launch=start, cli_help=help_hook)
     argv = [
-        "sample-app", str(workspace), "Adder", "--config", str(config), "--plugin", "sample-plugin",
-        "--backend", "blank", "--output", "reports", "--override", "probe.mode=override",
+        "run", "--app", "sample-app", str(workspace / "Adder"), "--root", str(workspace), "--dut", "Adder", "--config", str(config), "--plugin", "sample-plugin",
+        "--backend", "langchain", "--output", "reports", "--override", "probe.mode=override",
     ]
     with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
         if exit_code is None:
@@ -1390,7 +1386,7 @@ def test_launch_hook_receives_resolved_config_and_controls_startup(
 
 
 @pytest.mark.parametrize("outcome, managed", [(0, False), (True, False), (RuntimeError("hook exception"), False), (0, True)])
-def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, outcome, managed):
+def test_launch_hook_releases_task_lease(launch_extensions, tmp_path, outcome, managed):
     """A stopped or failed launch releases its workspace and skips later hooks."""
     from ucagent.launcher.launch import run_application
     from ucagent.launcher.plan import LaunchRequest
@@ -1399,7 +1395,7 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
     workspaces = []
 
     def hook(context):
-        """Confirm the temporary workspace exists before stopping startup."""
+        """Confirm the task workspace exists before stopping startup."""
         assert (context.workspace / ".ucagent/workspace.json").is_file()
         workspaces.append(context.workspace)
         if isinstance(outcome, Exception):
@@ -1409,7 +1405,7 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
     application_hook = mock.Mock()
     set_hooks("sample_plugin", before_launch=hook)
     set_hooks("sample_app", before_launch=application_hook)
-    overrides = {"common.agent.backend.key_name": "blank"}
+    overrides = {"common.agent.backend.key_name": "langchain"}
     if managed:
         overrides.update({"runtime_options.agent_mode": "multi", "agent_run.agent_role": "super",
                           "multi.sub.agent.backend.key_name": "langchain", "agent_run.task_id": "verify", "agent_run.result_path": str(tmp_path / "result.json")})
@@ -1423,18 +1419,28 @@ def test_launch_hook_releases_temporary_workspace(launch_extensions, tmp_path, o
         with pytest.raises(ValueError, match="Internal Super requires its allocated task directory"):
             run_application(request)
         assert not (tmp_path / "result.json").exists()
-    elif outcome is True:
-        with pytest.raises(PluginError, match="must return None or an exit code"):
-            run_application(request)
-    elif isinstance(outcome, Exception):
-        with pytest.raises(PluginError, match="sample-plugin.*before_launch hook failed") as exc:
-            run_application(request)
-        assert exc.value.__cause__ is outcome
+        assert not workspaces
     else:
-        assert run_application(request) == outcome
-    assert len(workspaces) == (0 if managed else 1)
-    if workspaces:
-        assert not workspaces[0].exists()
+        from dataclasses import replace
+        from master_workspace_fixture import allocated_launch
+        from ucagent.util.persistence import DirectoryLease
+        from contextlib import closing
+        source = tmp_path / "Adder"
+        source.mkdir()
+        request = allocated_launch(replace(request, task_options={**request.task_options, "workspace": str(tmp_path / "root")},
+                                           source=str(source), temporary_prefix=None))
+        if outcome is True:
+            with pytest.raises(PluginError, match="must return None or an exit code"):
+                run_application(request)
+        elif isinstance(outcome, Exception):
+            with pytest.raises(PluginError, match="sample-plugin.*before_launch hook failed") as exc:
+                run_application(request)
+            assert exc.value.__cause__ is outcome
+        else:
+            assert run_application(request) == outcome
+        assert workspaces == [Path(request.task_options["workspace"])]
+        with closing(DirectoryLease(workspaces[0] / ".ucagent/controller.lock")):
+            assert (workspaces[0] / ".ucagent/workspace.json").is_file()
     application_hook.assert_not_called()
 
 
@@ -1445,7 +1451,7 @@ def test_config_emulation_skips_launch_hook(launch_extensions):
     set_hooks("sample_app", before_launch=startup)
     with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
         with pytest.raises(RuntimeError, match="Agent reached"):
-            run(["--config", str(config), "--application", "sample-app:analyze", "--emulate-config", "--backend", "blank"])
+            run(["config", "test", str(config), "--override", 'applications=["sample-app:analyze"]', "--override", "single.agent.backend.key_name=langchain"])
     assert [item.plugin.name for item in factory.call_args.kwargs["plugins"]] == ["dvspec", "sample-app"]
     startup.assert_not_called()
 
@@ -1465,10 +1471,10 @@ def test_plugin_rejects_invalid_default_workflow(tmp_path, default):
 
 @pytest.mark.parametrize("declared, selector, expected", [
     ("review", [], "review"),
-    ("review", ["--application", "sample-app:analyze"], "analyze"),
+    ("review", ["--app", "sample-app:analyze"], "analyze"),
     (None, [], "sample-app"),
 ])
-def test_application_default_workflow_in_launch_and_preparation(tmp_path, monkeypatch, declared, selector, expected):
+def test_application_default_workflow_in_launch_and_preparation(tmp_path, monkeypatch, declared, selector, expected, local_worker):
     """Use the same workflow for CLI startup and workspace preparation."""
     project = tmp_path / "application"
     config = _write_local_app(project)
@@ -1502,13 +1508,16 @@ def test_application_default_workflow_in_launch_and_preparation(tmp_path, monkey
     original_load = load_plugin
     monkeypatch.setattr("ucagent.core.plugins.load_plugin", lambda name, **kw: original_load(str(project) if name == "sample-app" else name, **kw))
     chosen = "sample-app" + (":" + selector[1].split(":")[-1] if selector else "")
-    run(["prepare-workspace", "--application", chosen, "--source", str(source),
-         "--workspace", str(workspace), "--dut", "Adder"])
+    from ucagent.runtime.task_workspaces import prepare_new_task
+    from ucagent.core.plugins import resolve_application_selection
+    _, (_, selected) = resolve_application_selection([chosen])
+    workspace = prepare_new_task(workspace_root=workspace, source=source, workflow=selected, dut="Adder",
+                                 workflow_ref=f"sample-app:{selected.name}")
     assert (workspace / "workflow.txt").read_text() == expected
     (workspace / "Adder").mkdir()
     with mock.patch("ucagent.core.agent.execution.VerifyAgent", side_effect=RuntimeError("Agent reached")) as factory:
         with pytest.raises(RuntimeError, match="Agent reached"):
-            run([chosen, str(workspace), "Adder", "--backend", "blank"])
+            run(["resume", "--path", str(workspace), "--app", chosen, "--dut", "Adder", "--backend", "langchain"])
     assert factory.call_args.kwargs["applications"] == [f"sample-app:{expected}"]
 
 
@@ -1532,7 +1541,7 @@ def test_plugin_discovery_uses_only_search_path_overrides() -> None:
 def test_workflow_ref_keeps_declared_skills_optional_when_disabled(
     tmp_path: Path,
 ) -> None:
-    """A plugin workflow must start with ``--no-use-skill`` and retain its non-Skill path."""
+    """A plugin workflow must start with ``--no-skills`` and retain its non-Skill path."""
 
     project = tmp_path / "WorkflowPlugin"
     _write_local_plugin(project)
@@ -1574,14 +1583,12 @@ def test_workflow_ref_keeps_declared_skills_optional_when_disabled(
     with mock.patch(
         "sys.argv",
         [
-            "ucagent",
-            str(workspace),
-            "dut",
+            "ucagent", "run", str(workspace), "--root", str(tmp_path / "tasks"), "--dut", "dut",
             "--override",
             "plugin.search_paths=" + json.dumps([str(project)]),
-            "--application",
+            "--app",
             "sample-plugin:analyze",
-            "--no-use-skill",
+            "--no-skills",
             "--override",
             "workflow_only.value=selected",
         ],
@@ -1595,7 +1602,7 @@ def test_workflow_ref_keeps_declared_skills_optional_when_disabled(
     assert kwargs["cfg_override"] == [
         {"plugin.search_paths": [str(project)]},
         {"workflow_only.value": "selected"},
-        {"skill.use_skill": False},
+        {"skill.enabled": False},
     ]
     assert kwargs["plugin_skill_paths"] == [
         ("sample-plugin", str(plugin_root / "skills"))
@@ -1637,18 +1644,17 @@ def test_cli_activates_plugin_level_docs_and_skills_without_a_workflow(
     )
     workspace = tmp_path / "workspace"
     workspace.mkdir()
+    config = tmp_path / "task.yaml"
+    config.write_text("applications: []\nstage: []\n")
 
     with mock.patch(
         "sys.argv",
         [
-            "ucagent",
-            str(workspace),
-            "dut",
-            "--plugin",
-            str(project),
+            "ucagent", "run", str(workspace), "--root", str(tmp_path / "tasks"), "--dut", "dut",
+            "--plugin", str(project), "--config", str(config),
             "--override",
             "applications=[]",
-            "--no-use-skill",
+            "--no-skills",
         ],
     ), mock.patch("ucagent.core.agent.execution.VerifyAgent") as verify_agent:
         run()
@@ -1658,7 +1664,7 @@ def test_cli_activates_plugin_level_docs_and_skills_without_a_workflow(
     # explicit plugin's contributions are asserted by membership.
     assert str(docs) in kwargs["plugin_guide_doc_paths"]
     assert ("sample-plugin", str(skills)) in kwargs["plugin_skill_paths"]
-    assert kwargs["cfg_override"] == [{"applications": []}, {"skill.use_skill": False}]
+    assert kwargs["cfg_override"] == [{"applications": []}, {"skill.enabled": False}]
 
 
 def test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills(
@@ -1702,11 +1708,11 @@ def test_verify_agent_direct_plugin_activation_copies_docs_and_optional_skills(
             workspace=str(workspace),
             dut_name="empty",
             output="output",
-            config_file="master.yaml",
+            config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
             cfg_override=[
-                {"common.agent.backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "langchain"},
                 {"guide_doc.enable": True},
-                {"skill.use_skill": use_skill},
+                {"skill.enabled": use_skill},
                 {"common.agent.langfuse.enable": False},
                 {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
                 {"vmanager.llm_suggestion.check_pass_refinement.enable": False},
@@ -1788,11 +1794,11 @@ def test_verify_agent_refreshes_plugin_docs_after_interrupted_run(
             workspace=str(workspace),
             dut_name="empty",
             output="output",
-            config_file="master.yaml",
+            config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
             cfg_override=[
-                {"common.agent.backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "langchain"},
                 {"guide_doc.enable": True},
-                {"skill.use_skill": False},
+                {"skill.enabled": False},
                 {"common.agent.langfuse.enable": False},
                 {"vmanager.llm_suggestion.check_fail_refinement.enable": False},
                 {"vmanager.llm_suggestion.check_pass_refinement.enable": False},
@@ -1855,10 +1861,10 @@ def test_verify_agent_rejects_plugin_doc_conflicting_with_base_runtime_doc(
             workspace=str(workspace),
             dut_name="empty",
             output="output",
-            config_file="master.yaml",
+            config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
             guide_doc_path=[str(core_docs)],
             cfg_override=[
-                {"common.agent.backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "langchain"},
                 {"guide_doc.enable": True},
             ],
             no_embed_tools=True,
@@ -1909,10 +1915,10 @@ def test_verify_agent_composes_core_and_plugin_guide_docs_by_policy(
         workspace=str(workspace),
         dut_name="empty",
         output="output",
-        config_file="master.yaml",
+        config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
         guide_doc_path=[str(core_docs)],
         cfg_override=[
-            {"common.agent.backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "langchain"},
             {"guide_doc.enable": True},
             {
                 "guide_doc.core_copy_policy.override": [
@@ -1979,10 +1985,10 @@ def test_verify_agent_filters_plugin_guide_docs_after_template_resolution(
         workspace=str(workspace),
         dut_name="empty",
         output="output",
-        config_file="master.yaml",
+        config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
         guide_doc_path=[str(core_docs)],
         cfg_override=[
-            {"common.agent.backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "langchain"},
             {"guide_doc.enable": True},
             {
                 "guide_doc.plugin_copy_policy": {
@@ -2036,9 +2042,9 @@ def test_verify_agent_rejects_plugin_doc_symlink_parent(
             workspace=str(workspace),
             dut_name="empty",
             output="output",
-            config_file="master.yaml",
+            config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
             cfg_override=[
-                {"common.agent.backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "langchain"},
                 {"guide_doc.enable": True},
                 {"common.agent.langfuse.enable": False},
             ],
@@ -2076,8 +2082,8 @@ def test_verify_agent_rejects_doc_contribution_when_runtime_docs_are_disabled(
             workspace=str(workspace),
             dut_name="empty",
             output="output",
-            config_file="master.yaml",
-            cfg_override=[{"common.agent.backend.key_name": "blank"}],
+            config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
+            cfg_override=[{"common.agent.backend.key_name": "langchain"}],
             no_embed_tools=True,
             no_history=True,
             plugins=[LoadedPlugin(plugin, "doc-plugin", "test")],
@@ -2101,9 +2107,9 @@ def test_verify_agent_allows_protected_template_file_inside_render_target(
         workspace=str(workspace),
         dut_name="dut",
         output="out",
-        config_file="master.yaml",
+        config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
         cfg_override=[
-            {"common.agent.backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "langchain"},
             {"template": "managed"},
             {"un_write_dirs": ["out/locked.py"]},
         ],
@@ -2142,9 +2148,9 @@ def test_verify_agent_rejects_protected_directory_inside_render_target(
             workspace=str(workspace),
             dut_name="dut",
             output="out",
-            config_file="master.yaml",
+            config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
             cfg_override=[
-                {"common.agent.backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "langchain"},
                 {"template": "blocked"},
                 {"un_write_dirs": ["out/ro_dir"]},
             ],
@@ -2175,9 +2181,9 @@ def test_verify_agent_rejects_template_target_overlapping_read_only_input(
             workspace=str(workspace),
             dut_name="dut",
             output="dut",
-            config_file="master.yaml",
+            config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
             cfg_override=[
-                {"common.agent.backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "langchain"},
                 {"template": "blocked"},
                 {"un_write_dirs": ["dut"]},
             ],
@@ -2207,9 +2213,9 @@ def test_verify_agent_rejects_wildcard_read_only_pattern_overlapping_render_targ
             workspace=str(workspace),
             dut_name="dut",
             output="out",
-            config_file="master.yaml",
+            config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
             cfg_override=[
-                {"common.agent.backend.key_name": "blank"},
+                {"common.agent.backend.key_name": "langchain"},
                 {"template": "blocked"},
                 {"un_write_dirs": ["out/*.py"]},
             ],
@@ -2238,9 +2244,9 @@ def test_verify_agent_accepts_wildcard_read_only_pattern_away_from_render_target
         workspace=str(workspace),
         dut_name="dut",
         output="out",
-        config_file="master.yaml",
+        config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
         cfg_override=[
-            {"common.agent.backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "langchain"},
             {"template": "managed"},
             {"un_write_dirs": ["dut/*.v"]},
         ],
@@ -2280,9 +2286,9 @@ def test_verify_agent_write_dirs_carve_out_protected_tree(tmp_path: Path) -> Non
         workspace=str(workspace),
         dut_name="dut",
         output="out",
-        config_file="master.yaml",
+        config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
         cfg_override=[
-            {"common.agent.backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "langchain"},
             {"template": "managed"},
             {"un_write_dirs": ["dut"]},
             {"write_dirs": ["out", "dut/*.md", "dut/dut.db"]},
@@ -2329,9 +2335,9 @@ def test_verify_agent_renders_resolved_template_override_values(
         workspace=str(workspace),
         dut_name="VectorUnit",
         output="generated",
-        config_file="master.yaml",
+        config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
         cfg_override=[
-            {"common.agent.backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "langchain"},
             {"template": "language"},
             {"template_overwrite.SOURCE_FILE": "{DUT}.scala"},
             {"template_overwrite.SOURCE_LANGUAGE": "chisel"},
@@ -2380,9 +2386,9 @@ def test_verify_agent_renders_dynamic_workflow_template_context(
         workspace=str(workspace),
         dut_name="VectorUnit",
         output="generated",
-        config_file="master.yaml",
+        config_file=str(Path(__file__).parent / "fixtures/runtime/framework.yaml"),
         cfg_override=[
-            {"common.agent.backend.key_name": "blank"},
+            {"common.agent.backend.key_name": "langchain"},
             {"template": "language"},
         ],
         workflow_config_file=str(workflow_config),

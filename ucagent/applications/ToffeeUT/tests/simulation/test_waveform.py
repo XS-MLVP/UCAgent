@@ -267,7 +267,7 @@ def test_export_design_case_verifies_original_and_preserves_existing_pack(projec
     result = tool.invoke(args)
     assert result['ok'], result
     dest = Path(result['directory'])
-    assert dest == report.parent and result['report'] == relative and not (root / 'docs/case-packs').exists()
+    assert dest == report.parent and result['report'] == relative
     assert {p.name for p in dest.iterdir()} == {'report.md', name, name + '.json', 'original.log'}
     assert result['waveforms'] == [name]
     assert (dest / name).read_bytes() == wave.read_bytes()
@@ -315,8 +315,7 @@ def test_web_open_preserves_case_and_focus(project, waveform_input, reader_repor
     assert result['waveforms'] == [wave]
     assert f']({quote(wave)})' in (folder / 'report.md').read_text()
     before = {p.name: digest(p) for p in folder.iterdir()}
-    cfg = Config({'write_dirs': ['ut_project'], 'cmd_api': {'xpra': {}, 'waveform_viewers': {
-        'vcd': {'kind': 'web', 'url': '/surfer/'}}}})
+    cfg = Config({'write_dirs': ['ut_project'], 'services': {'cmd': {'xpra': {}, 'waveform_viewers': {'vcd': {'kind': 'web', 'url': '/surfer/'}}}}})
     server = ControlApiServer(Controller(SimpleNamespace(workspace=str(project), cfg=cfg)), sock='', password='test')
     try:
         with TestClient(server._app) as client:

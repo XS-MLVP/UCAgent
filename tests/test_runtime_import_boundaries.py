@@ -16,7 +16,7 @@ def test_production_has_no_debugger_imports_or_thread_exception_injection():
         except SyntaxError:
             # Unrendered workflow Python templates contain Jinja identifiers.
             assert "{{" in source and "templates" in path.parts, path
-            assert not any(token in source for token in ("import pdb", "import bdb", "verify_pdb", "PyThreadState_SetAsyncExc")), path
+            assert not any(token in source for token in ("import pdb", "import bdb", "PyThreadState_SetAsyncExc")), path
             continue
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -25,12 +25,11 @@ def test_production_has_no_debugger_imports_or_thread_exception_injection():
                 names = [node.module or ""]
             else:
                 names = []
-            if any(name.split(".")[0] in {"pdb", "bdb"} or "verify_pdb" in name for name in names):
+            if any(name.split(".")[0] in {"pdb", "bdb"} for name in names):
                 offenders.append(f"{path}:{node.lineno}")
         if "PyThreadState_SetAsyncExc" in path.read_text():
             offenders.append(str(path))
     assert not offenders
-    assert not (ROOT / "ucagent/verify_pdb.py").exists()
 
 
 def test_runtime_host_has_no_concrete_frontend_imports():

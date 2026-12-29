@@ -141,6 +141,10 @@ return False, {
 
 使用 `BashScriptChecker` 时，若本次检查传入了正数 `timeout`（通常来自 `Check` 或 `Complete` 的工具预算），脚本会优先采用该值，否则回退到构造函数参数。排查失败时需同时检查调用预算和脚本输出——脚本失败有时只返回 `message`、`STDOUT` 和 `STDERR`，未必包含 `error_code`。
 
+脚本必须以状态码 0 退出。命中 `fail_pattern` 即失败。配置了 `pass_pattern` 时至少须命中一条。标准输出和标准错误分别匹配。超时或取消会终止进程组。需要匹配模式时，输出被截断会导致检查失败。
+
+`OrginFileMustExistChecker` 的 `files` 接收工作区相对路径或非空路径列表。每次 `Check` 和 `Complete` 都会在阶段入口命令执行后检查普通文件。跳过阶段不检查输入。缺失文件、目录和指向工作区外的链接都会导致检查失败。
+
 ## 批量 Checker
 
 需要分批处理测试用例、功能点或行映射时，使用 `BatchTask`，不要另写 checkpoint

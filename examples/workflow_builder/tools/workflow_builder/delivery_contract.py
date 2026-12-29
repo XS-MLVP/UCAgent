@@ -9,6 +9,8 @@ from typing import Any
 
 import yaml
 
+from ..runtime_contract import TASK_DIRECTORY
+
 
 PARTIAL_FORBIDDEN_PREFIXES = (
     "tools",
@@ -19,8 +21,8 @@ PARTIAL_FORBIDDEN_PREFIXES = (
     ".workflow/checker_tests",
     ".workflow/checkers",
 )
-FORBIDDEN_TOP_LEVEL = {".git", ".ucagent", "output", "reports", "tmp", "GuideDocs"}
-FORBIDDEN_PARTS = {"__pycache__", ".pytest_cache", "logs", "temp", "runtime"}
+FORBIDDEN_TOP_LEVEL = {".git", ".ucagent", "output", "reports", "tmp"}
+FORBIDDEN_PARTS = {"__pycache__", ".pytest_cache", "logs"}
 FORBIDDEN_SUFFIXES = (".pyc", ".log")
 PRESERVED_LOG_PREFIXES = (
     ".workflow/checker_tests/cases",
@@ -114,6 +116,8 @@ def is_release_runtime_artifact(
 ) -> bool:
     """Return whether a package file violates the shared release-cleanliness policy."""
     rel = Path(relative_path).as_posix()
+    if TASK_DIRECTORY.match(rel):
+        return True
     if rel == ".workflow/local/environment.yaml" or rel.startswith(".workflow/local/"):
         return True
     parts = Path(rel).parts

@@ -32,7 +32,7 @@ python -m pip install -e . -e ./ucagent/applications/RTL2Spec
 For either method, check the application and create a configuration in a separate task directory without starting a model:
 
 ```bash
-ucagent --validate-plugin rtl2spec
+ucagent plugin validate rtl2spec
 rtl2spec --init generic
 ```
 

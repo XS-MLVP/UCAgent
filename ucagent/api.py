@@ -12,7 +12,6 @@ _EXPORTS = {
     'Argument': ('ucagent.runtime.control.commands', 'Argument'),
     'BaseReadWrite': ('ucagent.core.tools.fileops', 'BaseReadWrite'),
     'BatchTask': ('ucagent.core.checkers.base', 'BatchTask'),
-    'BlankBackend': ('ucagent.core.backends.blank', 'BlankBackend'),
     'Checker': ('ucagent.core.checkers.base', 'Checker'),
     'CommandRequirement': ('ucagent.core.plugins', 'CommandRequirement'),
     'CommandSpec': ('ucagent.runtime.control.commands', 'CommandSpec'),
@@ -36,7 +35,9 @@ _EXPORTS = {
     'explain_agent_config': ('ucagent.core.agent.settings', 'explain_agent_config'),
     'prepare_new_task': ('ucagent.runtime.task_workspaces', 'prepare_new_task'),
     'read_workspace_identity': ('ucagent.util.workspace_identity', 'read_workspace_identity'),
+    'stop_task_execution': ('ucagent.launcher.management', 'stop_task_execution'),
     'task_directory': ('ucagent.util.workspace_identity', 'task_directory'),
+    'runtime_progress_path': ('ucagent.util.progress', 'runtime_progress_path'),
     'load_runtime_config': ('ucagent.util.config', 'load_runtime_config'),
     'to_mcp_tool': ('ucagent.core.tools.uctool', 'to_mcp_tool'),
 }

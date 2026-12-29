@@ -8,7 +8,7 @@ from textual.binding import Binding
 from textual.events import Key
 from textual.containers import Horizontal, Vertical
 from textual.reactive import reactive
-from textual.widgets import HelpPanel
+from textual.widgets import Button, HelpPanel
 
 from ucagent.interfaces.terminal.tui.handlers import KeyHandler
 from ucagent.interfaces.terminal.tui.screens.theme_picker import ThemePickerScreen
@@ -24,9 +24,10 @@ from ucagent.interfaces.terminal.tui.widgets.splitter import VerticalSplitter, H
 class VerifyApp(App):
     """Present shared state without owning services, signals or business workers."""
 
+    CSS = "#close-tui { height: 1; border: none; }"
     CSS_PATH = "styles/default.tcss"
-    BINDINGS = [Binding("ctrl+c", "interrupt", "Cancel operation", priority=True),
-                Binding("ctrl+q", "detach", "Return to console", priority=True),
+    BINDINGS = [Binding("ctrl+c", "interrupt", "Cancel foreground operation", priority=True),
+                Binding("ctrl+q", "detach", "Close TUI", priority=True),
                 Binding("f1", "toggle_help_panel", "Help"),
                 Binding("escape", "hide_help_panel", "Close help", show=False, priority=True)]
     _split_step = 2
@@ -91,6 +92,7 @@ class VerifyApp(App):
 
     def compose(self):
         """Compose the application layout."""
+        yield Button("Close TUI", id="close-tui")
         with Vertical(id="app-container"):
             with Horizontal(id="main-container"):
                 yield TaskPanel(id="task-panel")
@@ -113,8 +115,6 @@ class VerifyApp(App):
         """Restore display state and subscribe through existing agent message callbacks."""
         self._console_widget = self.query_one(ConsoleWidget)
         self._messages_widget = self.query_one(MessagesPanel)
-        self._previous_tool_suppression = getattr(self.host.agent, "suppress_tool_result_messages", False)
-        self.host.agent.suppress_tool_result_messages = True
         self.host.attach_control(self._control_id, interrupt=self.frontend.cancel_foreground, messages=True)
         self._stream_capture = self.host.output.capture()
         self._stream_capture.__enter__()
@@ -191,6 +191,12 @@ class VerifyApp(App):
         """Ctrl-C affects only the foreground operation selected by this session."""
         self.cancel_running_command()
 
+    def on_button_pressed(self, event: Button.Pressed):
+        """Close the root view without disconnecting the session."""
+        if event.button.id == "close-tui":
+            event.stop()
+            self.action_detach()
+
     def action_detach(self):
         """Return to the console without shutting down the application."""
         self.cleanup()
@@ -203,15 +209,17 @@ class VerifyApp(App):
     def on_ready(self):
         """Size the initial split from the terminal, matching the original layout."""
         self.task_width = self.query_one(TaskPanel).size.width
-        mission = getattr(self.host.agent, "global_service", None)
+        mission = getattr(self.host, "agent_sessions", None)
         self.console_height = self.size.height // (4 if mission is not None else 2)
-        self.host.startup.release()
+        self.frontend.release_startup()
         self.refresh_runtime_state()
 
     def check_action(self, action, parameters):
-        """Reserve Escape for help only while its overlay is visible."""
+        """Consume Escape for local overlays and scrolling without clearing the input draft."""
         if action == "hide_help_panel":
-            return bool(self.query("#help-overlay"))
+            return bool(self.query("#help-overlay") or (self._console_widget and (
+                self._messages_widget._manual_scroll or self._console_widget._manual_scroll
+                or self.query_one(ConsoleInput).has_suggestions)))
         return True
 
     def on_key(self, event: Key):
@@ -240,8 +248,7 @@ class VerifyApp(App):
             self.session_output = self.frontend.render_console_since(self._replay_position)
         finally:
             self._cleaned = True
-            self.host.agent.suppress_tool_result_messages = self._previous_tool_suppression
-            self.host.startup.release()
+            self.frontend.release_startup()
             self.host.detach_control(self._control_id)
 
     def action_choose_theme(self) -> None:
@@ -266,7 +273,14 @@ class VerifyApp(App):
 
     def action_hide_help_panel(self) -> None:
         """Hide the help panel (if present)."""
-        self.query("#help-overlay").remove()
+        if self.query("#help-overlay"):
+            self.query("#help-overlay").remove()
+        elif self._messages_widget._manual_scroll:
+            self._messages_widget.action_cancel_scroll()
+        elif self._console_widget._manual_scroll:
+            self._console_widget.action_exit_page_mode()
+        elif self.query_one(ConsoleInput).has_suggestions:
+            self.query_one(ConsoleInput).clear_suggestions()
 
     def action_toggle_help_panel(self) -> None:
         """Toggle the keys/help panel."""

@@ -147,11 +147,11 @@ def control(tmp_path):
     """Assemble real stages and a file tool in an isolated temporary workspace."""
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "source.txt").write_text("source content", encoding="utf-8")
-    cfg = resolve_agent_config(Config({'mission': {'name': 'test mission', 'prompt': {'tips': {'always': ['always one', 'always two'], 'random': ['random one']}}}, 'skill': {'use_skill': False}, 'hist_ignore_pattern': [], 'write_dirs': ['out'], 'un_write_dirs': [], 'common': {'agent': {'conversation_summary': {'max_keep_msgs': 20}}}, 'vibe_coding': {'short_prompts': {'inspect': 'inspect the result'}}}), "single").un_freeze()
+    cfg = resolve_agent_config(Config({'mission': {'name': 'test mission', 'prompt': {'tips': {'always': ['always one', 'always two'], 'random': ['random one']}}}, 'skill': {'enabled': False}, 'hist_ignore_pattern': [], 'write_dirs': ['out'], 'un_write_dirs': [], 'common': {'agent': {'conversation_summary': {'max_keep_msgs': 20}}}, 'vibe_coding': {'short_prompts': {'inspect': 'inspect the result'}}}), "single").un_freeze()
     cfg._temp_cfg = {"OUT": "out"}
     stages = [VerifyStage(cfg, str(tmp_path), f"stage-{i}", "description", ["task"], [], [], [], ["out/*.txt"])
               for i in range(2)]
-    manager = SimpleNamespace(stages=stages, stage_index=0, mission=cfg.mission,
+    manager = SimpleNamespace(stages=stages, stage_index=0, mission=cfg.mission, control_revision=7,
                               llm_fail_suggestion=None, llm_pass_suggestion=None, force_todo=False)
     manager.get_current_stage = lambda: stages[manager.stage_index] if manager.stage_index < len(stages) else None
     manager._previous_stage_journal = partial(StageManager._previous_stage_journal, manager)
@@ -183,6 +183,7 @@ def test_repeated_queries_preserve_pending_messages_and_stage_state(control):
         assert "always one" in control.current_tips()["tips"]
         assert control.get_sys_tips() == {"message": "pending system"}
         info = control.mission_info()
+        assert info["control_revision"] == 7
         assert info["stages"][0]["is_current"] is True
         assert info["stages"][1]["can_edit_flags"] is True
         assert "\x1b" not in json.dumps(info)
@@ -442,3 +443,11 @@ def test_template_recent_files_config_and_session_queries(control):
     control.agent.web_console_session_info = {"session_id": "test"}
     assert control.show_web_session() == {"session_id": "test"}
     assert control.logo_and_version()["name"] == "UCAgent"
+
+
+def test_demo_commands_are_bound_to_the_current_runtime(control):
+    from ucagent.runtime.control.commands import CommandSession, create_registry
+    control.agent.cfg.tui = Config({"demo_cmds": ["status", "task_status"]})
+    registry = create_registry(control)
+    result = registry.execute("list_demo_cmds", CommandSession(Path(control.workspace)))
+    assert result.data == ["status", "task_status"]

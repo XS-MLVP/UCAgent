@@ -107,11 +107,12 @@ def _prepare_task(workspace: Path, module: str, workflow: str) -> Path:
 
 
 def _task_command(task: Path, module: str, selected: str, config_file: Path | None,
-                  output: str, flags: list[str]) -> list[str]:
+                  output: str, flags: list[str], *, reuse: bool = True) -> list[str]:
+    target = ["resume", "--path", str(task)] if reuse else ["run", str(task), "--root", str(task)]
     return [
-        sys.executable, "-P", "-m", "ucagent", str(task), module, "--application", selected,
-        *(["--config", str(config_file)] if config_file else []), "--output", output,
-        *flags, "--mcp-server",
+        sys.executable, "-P", "-m", "ucagent", *target, "--dut", module,
+        "--app", selected, *(["--config", str(config_file)] if config_file else []),
+        "--output", output, *flags, "--mcp", "full",
     ]
 
 
@@ -134,30 +135,28 @@ def generation_command(config_file: Path, *, prepare: bool, specifications=None)
 
     selected = f"rtl2spec:{workflow}"
     identity = read_workspace_identity(workspace)
-    flags = ["--no-history"]
-    if identity and identity["mode"] == "super":
+    flags: list[str] = []
+    if identity and identity.get("agent_mode") == "multi":
         raise ValueError("A Super task cannot be used as a Single task workspace")
-    if identity and identity["mode"] == "single" and settings.specifications:
+    if identity and identity.get("agent_mode") == "single" and settings.specifications:
         raise ValueError("Initial specifications require a fresh management workspace, not a single task")
     files = snapshot(workspace, settings.specifications)
-    if identity and identity["mode"] == "single":
+    reuse = bool(identity) or prepare or bool(files)
+    if identity and identity.get("agent_mode") == "single":
         launch = identity.get("launch", {})
         if (not identity.get("prepared") or identity["dut"] != settings.module or identity["workflow"] != selected
                 or launch.get("config", str(config_file)) != str(config_file)
                 or launch.get("output", settings.output) != settings.output):
             raise ValueError("Resume requires the original task directory, module, workflow, config and output")
-        flags = []
     elif prepare or files:
         workspace = _prepare_task(workspace, settings.module, workflow)
         flags.extend(stage_specifications(workspace, files))
-    else:
-        flags.extend(["--source", str(workspace)])
-    command = _task_command(workspace, settings.module, selected, config_file, settings.output, flags)
+    command = _task_command(workspace, settings.module, selected, config_file, settings.output, flags, reuse=reuse)
     return workspace, selected, command
 
 
 def build_command(config_file: Path) -> list[str]:
-    """Let a standalone UCAgent command allocate its own task when no handoff needs the path."""
+    """Let Master allocate the task when no handoff needs the path."""
     return generation_command(config_file, prepare=False)[2]
 
 
@@ -173,7 +172,7 @@ def _run_task(workspace: Path, module: str, command: list[str]) -> None:
 
     run_info = workspace / ".ucagent/ucagent_info.json"
     before = run_info.stat().st_mtime_ns if run_info.exists() else None
-    command = [*command, "--loop", "--exit-on-completion", "--mcp-server-port", "-1"]
+    command = [*command, "--loop", "--exit-on-completion", "--mcp-port", "-1"]
     result = subprocess.run(command, check=False)
     info = load_ucagent_info(str(workspace))
     updated = run_info.exists() and run_info.stat().st_mtime_ns != before

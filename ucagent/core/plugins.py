@@ -124,6 +124,7 @@ class PluginWorkflow:
     manual_launch: bool = True
     resume_blocker: str = ""
     skill_entry_point_groups: tuple[str, ...] = ()
+    preview_context_factory: Callable | None = None
 
     def __post_init__(self):
         """Normalize optional catalog metadata without registering any business tools."""
@@ -156,6 +157,8 @@ class PluginWorkflow:
             raise PluginError("Workflow resume_blocker must be a string")
         if type(self.manual_launch) is not bool:
             raise PluginError("Workflow manual_launch must be a boolean")
+        if self.preview_context_factory is not None and not callable(self.preview_context_factory):
+            raise PluginError("Workflow preview_context_factory must be callable")
         if self.validate_launch_settings is not None and not callable(self.validate_launch_settings):
             raise PluginError("Workflow validate_launch_settings must be callable")
         if (not isinstance(self.source_categories, Mapping)
@@ -932,6 +935,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                 source_categories=workflow.source_categories, source_suffixes=workflow.source_suffixes,
                 required_source_categories=workflow.required_source_categories,
                 validate_launch_settings=workflow.validate_launch_settings, manual_launch=workflow.manual_launch,
+                preview_context_factory=workflow.preview_context_factory,
                 resume_blocker=workflow.resume_blocker,
             )
         )
@@ -1198,15 +1202,41 @@ def pinned_application_sources(environ=None):
 
 def configured_application_selectors(cfg, *, skip_default=False):
     """Read application intent, optionally excluding the framework's direct-task default."""
-    if cfg.has_attr("workflow"):
-        raise PluginError("Use applications: [application-ID:workflow-name] to select a task, or applications: [] for framework-only execution; workflow is not a configuration field")
     source = cfg.__dict__.get("_config_sources", {}).get("applications", "")
-    if skip_default and Path(source).parent == Path(__file__).resolve().parent / "locales":
+    if skip_default and Path(source) == Path(__file__).resolve().parents[1] / "setting.yaml":
         return []
     return cfg.get_value("applications", [])
 
 
-def resolve_default_task_workflow(config_file=None, cfg_override=None, workspace=None, lang=None):
+def task_application_selectors(cfg, requested, *, identity=None, config_file=None, global_session=False):
+    """Resolve explicit selection, then the saved task baseline, then configured defaults."""
+    if requested is not None:
+        return requested
+    configured = configured_application_selectors(
+        cfg, skip_default=global_session or cfg.get_value("workflow_config_file") is not None)
+    if identity and identity["kind"] == "workflow":
+        origin = cfg.__dict__.get("_config_sources", {}).get("applications")
+        supplied = cfg.__dict__.get("_user_config_file") if config_file else None
+        if origin != "startup override" and not (supplied and origin == str(Path(supplied).resolve())):
+            return identity.get("launch", {}).get("applications", [identity["workflow"]])
+    return configured
+
+
+def check_task_workflow(identity, selected):
+    """Return whether this is an in-place follow-up, enforcing the primary task identity."""
+    if not identity or identity["kind"] != "workflow" or selected is None:
+        return False
+    owner, workflow = selected
+    if identity["workflow"] == f"{owner.plugin.name}:{workflow.name}":
+        return False
+    if identity["agent_mode"] != "single":
+        raise ValueError("In-place auxiliary workflows require an existing Single task")
+    if identity["workflow"] not in {f"{owner.plugin.name}:{name}" for name in workflow.in_place_for}:
+        raise ValueError("Selected application workflow does not match the task directory")
+    return True
+
+
+def resolve_default_task_workflow(config_file=None, cfg_override=None, workspace=None):
     """Resolve configured application selection or an explicit file baseline without starting a task."""
     from ucagent.util.config import get_config, discovery_overrides, resolve_workflow_pointer_path
     cfg = get_config(config_file, discovery_overrides(cfg_override), workspace, discovery=True)
@@ -1215,7 +1245,7 @@ def resolve_default_task_workflow(config_file=None, cfg_override=None, workspace
     _, selected = resolve_application_selection(configured_application_selectors(cfg, skip_default=pointer is not None),
         search_paths=configured_plugin_search_paths(cfg), check_dependencies=False)
     if pointer is not None:
-        path = resolve_workflow_pointer_path(pointer, lang or cfg.get_value("lang", "zh"))
+        path = resolve_workflow_pointer_path(pointer)
         if selected and Path(path).resolve() != selected[1].config_file.resolve():
             raise PluginError("workflow_config_file conflicts with the selected application workflow")
         return path
@@ -1357,15 +1387,10 @@ def load_pointer_workflow_plugin(
     workflow_file: str | Path,
     loaded_plugins: list[LoadedPlugin],
 ) -> tuple[LoadedPlugin, PluginWorkflow] | None:
-    """Activate the local plugin that owns the framework pointer workflow.
+    """Resolve the owner of an explicitly selected workflow configuration file.
 
-    The default launch loads no explicit plugins, but the pointer workflow
-    config may live inside a local plugin project (ucagent/applications/<name>/...); load
-    that project so the workflow's template, skill, and guide-doc resources
-    become available exactly as on the explicit --application path. A
-    pointer file inside a pip-installed plugin package (no local manifest)
-    activates the installed entry-point plugin that owns it. Returns the
-    (plugin, workflow) pair matching the pointer file.
+    A local manifest or installed entry point supplies the same template,
+    Skills and guide documents as selecting the workflow with --app.
     """
 
     project = find_owning_plugin_project(workflow_file)
@@ -1438,10 +1463,13 @@ def collect_plugin_resources(
             for ep in metadata.entry_points(group=group):
                 provider = ep.load()
                 raw_dir = provider() if callable(provider) else provider
-                directory = Path(raw_dir).resolve()
+                raw_path = Path(raw_dir)
+                if raw_path.is_symlink():
+                    raise PluginError(f"Unexpected symlink in entry-point Skill collection: {raw_path}")
+                directory = raw_path.resolve()
                 if not directory.is_dir():
                     continue
-                if directory.is_symlink() or any(p.is_symlink() for p in directory.rglob('*')):
+                if any(p.is_symlink() for p in directory.rglob('*')):
                     raise PluginError(f"Unexpected symlink in entry-point Skill collection: {directory}")
                 if not any(child.is_dir() and (child / 'SKILL.md').is_file() for child in directory.iterdir()):
                     continue

@@ -22,7 +22,7 @@
 4. 本阶段只使用 `make test_mcp` 的无 TUI 测试入口，由它启动和关闭本地 MCP 子进程。
 5. 使用 `WorkflowCommandRunner(workflow_root='{TEST_WORKFLOW_ROOT}', command='make test_mcp')` 取得本轮证据。
 6. 读取 `{TEST_WORKFLOW_ROOT}/output/mcp_test_result.log`，核对 `list_tools` 和每份测试 spec 的 `[PASS] MCP call`，确保 `config.yaml` 中所有启用工具都有证据。
-7. 用 `ReadTextFile` 读取 `{TEST_WORKFLOW_ROOT}/.workflow/logs/tool_mcp_run.log`，确认真实请求证据。由测试入口收尾；核对未残留测试子进程及监听端口，且文件权限已恢复。
+7. 用 `ReadTextFile` 读取 `{TEST_WORKFLOW_ROOT}/.workflow/logs/tool_mcp_run.log`，确认真实请求证据。测试入口向 Console 发送 stop。核对本次编号任务已停止且监听端口已释放。
 8. MCP 测试完成后通过 `WorkflowCommandRunner` 运行 `make check`，核对清理后的工作流仍可通过整组直接检查；读取本轮 `tool_direct_run.log`。
 9. 如果测试失败，根据两个日志修复受影响的 adapter、注册、启动参数或工具实现，再用 `WorkflowCommandRunner` 重新运行 `make test_mcp` 和 `make check`。
 10. 第8步：根据真实 direct/MCP 返回和日志创建 `{WFGEN_DIR}/mcp_baseline_evidence.yaml`，至少记录工具名、direct 结果、MCP 结果、日志路径、失败摘要和生成时间。后续阶段只引用该稳定摘要，不把 Checker 临时日志声明成 reference。
@@ -33,22 +33,28 @@
 以下是 `{WFGEN_DIR}/mcp_baseline_evidence.yaml` 的记录示例。仅填写本轮真实工具、检查结果、日志和时间：
 
 ```yaml
+stage: verify_generated_tools_through_mcp
+status: passed
 generated_at: "2026-01-15T09:30:00+00:00"
-logs:
-  direct: workflow/.workflow/logs/tool_direct_run.log
-  mcp: workflow/output/mcp_test_result.log
-  mcp_server: workflow/.workflow/logs/tool_mcp_run.log
-tools:
+direct_log: workflow/.workflow/logs/tool_direct_run.log
+result_log: workflow/output/mcp_test_result.log
+service_log: workflow/.workflow/logs/tool_mcp_run.log
+configured_generated_tools:
   - name: run_command_tool
-    direct: passed
-    mcp: passed
+    direct_result: {status: passed}
   - name: json_result_collector
-    direct: passed
-    mcp: passed
-failures: []
+    direct_result: {status: passed}
+mcp_result:
+  status: passed
+  calls:
+    - {name: run_command_tool, status: passed}
+    - {name: json_result_collector, status: passed}
+service_lifecycle: {stopped: true, port_released: true}
+post_mcp_static_check: {command: make check, returncode: 0}
+failure_summary: []
 ```
 
-至少覆盖 `tools.GeneratedTools` 的全部启用项；测试范围见 `guide_doc/tool_generation_guide.md` 的「配置注册」。
+状态使用 `passed` 或 `failed`。每个工具在直接测试与 MCP 调用中各记录一次，失败原因逐条写入 `failure_summary` 列表。示例中的结果不能替代真实日志。至少覆盖 `tools.GeneratedTools` 的全部启用项；测试范围见 `guide_doc/tool_generation_guide.md` 的「配置注册」。
 
 ## 常见示例
 

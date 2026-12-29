@@ -164,7 +164,7 @@ def test_colima_uses_localhost_unless_host_is_explicit(swarm_make, host):
 ])
 def test_image_refresh_and_child_image_override(swarm_make, image, present, pulls):
     """Refresh tags, reuse cached digests, and preserve the image through CLI parsing."""
-    from ucagent.interfaces.cli.arguments import get_override_dict
+    from ucagent.interfaces.cli.arguments import get_args, get_override_dict
     from ucagent.util.config import Config
 
     result, calls = swarm_make(config={"image_present": present}, SWARM_IMAGE=image)
@@ -173,11 +173,14 @@ def test_image_refresh_and_child_image_override(swarm_make, image, present, pull
     create = next(call for call in calls if call[:3] == ["docker", "service", "create"])
     assert create[-4] == image
     command = shlex.split(create[-1])
-    cfg = Config({"launch": {"default_args": {}, "cluster": {"image": "old"}}})
+    args = get_args(command[command.index("master"):])
+    assert Path(args.workspace).name == "persist"
+    assert args.listen == "0.0.0.0:8800"
+    cfg = Config({'deployment': {'cluster': {'image': 'old'}}})
     for index, value in enumerate(command):
         if value == "--override":
             cfg.set_values(get_override_dict(command[index + 1]))
-    assert cfg.get_value("launch.cluster.image") == image
+    assert cfg.get_value("deployment.cluster.image") == image
 
 
 def test_failed_image_pull_stops_before_service_creation(swarm_make):

@@ -639,12 +639,12 @@ def test_current_suite_generator_is_excluded_from_protected_tree(tmp_path: Path)
     assert report["summary"] == {"errors": 0, "warnings": 0}
 
 
-def test_obsolete_ephemeral_event_is_rejected(tmp_path: Path) -> None:
+def test_unknown_manifest_event_is_rejected(tmp_path: Path) -> None:
     manifest = _manifest(tmp_path)
     manifest["change_events"] = [
         {
             "path": "riscv-arch-test/.venv/pyvenv.cfg",
-            "event": "ephemeral_created",
+            "event": "unknown_event",
             "stage": "04_generator",
             "timestamp": None,
             "sha256_before": None,

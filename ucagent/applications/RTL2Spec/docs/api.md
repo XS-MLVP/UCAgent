@@ -94,9 +94,9 @@ rtl2spec:
 
 ## 2. 选择 UCAgent 工作流
 
-`ucagent --list-apps` 查看可用应用；`ucagent --validate-plugin dvspec` 和 `ucagent --validate-plugin rtl2spec` 分别检查依赖插件与应用。Python 可用 `rtl2spec.plugin.get_plugin()` 查看描述符中的 `workflows`、`checkers` 和 `tool_factories`。
+`ucagent apps` 查看可用应用；`ucagent plugin validate dvspec` 和 `ucagent plugin validate rtl2spec` 分别检查依赖插件与应用。Python 可用 `rtl2spec.plugin.get_plugin()` 查看描述符中的 `workflows`、`checkers` 和 `tool_factories`。
 
-| `--application` 取值 | 启动 YAML 的 `rtl2spec.workflow` | 输入与区别 |
+| `--app` 取值 | 启动 YAML 的 `rtl2spec.workflow` | 输入与区别 |
 | --- | --- | --- |
 | `rtl2spec:generic-design-document` | `generic-design-document` | `inputs/<DUT>/` 下的 Verilog/SystemVerilog；`fmagent.enabled: false` |
 | `rtl2spec:generic-design-document-fmagent` | `generic-design-document` | 相同输入，采证前准备 FM-Agent 规格；`fmagent.enabled: true` |
@@ -105,8 +105,8 @@ rtl2spec:
 | `rtl2spec:xiangshan-fmagent-analysis` | `xiangshan-fmagent-analysis` | 先层次化采证，再做模块分析。要求启用 FM-Agent 且 `submodule: .`；不导出 `specs/` |
 
 - **通过启动器**：`workflow` 只接受表中间列的三个名称。普通任务由 `fmagent.enabled` 选择变体，默认开启。`fmagent.mode: reuse` 只复用 FM-Agent 材料，与整包复用不同。
-- **直接选择应用**：例如 `ucagent ./task GenericBlock --application rtl2spec:generic-design-document --source ./generic-spec-workspace --output outputs`。`--source` 指向已准备好 `inputs/GenericBlock/` 的输入根目录。直接启动不执行启动器的轻量导出。显式配置的 `fmagent.enabled` 必须与所选工作流一致。
-- **其他应用只借用工具或 Checker**：在唯一显式的 `--application 应用ID:工作流名` 之外追加 `--application rtl2spec`。这不会执行第二个工作流。需要整套文档时另开独立任务，不要向已有验证输出目录采证。
+- **直接选择应用**：例如 `ucagent run ./generic-spec-workspace --root ./generic-spec-workspace --dut GenericBlock --app rtl2spec:generic-design-document --output outputs`。输入目录指向已准备好 `inputs/GenericBlock/` 的根目录。直接启动不执行启动器的轻量导出。显式配置的 `fmagent.enabled` 必须与所选工作流一致。
+- **其他应用只借用工具或 Checker**：在唯一显式的 `--app 应用ID:工作流名` 之外追加 `--app rtl2spec`。这不会执行第二个工作流。需要整套文档时另开独立任务，不要向已有验证输出目录采证。
 - **Web Launch**：只开放两个通用工作流。选择主 RTL 和实际依赖，按需附带 `rtl2spec.json`、参考资料和独立的运行配置。上传资料不会触发[初始规格盘点](reference.md#initial-specifications)，需要独立盘点时用启动器或 Python 接口。香山流程需要保留原工程及 Git 信息。
 
 <a id="skills"></a>

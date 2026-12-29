@@ -116,7 +116,7 @@ CHECK_INTERVAL=120
 1. 检查变量和已有进程。
 2. `make check` 必须先通过。
 3. 创建 tmux，执行用户指定的环境命令（如有）。
-4. 使用不启用自动循环的手动入口。模板的 `run_tui` 和 `run_inc_tui` 自带 `--no-history`，用于从头开始；若要接管已保存的阶段，选用保留进度的入口。
+4. 新建任务时执行 make run_tui TARGET=<TARGET>，记录 Master 返回的任务编号和目录。
 5. 确认 MCP 监听已启用。模板只给出端口选项，需在 TUI 中另行启动监听（见第 8.3 节）。
 6. 确认实际端口并接入 MCP，先调用 `RoleInfo`，再用 `Status`、`CurrentTips` 获取状态和任务。
 7. 外部 Agent 按阶段任务亲自执行，不让内部 Agent 自动 loop。
@@ -163,7 +163,7 @@ CHECK_INTERVAL=120
 
 ### 3.9 `停止运行`
 
-在约定 tmux pane 的 UCAgent Console/TUI 输入 `shutdown` 并回车，等待清理和业务进程
+在约定 tmux pane 的 UCAgent Console/TUI 输入 `stop` 并回车，等待清理和业务进程
 真正退出。`Ctrl-C` 只请求取消前台操作，TUI 的 `q` 只退出界面，不能作为进程退出确认。
 没有可用输入入口时，先核对目标 UCAgent PID，再发送 `SIGTERM` 请求正常关闭。
 默认保留 tmux shell 和正式产物，不杀 session、不删除 history、不清理 tmp；清理期间持续观察，
@@ -203,15 +203,13 @@ CHECK_INTERVAL=120
 
 ### 3.14 `无历史重跑`
 
-以最近一次明确策略重新启动，但必须确保最终 UCAgent 命令包含 `--no-history`。它不表示
-删除业务 output；不得擅自执行 `rm -rf`。如果最近没有明确策略，默认采用监督策略，但
-启动前说明这一选择。
+将任务目录和执行编号写进报告。若任务尚在运行，先接入查看，再决定是否需要重启。
 
 ### 3.15 `检查产物`
 
 不修改、不重跑。核对：
 
-- `.ucagent/ucagent_info.json`
+- `.ucagent/runtime_config.json` 中 `progress_file` 指定的进度文件
 - 正式 `output/<TARGET>/`
 - config/workflow_spec 声明
 - 工具与 Checker 结果
@@ -229,7 +227,7 @@ CHECK_INTERVAL=120
 ### 3.17 `清理临时文件`
 
 只清理协议允许的 `WORKSPACE_ROOT/tmp/` 临时内容。执行前列出清理范围，不删除
-change_history、用户明确要求保留的日志或仍在运行进程使用的 profile。涉及历史版本时
+inc_runs、用户明确要求保留的日志或仍在运行进程使用的 profile。涉及历史版本时
 必须先获得用户明确许可。
 
 ### 3.18 指令组合与优先级
@@ -289,7 +287,7 @@ change_history、用户明确要求保留的日志或仍在运行进程使用的
   路径搜索和目录同步相关函数。
 - 历史恢复、权限或 `.ucagent/history` 异常：查看 `ucagent/core/stage/vmanager.py` 中的历史同步和进度保存，以及 `ucagent/core/workspace/` 的文件权限处理。
 - MCP 接入问题：继续阅读 `ucagent/interfaces/server/api_mcp.py` 和 `ucagent/runtime/services.py` 的服务启动部分。
-- TUI 不出现或颜色异常：阅读 `tui/` 和 CLI 对 `--tui` 的处理，同时检查是否存在真实
+- TUI 不出现或颜色异常：阅读 `tui/` 和 CLI 对 `--ui tui` 的处理，同时检查是否存在真实
   TTY，不要先修改业务配置。
 
 ### 5.2 UCAgent 认识提示词
@@ -298,8 +296,8 @@ change_history、用户明确要求保留的日志或仍在运行进程使用的
 本阶段只读 UCAgent，不修改源码，不启动子工作流。
 
 依次阅读：
-1. ucagent/interfaces/cli/arguments.py 中 --loop、--loop-msg、--tui、--no-history、--mcp-server、
-   --mcp-server-port、--config、--output、--guide-doc-path 的定义和传递位置。
+1. ucagent/interfaces/cli/arguments.py 中 --loop、--loop-msg、--ui tui、--root、--mcp full、
+   --mcp-port、--config、--output、--guide-doc-path 的定义和传递位置。
 2. ucagent/core/agent/configuration.py 中 Config 加载、template_overwrite；
    ucagent/core/agent/construction.py 中工具注册、stage manager 构建和进度加载。
 3. ucagent/core/stage/vstage.py 中 reference_files 初始化、ReadTextFile 回调、output_files
@@ -315,7 +313,7 @@ change_history、用户明确要求保留的日志或仍在运行进程使用的
 - reference_files 怎样被标记为已读？
 - output_files 只检查存在还是还检查内容？
 - Checker 返回什么会增加 fail_count？
-- --no-history 解决什么问题，不能解决什么问题？
+- run 和 resume 分别如何分配任务编号、读取进度？
 - --loop 和无 loop 模式分别由谁驱动 Agent？
 - write_dirs/un_write_dirs 是普通文件工具限制还是所有 Python 代码的系统沙箱？
 - MCP RoleInfo 能获得什么，为什么干预前必须先调用？
@@ -328,9 +326,9 @@ change_history、用户明确要求保留的日志或仍在运行进程使用的
 1. 不要把 `reference_files` 当普通提示文本。UCAgent 会跟踪它们是否通过读文件工具读取。
 2. 不要把 `output_files` 存在等同于产物正确，业务语义仍由 Checker 或专项测试保证。
 3. 不要认为 `write_dirs` 是操作系统级安全边界，它主要约束 UCAgent 普通文件工具。
-4. 不要认为 `--no-history` 会清理业务输出；它只影响 UCAgent 历史恢复。
+4. 新建任务会保留其他任务的产物，不会清理输入源中已有的文件。
 5. 不要以字符串外观判断路径等价。要确认 UCAgent 在对应位置是否归一化路径。
-6. 不要把 TUI 退出等同于所有阶段通过，仍须查看 `ucagent_info.json` 和真实命令返回码。
+6. 不要把 TUI 退出等同于所有阶段通过，仍须查看 `.ucagent/runtime_config.json` 中 `progress_file` 指定的进度文件 和真实命令返回码。
 
 ---
 
@@ -441,7 +439,7 @@ Makefile 中传入的 workspace、TARGET、OUT 和 config
 6. 环境入口：setup.py、ucagent_setup.sh、Makefile 如何组合启动 UCAgent。
 7. 最终交付物：文件路径、生产者和最终验收者。
 
-之后读取最近失败的 TUI 输出、.ucagent/ucagent_info.json、相关日志和正式 output。
+之后读取最近失败的 TUI 输出、`.ucagent/runtime_config.json` 中 `progress_file` 指定的进度文件、相关日志和正式 output。
 只对失败链涉及的源码/spec/fixture 做第二轮完整阅读。
 
 输出“声明行为”和“实际行为”的差异，不要在未运行最小复现前宣称根因。
@@ -503,9 +501,9 @@ tmux 监督策略让 **子工作流内部 Agent** 使用 loop 自动执行。外
 - 读取对应工具、Checker、spec、配置、fixture 和 UCAgent 框架相关源码。
 - 用户要求修理时，修改 CHILD_WORKFLOW 的根因文件，补充正例和反例单元测试。
 - 运行 make check 和受影响的单元测试，返回码必须为 0。
-- 只在用户要求重跑时启动；需要从头开始时再使用 --no-history。
+- 仅在用户要求时重跑，保留上次任务目录用于对比。
 
-流程结束后，不只看 TUI。核对 .ucagent/ucagent_info.json、正式 output、Checker 结果和
+流程结束后，不只看 TUI。核对 `.ucagent/runtime_config.json` 中 `progress_file` 指定的进度文件、正式 output、Checker 结果和
 Make 命令返回码。
 ```
 
@@ -552,7 +550,7 @@ MCP 先调用 `RoleInfo`，再亲自执行当前 stage。这个模式适合：
 3. 按子工作流 Makefile 配置环境；如用户提供 ENV_COMMANDS，执行额外命令。
 4. 根据子工作流 Makefile 使用不包含 --loop 和 --loop-msg 的 TUI/MCP 入口。
    常见目标是 make run_tui TARGET=<TARGET>，但必须先读 Makefile确认。
-5. 核对是否需要继续已有进度；模板的 run_tui 自带 --no-history。
+5. 正在运行时用 ucagent attach TASK --root DIR 接入，已停止时先用 ucagent resume TASK --root DIR --preview 检查续跑条件。
 6. 启动 MCP 监听并确认实际端口，见下方启动示例。
 7. MCP 接入后第一步调用 RoleInfo，获取角色和系统提示。
 8. 再调用 Status 和 CurrentTips，确认当前 stage、reference_files、output_files、Checker
@@ -718,7 +716,7 @@ config/environment.schema.yaml、requirements.txt 和快速启动文档。
 - 受控环境区块不会覆盖用户手工内容。
 - 本工作流 Makefile 加载自己的 ucagent_setup.sh，其中定义的 ucagent_env 和 proxy_on 正常生效。
 - UCAGENT_HOME、虚拟环境、PYTHONPATH、TARGET、OUT 和 workspace 传递正确。
-- 模板的 run、run_inc 是非 TUI 自动循环；run_tui、run_inc_tui 是手动 TUI，且使用 --no-history。
+- 确认 run 和 run_inc 启动非交互循环，run_tui 和 run_inc_tui 打开新编号任务的 TUI。
 - MCP 端口参数不会启动监听；接管时核对监听地址和工具可用性。
 - 使用 tee 的命令真实传播底层退出码。
 - clean 只清理允许的临时区，不删除 input、output、res 或评估记录。
@@ -736,7 +734,7 @@ config/environment.schema.yaml、requirements.txt 和快速启动文档。
 子工作流运行结束后进行独立验收：
 
 1. 确认 tmux 中 UCAgent 已退出，没有残留 Agent、MCP 或业务子进程。
-2. 读取 .ucagent/ucagent_info.json，核对 all_completed、stage index 和失败次数。
+2. 读取 `.ucagent/runtime_config.json` 中 `progress_file` 指定的进度文件，核对 all_completed、stage index 和失败次数。
 3. 核对正式 output/<TARGET>/，不把 tmp 候选当正式结果。
 4. 按 config 和 workflow_spec 逐阶段核对声明产物与真实产物。
 5. 重新运行 make check，保存真实返回码；必须为 0。

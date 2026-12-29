@@ -67,20 +67,21 @@ runtime_options:
 
 ## 配置查看器
 
-查看器按扩展名配置在 `cmd_api.waveform_viewers`。例如：
+查看器按扩展名配置在 `services.cmd.waveform_viewers`。例如：
 
 ```yaml
-cmd_api:
-  waveform_viewers:
-    fst:
-      kind: web
-      url: /surfer/
-    fsdb:
-      kind: xpra
-      script: verdi/launch_verdi.py
-      args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
-      env: {}
-      idle_timeout: -1
+services:
+  cmd:
+    waveform_viewers:
+      fst:
+        kind: web
+        url: /surfer/
+      fsdb:
+        kind: xpra
+        script: verdi/launch_verdi.py
+        args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
+        env: {}
+        idle_timeout: -1
 ```
 
 `kind: web` 指向同源、以 `/` 开头和结尾且不含查询参数的查看器路径。Surfer 通过 `GET /api/waveform/metadata?meta=...` 读取校验后的配置，加载文件并恢复信号、窗口和游标。
@@ -129,5 +130,3 @@ python -m pytest -q tests/test_waveform_xpra_browser.py
 ```
 
 可用 `UCAGENT_XPRA_CHROMIUM_EXECUTABLE` 指定 Chrome。真实 FSDB 解码和 Verdi 版本兼容性仍需在相应运行环境验证。
-
-旧版重放、扩展注册和 Bug 文档示例见 [v2.3.2 的历史文档](https://github.com/XS-MLVP/UCAgent/blob/v2.3.2/docs/content/03_develop/10_waveform_analysis.md)。

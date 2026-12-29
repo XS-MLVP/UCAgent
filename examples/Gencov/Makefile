@@ -12,34 +12,28 @@ endif
 
 .DEFAULT_GOAL := help
 .PHONY: help clean
-ifneq ($(origin OUT_DIR),undefined)
-$(error GenCov uses the local output/ directory. Remove OUT_DIR)
+override supplied := $(foreach v,$(.VARIABLES),$(if $(filter command,$(origin $(v))),$(v)))
+ifneq ($(strip $(filter-out PYTHON ARGS CMD,$(supplied))),)
+$(error Unsupported variable $(filter-out PYTHON ARGS CMD,$(supplied)))
 endif
 
 help:
-	@echo "Use make init_IFU, then make gencov_IFU. Use make clean to remove this example's output/."
+	@echo "Use make prepare_IFU for input only, or make gencov_IFU to launch. Use make clean to remove this example's output/."
 
 clean:
 	@PYTHONPATH="../..:$${PYTHONPATH}" $(PYTHON) -B -m ucagent.util.workspace_cleanup output '$(lastword $(MAKEFILE_LIST))'
 
-init_%: % clean
-	mkdir -p output
-	cp -r $* output/
-	mkdir -p output/$*/gencov/skeletons
-	cp -r GenCov/skeletons/* output/$*/gencov/skeletons/
-	cp GenCov/check_tp_consistency.py output/$*/gencov/
-	@hvp_src=$$(ls $*/spec/*.hvp $*/hvp/*.hvp 2>/dev/null | head -n 1); \
-	if [ -n "$$hvp_src" ]; then \
-		mkdir -p output/$*/spec; \
-		cp -f "$$hvp_src" "output/$*/spec/$*_verification_plan.hvp"; \
-	else \
-		echo "WARNING: no .hvp found under $*/spec or $*/hvp"; \
-	fi
+.PHONY: FORCE
+FORCE:
 
-gencov_%:
-	$(CMD) output/ $* --config ./GenCov/gencov.yaml -hm --tui -s --no-embed-tools -l \
+# Always validate the entire input, including on repeat launches.
+prepare_%: FORCE
+	$(PYTHON) -B GenCov/prepare.py "$*"
+
+gencov_%: prepare_%
+	$(CMD) run "output/$*" --root output --dut $* --config ./GenCov/gencov.yaml --ui tui --stream --embed-tools off --loop \
 	$(ARGS)
 
-gencov_mcp_%:
-	$(CMD) output/ $* --config ./GenCov/gencov.yaml -hm --tui --mcp-server-no-file-tools --no-embed-tools \
+gencov_mcp_%: prepare_%
+	$(CMD) run "output/$*" --root output --dut $* --config ./GenCov/gencov.yaml --ui tui --mcp restricted --embed-tools off \
 	$(ARGS)

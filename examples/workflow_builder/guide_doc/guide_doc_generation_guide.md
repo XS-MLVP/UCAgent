@@ -5,7 +5,7 @@
 
 `WorkflowGuideDocGenerator` 将结构化 `.workflow/guidedoc_specs/*.yaml` 转换为
 Agent 使用的 `guide_doc/*.md` 或用户使用的 `docs/*.md`。只有 GuideDoc 自动注册到
-`config.yaml`，用户文档不得进入 `runtime_options.guide_docs`。
+`config.yaml`，用户文档不得进入 `template_overwrite.guide_docs`。
 
 ## GuideDoc Spec 格式
 
@@ -141,10 +141,10 @@ sections:
 
 ## 配置注册
 
-生成的 GuideDoc 自动添加到 `config.yaml` 的 `runtime_options.guide_docs` 列表；`user_doc` 不注册：
+生成的 GuideDoc 自动添加到 `config.yaml` 的 `template_overwrite.guide_docs` 列表；`user_doc` 不注册：
 
 ```yaml
-runtime_options:
+template_overwrite:
   guide_docs:
     - guide_doc/overview.md
     - guide_doc/operation.md   # ← 自动添加

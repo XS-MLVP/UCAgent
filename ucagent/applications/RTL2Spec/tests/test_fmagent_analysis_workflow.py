@@ -38,8 +38,8 @@ def launch(root, *, workflow=SELECTOR, skill=False, config=(), **options):
     return VerifyAgent(
         workspace=str(root), dut_name="Sbuffer", output="outputs",
         applications=[workflow], plugins=[loaded], no_embed_tools=True,
-        cfg_override=[{"common.agent.backend.key_name": "blank"}, {"common.agent.langfuse.enable": False},
-                      {"skill.use_skill": skill}, *config], **options,
+        cfg_override=[{"common.agent.backend.key_name": "langchain"}, {"common.agent.langfuse.enable": False},
+                      {"skill.enabled": skill}, *config], **options,
     )
 
 
@@ -67,12 +67,14 @@ def seed_native(root, *, snapshot=None):
 @pytest.mark.parametrize("skill", [False, True])
 def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, capture_evidence, skill):
     """Complete the first two real stages and scaffold both documents plus the report."""
+    import shutil
     root = hierarchy_workspace
     capture_evidence("earlier", fmagent_workflow.FMAgentAnalysisSettings())
     previous = (root / "earlier/evidence/fmagent_handoff.json").read_bytes()
     references = seed_native(root, snapshot=previous)
+    export_figures = bool(skill and shutil.which("dot"))
     agent = launch(root, skill=skill, no_history=True, config=[
-        {"fmagent.mode": "reuse"}, {"runtime_options.rtl2spec_export_figures": skill},
+        {"fmagent.mode": "reuse"}, {"runtime_options.rtl2spec_export_figures": export_figures},
     ])
     manager = agent.stage_manager
     stages = manager.stages
@@ -152,7 +154,7 @@ def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, 
     assert not (root / "outputs/specs").exists()
     with ZipFile(root / 'outputs/Sbuffer_ExpertReview.zip') as bundle:
         figures = {name for name in bundle.namelist() if name.startswith('figures/')}
-        assert figures == ({'figures/README.md', 'figures/FIG-FORWARD.svg', 'figures/FIG-FORWARD.mmd'} if skill else set())
+        assert figures == ({'figures/README.md', 'figures/FIG-FORWARD.svg', 'figures/FIG-FORWARD.mmd'} if export_figures else set())
 
 
 @pytest.mark.parametrize("scenario", ["skip-evidence", "skip-analysis", "force", "negative-force", "saved", "rewind", "saved-skip", "other-workflow"])
@@ -168,16 +170,32 @@ def test_manager_rejects_bypassing_prerequisites(hierarchy_workspace, monkeypatc
     elif scenario == "negative-force":
         options["force_stage_index"] = -1
     else:
-        info = {"workflow_ref": SELECTOR, "stage_index": 2}
+        from ucagent.core.agent.configuration import resolve_task_configuration
+        from ucagent.core.agent.settings import resolve_agent_config
+        from ucagent.core.agent.stages import stage_plan_digest
+        prepared = resolve_task_configuration(
+            str(root), "Sbuffer", "outputs", applications=[SELECTOR],
+            plugins=[LoadedPlugin(get_plugin(), "rtl2spec", "test")],
+            cfg_override=[{"common.agent.backend.key_name": "langchain"},
+                          {"common.agent.langfuse.enable": False}, {"skill.enabled": False}],
+        )
+        stage_names = ("inspect_and_generate_evidence", "run_fmagent_analysis",
+                       "author_verification_model", "draft_design_document",
+                       "review_source_semantics", "validate_and_finalize")
+        stages_info = {str(i): {"name": name, "is_skipped": False, "is_completed": False}
+                       for i, name in enumerate(stage_names)}
+        info = {"dut_name": "Sbuffer", "workflow_ref": SELECTOR, "stage_index": 2,
+                "stage_plan_digest": stage_plan_digest(resolve_agent_config(prepared.cfg)), "stages_info": stages_info}
         if scenario == "saved-skip":
-            info.update(stage_index=0, stages_info={"1": {"is_skipped": True}})
+            stages_info["1"]["is_skipped"] = True
+            info["stage_index"] = 0
         if scenario == "other-workflow":
             info["workflow_ref"] = "rtl2spec:xiangshan-design-document"
         save_ucagent_info(str(root), info)
         if scenario == "rewind":
             options["force_stage_index"] = 0
     assert not (root / "outputs").exists()
-    with pytest.raises(ValueError, match="Workspace progress belongs|cannot be bypassed"):
+    with pytest.raises(ValueError, match="Workspace progress belongs|force_stage_index must identify|cannot be bypassed"):
         launch(root, **options)
     assert not (root / ".cache/compiler-calls").exists()
 
@@ -209,14 +227,14 @@ def test_analysis_launcher_validates_resolved_fmagent_settings(workspace, tmp_pa
     assert args.applications == [SELECTOR]
     if fmagent.get("enabled") is False:
         with pytest.raises(ValueError, match="requires fmagent.enabled: true"):
-            launch(workspace, workflow=args.applications[0], config_file=args.config, no_history=args.no_history)
+            launch(workspace, workflow=args.applications[0], config_file=args.config, no_history=False)
     else:
-        agent = launch(workspace, workflow=args.applications[0], config_file=args.config, no_history=args.no_history)
+        agent = launch(workspace, workflow=args.applications[0], config_file=args.config, no_history=False)
         settings = fmagent_workflow.settings_from_cfg(agent.cfg, SELECTOR)
         assert (settings.enabled, settings.mode, settings.submodule) == (True, "reuse", ".")
 
 
-@pytest.mark.parametrize('entry', ['yaml', 'position', 'option'])
+@pytest.mark.parametrize('entry', ['yaml', 'option'])
 def test_run_probes_on_first_evidence(hierarchy_workspace, tmp_path, monkeypatch, entry):
     """Send no external requests until the evidence action and stop before compile on a bad version."""
     from ucagent.interfaces.cli.arguments import get_args
@@ -232,8 +250,7 @@ def test_run_probes_on_first_evidence(hierarchy_workspace, tmp_path, monkeypatch
         config.write_text(yaml.safe_dump(data))
         argv = build_command(config)[4:]
     else:
-        selector = [SELECTOR] if entry == 'position' else ['--application', SELECTOR]
-        argv = [*selector, str(root), 'Sbuffer']
+        argv = ['run', str(root), '--dut', 'Sbuffer', '--app', SELECTOR]
     args = get_args(argv)
     assert args.applications == [SELECTOR]
     agent = launch(root, workflow=args.applications[0], config_file=args.config, force_stage_index=0)

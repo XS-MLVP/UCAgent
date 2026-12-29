@@ -11,7 +11,7 @@
 - 保存最后一次成功操作、首个明确报错以及该次执行（client）的输出路径，而不要只截取最后一句模型回复。
 - 保留 `.ucagent` 目录和原始检查点以便定位，不要直接删除或手动改写回执。分享日志或配置前，务必先剔除完整配置、`connection.json`、API key、MCP token 和客户端登录文件等敏感凭据。
 
-Global 的目录和文件含义见[状态与证据索引](13_global_agent.md#状态与证据索引)；single 模式的操作查询和取消见[运行控制](10_runtime_control.md#4-http-查询和控制)。排查配置问题时，可以在原启动参数后加上 `--explain-config` 核对 Agent 设置与来源（不会启动模型或服务）。
+Global 的目录和文件含义见[状态与证据索引](13_global_agent.md#状态与证据索引)；single 模式的操作查询和取消见[运行控制](10_runtime_control.md#4-http-查询和控制)。排查配置问题时，可以单独运行 `ucagent config explain --role single` 核对 Agent 设置与来源（不会启动模型或服务）。
 
 ## 按失败层次检查
 
@@ -55,8 +55,9 @@ Global 的目录和文件含义见[状态与证据索引](13_global_agent.md#状
 | --- | --- |
 | 切换 Console/TUI | 保持同一个运行实例继续执行，不新建任务 |
 | `ucagent attach` | 连接到本机已有的运行会话或查看保存状态；不会重跑工作流，也不会接管宿主已退出的进程 |
-| `MessageSuper` | 追加补充指导，用于规划边界参考；正式审核、追加预算或恢复仍需使用各自的操作入口 |
-| `ContinueSuper` | 保留原任务、文件、历史与预算；自动恢复存活执行或拉起已退出进程 |
+| `MessageWorkflowTask` | 追加补充指导，用于规划边界参考；正式审核、追加预算或恢复仍需使用各自的操作入口 |
+| `ContinueWorkflowTask` | 继续存活的 Super 或继续 Single |
+| `ResumeWorkflowTask` | 重启已退出的 Super，保留任务、文件、历史和预算。已完成时指定起始阶段 |
 | 重启 single | 按工作区持久化的进度恢复阶段工作，但不保证恢复完整模型对话、旧 operation ID 或中断中的调用 |
 
 取消操作依赖协作信号和进程清理：收到“取消请求已接受”后，正在执行写入或仿真的进程可能还需要一点时间退出。请确认旧执行已经完全停止，再对同一个工作区启动新任务。

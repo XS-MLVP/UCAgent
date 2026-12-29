@@ -55,7 +55,7 @@ Before wrapping up a change, make sure the implementation matches the docs, rele
 
 ## Entry Map from Command to Source Code
 
-The root Makefile's `run`, `run_eval_*`, and `run_inc` targets launch UCAgent in the build workspace, loading the Builder's `config.yaml`, an evaluation YAML, and `inc.yaml` respectively. These YAML files set `applications: []` and register the example's tools via `ex_tools`. The Makefile prepares the workspace, copies shared inputs, sets `PYTHONPATH`, and passes TUI/loop flags; the main `run` target also starts the history permission guard. By default, the parent uses `OUT=wfgen` to snapshot intermediate specs, leaving the workspace root out of snapshots because it holds the history directory. The initial build creates `workflow/` under the workspace root, which evaluation and incremental runs then target.
+The root Makefile's `run` submits inputs to Master and starts a numbered build task with `config.yaml`. With the default `OUT=wfgen`, the generated project lives in the task’s `workflow/`. Set `WS` to that task for `run_eval_*`, which uses an evaluation YAML in an isolated copy, or `run_inc`, which uses `inc.yaml` to start a new task under the same management root. These configurations use `applications: []` for custom stages and register tools via `ex_tools`.
 
 Use the table below to trace commands to code:
 
@@ -115,7 +115,7 @@ WORKFLOW_BUILDER_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LI
 LOCAL_CONFIG ?= $(WORKFLOW_BUILDER_DIR)/.workflow_builder/local.mk
 -include $(LOCAL_CONFIG)
 
-UCAGENT_HOME ?= $(HOME)/FDocB/UCAgent
+UCAGENT_HOME ?= $(abspath $(WORKFLOW_BUILDER_DIR)/../..)
 WS ?= $(WORKFLOW_BUILDER_HOME)/workspace
 ```
 

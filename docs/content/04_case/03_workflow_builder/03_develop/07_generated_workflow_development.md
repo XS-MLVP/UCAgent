@@ -27,7 +27,7 @@
 | `tools/` | 业务 Python Tool、共享运行库和 `tools/mcp_adapters.py` | tool spec、`config.yaml` 的 `tools.GeneratedTools`、Makefile 的 `--ex-tools`、fixture/tests、requirements、GuideDoc 和 `docs/04开发者文档-tools.md`。 |
 | `checkers/` | 业务不变量、输出完整性和阶段验收 | checker spec、配置中的 `stage[].checker`、args、fixture/tests、GuideDoc 和 `docs/05开发者文档-checkers.md`。 |
 | `.workflow/` | 生成器 spec、fixture、生成状态和确定性测试支撑，属于可维护元数据 | 修改真实源码时同步中心 spec 和 state 策略，避免下次 generator 运行误覆盖或跳过。 |
-| `guide_doc/` | 子 Agent 的阶段操作指导、业务约束和失败恢复 | `runtime_options.guide_docs`、Tool/Checker 真实签名、输入输出与业务知识索引。 |
+| `guide_doc/` | 子 Agent 的阶段操作指导、业务约束和失败恢复 | `template_overwrite.guide_docs`、Tool/Checker 真实签名、输入输出与业务知识索引。 |
 | `docs/` | 人类用户和后续开发者文档 | README 目录、快速启动、输入输出、阶段检查、Tool/Checker 真实源码分析。 |
 | `knowledge_base/` 或业务知识目录 | 工作流交付的通用业务知识，可由 Agent 按索引读取 | 索引、来源/许可、版本、GuideDoc 读取策略和相关 Checker；避免把全库塞进每个阶段。 |
 | `Makefile`、`setup.py`、`ucagent_setup.sh`、`requirements.txt` | 运行入口、跨系统配置、受控环境更新和依赖安装 | 环境 schema、变量优先级、Make help/check/test/migration、非 Python 安装注释和 eval_env。 |
@@ -117,7 +117,7 @@ Tool 的写入路径限制在明确的 `output/state/tmp` 根目录内，先 `re
 
 当产物仍位于构建工作区根的 `workflow/` 下时，可以从外层母根带相同的 `WS` 运行 `make run_eval_tools`、`make run_eval_checkers`、`make run_eval_flow` 或 `make run_eval_env`。需要走增量修复时，先批准 finding 或 suggestion，再跑 `make run_inc`——候选由 `IncrementalChangeDeployer` 按批准范围部署，最终检查在正式 `workflow/` 上执行。
 
-如果人工直接改过正式产物，记得检查 generation state、spec、回归和历史哈希是否还能对上，不要篡改旧哈希来掩盖差异。部署备份保存在外层 `tmp/inc_runs/<run_id>/history/`，恢复备份保存在 `tmp/change_history/`；长期源码版本控制仍建议用 Git 等独立工具。
+如果人工直接改过正式产物，记得检查 generation state、spec、回归和历史哈希是否还能对上，不要篡改旧哈希来掩盖差异。部署备份保存在外层 `tmp/inc_runs/<run_id>/history/`，恢复备份保存在 `tmp/inc_runs/<restore_id>/history/`；长期源码版本控制仍建议用 Git 等独立工具。
 
 ## 一次产物二次开发的完整顺序
 

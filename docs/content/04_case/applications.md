@@ -18,14 +18,14 @@
 先在准备运行任务的 Python 环境中检查应用是否就绪（以 ToffeeUT 为例）：
 
 ```bash
-ucagent --list-apps
-ucagent --validate-plugin toffee-ut
+ucagent apps
+ucagent plugin validate toffee-ut
 ```
 
 第一条命令会列出当前环境已发现的应用 ID；把第二条里的 `toffee-ut` 换成目标 ID，即可查看它的默认工作流 `default_workflow` 和可用工作流 `workflows`。其中 ToffeeUT 已内置在框架安装包里，表中其余应用需要源码加载或单独安装。启动前记得先确认模型可用，并按对应指南备齐所需工具。
 
 ## 选择一次任务要运行的工作流
 
-直接启动时，`ucagent toffee-ut <workspace> <DUT>` 会走应用的默认入口；如果想显式指定，可以写成 `ucagent <workspace> <DUT> --application toffee-ut:ut`。使用时把尖括号及里面的占位文字换成实际路径和 DUT 名称，配置里的 `{WORKSPACE}`、`{DUT}`、`{OUT}` 则会在任务运行时自动展开。
+直接启动时，`ucagent run <SOURCE> --app toffee-ut` 会走应用的默认入口；如果想显式指定，可以写成 `ucagent run <SOURCE> --app toffee-ut:ut`。使用时把尖括号及里面的占位文字换成实际路径和 DUT 名称，配置里的 `{WORKSPACE}`、`{DUT}`、`{OUT}` 则会在任务运行时自动展开。
 
 显式指定其他工作流会覆盖默认流程。如果需要把上游产物交给下游任务，先确认接收方所需的输入，再参照[工作流接力](../02_usage/12_workflow_handoff.md)配置；如果只是继续没跑完的任务，直接[恢复原任务](../02_usage/00_lifecycle.md)即可。

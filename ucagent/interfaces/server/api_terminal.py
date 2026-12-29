@@ -37,7 +37,6 @@ import select
 import struct
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import shlex
@@ -64,7 +63,7 @@ _TEMPLATE_DIR = _SERVER_DIR / "templates"
 _STATIC_DIR = _SERVER_DIR / "static"
 
 def _build_web_console_command(arguments: List[str]) -> str:
-    """Build the subprocess command served by textual-serve."""
+    """Build the subprocess command served in a WebTerminalServer PTY."""
     import ucagent
     cli_path = str(pathlib.Path(ucagent.__file__).resolve().parent / "__main__.py")
     cmd = [
@@ -77,74 +76,9 @@ def _build_web_console_command(arguments: List[str]) -> str:
     return shlex.join(cmd)
 
 
-def _parse_web_console_spec(spec: str) -> tuple[str, int, str]:
-    """Parse '--web-console [base_url[:port]] [password]' value."""
-    if not spec or str(spec).strip() == "-1":
-        return "localhost", 8000, ""
-    
-    addr_part = spec.strip()
-    password = ""
-    
-    # Support format: [ip[:port]] [password] (space separated)
-    if " " in addr_part:
-        addr_part, password = addr_part.split(" ", 1)
-        password = password.strip()
-        addr_part = addr_part.strip()
-    
-    # Now parse the address part
-    parts = addr_part.split(":", 1)
-    if len(parts) < 2:
-        raise ValueError(
-            f"Invalid --web-console value '{spec}'. Expected format: [base_url[:port]] [password]"
-        )
-    host = parts[0].strip()
-    if not host:
-        raise ValueError(
-            f"Invalid --web-console value '{spec}'. base_url cannot be empty."
-        )
-    port_str = parts[1].strip()
-    try:
-        port = int(port_str)
-    except ValueError as e:
-        raise ValueError(
-            f"Invalid --web-console value '{spec}'. Port must be an integer."
-        ) from e
-    if port == -1:
-        port = 8000
-    elif port < 1 or port > 65535:
-        raise ValueError(
-            f"Invalid --web-console value '{spec}'. Port must be in range 1..65535."
-        )
-    
-    return host, port, password
-
-
 def _resolve_web_console_bind(spec: str) -> tuple[str, int, str]:
-    """Resolve final web-console bind host/port/password with conflict policy."""
-    from ucagent.util.functions import find_available_port, is_port_free
-    host, port, password = _parse_web_console_spec(spec)
-    if ":-1" in str(spec):
-        return host, 0, password
-    if is_port_free(host, port):
-        return host, port, password
-    # Bare '--web-console' uses defaults. If default 8000 is busy, auto-increase.
-    if spec.strip() == "":
-        return host, find_available_port(start_port=port, end_port=65535), password
-    raise ValueError(
-        f"Port {port} on host '{host}' is unavailable for --web-console."
-    )
-
-
-def _read_web_console_capture(path: str, max_bytes: int = 256 * 1024) -> str:
-    """Read the tail of the captured PTY output as text."""
-    try:
-        size = os.path.getsize(path)
-        with open(path, "rb") as f:
-            if size > max_bytes:
-                f.seek(-max_bytes, os.SEEK_END)
-            return f.read().decode("utf-8", "replace")
-    except OSError:
-        return ""
+    from ucagent.runtime.services import web_console_address
+    return web_console_address(spec, bind_automatically=True)
 
 
 def _tail_text_lines(text: str, max_lines: int = 100) -> str:
@@ -164,18 +98,8 @@ def _web_console_output_looks_abnormal(output: str) -> bool:
     return any(marker in output for marker in markers)
 
 
-def _print_web_console_abnormal_exit_output(
-    exit_code: Optional[int],
-    capture_path: str,
-) -> bool:
-    """Replay abnormal child-process output to the parent terminal.
-
-    ``--web-console`` runs the real CLI inside a PTY so its stdout/stderr are
-    normally visible only in the browser.  When startup fails before the
-    browser is useful, replay the captured tail so command-line users still see
-    the exception and traceback.
-    """
-    output = _read_web_console_capture(capture_path)
+def _replay_output(exit_code: int | None, output: str) -> bool:
+    """Apply the same abnormal-exit policy to a file or an in-memory PTY tail."""
     if not output:
         return False
 
@@ -205,49 +129,30 @@ def _get_web_console_exit_code(server: "WebTerminalServer") -> Optional[int]:
 
 def _serve_web_console(arguments: List[str], *, application: str | None,
                        spec: str, capture_path: str | None) -> None:
-    """Serve the UCAgent TUI in a browser via a PTY-based web terminal."""
+    """Serve a UCAgent terminal in a browser via a PTY-based web terminal."""
+    from ucagent.util.config import WORKER_FDS
+    worker_env = {name: os.environ.pop(name) for name in WORKER_FDS if name in os.environ}
     requested_capture_path = (capture_path or "").strip()
     host, port, password = _resolve_web_console_bind(spec)
     def command(bound_host, bound_port):
         """Publish the actual listener address to the child after an automatic bind."""
         return _build_web_console_command([
-            *([application] if application else []),
-            f"--web-console-session-host={bound_host}", f"--web-console-session-port={bound_port}",
-            *arguments,
+            arguments[0], f"--web-console-session-host={bound_host}", f"--web-console-session-port={bound_port}",
+            *arguments[1:],
         ])
-    cleanup_capture = False
-    if requested_capture_path:
-        capture_path = os.path.abspath(requested_capture_path)
+    capture_path = os.path.abspath(requested_capture_path) if requested_capture_path else None
+    if capture_path:
         os.makedirs(os.path.dirname(capture_path), exist_ok=True)
         open(capture_path, "ab").close()
-    else:
-        capture = tempfile.NamedTemporaryFile(
-            prefix="ucagent_web_console_", suffix=".log", delete=False
-        )
-        capture_path = capture.name
-        capture.close()
-        cleanup_capture = True
-    exit_code: Optional[int] = None
-    replayed_abnormal = False
-    try:
-        server = WebTerminalServer(
-            command,
-            host=host,
-            port=port,
-            password=password,
-            title="UCAgent Terminal",
-            process_output_capture_path=capture_path,
-            process_output_capture_limit=1024 * 1024 if cleanup_capture else None,
-        )
-        server.start_blocking()
-        exit_code = _get_web_console_exit_code(server)
-        replayed_abnormal = _print_web_console_abnormal_exit_output(exit_code, capture_path)
-    finally:
-        if cleanup_capture:
-            try:
-                os.unlink(capture_path)
-            except OSError:
-                pass
+    server = WebTerminalServer(
+        command, host=host, port=port, password=password, title="UCAgent Terminal", env=worker_env,
+        process_output_capture_path=capture_path,
+        process_output_capture_limit=None if capture_path else 1024 * 1024,
+    )
+    server.start_blocking()
+    exit_code = _get_web_console_exit_code(server)
+    output = server._capture_tail.snapshot(256 * 1024).decode("utf-8", "replace")
+    replayed_abnormal = _replay_output(exit_code, output)
     if exit_code not in (None, 0):
         sys.exit(exit_code if exit_code > 0 else 1)
     if replayed_abnormal:
@@ -259,6 +164,41 @@ def _serve_web_console(arguments: List[str], *, application: str | None,
 # ---------------------------------------------------------------------------
 
 _DEFAULT_SCROLLBACK = 5000  # chunks kept in memory
+
+
+class _OutputTail:
+    """Fixed byte budget for diagnostics, independent of browser scrollback."""
+
+    def __init__(self, capacity: int):
+        if type(capacity) is not int or capacity < 1:
+            raise ValueError("Process output capture limit must be positive")
+        self.capacity = capacity
+        self._buffer = bytearray(capacity)
+        self._position = self._size = 0
+        self._lock = threading.Lock()
+
+    def clear(self):
+        with self._lock:
+            self._position = self._size = 0
+
+    def append(self, data: bytes):
+        capacity = self.capacity
+        view = memoryview(data)[-capacity:]
+        with self._lock:
+            first = min(len(view), capacity - self._position)
+            self._buffer[self._position:self._position + first] = view[:first]
+            self._buffer[:len(view) - first] = view[first:]
+            self._position = (self._position + len(view)) % capacity
+            self._size = min(capacity, self._size + len(view))
+
+    def snapshot(self, max_bytes: int | None = None) -> bytes:
+        """Copy just the requested suffix in chronological order, including after wraparound."""
+        with self._lock:
+            size = self._size if max_bytes is None else min(self._size, max_bytes)
+            start = (self._position - size) % len(self._buffer)
+            view = memoryview(self._buffer)
+            first = view[start:start + size]
+            return b"".join((first, view[:size - len(first)]))
 
 
 class _OutputRing:
@@ -322,7 +262,8 @@ class _ManagedProcess:
         import pty
         import termios
 
-        env = os.environ.copy()
+        from ucagent.util.config import WORKER_FDS
+        env = {key: value for key, value in os.environ.items() if key not in WORKER_FDS}
         env["TERM"] = "xterm-256color"
         env["COLUMNS"] = str(cols)
         env["LINES"] = str(rows)
@@ -336,15 +277,19 @@ class _ManagedProcess:
             fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, winsize)
             # Claim the controlling terminal in a fresh interpreter: preexec_fn
             # and Python code after os.fork() are unsafe in the server thread.
+            descriptors = tuple(int(env[name]) for name in WORKER_FDS if name in env)
+            # The console command was built from argv with shlex.join. No intermediate
+            # shell may inherit the worker's private launch or result channels.
+            argv = shlex.split(self.command) if descriptors else ["/bin/sh", "-c", self.command]
             process = subprocess.Popen(
-                [sys.executable, "-I", "-S", str(_SERVER_DIR / "_pty_exec.py"), self.command],
+                [sys.executable, "-I", "-S", str(_SERVER_DIR / "_pty_exec.py"), *argv],
                 stdin=slave_fd,
                 stdout=slave_fd,
                 stderr=slave_fd,
                 env=env,
                 start_new_session=True,
                 close_fds=True,
-                pass_fds=((int(env["UCAGENT_LAUNCH_CONFIG_FD"]),) if "UCAGENT_LAUNCH_CONFIG_FD" in env else ()),
+                pass_fds=descriptors,
             )
         except BaseException:
             os.close(master_fd)
@@ -605,9 +550,11 @@ class WebTerminalServer:
         self._output_ring = _OutputRing()
         self._reader_task: Optional[asyncio.Task] = None
         self._process_output_capture_path = process_output_capture_path
-        if process_output_capture_limit is not None and process_output_capture_limit < 1:
-            raise ValueError("Process output capture limit must be positive")
-        self._process_output_capture_limit = process_output_capture_limit
+        self._bounded_file = bool(process_output_capture_path and process_output_capture_limit is not None)
+        # An append-only log can include earlier runs. Diagnose only this PTY.
+        self._capture_tail = (_OutputTail(process_output_capture_limit)
+                              if process_output_capture_limit is not None else
+                              _OutputTail(256 * 1024) if process_output_capture_path else None)
         self._process_exit_code: Optional[int] = None
 
         # Console mode state
@@ -905,7 +852,7 @@ class WebTerminalServer:
 
         Disable ECHO before entering TUI to prevent mouse-tracking
         escape sequences from being echoed back.  Re-enable when
-        returning to the PDB command line so typed characters are
+        returning to the Console so typed characters are
         visible.
         """
         if not self._pty_active or self._pty_slave_fd is None:
@@ -1149,6 +1096,8 @@ class WebTerminalServer:
             return
         assert self.command is not None
         self._output_ring.clear()
+        if self._capture_tail is not None:
+            self._capture_tail.clear()
         cols, rows = self._terminal_cols, self._terminal_rows
         if cols <= 0 or rows <= 0:
             try:
@@ -1164,19 +1113,15 @@ class WebTerminalServer:
 
     def _capture_output(self, stream, data):
         """Keep a bounded diagnostic tail and report capture failures without stopping live output."""
+        if self._capture_tail is not None:
+            self._capture_tail.append(data)
+            if self._bounded_file:
+                return stream
         if stream is None:
             return None
         try:
             stream.write(data)
             stream.flush()
-            limit = self._process_output_capture_limit
-            if limit is not None and stream.tell() > limit:
-                stream.seek(-limit, os.SEEK_END)
-                tail = stream.read(limit)
-                stream.seek(0)
-                stream.truncate()
-                stream.write(tail)
-                stream.flush()
             return stream
         except OSError as error:
             log.error("Web Console output capture failed: %s", error)
@@ -1192,7 +1137,16 @@ class WebTerminalServer:
         if self._process_output_capture_path:
             try:
                 capture_file = open(self._process_output_capture_path, "a+b")
+                if self._bounded_file:
+                    # A programmatic caller can request a bounded file. Seed it
+                    # once and publish the final tail once after the PTY drains.
+                    size = min(capture_file.tell(), self._capture_tail.capacity)
+                    capture_file.seek(-size, os.SEEK_END)
+                    self._capture_tail.append(capture_file.read(size))
             except OSError as error:
+                if capture_file is not None:
+                    capture_file.close()
+                    capture_file = None
                 log.error("Cannot open Web Console output capture: %s", error)
 
         try:
@@ -1217,9 +1171,13 @@ class WebTerminalServer:
         finally:
             if capture_file is not None:
                 try:
-                    capture_file.close()
-                except OSError:
-                    pass
+                    with capture_file:
+                        if self._bounded_file:
+                            capture_file.seek(0)
+                            capture_file.truncate()
+                            capture_file.write(self._capture_tail.snapshot())
+                except OSError as error:
+                    log.error("Cannot finalize Web Console output capture: %s", error)
 
         # Process ended
         exit_code = self._process.poll()

@@ -67,7 +67,7 @@ Specify `title`, `output`, `document_type`, and each section's `id`, `heading`, 
 
 ## Semantic Chapter Contract Code Analysis
 
-Source location: `tools/workflow_guidedoc_generator/contract.py`, symbols `REQUIRED_SECTION_IDS`, `LEGACY_HEADING_IDS`, and `section_id()`.
+Source location: `tools/workflow_guidedoc_generator/contract.py`, symbols `REQUIRED_SECTION_IDS` and `section_id()`.
 
 ```python
 REQUIRED_SECTION_IDS = (
@@ -77,13 +77,10 @@ REQUIRED_SECTION_IDS = (
 
 def section_id(section):
     value = section.get("id")
-    if isinstance(value, str) and value.strip():
-        return value.strip()
-    heading = section.get("heading")
-    return LEGACY_HEADING_IDS.get(heading, "") if isinstance(heading, str) else ""
+    return value.strip() if isinstance(value, str) else ""
 ```
 
-Explicit `id` values take precedence so localized or edited display headings do not break validation. Legacy sections without IDs still resolve through `LEGACY_HEADING_IDS`, though new specs should always set explicit IDs. Update the schema, examples, generator, and Checker tests together whenever required sections change.
+Each required section is identified by its explicit `id`. Display headings can be localized. Update the schema, examples, generator, and Checker tests together whenever required sections change.
 
 `operation_contract` defaults to enabled for `guide_doc`. `REQUIRED_OPERATION_MARKERS` checks `inputs`, `outputs`, and `usage` for required paths and commands such as `input/<TARGET>/`, `input/example`, `output/`, `make check_example`, and `make run`. Disabling it skips those markers while keeping the seven required sections mandatory; real guides should still document command outcomes and recovery steps.
 
@@ -114,10 +111,10 @@ for spec_path, spec in zip(spec_paths, specs):
     render title, GENERATED-FROM, SPEC-SHA256, and sections
     output = _safe(root, spec["output"])
     _write_text(root, output, rendered_markdown)
-if update_config: append guide_doc outputs to config.yaml runtime_options.guide_docs
+if update_config: append guide_doc outputs to config.yaml template_overwrite.guide_docs
 ```
 
-The generator embeds `GENERATED-FROM` and `SPEC-SHA256` headers so Checkers can verify document provenance. With `update_config=True`, it appends only workflow-relative `guide_doc` paths to `runtime_options.guide_docs` in main `config.yaml`, leaving `user_doc` unregistered; stage references are still verified separately.
+The generator embeds `GENERATED-FROM` and `SPEC-SHA256` headers so Checkers can verify document provenance. With `update_config=True`, it appends only workflow-relative `guide_doc` paths to `template_overwrite.guide_docs` in main `config.yaml`, leaving `user_doc` unregistered; stage references are still verified separately.
 
 Batches validate all specs first, write outputs sequentially, and update config last. Because `_write_text()` writes directly without a cross-file transaction, a path, write, or registration failure can leave partial files on disk—inspect existing outputs before retrying.
 
@@ -175,7 +172,7 @@ Adding a GuideDoc without a stage or Checker means nothing ever runs it; adding 
 
 ## Extension Points and Testing
 
-When adding section semantics, test explicit IDs, legacy heading mappings, missing sections, duplicate sections, and unknown IDs. When adjusting length checks, cover code blocks, tables, links, and Chinese and English prose. When changing registration, verify user docs stay out of Agent config, GuideDocs load cleanly, paths cannot escape, and repeated runs are idempotent.
+When adding section semantics, test explicit IDs, localized headings, missing sections, duplicate sections, and unknown IDs. When adjusting length checks, cover code blocks, tables, links, and Chinese and English prose. When changing registration, verify user docs stay out of Agent config, GuideDocs load cleanly, paths cannot escape, and repeated runs are idempotent.
 
 During real acceptance testing, read the generated docs themselves alongside checking Checker exit codes—a well-structured doc whose steps disagree with actual tool signatures is still broken.
 

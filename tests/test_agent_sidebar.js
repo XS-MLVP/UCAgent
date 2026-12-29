@@ -109,6 +109,7 @@ for(const [name,data] of [
       apiFetch:async()=>({data}),document:{createDocumentFragment:node,createElement:node},
       qs:id=>id==='#status-text'?target:bar,_stripAnsi:value=>value,esc:value=>value,_updateSubWorkspaceModeUi(){},
     });
+    vm.runInContext(html.slice(html.indexOf('/* ── helpers ── */'), html.indexOf('function qs(s)')), context);
     vm.runInContext(statusScript,context);
     await vm.runInContext('fetchStatus()',context);
     const values=target.children.map(item=>item.children.map(child=>child.textContent).join(' '));

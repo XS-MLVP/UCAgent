@@ -1,4 +1,4 @@
-"""Test composed workflows through real blank-agent stages and native reference gates."""
+"""Test composed workflows through real Agent stages without model calls and native reference gates."""
 
 from pathlib import Path
 
@@ -14,7 +14,7 @@ from ucagent.util.config import get_config
 
 @pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
-    """Keep all configuration and blank-backend state temporary."""
+    """Keep all configuration and Agent state temporary."""
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
@@ -28,8 +28,8 @@ def make_agent(root, kind, enabled=True, overrides=(), **kwargs):
     config_file = root.parent / "task.yaml"
     config_file.write_text("{}\n")
     return VerifyAgent(workspace=str(root), dut_name="Top", output="outputs", config_file=str(config_file),
-                       cfg_override=[{"common.agent.backend.key_name": "blank"}, {"common.agent.langfuse.enable": False},
-                                     {"skill.use_skill": False}, {"fmagent": {"enabled": enabled, "mode": "reuse"}}, *overrides],
+                       cfg_override=[{"common.agent.backend.key_name": "langchain"}, {"common.agent.langfuse.enable": False},
+                                     {"skill.enabled": False}, {"fmagent": {"enabled": enabled, "mode": "reuse"}}, *overrides],
                        plugins=[LoadedPlugin(plugin, plugin.name, "test")],
                        plugin_guide_doc_paths=[str(path) for path in selected.guide_doc_paths],
                        workflow_config_file=str(selected.config_file),
@@ -192,7 +192,7 @@ def test_real_evidence_then_draft_auto_export(tmp_path):
 
 @pytest.mark.parametrize("outcome", ["success", "failure", "cancelled", "partial", "fresh_archive"])
 @pytest.mark.parametrize("mode", ["run", "reuse"])
-def test_blank_lifecycle_restores_only_operation_permissions(tmp_path, monkeypatch, outcome, mode):
+def test_stage_lifecycle_restores_only_operation_permissions(tmp_path, monkeypatch, outcome, mode):
     """Preserve protected source and old runtime modes through success, errors and cancellation."""
     import stat
     import sys
@@ -341,12 +341,18 @@ def test_saved_stage_bypass_rejected_before_writes(tmp_path, saved):
     agent = make_agent(root, "generic", enabled=False)
     plugin = get_plugin()
     selected = next(item for item in plugin.workflows if item.name == "generic-design-document-fmagent")
-    cfg = get_config(None, [{"skill.use_skill": agent.cfg.skill.use_skill}, {"fmagent": {"enabled": True, "mode": "reuse"}}], str(root),
+    cfg = get_config(None, [{"skill.enabled": agent.cfg.skill.enabled}, {"fmagent": {"enabled": True, "mode": "reuse"}}], str(root),
                      workflow_config_file=str(selected.config_file))
     cfg.un_freeze()
     cfg.set_value("_temp_cfg", {"DUT": "Top", "OUT": "outputs", "WORKSPACE": str(root)})
     cfg.update_template({"DUT": "Top", "OUT": "outputs", "WORKSPACE": str(root), "GENERIC_CONFIG": "Generic"})
-    manager = StageManager(str(root), cfg, agent, agent.tool_read_text, saved,
+    from ucagent.core.stage.vstage import get_root_stage
+    tree = get_root_stage(cfg, str(root), agent.tool_read_text, agent.plugin_checker_registry)
+    records = {str(i): {"name": stage.name, "is_skipped": False, "is_completed": False}
+               for i, stage in enumerate(tree.get_substages())}
+    for key, patch in saved.get("stages_info", {}).items():
+        records[key].update(patch)
+    manager = StageManager(str(root), cfg, agent, agent.tool_read_text, {**saved, "stages_info": records},
                            checker_registry=agent.plugin_checker_registry)
     with pytest.raises(ValueError, match="cannot be bypassed"):
         manager.init_stage()

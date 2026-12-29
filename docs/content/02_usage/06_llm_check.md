@@ -28,7 +28,7 @@ export PASS_SUGGESTION_API_KEY="<api_key>"
 export PASS_SUGGESTION_API_BASE="https://<provider>/v1"
 ```
 
-Fail 和 Pass 分别配置自己的 OpenAI 兼容接口，可以选用与主模型不同的模型或配额。Master 托管任务的环境变量通过 `launch.default_env` 配置，见 [Web Master 使用指南](07_web_master.md)。
+Fail 和 Pass 分别配置自己的 OpenAI 兼容接口，可以选用与主模型不同的模型或配额。Master 托管任务的环境变量通过 `deployment.default_env` 配置，见 [Web Master 使用指南](07_web_master.md)。
 
 同样的配置可以写入项目 YAML：
 
@@ -89,7 +89,7 @@ vmanager:
 
 在功能整体启用后，阶段的 `need_fail_llm_suggestion` 或 `need_pass_llm_suggestion` 会覆盖上述筛选。可在 Agent 页面切换 LFail/LPass，或在 Console 中用 `lmcheck_fset <index> [true/false/None]` 和 `lmcheck_pset <index> [true/false/None]` 查看或设置。`None` 恢复按全局配置筛选；阶段开关不能启用未配置的评审模型。
 
-如果评审拒绝后 `loop` 仍在运行，先按 `Ctrl+C` 请求暂停，等当前操作结束后再修改开关（返回 `busy` 时稍后重试）。通常应先根据评审意见修正产物；若确认当前阶段不适合使用 Pass Check 并将其关闭，下一次 `Complete` 仍会照常执行 Checker 和人工审核，之前的模型拒绝决定不再阻断阶段推进。
+如果评审拒绝后 `loop` 仍在运行，先输入 `pause` 请求暂停，等当前操作结束后再修改开关（返回 `busy` 时稍后重试）。通常应先根据评审意见修正产物；若确认当前阶段不适合使用 Pass Check 并将其关闭，下一次 `Complete` 仍会照常执行 Checker 和人工审核，之前的模型拒绝决定不再阻断阶段推进。
 
 例如，仅在 `toffee-ut:ut` 的规格来源复核和测试实现阶段启用 Pass Check（模型连接仍按第 1 节配置）：
 

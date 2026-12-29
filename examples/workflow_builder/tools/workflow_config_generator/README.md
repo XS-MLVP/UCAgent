@@ -7,7 +7,7 @@
 
 ## 原理
 
-生成器先校验 `workflow`、`mission`、`mode` 和 `stages`，保证阶段名称唯一。`default`、`inc` 和 `eval` 的每个阶段 task 必须至少有 100 个有效中英文或数字字符；随后按阶段名从 workflow_spec 注入 `reference_files`、`output_files` 和 `checker`，拒绝显式冲突。输出使用 `applications: []`，将模式和指导文档路径放入 `runtime_options.workflow_mode` 和 `runtime_options.guide_docs`，默认保留同一输出中未被 spec 替换的工具与 GuideDoc 注册。
+生成器先校验 `workflow`、`mission`、`mode` 和 `stages`，保证阶段名称唯一。`default`、`inc` 和 `eval` 的每个阶段 task 必须至少有 100 个有效中英文或数字字符；随后按阶段名从 workflow_spec 注入 `reference_files`、`output_files` 和 `checker`，拒绝显式冲突。输出使用 `applications: []`，将模式和指导文档路径放入 `template_overwrite.workflow_mode` 和 `template_overwrite.guide_docs`，默认保留同一输出中未被 spec 替换的工具与 GuideDoc 注册。
 
 ## Spec 关键字段
 
@@ -21,7 +21,7 @@
 - `write_dirs`：工作区的允许写入目录，必须且只能包含 `{OUT}/{DUT}`。生成的 `un_write_dirs` 固定为 `[]`。
 
 UCAgent 运行配置中的变量必须使用单层花括号，例如 `{DUT}`、`{OUT}`。生成器会拒绝
-`{{DUT}}` 这类双层花括号以及未定义的 `{TARGET}`。阶段路径应使用
+`{{DUT}}` 这类双层花括号以及未声明的变量。阶段路径应使用
 `input/{DUT}/...` 与 `{OUT}/{DUT}/...`，保证任务描述、文件声明和 checker 参数在运行时一致展开。
 每个阶段声明的输出文件也必须位于 `{OUT}/{DUT}/`；工作流输入统一放在
 `input/<DUT>/`，生成工作流必须自带 `input/example/`。

@@ -234,7 +234,7 @@ def document_process(monkeypatch, workspace, *, status=0, failure=None):
         lambda config_file, *, prepare, specifications=None: (
             workspace,
             "rtl2spec:xiangshan-design-document-fmagent",
-            ["ucagent", str(workspace), "Sbuffer", "--application",
+            ["ucagent", "run", str(workspace), "--dut", "Sbuffer", "--app",
              "rtl2spec:xiangshan-design-document-fmagent"],
         ),
     )
@@ -253,7 +253,7 @@ def test_document_run_returns_a_consumable_plan(artifacts, monkeypatch, entry, e
         assert main(["--config", str(config)]) == 0
     assert len(calls) == 1
     command = calls[0]
-    assert command[command.index("--application") + 1] == "rtl2spec:xiangshan-design-document-fmagent"
+    assert command[command.index("--app") + 1] == "rtl2spec:xiangshan-design-document-fmagent"
     assert "--exit-on-completion" in command
     assert (artifacts / "Sbuffer_Doc").exists() is export
     model = parse_model((directory / "Sbuffer_model.yaml").read_text())

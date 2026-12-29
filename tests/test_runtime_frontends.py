@@ -24,7 +24,7 @@ from textual.widgets import Input
 async def test_leaving_view_preserves_tasks_and_real_http_service(console, command):
     """Each ordinary TUI exit preserves the same operation ID and reachable service."""
     host = console.host
-    console.agent.cfg.set_value("cmd_api", {"xpra": {}, "waveform_viewers": {}})
+    console.agent.cfg.set_value("services.cmd", {"xpra": {}, "waveform_viewers": {}})
     status = host.services.start("cmd", lambda: ControlApiServer(
         host.controller, registry=host.registry, operations=host.operations,
         services=host.services, host_control=host, host="127.0.0.1", port=0, sock=""))
@@ -56,7 +56,7 @@ async def test_shutdown_is_explicit_instance_action_from_tui(console):
     operation = console.execute_line("sleep 30").data
     app = VerifyApp(console)
     async with app.run_test() as pilot:
-        app.query_one("#console-input", Input).value = "shutdown"
+        app.query_one("#console-input", Input).value = "stop"
         await pilot.press("enter")
     assert console.host.wait(3)["instance"] == "closed"
     assert console.host.operations.get(operation["id"])["state"] == "cancelled"
@@ -68,14 +68,14 @@ async def test_view_commands_and_help_are_local_and_blank_enter_is_idle(console)
     app = VerifyApp(console)
     async with app.run_test() as pilot:
         app.key_handler.process_command("help q")
-        assert "Leave TUI; keep tasks and services running" in console.render_console_entries_since()
-        app.key_handler.process_command("help shutdown")
-        assert "Close the instance and stop tasks and services" in console.render_console_entries_since()
+        assert "Leave this view" in console.render_console_entries_since()
+        app.key_handler.process_command("help stop")
+        assert "Stop the current task gracefully" in console.render_console_entries_since()
         app.key_handler.process_command("sleep 30")
         count = len(console.host.operations.list())
         await pilot.press("enter")
         assert len(console.host.operations.list()) == count
-        app.key_handler.process_command("q force")
+        app.key_handler.process_command("q unexpected")
         assert console.host.snapshot()["instance"] == "ready"
         assert not app._cleaned
         with pytest.raises(ControlError):
@@ -119,7 +119,9 @@ def test_headless_runtime_keeps_messages_and_tasks_without_console(tmp_path):
     host, runtime = make_host(tmp_path, mode="service")
     host.start()
     try:
-        runtime.agent._mcps_logger.info("before-any-view")
+        from ucagent.util.output import output_context
+        with output_context(source="service", kind="log", level="INFO"):
+            host.output.write("before-any-view\n")
         operation = host.operations.submit("background", background)
         assert entered.wait(2), host.operations.get(operation["id"])
         session = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
@@ -189,7 +191,7 @@ async def test_review_continuation_belongs_to_session_and_ctrl_c(console):
             app.key_handler.process_command("hmcheck_pass_and_continue Reviewed")
             await observe(pilot, entered.is_set)
             rows = console.host.operations.list()
-            child = next(row for row in rows if row["command"] == "continue")
+            child = next(row for row in rows if row["command"] == "loop")
             parent = next(row for row in rows if row["command"] == "hmcheck_pass_and_continue")
             assert child["parent_id"] == parent["id"]
             assert child["session_id"] == console.session.id and child["foreground"]
@@ -249,7 +251,7 @@ def test_startup_waits_for_review_continuation_before_next_model(console):
 def test_http_batch_waits_for_approval_continuation(console):
     """HTTP batch ordering uses the same continuation ownership as local startup."""
     host = console.host
-    console.agent.cfg.set_value("cmd_api", {"xpra": {}, "waveform_viewers": {}})
+    console.agent.cfg.set_value("services.cmd", {"xpra": {}, "waveform_viewers": {}})
     server = ControlApiServer(host.controller, registry=host.registry, operations=host.operations,
                               services=host.services, host_control=host, sock="")
     entered, release = threading.Event(), threading.Event()

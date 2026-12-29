@@ -8,7 +8,10 @@ import os
 from pathlib import Path
 import sqlite3
 import threading
+import time
 import weakref
+
+from ucagent.util.timing import TimedLock, slow
 
 
 class Record(dict):
@@ -167,9 +170,12 @@ class RecordList(list):
 class RecordDatabase:
     """Own one SQLite connection and atomic dirty-record commits across collections."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, concurrent=False):
         """Create private indexed storage without loading history into Python."""
-        self.lock = threading.RLock()
+        self.lock = TimedLock("records.state", reentrant=True) if concurrent else threading.RLock()
+        # Single-threaded stores also call flush under their own record lock.
+        self.commit_lock = TimedLock("records.writer", reentrant=True) if concurrent else self.lock
+        self._revision = 0
         self.collections = {}
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -219,6 +225,12 @@ class RecordDatabase:
                 self.connection.execute(f'CREATE INDEX IF NOT EXISTS records_{field} ON records(collection, {field}, key)')
             self.connection.execute("PRAGMA user_version=1")
             self.connection.commit()
+            self.reader = self.connection
+            if concurrent:
+                self.reader = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro",
+                                              uri=True, check_same_thread=False)
+                self._close_reader = weakref.finalize(self, self.reader.close)
+                self.reader.execute("PRAGMA query_only=ON")
         except BaseException:
             self._cleanup()
             raise
@@ -229,43 +241,70 @@ class RecordDatabase:
             self.collections[name] = RecordCollection(self, name, encode=encode, decode=decode, index=index)
         return self.collections[name]
 
+    def snapshot_pending(self):
+        """Detach one cross-collection batch under the state lock, in writer order."""
+        with self.lock:
+            return [(collection, key, collection.revisions[key], copy.deepcopy(row))
+                    for collection in self.collections.values() for key, row in collection.dirty.items()]
+
+    def commit_snapshot(self, batch):
+        """Called by the serialized writer. A failed transaction leaves every revision dirty."""
+        if not batch:
+            return
+        start = time.monotonic()
+        encoded_rows = []
+        for collection, key, revision, value in batch:
+            if value is not None:
+                indexes = collection.index(value)
+                encoded = json.dumps(collection.encode(value), ensure_ascii=False)
+                encoded_rows.append((indexes, encoded, len(json.dumps(value).encode("utf-8"))))
+            else:
+                encoded_rows.append((None, None, 0))
+        prepared = time.monotonic()
+        with self.connection:
+            for (collection, key, _, row), (indexes, encoded, _) in zip(batch, encoded_rows):
+                if row is None:
+                    self.connection.execute('DELETE FROM records WHERE collection=? AND key=?', (collection.name, key))
+                else:
+                    self.connection.execute('''INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(collection,key) DO UPDATE SET data=excluded.data,
+                        status=excluded.status, owner=excluded.owner, client=excluded.client,
+                        business=excluded.business, submission=excluded.submission, source=excluded.source,
+                        workflow=excluded.workflow, dut=excluded.dut, queue=excluded.queue,
+                        evidence=excluded.evidence, workspace=excluded.workspace''',
+                        (collection.name, key, encoded, *(indexes.get(field) for field in
+                          ('status','owner','client','business','submission','source','workflow','dut','queue','evidence','workspace'))))
+                self.connection.execute('INSERT INTO changes(collection,key,deleted) VALUES(?,?,?)',
+                                        (collection.name, key, int(row is None)))
+            committing = time.monotonic()
+        committed = time.monotonic()
+        with self.lock:
+            touched = {}
+            for (collection, key, revision, row), (_, _, size) in zip(batch, encoded_rows):
+                if collection.revisions.get(key) == revision:
+                    del collection.dirty[key]
+                    del collection.revisions[key]
+                    if row is not None and key in collection.cache:
+                        collection.sizes[key] = size
+                    touched[collection.name] = collection
+            for collection in touched.values():
+                collection.trim()
+        slow("SQLite transaction", committed - start, records=len(batch),
+             encode_ms=round((prepared-start)*1000, 1), sql_ms=round((committing-prepared)*1000, 1),
+             commit_ms=round((committed-committing)*1000, 1))
+
     def flush(self):
         """Commit only changed records, publishing changes in the same transaction."""
-        with self.lock:
-            pending = [(collection, list(collection.dirty.items())) for collection in self.collections.values() if collection.dirty]
-            if not pending:
-                return
-            with self.connection:
-                for collection, rows in pending:
-                    for key, row in rows:
-                        if row is None:
-                            self.connection.execute('DELETE FROM records WHERE collection=? AND key=?', (collection.name, key))
-                        else:
-                            value = copy.deepcopy(row)
-                            indexes = collection.index(value)
-                            encoded = json.dumps(collection.encode(value), ensure_ascii=False)
-                            self.connection.execute('''INSERT INTO records VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                                ON CONFLICT(collection,key) DO UPDATE SET data=excluded.data,
-                                status=excluded.status, owner=excluded.owner, client=excluded.client,
-                                business=excluded.business, submission=excluded.submission, source=excluded.source,
-                                workflow=excluded.workflow, dut=excluded.dut, queue=excluded.queue,
-                                evidence=excluded.evidence, workspace=excluded.workspace''',
-                                (collection.name, key, encoded, *(indexes.get(field) for field in
-                                  ('status','owner','client','business','submission','source','workflow','dut','queue','evidence','workspace'))))
-                        self.connection.execute('INSERT INTO changes(collection,key,deleted) VALUES(?,?,?)',
-                                                (collection.name, key, int(row is None)))
-            for collection, rows in pending:
-                collection.dirty.clear()
-                for key, row in rows:
-                    if row is not None and key in collection.cache:
-                        collection.sizes[key] = len(json.dumps(row).encode("utf-8"))
-                collection.trim()
+        with self.commit_lock:
+            self.commit_snapshot(self.snapshot_pending())
 
     def close(self):
         """Flush before releasing the database connection."""
-        with self.lock:
+        with self.commit_lock, self.lock:
             if not self._closed:
                 self.flush()
+                if self.reader is not self.connection:
+                    self._close_reader()
                 self._cleanup()
                 self._closed = True
 
@@ -285,7 +324,14 @@ class RecordCollection(MutableMapping):
         self.cache = OrderedDict()
         self.identities = weakref.WeakValueDictionary()
         self.dirty = {}
+        self.revisions = {}
         self.sizes = {}
+
+    def _stage(self, key, value):
+        """A newer revision always wins, including delete, replace and nested edits."""
+        self.database._revision += 1
+        self.revisions[key] = self.database._revision
+        self.dirty[key] = value
 
     def trim(self):
         """Evict clean cache entries by both count and serialized byte charge."""
@@ -307,7 +353,7 @@ class RecordCollection(MutableMapping):
             if collection is not None and root is not None:
                 if collection.identities.get(key) is not root:
                     raise RuntimeError('Cannot mutate a replaced or deleted record')
-                collection.dirty[key] = root
+                collection._stage(key, root)
         row = Record(data, changed, self.database.lock)
         # A retained nested value must keep its owning root writable after cache eviction.
         # The collector releases this cycle when neither root nor children have callers.
@@ -326,7 +372,7 @@ class RecordCollection(MutableMapping):
             row = self.identities.get(key)
             if row is not None:
                 return row
-            saved = self.database.connection.execute('SELECT data FROM records WHERE collection=? AND key=?',
+            saved = self.database.reader.execute('SELECT data FROM records WHERE collection=? AND key=?',
                                                        (self.name, key)).fetchone()
             if saved is None:
                 raise KeyError(key)
@@ -336,7 +382,7 @@ class RecordCollection(MutableMapping):
         """Stage replacement in the next atomic database commit."""
         with self.database.lock:
             row = self._attach(key, copy.deepcopy(value))
-            self.dirty[key] = row
+            self._stage(key, row)
 
     def setdefault(self, key, default=None):
         """Return the tracked root after insertion, rather than the caller's input dict."""
@@ -351,7 +397,7 @@ class RecordCollection(MutableMapping):
         """Stage deletion and invalidate the old mutable identity."""
         with self.database.lock:
             self[key]
-            self.dirty[key] = None
+            self._stage(key, None)
             self.identities.pop(key, None)
             self.cache.pop(key, None)
             self.sizes.pop(key, None)
@@ -363,11 +409,11 @@ class RecordCollection(MutableMapping):
     def __len__(self):
         """Count committed and pending keys without committing another owner's changes."""
         with self.database.lock:
-            saved = self.database.connection.execute(
+            saved = self.database.reader.execute(
                 "SELECT count FROM record_counts WHERE collection=? AND status='*'", (self.name,)).fetchone()
             count = saved[0] if saved else 0
             for key, value in self.dirty.items():
-                exists = self.database.connection.execute(
+                exists = self.database.reader.execute(
                     'SELECT 1 FROM records WHERE collection=? AND key=?', (self.name, key)).fetchone()
                 count += int(value is not None) - int(bool(exists))
             return count
@@ -414,7 +460,7 @@ class RecordCollection(MutableMapping):
             parameters = list(args)
             while True:
                 with self.database.lock:
-                    rows = self.database.connection.execute(
+                    rows = self.database.reader.execute(
                         'SELECT key FROM records WHERE ' + ' AND '.join(clauses)
                         + ' ORDER BY ' + (expression.replace(',', ' DESC,') + ' DESC' if before else expression)
                         + ' LIMIT 100', parameters).fetchall()

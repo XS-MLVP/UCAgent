@@ -46,7 +46,7 @@ def test_bundled_config_resolves_with_the_real_cli(tmp_path, monkeypatch, profil
     assert args.applications == [f"rtl2spec:{profile}-design-document-fmagent"] and not args.plugin
     assert args.config == str(config_file)
     assert args.output == "outputs"
-    assert args.no_history and args.mcp_server and not args.mcp_server_no_file_tools
+    assert args.mcp == "full"
     assert not Path(args.workspace).exists()
     project = "inputs/GenericBlock" if profile == "generic" else "third_party/XiangShan"
     (Path(args.workspace) / project).mkdir(parents=True)
@@ -77,10 +77,10 @@ def test_config_preserves_agent_options_and_space_containing_paths(tmp_path, mon
     folder = tmp_path / "config with spaces"
     folder.mkdir()
     config_file = folder / "run.yaml"
-    config_file.write_text(yaml.safe_dump({'rtl2spec': {'workspace': '../workspace with spaces', 'module': 'Top', 'workflow': 'generic-design-document', 'output': 'runs/second run'}, 'common': {'agent': {'backend': {'key_name': 'blank'}, 'langfuse': {'enable': False}}}}))
+    config_file.write_text(yaml.safe_dump({'rtl2spec': {'workspace': '../workspace with spaces', 'module': 'Top', 'workflow': 'generic-design-document', 'output': 'runs/second run'}, 'common': {'agent': {'backend': {'key_name': 'langchain'}, 'langfuse': {'enable': False}}}}))
     monkeypatch.chdir(tmp_path.parent)
     command = build_command(config_file)
-    assert command[4:8] == [str(tmp_path / "workspace with spaces"), "Top", "--application", "rtl2spec:generic-design-document-fmagent"]
+    assert command[4:12] == ["run", str(tmp_path / "workspace with spaces"), "--root", str(tmp_path / "workspace with spaces"), "--dut", "Top", "--app", "rtl2spec:generic-design-document-fmagent"]
     assert command[command.index("--config") + 1] == str(config_file)
     assert command[command.index("--output") + 1] == "runs/second run"
     assert "--backend" not in command
@@ -92,7 +92,7 @@ def test_workspace_expands_home_and_preserves_absolute_paths(tmp_path, monkeypat
     monkeypatch.setenv("HOME", str(tmp_path))
     config_file = tmp_path / "run.yaml"
     config_file.write_text(yaml.safe_dump({"rtl2spec": {"workspace": workspace, "module": "Top", "workflow": "generic-design-document"}}))
-    assert build_command(config_file)[4] == str(Path(workspace).expanduser().resolve())
+    assert build_command(config_file)[5] == str(Path(workspace).expanduser().resolve())
 
 
 @pytest.mark.parametrize("text", [
@@ -221,9 +221,9 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
     data = yaml.safe_load(config_file.read_text())
     data["rtl2spec"].update(workspace=str(workspace), module="Sbuffer", output="runs/from-config")
     data["fmagent"]["enabled"] = False
-    data["common"]["agent"]["backend"]["key_name"] = "blank"
+    data["common"]["agent"]["backend"]["key_name"] = "langchain"
     data["common"]["agent"]["langfuse"] = {"enable": False}
-    data["skill"] = {"use_skill": False}
+    data["skill"] = {"enabled": False}
     field = "GENERIC_CONFIG" if profile == "generic" else "XS_CONFIG"
     data["template_overwrite"][field] = "TestConfig"
     config_file.write_text(yaml.safe_dump(data))
@@ -237,15 +237,15 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
     args = get_args(build_command(config_file)[4:])
     agent = VerifyAgent(
         workspace=args.workspace, dut_name=args.dut, output=args.output, config_file=args.config,
-        no_embed_tools=True, no_history=args.no_history, applications=args.applications,
+        no_embed_tools=True, no_history=False, applications=args.applications,
     )
     try:
-        assert agent.cfg.agent.backend.key_name == "blank"
+        assert agent.cfg.agent.backend.key_name == "langchain"
         assert not (workspace / ".ucagent/skills").exists()
         assert len(agent.stage_manager.stages) == 5
         assert "WrongConfig" not in agent.get_default_system_prompt()
         assert "TestConfig" in agent.get_default_system_prompt()
-        tools = {t.name: t for t in _collect_mcp_tools(agent, no_file_ops=args.mcp_server_no_file_tools)}
+        tools = {t.name: t for t in _collect_mcp_tools(agent, no_file_ops=args.mcp == "restricted")}
         tool = tools["RTL2SpecCommand"]
         assert tool.output_dir == "runs/from-config"
         action = "generic_evidence" if profile == "generic" else "evidence"
@@ -305,7 +305,7 @@ def test_launch_does_not_import_an_uninstalled_core_from_the_current_directory(t
     command = build_command(config_file)
     result = subprocess.run([*command[:5], "--help"], cwd=tmp_path, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "--application" in result.stdout
+    assert "--app" in result.stdout
 
 
 @pytest.mark.parametrize("value", ["true", "false", 0, 1, None, [], {}])
@@ -333,12 +333,27 @@ def test_omitted_export_switch_defaults_on_and_reuse_needs_source(tmp_path):
         read_settings(config)
 
 
+def prepared_arguments(arguments):
+    """Resolve the selected workflow's inputs before inspecting the worker launch."""
+    from ucagent.interfaces.cli.arguments import get_args
+    from ucagent.core.plugins import resolve_application_selection
+    from ucagent.runtime.task_workspaces import prepare_new_task
+
+    args = get_args(arguments)
+    if args.source is not None:
+        _, (loaded, workflow) = resolve_application_selection(args.applications)
+        args.workspace = str(prepare_new_task(workspace_root=args.workspace, source=args.source, dut=args.dut,
+            workflow=workflow, workflow_ref=f"{loaded.plugin.name}:{workflow.name}",
+            task_name=args.task_name, options=args.prepare_options))
+        args.source = None
+    return args
+
+
 def test_numbered_generic_resume_preserves_verified_evidence(tmp_path, monkeypatch):
     """Resume only the declared task and refuse mismatched output or changed captured inputs."""
     from contextlib import ExitStack
     import json
 
-    from ucagent.interfaces.cli.arguments import get_args
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent.launcher.plan import LaunchRequest
     from ucagent.launcher.preparation import prepare_launch
@@ -350,7 +365,7 @@ def test_numbered_generic_resume_preserves_verified_evidence(tmp_path, monkeypat
     main(["--init", "generic", "--config", str(cfg)])
     data = yaml.safe_load(cfg.read_text())
     data["fmagent"]["enabled"] = False
-    data["common"]["agent"]["backend"]["key_name"] = "blank"
+    data["common"]["agent"]["backend"]["key_name"] = "langchain"
     cfg.write_text(yaml.safe_dump(data))
     root = tmp_path / "generic-spec-workspace"
     shutil.copytree(Path(__file__).resolve().parents[1] / "examples/GenericBlock", root / "inputs/GenericBlock")
@@ -359,13 +374,13 @@ def test_numbered_generic_resume_preserves_verified_evidence(tmp_path, monkeypat
 
     def resolve(command):
         """Use the same CLI parsing and preparation as UCAgent without creating a model."""
-        request = LaunchRequest(**parse_launch_options(get_args(command[4:])))
+        request = LaunchRequest(**parse_launch_options(prepared_arguments(command[4:])))
         with ExitStack() as cleanup:
             prepared, _, _ = prepare_launch(request, cleanup=cleanup)
             return Path(prepared.workspace)
 
     command = build_command(cfg)
-    assert command[command.index("--source") + 1] == str(root)
+    assert command[command.index("run") + 1] == str(root)
     task = resolve(command)
     assert task.name == "task-5@GenericBlock@rtl2spec@generic-design-document"
     assert not (task / "unrelated.txt").exists()
@@ -378,7 +393,7 @@ def test_numbered_generic_resume_preserves_verified_evidence(tmp_path, monkeypat
     cfg.write_text(yaml.safe_dump(data))
     execution, ref, resume = generation_command(cfg, prepare=True)
     assert execution == task and ref == info["workflow_ref"]
-    assert "--source" not in resume and "--no-history" not in resume
+    assert resume[4:7] == ["resume", "--path", str(task)]
     assert resolve(resume) == task
     assert not list(task.glob("task-*"))
     data["rtl2spec"]["output"] = "another"
@@ -437,7 +452,6 @@ def test_generic_resume_with_implicit_output(tmp_path, monkeypatch):
     """The default resolved on first launch authorizes only matching unfinished evidence."""
     from contextlib import ExitStack
     import json
-    from ucagent.interfaces.cli.arguments import get_args
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent.launcher.plan import LaunchRequest
     from ucagent.launcher.preparation import prepare_launch
@@ -449,10 +463,9 @@ def test_generic_resume_with_implicit_output(tmp_path, monkeypatch):
     shutil.copytree(Path(__file__).resolve().parents[1] / "examples/GenericBlock", source / "inputs/GenericBlock")
     root = tmp_path / "tasks"
     for launch in (True, False):
-        args = [str(root), "GenericBlock", "--application", ref, "--backend", "blank"]
-        if launch:
-            args.extend(["--source", str(source)])
-        request = LaunchRequest(**parse_launch_options(get_args(args)))
+        target = ["run", str(source), "--root", str(root)] if launch else ["resume", "--path", str(root)]
+        args = [*target, "--dut", "GenericBlock", "--app", ref, "--backend", "langchain"]
+        request = LaunchRequest(**parse_launch_options(prepared_arguments(args)))
         with ExitStack() as cleanup:
             prepared, _, _ = prepare_launch(request, cleanup=cleanup)
         assert prepared.output == "output"

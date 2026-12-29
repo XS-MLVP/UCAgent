@@ -36,9 +36,19 @@ def read_progress(path):
     path = Path(path)
     if path.is_symlink():
         raise ValueError(f"Workflow progress must not use a symbolic link: {path}")
-    if not path.exists() or not path.stat().st_size:
+    if not path.exists():
         return {}
-    data = json.loads(path.read_text(encoding="utf-8"))
+
+    def unique_fields(pairs):
+        """Reject conflicting identities and stage records before a switch or restore."""
+        record = {}
+        for name, value in pairs:
+            if name in record:
+                raise ValueError(f"Duplicate field in workflow progress: {path}")
+            record[name] = value
+        return record
+
+    data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     if not isinstance(data, dict):
         raise ValueError(f"Expected a JSON object in {path}")
     return data
@@ -48,7 +58,7 @@ def switch_progress_config(info_path, target_config, *, launch_root, identity=No
     """Switch only the resolved checkpoint, under the caller's controller lease."""
     info = Path(info_path)
     current = read_progress(info)
-    previous = str(current.get("config_file") or current.get("config_arg") or "").strip()
+    previous = str(current.get("config_file") or "").strip()
     target = str(target_config or "").strip()
     source_key = _config_path(launch_root, previous)
     target_key = _config_path(launch_root, target)
@@ -60,16 +70,13 @@ def switch_progress_config(info_path, target_config, *, launch_root, identity=No
         saved = read_progress(restore) if restore else {}
         if saved:
             restored = True
-            saved_config = saved.get("config_file") or saved.get("config_arg") or ""
+            saved_config = saved.get("config_file") or ""
             if _config_path(launch_root, saved_config) != target_key:
                 raise ValueError(f"Configuration mismatch in progress backup: {restore}")
         if backup:
             atomic_json(backup, current)
         if not restored and not clear:
-            saved = {"config_file": target, "config_arg": target}
-        if not clear:
-            for key, value in (identity or {}).items():
-                saved.setdefault(key, value)
+            saved = {**(identity or {}), "config_file": target}
         atomic_json(info, saved)
     return {
         "previous_config_file": previous, "target_config_file": target,

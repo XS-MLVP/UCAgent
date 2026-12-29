@@ -37,13 +37,13 @@ The generated workflow includes an `output/` directory. A complete business run 
 
 ## eval and tmp
 
-`eval/` stores per-run reports, approvals, and deployment records. `eval/summary.json` aggregates the latest report of each type. Evaluation Agent work goes to `tmp/eval_agent_outputs/` and evaluation CLI logs go to `tmp/eval_logs/` by default. Keep `tmp/inc_runs/` and `tmp/change_history/`, which contain files needed for restoration.
+`eval/` stores per-run reports, approvals, and deployment records. `eval/summary.json` aggregates the latest report of each type. Evaluation Agent work goes to `tmp/eval_agent_outputs/` and evaluation CLI logs go to `tmp/eval_logs/` by default. Keep `tmp/inc_runs/`, which contains files needed for restoration.
 
 Before an incremental run starts, `run_inc` clears `tmp/ui_validation/`, a temporary directory for browser validation.
 
 ## File Permissions
 
-The Builder's `run` restores user write permissions on `.ucagent/history/` during the run and on exit. The incremental targets restore user write permissions on `workflow/` at startup and exit. The incremental deployer backs up old contents and replaces live files atomically. Avoid editing the same files while a workflow is running.
+Master keeps separate history for each task. The incremental deployer backs up existing content and replaces approved files atomically. Avoid editing the same files while a workflow is running.
 
 ## Public and Internal Files
 
@@ -61,4 +61,4 @@ Public files of the generated workflow include the README, docs, configs, Makefi
 | `eval/incremental_report.json` | Incremental workflow | Read repair status |
 | `eval/applied_changes.json` | Deployer | Read and version operations |
 
-Manual edits can break revisions, fingerprints, and audit trails. Stop the Builder and its tasks first. In the Builder directory, `make clean` uses `flock` to check for active users and rejects symlinked workspace or `tmp/` paths. It removes the build workspace's `.ucagent/`, generated `workflow/`, and disposable temporary contents. It preserves `input/`, `wfgen/`, `eval/`, `res/`, `tmp/inc_runs/`, and `tmp/change_history/`. The generated workflow has its own `make clean` target.
+Manual edits can invalidate revisions, fingerprints and audit records. The Builder’s `make clean` only cleans an unmanaged staging directory and preserves `input/`, `wfgen/`, `eval/`, `res/` and `tmp/inc_runs/`. It refuses active directories, symlinks, numbered tasks and directories containing a Master database. Review the task ID and history before deleting a managed task with `ucagent delete TASK --root DIR`.

@@ -89,7 +89,8 @@ class Controller:
         """Queue guidance through the existing planning-boundary instruction contract."""
         service = getattr(self.agent, "multi_agent", None)
         if service is None:
-            if self.agent.cfg.get_value("runtime_options.agent_mode", "single") != "single":
+            if (getattr(self.agent, "global_service", None) is not None
+                    or self.agent.cfg.get_value("runtime_options.agent_mode", "single") != "single"):
                 raise ControlError("unsupported_mode", "Guidance requires a Single or Super task")
             self.agent.queue_guidance(message)
             return {"accepted": True}
@@ -150,7 +151,7 @@ class Controller:
         if resume and (not approved or session is None):
             raise ControlError("invalid_argument", "Resuming requires approval and a command session.")
         stages = self._stage_coordinator()
-        after = (lambda: self.start_operation("continue", {}, session)) if resume else None
+        after = (lambda: self.start_operation("loop", {}, session)) if resume else None
         with stages.mutation("human", expected_revision=expected_revision, target_index=index, after=after) as ticket:
             stage = self._stage(index)
             if stage.is_completed() or stage.is_skipped():
@@ -162,6 +163,8 @@ class Controller:
             else:
                 stage.do_hmcheck_fail(message)
             self.agent._need_human = not approved
+            if getattr(self, "host", None) is not None:
+                self.host.record_review(index, approved)
         result = {"stage_index": index, "approved": approved, "message": message,
                   "control_revision": ticket["control_revision"]}
         if "operation" in ticket:
@@ -306,6 +309,9 @@ class Controller:
     def mission_info(self, *, include_outcomes=True):
         """Describe stage flags and outcomes without terminal color or layout."""
         manager = self.agent.stage_manager
+        # Read before collecting rows/outcomes. An interleaved mutation must
+        # invalidate this view, never lend its newer revision to older flags.
+        revision = manager.control_revision
         stages = public_data(manager.status(include_details=False)["stage_list"])
         current = manager.get_current_stage()
         for row, stage in zip(stages, manager.stages):
@@ -319,6 +325,7 @@ class Controller:
             if include_outcomes:
                 row["outcome"] = public_data(stage.get_stage_outcome()) if index <= manager.stage_index else None
         return {"mission_name": self.agent.cfg.get_value("mission.name", "None"), "current_index": manager.stage_index,
+                "control_revision": revision,
                 "enable_llm_fail_suggestion": manager.llm_fail_suggestion is not None,
                 "enable_llm_pass_suggestion": manager.llm_pass_suggestion is not None,
                 "stages": stages}
@@ -397,14 +404,15 @@ class Controller:
 
     def messages_reset(self, force=False):
         """Delegate history reset to the backend and return its resulting statistics."""
-        self.agent.backend.reset_chat(force=force)
+        if self.agent.backend is not None:
+            self.agent.backend.reset_chat(force=force)
         return self.messages_info()
 
     def messages_config(self, key=None, value=None):
         """Read or update message management using the agent's validation contract."""
-        keys = self.agent.cfg.get_value("agent.conversation_summary").as_dict().keys()
         if key is None:
-            return public_data(self.agent.get_messages_cfg(keys))
+            from ucagent.core.agent.settings import SummarySettings
+            return public_data(self.agent.get_messages_cfg(SummarySettings().limits().keys()))
         updated = self.agent.set_messages_cfg({key: value})
         if key not in updated:
             raise ControlError("invalid_argument", f"Message configuration '{key}' was rejected.")
@@ -511,6 +519,14 @@ class Controller:
         """Render via the agent's policy-aware template owner."""
         self.agent.render_template(tmp_overwrite=force)
         return {"overwrite": force}
+
+    def config_explain(self, key=None):
+        """Explain public settings using the running task's resolved configuration."""
+        from ucagent.core.configuration.explain import explain_configuration
+        try:
+            return explain_configuration(self.agent.cfg, key)
+        except ValueError as exc:
+            raise ControlError("not_found", str(exc)) from exc
 
     def config_detail(self, key=None):
         """Read a detached configuration subtree with credentials masked at every scope."""

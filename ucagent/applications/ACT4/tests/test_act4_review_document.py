@@ -78,7 +78,7 @@ def test_document_enforces_exact_physical_line_bounds(citation_case, lines) -> N
 
 
 @pytest.mark.parametrize("defect", ["stale_digest", "missing_evidence", "invalid_json", "wrong_schema",
-                                   "changed_source", "binary", "blank", "wrong_quote", "missing_path",
+                                   "changed_source", "binary", "langchain", "wrong_quote", "missing_path",
                                    "missing_lines", "missing_observation", "unrecorded"])
 def test_document_rejects_invalid_inputs_without_publishing(citation_case, defect: str) -> None:
     """Invalid evidence and partial citations must leave the current report untouched."""
@@ -94,7 +94,7 @@ def test_document_rejects_invalid_inputs_without_publishing(citation_case, defec
         (case.root / "evidence-before.json").write_text(json.dumps(case.evidence, indent=2) + "\n")
     elif defect == "changed_source":
         case.source.write_text("New source\n")
-    elif defect in {"binary", "blank"}:
+    elif defect in {"binary", "langchain"}:
         case.source.write_bytes(b"\xff\x00\n\n" if defect == "binary" else b"\n\n")
         case.evidence["source_files"]["baseline/source.txt"] = hashlib.sha256(case.source.read_bytes()).hexdigest()
         (case.root / "evidence-before.json").write_text(json.dumps(case.evidence, indent=2) + "\n")

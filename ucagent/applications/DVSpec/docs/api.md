@@ -12,7 +12,7 @@
 | Python · [编写模型与文档](#author) | `draft_model()`、`parse_model()`、`render_views()`、`seal_document()` | 起草模型、生成计划和索引、绑定手写设计。 |
 | UCAgent / MCP 工具 | [`ReadDVSpec`](#reader) | 按文档名和行号查阅内置资料。 |
 | UCAgent 阶段 Checker | [`DVSpecModelChecker`](#checkers)、[`DVSpecPackageChecker`](#checkers)、[`DVSpecRevisionChecker`](#checkers) | 将模型、文档包或修订检查设为阶段通过条件。 |
-| 命令行 · [插件](#reader) | `ucagent --plugin-help dvspec`、`ucagent --validate-plugin dvspec` | 找到本地规范或确认插件可加载，不检查 DUT 文件。 |
+| 命令行 · [插件](#reader) | `ucagent plugins`、`ucagent plugin validate dvspec` | 找到本地规范或确认插件可加载，不检查 DUT 文件。 |
 | 命令行 / Python · [知识库](#knowledge) | `python -m dvspec.knowledge`、`lookup()`、`select_catalog()`、`review_features()` | 查行为和场景候选，核对评审结论与计划引用。 |
 
 Python 函数从各节列出的 `dvspec` 子模块导入。按步骤接入见[完整示例](integration.md#read-package)；标签与字段见[模型规范](../src/dvspec/spec/Model/README.md#yaml-reference)，附件及验收字段见[交付字段速查](../src/dvspec/spec/Extensions/delivery.md)。

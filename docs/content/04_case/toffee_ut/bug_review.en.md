@@ -12,7 +12,7 @@ The standalone `ucagent-toffee-ut` plugin provides `toffee-ut prepare-review`. I
 ```bash
 toffee-ut --help
 python -I -c 'import toffee, xspcomm; print(toffee.__file__, xspcomm.__file__)'
-python -m ucagent --validate-plugin toffee-ut
+python -m ucagent plugin validate toffee-ut
 ```
 
 ## 2. Prepare a separate workspace
@@ -31,12 +31,12 @@ Pass `--report` multiple times for multiple cases. If attribution is still uncle
 
 Check that `/abs/reviews/bug-001` contains `review-plan.json`, `baseline/`, `candidate/`, and `handoff/`. Use this handoff directory as the source. UCAgent prepares a numbered task under `/abs/review-tasks` and runs it with the required output name `review`.
 
-In Web Master, choose `toffee-ut:bug_review` in **Launch**. Use **Select DUT Directory** at the handoff root. Select `review-plan.json` and all files under `baseline/`, `candidate/` and `handoff/`. You can tag all of them **Other Source**. Enter the DUT recorded in the plan and set **Output Directory** to `review`.
+In Web Master, choose `toffee-ut:bug_review` in **Launch**. At the handoff root, choose **Directory actions → Select DUT Directory** on the right of the file table header. Select `review-plan.json` and all files under `baseline/`, `candidate/` and `handoff/`. You can tag all of them **Other Source**. Enter the DUT recorded in the plan and set **Output Directory** to `review`.
 
 ```bash
-python -m ucagent /abs/review-tasks MyDUT --source /abs/reviews/bug-001 \
-  --application toffee-ut:bug_review \
-  --output review --agent-mode single --backend opencode --tui --loop
+python -m ucagent run /abs/reviews/bug-001 --root /abs/review-tasks --dut MyDUT \
+  --app toffee-ut:bug_review \
+  --output review --single --backend opencode --ui tui --loop
 ```
 
 The agent reruns the original nodes via `ReviewCase`. In the numbered task directory, under `handoff/<original-run-id>/BUG-001-CASE-001-mismatch/`, compare the first mismatch and attribution between `report.md` and `reproduce.md`, tracking which run produced each observation (the leaf directory keeps the full original report folder name, including its description suffix).

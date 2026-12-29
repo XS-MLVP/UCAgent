@@ -17,7 +17,9 @@ def register_master_xpra_routes(app, server, browser_access):
 
     @app.websocket("/task/{task_id}/cmd/api/xpra/sessions/{session_id}/client/")
     @app.websocket("/task/{task_id}/execution/{client_id}/cmd/api/xpra/sessions/{session_id}/client/")
-    async def task_client(websocket: WebSocket, task_id: str, session_id: str, client_id: str = ""):
+    @app.websocket("/task/{task_id}/execution/{client_id}/cmd/api/local-actors/{actor_client}/{sub}/{attempt}/api/xpra/sessions/{session_id}/client/")
+    async def task_client(websocket: WebSocket, task_id: str, session_id: str, client_id: str = "",
+                          actor_client: str = "", sub: str = "", attempt: int = 0):
         """Authorize the Master caller before resolving an owned task's CMD URL."""
         if not await authorize_websocket(websocket, server.password, browser_access):
             return
@@ -34,7 +36,8 @@ def register_master_xpra_routes(app, server, browser_access):
             await websocket.close(code=4503, reason="The task CMD service is unavailable.")
             return
         try:
-            target, password = server._task_cmd_target(task, f"api/xpra/sessions/{session_id}/client/")
+            prefix = f"api/local-actors/{actor_client}/{sub}/{attempt}/" if actor_client else ""
+            target, password = server._task_cmd_target(task, prefix + f"api/xpra/sessions/{session_id}/client/")
         except ValueError:
             await websocket.close(code=4503, reason="The task CMD service has no connection address.")
             return

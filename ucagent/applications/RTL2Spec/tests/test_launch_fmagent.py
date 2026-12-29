@@ -24,11 +24,10 @@ def test_init_exports_only_task_settings(tmp_path, monkeypatch, profile):
         "submodule": "." if profile == "generic" else "src/main/scala/xiangshan/mem/sbuffer"}
 
 
-@pytest.mark.parametrize("option", ["--fmagent-root", "--fmagent-python"])
-def test_removed_init_path_options_rejected(tmp_path, option):
-    """Path options belong only to the independent management interface."""
+def test_unknown_template_option_fails_before_writing(tmp_path):
+    """An invalid command must leave the requested template path untouched."""
     with pytest.raises(SystemExit) as error:
-        main(["--init", "generic", "--config", str(tmp_path / "run.yaml"), option, "/path"])
+        main(["--init", "generic", "--config", str(tmp_path / "run.yaml"), "--unknown-option", "/path"])
     assert error.value.code == 2
     assert not (tmp_path / "run.yaml").exists()
 
@@ -50,9 +49,10 @@ def test_exec_routing_never_probes_environment(tmp_path, monkeypatch, profile, e
     assert main(["--config", str(target)]) == 0
     assert commands == [build_command(target)]
     command = commands[0]
-    assert command[4:6] == [str(tmp_path / data["rtl2spec"]["workspace"]), data["rtl2spec"]["module"]]
-    assert command[command.index("--application") + 1] == f"rtl2spec:{profile}-design-document" + ("-fmagent" if enabled else "")
-    assert "--no-history" in command
+    workspace = str(tmp_path / data["rtl2spec"]["workspace"])
+    assert command[4:8] == ["run", workspace, "--root", workspace]
+    assert command[command.index("--app") + 1] == f"rtl2spec:{profile}-design-document" + ("-fmagent" if enabled else "")
+    assert command[command.index("--dut") + 1] == data["rtl2spec"]["module"]
 
 
 @pytest.mark.parametrize("fmagent", [None, {}, {"mode": "reuse"}])
@@ -64,7 +64,7 @@ def test_generation_uses_enabled_default(tmp_path, fmagent):
         data["fmagent"] = fmagent
     target.write_text(yaml.safe_dump(data))
     command = build_command(target)
-    assert command[command.index("--application") + 1] == "rtl2spec:xiangshan-design-document-fmagent"
+    assert command[command.index("--app") + 1] == "rtl2spec:xiangshan-design-document-fmagent"
 
 
 @pytest.mark.parametrize("settings", [{"enabled": "true"}, {"root": "/old"}, {"mode": "reuse", "resume": True}])
@@ -113,7 +113,7 @@ def test_analysis_init_and_launch_never_probe(tmp_path, monkeypatch, mode):
     monkeypatch.setattr("rtl2spec.launch.os.execv", lambda executable, command: calls.append(command))
     assert main(["--config", str(target)]) == 0
     assert calls == [build_command(target)]
-    assert calls[0][calls[0].index("--application") + 1] == f"rtl2spec:{ANALYSIS_WORKFLOW}"
+    assert calls[0][calls[0].index("--app") + 1] == f"rtl2spec:{ANALYSIS_WORKFLOW}"
 
 
 @pytest.mark.parametrize("profile", ["generic", "xiangshan"])

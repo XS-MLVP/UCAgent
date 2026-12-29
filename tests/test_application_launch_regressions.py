@@ -46,7 +46,7 @@ def test_global_payload_digest_matches_master_recomputation(runtime, sample, tmp
     runtime.catalog.plugins = {"sample-app": sample, "toffee-ut": helper}
     runtime.catalog.entries["sample-app:analyze"] = SimpleNamespace(
         owner=sample, workflow=sample.plugin.workflows[0], unavailable=None)
-    runtime.start_super(dict(workflow="sample-app:analyze", dut_name="dut",
+    runtime.start_workflow(dict(workflow="sample-app:analyze", dut_name="dut",
         source_workspace=str(runtime.workspace), instruction="Verify"), applications=applications)
     req = next(body for _, path, body in runtime.client.calls if path == "/api/tasks")
     master = MasterApiServer(workspace=str(tmp_path / "master"), cfg=Config({}).freeze())
@@ -84,6 +84,8 @@ def test_relaunch_recovers_saved_application_composition(tmp_path, monkeypatch, 
     server = MasterApiServer(workspace=str(tmp_path), cfg=Config({}).freeze())
     from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity
     task_id, original = allocate_task_workspace(tmp_path, "Adder", "toffee-ut:adopt")
+    from toffee.project import init_project
+    init_project(original / "ut_project")
     write_workspace_identity(original, "single", "Adder", task_id=task_id, workflow="toffee-ut:adopt", prepared=True,
                     launch={"applications": saved})
     (original / ".ucagent/ucagent_info.json").write_text(json.dumps({
@@ -104,6 +106,12 @@ def test_relaunch_recovers_saved_application_composition(tmp_path, monkeypatch, 
     if explicit is not None:
         request["applications"] = explicit
     try:
+        if not expected:
+            # Empty applications cannot silently change an allocated plugin workflow to YAML.
+            with pytest.raises(ValueError, match="Select the task|workflow identity"):
+                server._run_relaunch(request)
+            assert not captured
+            return
         server._run_relaunch(request)
         assert captured[0]["applications"] == expected
         command, _ = server._build_ucagent_command(captured[0],
@@ -111,10 +119,7 @@ def test_relaunch_recovers_saved_application_composition(tmp_path, monkeypatch, 
             {"host": "127.0.0.1", "port": 8765, "password": ""})
         from ucagent.interfaces.cli.arguments import get_args
         args = get_args(command[2:])
-        if expected:
-            assert args.applications == expected
-        else:
-            assert "applications=[]" in command
+        assert args.applications == expected
     finally:
         server.stop()
 
@@ -124,7 +129,7 @@ def test_relaunch_recovers_saved_application_composition(tmp_path, monkeypatch, 
 def test_cluster_preserves_local_providers_and_import_roots(sample, tmp_path, monkeypatch, mode, mounted):
     """Each container executor receives exact providers with visible project and sibling paths."""
     mounts = [{"source": str(tmp_path), "target": str(tmp_path)}] if mounted else []
-    cfg = Config({"launch": {"cluster": {"extra_mounts": mounts}}}).freeze()
+    cfg = Config({'deployment': {'cluster': {'extra_mounts': mounts}}}).freeze()
     server = MasterApiServer(workspace=str(tmp_path / "master"), cfg=cfg)
     monkeypatch.setattr(server, "_append_cluster_launch_debug", lambda *args: None)
     try:
@@ -144,7 +149,7 @@ def test_cluster_preserves_local_providers_and_import_roots(sample, tmp_path, mo
             assert any(root.is_relative_to(Path(target)) and
                        Path(source) / root.relative_to(target) == root for source, target in context["mounts"])
         assert len(context["mounts"]) == (1 if mounted else 2)
-        assert "--application" in context["command"]
+        assert "--app" in context["command"]
     finally:
         server.stop()
 
@@ -181,5 +186,28 @@ def test_cluster_keeps_installed_provider_without_host_mount(sample, tmp_path, m
             {"workspace_dir": str(tmp_path), "use_zip_workspace": True}, "docker")
         assert json.loads(context["env"][CONFIG_APPLICATION_SOURCES_ENV]) == {"installed-app": "installed-app"}
         assert context["mounts"] == []
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize("mode", ["docker", "docker_swarm", "k8s"])
+def test_cluster_worker_grant_stays_out_of_commands_and_diagnostics(tmp_path, mode):
+    server = MasterApiServer(workspace=str(tmp_path / "master"), cfg=Config({}).freeze())
+    try:
+        workspace = tmp_path / "task"
+        workspace.mkdir()
+        grant = {"task_id": "task-1", "client_id": "run-1", "agent_role": "single",
+                 "master": "master:8000 fixture-grant", "workspace": str(workspace),
+                 "launch_config": {"layers": [], "overrides": [{"skill.enabled": False}]}}
+        log = tmp_path / "diagnostic.txt"
+        task = {"task_id": "task-1", "cli_args_structured": {"worker": grant},
+                "stdout_log_path": str(log), "resolved_command": [
+                    "python", "ucagent.py", "run", str(workspace), "--dut", "DUT",
+                    "--connect-master", "observer:8765", "--override", "agent.api_key=fixture-observer"]}
+        context = server._cluster_launch_context(task, {}, {"workspace_dir": str(workspace)}, mode)
+        assert json.loads(context["env"]["UCAGENT_CLUSTER_WORKER"]) == grant
+        assert "fixture-grant" not in str(context["command"])
+        assert "observer:8765" in str(context["command"])
+        assert "fixture-grant" not in log.read_text() and "fixture-observer" not in log.read_text()
     finally:
         server.stop()

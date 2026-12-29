@@ -3,11 +3,12 @@ import json
 from pathlib import Path
 import shutil
 
-from ucagent.core.multi_agent.global_agent.contracts import WorkflowRunResult
-from ucagent.core.multi_agent.global_agent.session_contracts import SuperSpec, AgentArtifactRef
-from ucagent.core.multi_agent.global_agent.result import _artifact_path, sha256_file, verify_workflow_run_result
+from ucagent.core.task.contracts import WorkflowRunResult
+from ucagent.core.task.contracts import WorkflowSpec, AgentArtifactRef
+from ucagent.core.task.result import _artifact_path, sha256_file, verify_workflow_run_result
 from ucagent.util.persistence import atomic_json
 from ucagent.runtime.workspace_preparation import resolve_task_workflow
+from ucagent.runtime.transcript import failure_message, record_failure
 
 
 class WorkflowEvidence:
@@ -20,35 +21,62 @@ class WorkflowEvidence:
     def report(self, task, client_id, payload, *, registered):
         """Persist one immutable final receipt fenced to the registered current execution."""
         result = WorkflowRunResult.model_validate(payload)
+        if task.get("auxiliary_workflow"):
+            raise ValueError("An in-place auxiliary workflow cannot report acceptance for the primary workflow")
         if (task["task_id"] != result.task_id or task["client_id"] != client_id or result.client_id != client_id
                 or task["workspace_id"] != result.workspace_id or task.get("workflow") != result.workflow):
             raise ValueError("Receipt does not belong to the current task/client/workspace")
         if not registered:
             raise ValueError("Receipt client is not registered")
         path = self.root / task["task_id"] / client_id / "reported_result.json"
-        if path.exists() and json.loads(path.read_text()) != result.model_dump():
-            raise ValueError("Conflicting final receipt for this client")
+        if path.exists():
+            if json.loads(path.read_text()) != result.model_dump():
+                raise ValueError("Conflicting final receipt for this client")
+            return
+        if task.get("evidence_status") in {"accepted", "rejected", "missing"}:
+            raise ValueError("The execution has already settled without this receipt")
         atomic_json(path, result.model_dump())
 
     def finalize(self, task, workspace, client):
         """Verify actual exit, final heartbeat, stages and artifact bytes before acceptance."""
         history = self.root / task["task_id"] / task["client_id"]
         reported = history / "reported_result.json"
+
+        def rejected(status, outcome, cause, *, phase="acceptance"):
+            update = {"evidence_status": status, "task_outcome": outcome, "evidence_error": failure_message(cause)}
+            if task.get("error") or task.get("launch_error"):
+                update["error"] = task.get("error") or task["launch_error"]
+            else:
+                failure = {"client_id": task["client_id"]}
+                if phase == "execution":
+                    action = ("Execution stopped before completion. Resume the task when ready."
+                              if outcome == "cancelled"
+                              else "Inspect the workflow failure and correct its inputs before resuming.")
+                else:
+                    action = "Inspect the final receipt, stages and artifacts for this execution."
+                update["error"] = record_failure(failure, phase, cause, action)
+                update["failure"] = failure["failure"]
+            return update
+
         if not reported.exists():
-            return dict(evidence_status="missing", task_outcome=("cancelled" if task.get("stop_requested") or task.get("task_outcome") == "cancelled"
-                        else "unknown" if task.get("exit_code") is None and task.get("process_status") != "failed" else "failed"),
-                        error=task.get("error") or "Final workflow receipt was not reported")
+            outcome = "failed"
+            if task.get("stop_requested") or task.get("task_outcome") == "cancelled":
+                outcome = "cancelled"
+            elif task.get("exit_code") is None and task.get("process_status") != "failed":
+                outcome = "unknown"
+            return rejected("missing", outcome, "Final workflow receipt was not reported")
         try:
             receipt = WorkflowRunResult.model_validate_json(reported.read_text())
-            if receipt.status == "cancelled":
-                return dict(evidence_status="rejected", task_outcome="cancelled", error=receipt.error)
+            if receipt.status in {"cancelled", "failed"}:
+                return rejected("rejected", receipt.status, receipt.error or f"Workflow {receipt.status}",
+                                phase="execution")
             if task.get("exit_code") != 0:
                 raise ValueError(f"Workflow process did not exit successfully: {task.get('exit_code')}")
             if not client.get("client_exit"):
                 raise ValueError("Workflow has no final exit heartbeat")
             req = task["cli_args_structured"]
             ws = workspace
-            spec = SuperSpec(task_id=task["task_id"], workflow=req["workflow"], applications=req["applications"],
+            spec = WorkflowSpec(agent_mode="single" if task.get("agent_role") == "single" else "multi", task_id=task["task_id"], workflow=req["workflow"], applications=req["applications"],
                              application_sources=req.get("application_sources", []),
                              instruction=req["instruction"], dut_name=req["dut_name"])
             archive = history / "accepted"
@@ -61,8 +89,10 @@ class WorkflowEvidence:
             if (len(final_stages) != len(result.stages)
                     or client.get("total_stage_count") != len(result.stages)
                     or not client.get("is_mission_complete")
-                    or any(row.get("index") != index or not (row.get("is_completed") or row.get("is_skipped"))
-                           for index, row in enumerate(final_stages))):
+                    or any(row.get("index") != stage.index or row.get("name") != stage.name
+                           or row.get("is_completed") is not stage.completed
+                           or row.get("is_skipped") is not stage.skipped
+                           for row, stage in zip(final_stages, result.stages))):
                 raise ValueError("Receipt stages do not match the completed workflow's final heartbeat")
             if not archive.exists():
                 staging = history / "accepting"
@@ -85,13 +115,15 @@ class WorkflowEvidence:
                         artifacts={r.path: r.model_dump() for r in result.artifacts},
                         stages=[r.model_dump() for r in result.stages])
         except (OSError, ValueError) as error:
-            return dict(evidence_status="rejected", task_outcome="failed", error=str(error))
+            return rejected("rejected", "failed", error)
 
     def artifact(self, task_id, client_id, path):
         """Resolve only immutable, digest-verified accepted artifact versions."""
         ref = AgentArtifactRef(task_id=task_id, client_id=client_id, path=path)
         root = self.root / ref.task_id / ref.client_id / "accepted"
         result = WorkflowRunResult.model_validate_json((root / "receipt.json").read_text())
+        if result.task_id != ref.task_id or result.client_id != ref.client_id or result.status != "succeeded":
+            raise ValueError("Artifact receipt does not match the accepted execution")
         receipt = next((row for row in result.artifacts if row.path == path), None)
         if receipt is None:
             raise ValueError("Path is not an accepted artifact")

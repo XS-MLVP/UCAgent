@@ -33,7 +33,7 @@ import ucagent.core.stage.llm_suggestion as llm_suggestion_module
 loaded = sorted(
     name for name in sys.modules
     if name.split(".")[0] in {
-        "transformers", "torch", "trustcall", "langmem",
+        "transformers", "torch",
         "langchain_openai", "mem0",
     }
 )

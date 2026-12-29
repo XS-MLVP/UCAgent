@@ -7,7 +7,7 @@ from ucagent.runtime.workspace.git import workspace_git_status, workspace_git_fi
 from ucagent.util.log import L_GREEN, L_RED, L_YELLOW, RESET
 
 
-def register_stage_routes(app, control, views, _request_workspace, _strip_ansi, actor_snapshot):
+def register_stage_routes(app, control, views, _request_workspace, _strip_ansi, actor_snapshot, *, readonly=False):
     """Bind explicit live and saved query owners to the existing HTTP contract."""
 
     @app.get("/api/status", summary="Agent status")
@@ -67,22 +67,22 @@ def register_stage_routes(app, control, views, _request_workspace, _strip_ansi, 
         data = views.stage_file(_request_workspace(request), index, file_path, current=False)
         return {"status": "ok", "data": data}
 
+    def validate_file_query(request: Request):
+        """Reject ambiguous file reads and writes before selecting the workspace."""
+        allowed = {"file_path", "sub_workspace", "expected_client_id", "actor", "attempt"}
+        for name in request.query_params:
+            if name not in allowed or len(request.query_params.getlist(name)) != 1:
+                raise HTTPException(400, f"Unknown or repeated stage file parameter: {name}")
+
     @app.get("/api/stage/{index}/file_current", summary="Get file content from a stage")
     def get_stage_file_current(
         request: Request,
         index: int,
         file_path: str = Query(..., description="Path to the file in the stage"),
-        sync_history: bool = Query(default=False, description="Synchronize stage history before reading diff"),
     ):
-        """Query stage file current from the selected workspace."""
-        target = _request_workspace(request)
-        if not sync_history:
-            data = views.stage_file(target, index, file_path, current=True)
-        elif target.is_sub:
-            data = control.workspace_queries.stage_file(
-                target.root, load_info(target.root), index, file_path, current=True, sync_history=True)
-        else:
-            data = control.stage_cfile_content(file_path, index, sync_history=True)
+        """Read the selected stage without creating a history checkpoint."""
+        validate_file_query(request)
+        data = views.stage_file(_request_workspace(request), index, file_path, current=True)
         return {"status": "ok", "data": data}
 
     @app.get("/api/workspace_git_status", summary="Workspace Git status")
@@ -113,3 +113,18 @@ def register_stage_routes(app, control, views, _request_workspace, _strip_ansi, 
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc))
 
+
+    if readonly:
+        return
+
+    @app.post("/api/stage/{index}/file_current/sync", summary="Synchronize stage history and read the diff")
+    def sync_stage_file(request: Request, index: int, file_path: str):
+        """Synchronize only the operator-selected workspace on an explicit write."""
+        validate_file_query(request)
+        target = _request_workspace(request)
+        if target.is_sub:
+            data = control.workspace_queries.stage_file(
+                target.root, load_info(target.root), index, file_path, current=True, sync_history=True)
+        else:
+            data = control.stage_cfile_content(file_path, index, sync_history=True)
+        return {"status": "ok", "data": data}

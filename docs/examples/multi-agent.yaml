@@ -1,23 +1,23 @@
-# Interactive: ucagent ./workspace --config docs/examples/multi-agent.yaml
-# Direct task: ucagent toffee-ut ./workspace Adder --config docs/examples/multi-agent.yaml
+# Interactive: ucagent global --root ./workspace --config docs/examples/multi-agent.yaml
+# Direct task: ucagent run examples/Adder --app toffee-ut --config docs/examples/multi-agent.yaml
 # Configure model credentials separately.
 runtime_options: {agent_mode: multi}
 common:
   agent:
     backend: {key_name: opencode}
+management:
+  catalog:
+    allowed_workflows: [toffee-ut:ut]
+  profiles:
+    standard:
+      super:
+        agent:
+          backend: {key_name: codex}
+        delegation:
+          max_parallel_subs: 2
+        execution:
+          embed_tools: "off"
 multi:
-  global:
-    policy:
-      allowed_workflows: [toffee-ut:ut]
-    launch_profiles:
-      standard:
-        super:
-          agent:
-            backend: {key_name: codex}
-          delegation:
-            max_parallel_subs: 2
-          launch:
-            no_embed_tools: true
   sub:
     profiles:
       default:

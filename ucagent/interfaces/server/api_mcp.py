@@ -14,6 +14,8 @@ import threading
 import time
 from typing import Any, List, Optional, Tuple
 
+from ucagent.core.task.launch import DEFAULT_MCP_PORT
+
 
 def _collect_mcp_tools(agent: Any, no_file_ops: bool) -> List[Any]:
     """Return configuration-filtered MCP tools, optionally without file operations."""
@@ -28,6 +30,8 @@ def _collect_mcp_tools(agent: Any, no_file_ops: bool) -> List[Any]:
         + agent.tool_list_task
         + agent.tool_list_ext
         + getattr(agent, "tool_list_plugin", [])
+        + list(getattr(agent, "planning_tools", []))
+        + list(getattr(agent, "context_tools", []))
     )
     if not no_file_ops:
         tools += agent.tool_list_file
@@ -52,7 +56,7 @@ def _collect_mcp_tools(agent: Any, no_file_ops: bool) -> List[Any]:
     if missing:
         raise ValueError(
             f"Required workflow MCP tools are unavailable: {', '.join(missing)}. "
-            "Start MCP with --mcp-server without --mcp-server-no-file-tools "
+            "Start MCP with --mcp full without --mcp restricted "
             "(Console: start_mcp_server without --no-file-ops), and check "
             "tools.ignore_tools/selected_tools and the workflow tool registrations."
         )
@@ -62,12 +66,11 @@ def _collect_mcp_tools(agent: Any, no_file_ops: bool) -> List[Any]:
 class McpServer:
     """Own one ready MCP application and its graceful background-thread shutdown."""
 
-    def __init__(self, tools, *, cfg, host="127.0.0.1", port=5000, no_file_ops=False, logger=None, bearer_token=None):
+    def __init__(self, tools, *, cfg, host="127.0.0.1", port=DEFAULT_MCP_PORT, no_file_ops=False, bearer_token=None):
         """Accept filtered tools and configuration without constructing an agent or debugger."""
         self.bearer_token = bearer_token
         self.tools = list(tools)
         self.cfg = cfg
-        self.logger = logger
         self.log_actor = None
         self.host = host
         self.port = port
@@ -103,14 +106,13 @@ class McpServer:
             try:
                 server = create_verify_mcps(
                     tools, host=self.host, port=self.port,
-                    logger=self.logger,
                     **({"bearer_token": self.bearer_token} if self.bearer_token else {}),
                 )
             except Exception as error:
                 return False, f"Failed to create MCP server: {error}"
             server.log_actor = self.log_actor
             self._server = server
-            info("Init Prompt:\n" + self.cfg.get_value("mcp_server.init_prompt", ""))
+            info("Init Prompt:\n" + self.cfg.get_value("services.mcp.init_prompt", ""))
 
             def _run():
                 """Serve the captured instance, retaining startup failures for the caller."""

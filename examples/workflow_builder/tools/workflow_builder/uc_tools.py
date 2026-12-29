@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from ucagent import UCTool
 
-from .core import WorkflowBuildError, build_workflow, copy_input_example_tree
+from .core import WorkflowBuildError, build_workflow, copy_input_example_tree, resolve_example_source
 from .command_runner import WorkflowCommandError, run_restricted_command
 from .artifact_inspector import inspect_artifacts
 from .environment_preflight import inspect_environment
@@ -64,10 +64,16 @@ class WorkflowBuilder(UCTool):
         config_path = self._resolve_input_path(build_config_path)
         resolved_base = self._resolve_input_path(base_dir) if base_dir else workspace_root
         try:
+            if not config_path.is_relative_to(workspace_root) or not resolved_base.is_relative_to(workspace_root):
+                raise WorkflowBuildError("PATH-003", "Build inputs and destination must stay in the workspace")
+            if input_example_manifest_path:
+                manifest_path = self._resolve_input_path(input_example_manifest_path)
+                if not manifest_path.is_relative_to(workspace_root):
+                    raise WorkflowBuildError("PATH-003", "Example manifest must stay in the workspace")
+                resolve_example_source(workspace_root, manifest_path)
             report = build_workflow(config_path, resolved_base)
             copied_files: list[str] = []
             if input_example_manifest_path:
-                manifest_path = self._resolve_input_path(input_example_manifest_path)
                 copied_files = copy_input_example_tree(
                     workspace_root,
                     report.root_path,

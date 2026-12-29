@@ -10,7 +10,7 @@
 
 ## Restored Old Phases
 
-Parent `make run` resumes progress from `.ucagent/` by default, whereas parent `run_cli` and generated `run_tui`/`run_inc_tui` pass `--no-history`. Because parent evaluation targets recreate `.ucagent/`, never run them in the same workspace alongside an active build. When resuming a build, keep `WS`, `OUT`, and `run` consistent and verify the restored stage first; keep evaluation inputs and candidates in a separate workspace when preserving build progress.
+Use `run` to create a numbered task. To continue saved work, use `ucagent resume TASK --root DIR`. Progress and output belong to the numbered task directory.
 
 ## First Phase Fails Multiple Times
 
@@ -32,7 +32,7 @@ Repeating the exact same failing check with unchanged state and files is a spin 
 
 ## TUI Suddenly Disappears
 
-Check the tmux session, process status, exit code, and trailing output. Pressing `q` in the TUI returns to the Console while tasks keep running; `Ctrl+C` cancels the foreground operation. To shut down the whole instance cleanly, type `shutdown` in a writable Console or TUI and wait for exit. See [TUI](../../../02_usage/04_tui.md).
+Check the tmux session, process status, exit code, and trailing output. Pressing `q` in the TUI returns to the Console while tasks keep running; `Ctrl+C` cancels the foreground operation. To shut down the whole instance cleanly, type `stop` in a writable Console or TUI and wait for exit. See [TUI](../../../02_usage/04_tui.md).
 
 ## Checker Reports Missing Description
 

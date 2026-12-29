@@ -67,20 +67,21 @@ Metadata structure and constraints:
 
 ## Configure Viewers
 
-Viewers are configured by extension under `cmd_api.waveform_viewers`. For example:
+Viewers are configured by extension under `services.cmd.waveform_viewers`. For example:
 
 ```yaml
-cmd_api:
-  waveform_viewers:
-    fst:
-      kind: web
-      url: /surfer/
-    fsdb:
-      kind: xpra
-      script: verdi/launch_verdi.py
-      args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
-      env: {}
-      idle_timeout: -1
+services:
+  cmd:
+    waveform_viewers:
+      fst:
+        kind: web
+        url: /surfer/
+      fsdb:
+        kind: xpra
+        script: verdi/launch_verdi.py
+        args: ["--meta", "{wave_meta}", "--verdi", "verdi"]
+        env: {}
+        idle_timeout: -1
 ```
 
 `kind: web` selects a same-origin viewer path bounded by `/`, without a query string. Surfer reads the verified settings from `GET /api/waveform/metadata?meta=...`, opens the recording, and restores signals, window, and cursor.
@@ -129,5 +130,3 @@ python -m pytest -q tests/test_waveform_xpra_browser.py
 ```
 
 Set `UCAGENT_XPRA_CHROMIUM_EXECUTABLE` to use an installed Chrome. Real FSDB decoding and Verdi-version compatibility still require the corresponding runtime environment.
-
-See the [v2.3.2 documentation](https://github.com/XS-MLVP/UCAgent/blob/v2.3.2/docs/content/03_develop/10_waveform_analysis.en.md) for historical replay, reader registration, and Bug document examples.

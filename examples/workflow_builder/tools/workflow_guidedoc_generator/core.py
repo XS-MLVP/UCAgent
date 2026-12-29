@@ -39,10 +39,6 @@ def _effective_prose_length(text: str) -> int:
 
 def _validate_user_document(spec: dict[str, Any], spec_text: str) -> None:
     output = spec["output"]
-    # Regression fixtures may wrap an already-rendered document in one legacy section.
-    # Validate the rendered artifact later, but do not reject this compatibility form here.
-    if len(spec.get("sections", [])) == 1 and spec["sections"][0].get("heading") == "Document":
-        return
     required = USER_DOCUMENT_RULES.get(output)
     if not required:
         return
@@ -189,11 +185,11 @@ def generate_guidedocs(workflow_root: str | Path, spec_paths: list[str], update_
     if register:
         config_path = root / "config.yaml"
         config = _load(config_path)
-        options = config.get("runtime_options")
+        options = config.get("template_overwrite")
         docs = options.get("guide_docs") if isinstance(options, dict) else None
         if not isinstance(docs, list) or any(not isinstance(path, str) or not path.strip() for path in docs):
             raise GuideDocGenerationError(
-                "GUIDEDOC-GEN-CONFIG-001: config.yaml runtime_options.guide_docs must be a list of nonempty paths"
+                "GUIDEDOC-GEN-CONFIG-001: config.yaml template_overwrite.guide_docs must be a list of nonempty paths"
             )
     outputs: list[Path] = []
     for spec_text, spec in zip(spec_paths, specs):

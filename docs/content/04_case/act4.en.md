@@ -17,14 +17,15 @@ Choose between the first two workflows based on whether the tests need traps or 
 
 You need Python 3.11+, Git, the `codex` CLI, and model authorization. Run the commands below from the UCAgent repository root. The example YAML sets `workspace: ../../../../output/act4-Sstc` relative to the configuration file. This selects `output/act4-Sstc/` in the repository as the run root.
 
+For development, install [matched development wheels](../01_start/00_installation.md#local-wheels) and start at the validation step. With a released `UCAgent>=2.6.0,<4.0.0`, use the following commands.
+
 ```bash
-python3 -m pip install .
 python3 -m pip install ./ucagent/applications/ACT4
-ucagent --validate-plugin act4
+ucagent plugin validate act4
 act4-run ucagent/applications/ACT4/examples/generation.yaml --print-command
 ```
 
-`--validate-plugin` lists `act4` and its three workflows. `--print-command` only checks the settings. Before the first launch, it shows `<task-directory>` without allocating a task ID. In the JSON `command` array, confirm that `--application` is followed by `act4:privileged-suite-generation` and `--output` by `act4_assets`, then start the run:
+`plugin validate` lists `act4` and its three workflows. `--print-command` only checks the settings. Before the first launch, it shows `<task-directory>` without allocating a task ID. In the JSON `command` array, confirm that `--app` is followed by `act4:privileged-suite-generation` and `--output` by `act4_assets`, then start the run:
 
 ```bash
 act4-run ucagent/applications/ACT4/examples/generation.yaml
@@ -42,7 +43,7 @@ act4-status output/act4-Sstc
 
 - **Check progress**: Watch `completed`, `total`, and `stage`. By default, execution pauses after three consecutive stalled rounds; check `current_blocker` and the stage logs to see why.
 - **Verify delivery**: Once `process` is `stopped` and `all_completed` is `true`, open `act4_assets/` inside the `workspace` returned by `act4-status`. Check `final.md`, `changes.patch`, and `Sstc-expert-review.zip`. Extract the archive, run `sha256sum -c SHA256SUMS` inside it, and compare the report against the validation records as described in `README.md`.
-- **Resume**: For preflight errors, check `suite`, configuration fields, overlapping directories, and symlinks. After an interruption, verify that the previous process has exited and rerun with the same workspace and configuration—keep `.ucagent` and omit `--no-history`. Start a fresh workspace only when changing targets or policies.
+- **Resume**: For preflight errors, check `suite`, configuration fields, overlapping directories, and symlinks. After an interruption, verify that the previous process has exited and rerun with the same workspace and configuration—keep `.ucagent`. Start a fresh workspace only when changing targets or policies.
 
 See [generation and review](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/docs/generation.md) and the [agent guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/docs/agent-run.md).
 
@@ -54,11 +55,11 @@ Once installation and model authorization are ready, launch `ucagent` directly. 
 ACT4_WORKSPACE="$PWD/output/xiangshan-Vector"
 ACT4_SOURCE="$PWD/inputs/xiangshan-Vector"
 mkdir -p "$ACT4_SOURCE"
-ucagent "$ACT4_WORKSPACE" Vector --source "$ACT4_SOURCE" \
-  --application act4:xiangshan-v3-handoff --output act4_xiangshan \
-  --backend codex --mcp-server-no-file-tools --loop --exit-on-completion
+ucagent run "$ACT4_SOURCE" --root "$ACT4_WORKSPACE" --dut Vector \
+  --app act4:xiangshan-v3-handoff --output act4_xiangshan \
+  --backend codex --mcp restricted --loop --exit-on-completion
 ```
 
-The first launch copies the inputs into a numbered task directory, for example `$ACT4_WORKSPACE/task-1@Vector@act4@xiangshan-v3-handoff/`. To resume, replace `"$ACT4_WORKSPACE"` in the command with the actual task directory and omit `--source "$ACT4_SOURCE"`. When done, inspect `final.md`, `delivery/`, and `Vector-kunminghu-v3.tar.gz` in `act4_xiangshan/` inside that task directory.
+The first launch copies the inputs into a numbered task directory, for example `$ACT4_WORKSPACE/task-1@Vector@act4@xiangshan-v3-handoff/`. Resume with `ucagent resume task-1 --root "$ACT4_WORKSPACE"` using the actual task ID. When done, inspect `final.md`, `delivery/`, and `Vector-kunminghu-v3.tar.gz` in `act4_xiangshan/` inside that task directory.
 
 This workflow targets a Kunminghu V3 single-hart SimTop whole-core environment. Without a matching `emu`, a `built_not_run` status means the assets compiled cleanly but have not been simulated yet—run them on a matching emulator to verify whole-core execution. See the [XiangShan handoff guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/docs/xiangshan.md) for resource versions and delivery criteria.

@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..runtime_contract import TASK_DIRECTORY
+
 
 SAFE_COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 CURRENT_RUN_PATH = Path("tmp/inc_runs/current.json")
@@ -260,9 +262,12 @@ def workflow_fingerprint(root: Path) -> str:
         raise IncrementalRunError(f"workflow root does not exist: {root}")
     files = [
         path
-        for path in root.rglob("*")
+        for entry in root.iterdir()
+        if entry.name not in IGNORED_FINGERPRINT_PARTS and not TASK_DIRECTORY.match(entry.name) and not entry.is_symlink()
+        for path in (entry.rglob("*") if entry.is_dir() else [entry])
         if path.is_file()
         and not path.is_symlink()
+        and not path.is_relative_to(root / ".workflow/logs")
         and not any(part in IGNORED_FINGERPRINT_PARTS for part in path.relative_to(root).parts)
     ]
     for path in sorted(files, key=lambda item: item.relative_to(root).as_posix()):

@@ -17,7 +17,7 @@ from ucagent.util.workspace_cleanup import clean_workspace, main as cleanup_main
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def project(root, mode='multi'):
+def project(root, mode='global'):
     """Build a project with representative state, logs and user inputs."""
     if mode == 'single':
         task_id = allocate_task_id(root.parent)
@@ -33,7 +33,7 @@ def project(root, mode='multi'):
     return root
 
 
-@pytest.mark.parametrize('mode', ['single', 'multi'])
+@pytest.mark.parametrize('mode', ['single', 'global'])
 def test_clean_one_project_completely_and_keep_sources(tmp_path, mode):
     """State, outputs and logs disappear together; other roots and links stay safe."""
     a = project(tmp_path / 'workspace A', mode)
@@ -133,13 +133,18 @@ def test_cli_requires_separate_single_cleanup_and_preserves_repository_caches(re
     """A Single is independent of the management root, whereas a Super belongs to it."""
     root = project(repository / 'workspace')
     single = project(root / 'Adder', 'single')
-    super_task = task_directory(root, 'task-3', 'FIFO', 'toffee-ut:ut')
-    write_workspace_identity(super_task, 'super', 'FIFO', task_id='task-3', workflow='toffee-ut:ut')
+    super_task = task_directory(root, 'task-4', 'FIFO', 'toffee-ut:ut')
+    write_workspace_identity(super_task, 'super', 'FIFO', task_id='task-4', workflow='toffee-ut:ut')
     cache = repository / '.pytest_cache'
     cache.mkdir()
     with pytest.raises(ValueError, match='Nested workspace'):
         clean_workspace(root)
     assert single.exists() and super_task.exists()
+    with pytest.raises(ValueError, match="ucagent delete"):
+        clean_workspace(single)
+    assert single.is_dir()
+    # A separate unregistered workspace can be cleaned without a Master store.
+    (root / ".ucagent/master_db/management.sqlite3").unlink()
     assert clean_workspace(single) and clean_workspace(root)
     assert cache.exists() and not root.exists()
 
@@ -285,7 +290,7 @@ def test_make_cleanup_expands_workspace_like_the_launcher(repository, command):
     """Resolve Make expressions once and quote the expanded path as a single argument."""
     name = "run 'one' ; touch sentinel"
     selection = f'WORKSPACE=$(CURDIR)/{name}'
-    launch = run_cleanup(repository, 'init_Adder', '-n', selection)
+    launch = run_cleanup(repository, 'test_Adder', '-n', selection)
     assert launch.returncode == 0 and str(repository / name) in launch.stdout
     selected = project(repository / name / 'Adder', 'single')
     sibling = project(repository / 'workspace/Adder', 'single')
@@ -352,12 +357,12 @@ def test_cleanup_rejects_symlinked_runtime_lease(repository, entry):
     assert lock.is_symlink() and (repository / 'tests').is_dir()
 
 
-def test_make_clean_refuses_legacy_root(repository):
-    """Do not interpret a removed root selector as permission to delete the default."""
+def test_make_clean_refuses_unknown_selector(repository):
+    """Do not interpret an unknown variable as permission to delete the default."""
     for name in ("workspace", "workspace_B"):
         (repository / name).mkdir()
-    result = run_cleanup(repository, "clean", "MULTI_WORKSPACE=workspace_B")
-    assert result.returncode and "MULTI_WORKSPACE" in result.stderr
+    result = run_cleanup(repository, "clean", "WROKSPACE=workspace_B")
+    assert result.returncode and "WROKSPACE" in result.stderr
     assert all((repository / name).exists() for name in ("workspace", "workspace_B"))
 
 
@@ -441,8 +446,8 @@ def test_make_clean_formal_in_selected_workspace(repository, selector):
     cache = repository / '.pytest_cache'
     cache.mkdir()
     (repository / f'clean_{selector}').touch()
-    for legacy in ('CWD', 'FORMAL_CWD', 'MULTI_WORKSPACE'):
-        refused = run_cleanup(repository, f'clean_{selector}', f'{legacy}={root}')
+    for variable in ('CWD', 'WORKSPCE', 'TASK_ROOT'):
+        refused = run_cleanup(repository, f'clean_{selector}', f'{variable}={root}')
         assert refused.returncode != 0 and 'WORKSPACE' in refused.stderr and default.exists()
     result = run_cleanup(repository, f'clean_{selector}', f'WORKSPACE={root}')
     assert result.returncode == 0, result.stdout + result.stderr
@@ -450,11 +455,13 @@ def test_make_clean_formal_in_selected_workspace(repository, selector):
     assert all(path.exists() for path in [history, sibling, default, cache])
 
 
-def test_make_clean_uses_each_task_even_with_a_name_override(repository):
+def test_make_clean_checks_all_goals_before_removing_tasks(repository):
     """Only the requested tasks may be removed, even across multiple goals."""
     root = repository / 'workspace'
     tasks = [project(root / 'Adder', 'single') for _ in range(3)]
-    result = run_cleanup(repository, 'clean_task-1', 'clean_task-2', 'CLEAN_NAME=task-3')
+    result = run_cleanup(repository, 'clean_task-1', 'clean_task-2', 'WRONG_NAME=task-3')
+    assert result.returncode and all(path.is_dir() for path in tasks)
+    result = run_cleanup(repository, 'clean_task-1', 'clean_task-2')
     assert result.returncode == 0, result.stdout + result.stderr
     assert not tasks[0].exists() and not tasks[1].exists() and tasks[2].is_dir()
 
@@ -481,7 +488,7 @@ def test_make_clean_rejects_invalid_task_directories(repository, name):
         assert target.is_dir()
 
 
-def test_make_clean_rejects_multi_identity_in_task_directory(repository):
+def test_make_clean_rejects_global_identity_in_task_directory(repository):
     """A Multi management root cannot masquerade as a Single task."""
     target = project(repository / 'workspace/task-1@Adder@formal@formal')
     result = run_cleanup(repository, 'clean_task-1')
@@ -535,7 +542,7 @@ def test_make_child_accepts_named_super_with_launch_settings(repository):
     path = task_directory(repository / "workspace", "task-7", "Adder", "toffee-ut:ut", "demo")
     write_workspace_identity(path, "super", "Adder", task_id="task-7", workflow="toffee-ut:ut", task_name="demo",
                     launch={"config": "config.yaml", "applications": ["toffee-ut:ut"],
-                            "override": {"multi.global.policy.workspace_roots": [str(repository)]}})
+                            "output": "output"})
     result = run_cleanup(repository, "clean_task-7")
     assert result.returncode == 0, result.stdout + result.stderr
     assert not path.exists()
@@ -674,13 +681,13 @@ def test_cli_cleanup_uses_same_validation_and_defaults(tmp_path, monkeypatch, ca
     root = project(tmp_path / 'workspace')
     lease = DirectoryLease(root / '.ucagent/controller.lock')
     try:
-        assert run(['clean-workspace']) == 1
+        assert run(['clean-workspace', 'workspace']) == 1
         assert 'in use' in capsys.readouterr().out
     finally:
         lease.close()
-    assert run(['clean-workspace']) is True
+    assert run(['clean-workspace', 'workspace']) is True
     assert not root.exists()
-    assert run(['clean-workspace']) is True
+    assert run(['clean-workspace', 'workspace']) is True
     assert 'already absent' in capsys.readouterr().out
 
 
@@ -800,9 +807,9 @@ def test_example_clean_is_local_and_respects_locks(repository, name):
     assert result.returncode != 0 and 'symlink' in result.stdout
     output.unlink()
     with directory_scope(output / 'nested/.ucagent'):
-        result = run_cleanup(example, 'clean', 'FORCE=1')
+        result = run_cleanup(example, 'clean')
         assert result.returncode != 0 and 'in use' in result.stdout
-    result = run_cleanup(example, 'clean', 'MULTIRUN_ROOT=output')
+    result = run_cleanup(example, 'clean')
     assert result.returncode == 0, result.stdout + result.stderr
     assert not output.exists()
     assert (other / 'keep').is_file() and task.is_dir() and (repository / '.pytest_cache').is_dir()
@@ -811,10 +818,10 @@ def test_example_clean_is_local_and_respects_locks(repository, name):
 
 
 @pytest.mark.parametrize('name,target', [
-    ('CustomChecker', 'init'), ('CustomTools', 'init'), ('MiniWorkflow', 'run'),
+    ('CustomChecker', 'mcp_joke'), ('CustomTools', 'mcp_tool'), ('MiniWorkflow', 'run'),
 ])
-def test_example_restart_removes_hidden_state_before_preparation(repository, name, target):
-    """Preparation starts with a fresh directory including in parallel Make runs."""
+def test_example_launch_preserves_existing_output(repository, name, target):
+    """Even parallel launches must leave existing user output intact."""
     example = copy_makefile(repository, f'examples/{name}')
     output = example / 'output'
     (output / '.ucagent').mkdir(parents=True)
@@ -824,9 +831,11 @@ def test_example_restart_removes_hidden_state_before_preparation(repository, nam
     (example / 'Calculator/source').touch()
     result = run_cleanup(example, target, '-j4', 'CMD=true')
     assert result.returncode == 0, result.stdout + result.stderr
-    assert sorted(path.name for path in output.iterdir()) == (['Calculator'] if target == 'run' else [])
+    assert (output / '.hidden').is_file() and (output / 'old').is_file() and (output / '.ucagent').is_dir()
     if target == 'run':
-        assert (output / 'Calculator/source').is_file()
+        assert (example / 'Calculator/source').is_file()
+        assert not (output / 'Calculator').exists()
+        assert 'run "./Calculator" --root ./output' in result.stdout
 
 
 def test_gencov_preparation_owns_only_local_output(repository):
@@ -835,37 +844,54 @@ def test_gencov_preparation_owns_only_local_output(repository):
     source = ROOT / 'examples/Gencov/GenCov'
     shutil.copytree(source / 'skeletons', example / 'GenCov/skeletons')
     shutil.copy(source / 'check_tp_consistency.py', example / 'GenCov')
+    shutil.copy(source / 'prepare.py', example / 'GenCov')
+    for name in ('rtl/IFU.sv', 'doc/spec.md', 'chisel/IFU.scala'):
+        path = example / 'IFU' / name
+        path.parent.mkdir(parents=True)
+        path.write_text('example')
     (example / 'IFU/hvp').mkdir(parents=True)
-    (example / 'IFU/hvp/plan.hvp').write_text('CK-example')
+    (example / 'IFU/hvp/plan.hvp').write_text('CK-EXAMPLE')
     external = repository / 'output'
     external.mkdir()
     (external / 'keep').touch()
     output = example / 'output'
     (output / '.ucagent').mkdir(parents=True)
-    for target in ('clean', 'init_IFU'):
-        result = run_cleanup(example, target, f'OUT_DIR={external}')
-        assert result.returncode != 0 and 'OUT_DIR' in result.stderr
+    for target in ('clean', 'gencov_IFU'):
+        result = run_cleanup(example, target, f'UNDECLARED={external}')
+        assert result.returncode != 0 and 'UNDECLARED' in result.stderr
         assert (output / '.ucagent').is_dir()
-    missing = run_cleanup(example, 'init_Missing')
+    missing = run_cleanup(example, 'gencov_Missing')
     assert missing.returncode != 0 and (output / '.ucagent').is_dir()
-    result = run_cleanup(example, 'init_IFU')
+    result = run_cleanup(example, 'prepare_IFU')
     assert result.returncode == 0, result.stdout + result.stderr
-    assert (external / 'keep').is_file() and not (output / '.ucagent').exists()
-    assert (output / 'IFU/spec/IFU_verification_plan.hvp').read_text() == 'CK-example'
+    script = output / 'IFU/gencov/check_tp_consistency.py'
+    assert script.read_bytes() == (source / 'check_tp_consistency.py').read_bytes()
+    (output / 'IFU/keep').touch()
+    result = run_cleanup(example, 'prepare_IFU')
+    assert result.returncode == 0 and (output / 'IFU/keep').exists()
+    result = run_cleanup(example, 'gencov_IFU', 'CMD=true')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (external / 'keep').is_file() and (output / '.ucagent').exists()
+    assert (output / 'IFU/spec/IFU_verification_plan.hvp').read_text() == 'CK-EXAMPLE'
     assert (output / 'IFU/gencov/skeletons/fcov.sv').is_file()
     assert (output / 'IFU/gencov/check_tp_consistency.py').is_file()
     for target in ('gencov_IFU', 'gencov_mcp_IFU'):
         result = run_cleanup(example, target, '-n')
-        assert result.returncode == 0 and 'output/ IFU --config' in result.stdout
+        assert result.returncode == 0
+        assert 'run "output/IFU" --root output --dut IFU --config' in result.stdout
 
 
-@pytest.mark.parametrize('target,root', [('api_mul', 'api'), ('mcp_mul', 'Adder_12345')])
+@pytest.mark.parametrize('target,root', [('api_mul', 'api'), ('mcp_mul', 'mcp')])
 def test_multirun_start_does_not_clean(repository, target, root):
     """The tmux recipes start jobs without running any cleanup prerequisites."""
     example = copy_makefile(repository, 'examples/MultiRun')
-    result = run_cleanup(example, target, '-n', 'APORT=12345')
+    result = run_cleanup(example, target, '-n')
     assert result.returncode == 0, result.stdout + result.stderr
-    assert f'WORKSPACE=examples/MultiRun/output/{root}' in result.stdout
+    if target == "mcp_mul":
+        assert f'-m examples.MultiRun.mcp "examples/MultiRun/output/{root}" --timeout "120"' in result.stdout
+    else:
+        assert result.stdout.count(f'WORKSPACE="examples/MultiRun/output/{root}"') == 2
+        assert 'kill-session' not in result.stdout
     assert 'clean' not in result.stdout and 'rm -rf' not in result.stdout
 
 
@@ -888,7 +914,7 @@ def test_builder_cleanup_preserves_incremental_history(repository):
     """Only disposable Builder state is removed, including hidden temporary files."""
     builder = copy_makefile(repository, 'examples/workflow_builder')
     workspace = repository / "builder's workspace"
-    keep = ['input', 'wfgen', 'eval', 'res', 'tmp/inc_runs', 'tmp/change_history']
+    keep = ['input', 'wfgen', 'eval', 'res', 'tmp/inc_runs']
     remove = ['.ucagent', 'workflow', 'tmp/.hidden', 'tmp/log']
     for name in keep + remove:
         (workspace / name).mkdir(parents=True)
@@ -906,6 +932,22 @@ def test_builder_cleanup_preserves_incremental_history(repository):
     (workspace / 'workflow').mkdir()
     assert run_cleanup(builder, 'clean', 'LOCAL_CONFIG=/dev/null', f'WS={link}').returncode != 0
     assert (workspace / 'workflow').is_dir()
+
+
+@pytest.mark.parametrize("state", [".ucagent/workspace.json", ".ucagent/master_db", "workflow/.ucagent/master_db"])
+def test_builder_cleanup_protects_managed_state(repository, state):
+    """Builder must not remove numbered task history or a Master database."""
+    builder = copy_makefile(repository, 'examples/workflow_builder')
+    workspace = repository / "managed project"
+    marker = workspace / state
+    marker.parent.mkdir(parents=True)
+    if marker.suffix:
+        marker.touch()
+    else:
+        marker.mkdir()
+    result = run_cleanup(builder, 'clean', 'LOCAL_CONFIG=/dev/null', f'WS={workspace}')
+    assert result.returncode != 0 and 'managed state' in result.stderr
+    assert marker.exists()
 
 
 def test_builder_cleanup_rejects_redirected_tmp(repository):

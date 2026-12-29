@@ -410,7 +410,8 @@ def test_recovery_start_failure_retains_grant_and_actionable_pause(tmp_path, mon
         agent._startup_cleanup.close()
 
 
-def test_restart_preserves_sub_budget_and_rechecks_pending_file(tmp_path, monkeypatch):
+@pytest.mark.parametrize("restart_from", [None, 0])
+def test_restart_preserves_sub_budget_and_rechecks_pending_file(tmp_path, monkeypatch, restart_from):
     """Restart never erases a sub's usage or bypasses a saved prerequisite check."""
     agent = make_agent(tmp_path, stages=[stage("one", reference_files=["ready.txt"], output_files=["out/result.md"])])
     install_planner(agent, monkeypatch, confirm_external=True)
@@ -426,7 +427,8 @@ def test_restart_preserves_sub_budget_and_rechecks_pending_file(tmp_path, monkey
     used = next(iter(service._task_budgets.values())).attempts
     assert used == 1
     agent._startup_cleanup.close()
-    restored = make_agent(tmp_path, no_history=False, stages=[stage("one", reference_files=["ready.txt"], output_files=["out/result.md"])])
+    restored = make_agent(tmp_path, no_history=False, force_stage_index=restart_from,
+                          stages=[stage("one", reference_files=["ready.txt"], output_files=["out/result.md"])])
     try:
         service = restored.multi_agent
         assert service.issue["id"] == original_issue
@@ -701,23 +703,6 @@ def test_resume_unreadable_evidence_stays_paused_until_repaired(tmp_path, monkey
         agent._startup_cleanup.close()
 
 
-def test_resume_rejects_incomplete_checkpoint_contract_without_overwriting(tmp_path):
-    """Old pause evidence cannot establish the current stage's saved file versions."""
-    import json
-    agent = make_agent(tmp_path)
-    agent.multi_agent.set_issue("operator", "Paused", "Continue")
-    agent._startup_cleanup.close()
-    checkpoint = tmp_path / ".ucagent/multi_checkpoint.json"
-    progress = tmp_path / ".ucagent/ucagent_info.json"
-    previous_progress = progress.read_bytes()
-    checkpoint.write_text(json.dumps({"version": 1}))
-    previous_checkpoint = checkpoint.read_bytes()
-    with pytest.raises(ValueError, match="unified workflow progress"):
-        make_agent(tmp_path, no_history=False)
-    assert checkpoint.read_bytes() == previous_checkpoint
-    assert progress.read_bytes() == previous_progress
-
-
 @pytest.mark.parametrize("multi", [False, True])
 @pytest.mark.parametrize("progress_file", [None, "workflow_progress.json"])
 def test_unified_progress_restores_stage_batch_and_super(tmp_path, multi, progress_file):
@@ -741,8 +726,6 @@ def test_unified_progress_restores_stage_batch_and_super(tmp_path, multi, progre
         batch = saved["stages_info"]["0"]["meta_data"]["batches"]["0:outputs"]
         assert batch["gen_task_list"] == ["out/first.txt"]
         assert batch["tbd_task_list"] == ["out/second.txt"]
-        assert not (tmp_path / ".ucagent/multi_checkpoint.json").exists()
-        assert not list((tmp_path / ".ucagent").glob("batch_checkpoint_*.json"))
         if progress_file:
             assert not (tmp_path / ".ucagent/ucagent_info.json").exists()
         if multi:

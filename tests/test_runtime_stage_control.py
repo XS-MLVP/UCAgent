@@ -82,10 +82,6 @@ class Agent:
         """Read mission exit independently from human review."""
         return self._is_exit
 
-    def exit(self):
-        """Record the domain's successful mission exit."""
-        self._is_exit = True
-
     def try_exit_on_completion(self):
         """Keep this test process alive after mission completion."""
         return None
@@ -114,7 +110,7 @@ def build_runtime(workspace, *, saved=None, batch=False, autonomous=False):
     """Assemble real stages, Checker and persistence in a temporary workspace."""
     workspace.mkdir(exist_ok=True)
     (workspace / "out").mkdir(exist_ok=True)
-    cfg = Config({'mission': {'name': 'Stage control tests'}, 'skill': {'use_skill': False}, 'hist_ignore_pattern': [], 'common': {'agent': {'cmd_timeout': 2}}, 'single': {'direct': {'autonomous_stage_work': autonomous}} , 'vmanager': {'checker_repeat_failures': 3, 'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': f'stage-{i}', 'desc': 'Evidence review', 'task': ['Verify evidence'], 'need_human_check': i == 0, 'checker': [{'name': 'Evidence', 'clss': 'Gate', 'args': {'batch': batch and i == 0}, 'extra_args': {}}]} for i in range(3)]})
+    cfg = Config({'mission': {'name': 'Stage control tests'}, 'skill': {'enabled': False}, 'hist_ignore_pattern': [], 'common': {'agent': {'cmd_timeout': 2}}, 'single': {'direct': {'autonomous_stage_work': autonomous}} , 'vmanager': {'checker_repeat_failures': 3, 'llm_suggestion': {'check_fail_refinement': {'enable': False}, 'check_pass_refinement': {'enable': False}}}, 'stage': [{'name': f'stage-{i}', 'desc': 'Evidence review', 'task': ['Verify evidence'], 'need_human_check': i == 0, 'checker': [{'name': 'Evidence', 'clss': 'Gate', 'args': {'batch': batch and i == 0}, 'extra_args': {}}]} for i in range(3)]})
     cfg._temp_cfg = {"OUT": "out"}
     from ucagent.core.agent.settings import resolve_agent_config
     cfg = resolve_agent_config(cfg, "single").un_freeze()
@@ -397,6 +393,22 @@ def test_flags_review_and_revision_survive_real_checkpoint_restore(runtime):
             restored.control.review_stage(0, review["control_revision"], True)
     finally:
         assert restored.owner.close(2)["closed"]
+
+
+def test_walkthrough_does_not_accept_partial_batches_or_commit_stages(tmp_path, capsys):
+    """An advanced batch is still incomplete even when subsequent stages pass."""
+    from ucagent.core.agent.execution import VerifyAgent
+
+    runtime = build_runtime(tmp_path, batch=True)
+    try:
+        assert not VerifyAgent.emulate_config(runtime.agent)
+        assert "Check | PROGRESS" in capsys.readouterr().out
+        assert runtime.gate.batch.tbd_task_list == ["b"]
+        for stage in runtime.manager.stages:
+            assert stage.checker[0].calls == 1
+            assert not stage.is_completed() and stage.meta_get_journal() is None
+    finally:
+        assert runtime.owner.close(3)["closed"]
 
 
 def test_real_batch_progress_does_not_complete_stage_early(tmp_path):

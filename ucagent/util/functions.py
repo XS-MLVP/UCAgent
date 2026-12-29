@@ -246,14 +246,8 @@ def load_ucagent_info(workspace, *, file_name=None) -> dict:
     :param workspace: The workspace directory where the file is located.
     :return: The loaded UCAgent information.
     """
-    if not os.path.exists(workspace):
-        return {}
-    info_path = ucagent_info_path(workspace, file_name)
-    if not os.path.exists(info_path):
-        return {}
-    if os.path.getsize(info_path) == 0:
-        return {}
-    return load_json_file(info_path)
+    from ucagent.util.progress import read_progress
+    return read_progress(ucagent_info_path(workspace, file_name))
 
 
 
@@ -449,7 +443,7 @@ def dump_as_json(data):
         return data
     return json.dumps(data, indent=4, ensure_ascii=False) #.replace("\\n", "\n").replace("\\", "")
 
-def copytree_incremental(src_dir, dst_dir, enable_skill_list=[], disable_skill_list=[]):
+def copytree_incremental(src_dir, dst_dir, enable_skill_list=[], disable_skill_list=[], *, on_copy=None):
     """
     Incremental copying of directories with skill-based filtering.
     
@@ -519,6 +513,8 @@ def copytree_incremental(src_dir, dst_dir, enable_skill_list=[], disable_skill_l
                 if os.path.exists(dst_file):
                     os.chmod(dst_file, stat.S_IRUSR | stat.S_IWUSR)
                 shutil.copy2(src_file, dst_file)
+                if on_copy is not None:
+                    on_copy(dst_file)
                 file_copied = True
                 if os.path.exists(dst_file):
                     try:
@@ -958,7 +954,7 @@ def get_str_array_diff(str_list1, str_list2):
     return only_in_1, only_in_2
 
 
-def replace_bash_var(in_str, data: dict, *, yaml_quoted=False):
+def replace_bash_var(in_str, data: dict, *, yaml_quoted=False, used_keys=None, substitutions=None):
     """
     Replace bash-like variables in the input string with values from the data dictionary.
 
@@ -980,6 +976,8 @@ def replace_bash_var(in_str, data: dict, *, yaml_quoted=False):
 
     def replace_match(match):
         key = match.group("key")
+        if used_keys is not None:
+            used_keys.add(key)
         default = match.group("default").strip()
         if yaml_quoted and match.group("quoted"):
             if key in data:
@@ -987,7 +985,21 @@ def replace_bash_var(in_str, data: dict, *, yaml_quoted=False):
             return f'"{default}"'
         return str(data[key]) if key in data else default
 
-    return re.sub(pattern, replace_match, in_str)
+    if substitutions is None:
+        return re.sub(pattern, replace_match, in_str)
+
+    offset = 0
+
+    def track(match):
+        """Record positions in rendered YAML without retaining any substituted values."""
+        nonlocal offset
+        replacement = replace_match(match)
+        key = match.group("key")
+        substitutions.append((match.start() + offset, key, key in data))
+        offset += len(replacement) - len(match.group())
+        return replacement
+
+    return re.sub(pattern, track, in_str)
 
 
 def make_llm_tool_ret(ret, check_pass=True):
@@ -1313,7 +1325,7 @@ def sync_dir_to(
             _remove_sync_node(os.path.join(target_dir, item))
     return target_dir
 
-def copy_skill_files(cfg, workspace, plugin_skill_paths=None):
+def copy_skill_files(cfg, workspace, plugin_skill_paths=None, *, on_copy=None):
     """Copy configured and active-plugin Skill collections to a workspace.
 
     Args:
@@ -1324,8 +1336,8 @@ def copy_skill_files(cfg, workspace, plugin_skill_paths=None):
     dst_path = get_workspace_skill_root(workspace)
     copy_tasks = []
     # additional skills path
-    if cfg.skill.extra_skill_path:
-        extra_skill_path = os.path.abspath(cfg.skill.extra_skill_path)
+    if cfg.skill.extra_path:
+        extra_skill_path = os.path.abspath(cfg.skill.extra_path)
         copy_tasks.append((extra_skill_path, os.path.join(dst_path, "ext")))
     for plugin_name, plugin_skill_path in plugin_skill_paths or []:
         source = os.path.abspath(plugin_skill_path)
@@ -1334,12 +1346,12 @@ def copy_skill_files(cfg, workspace, plugin_skill_paths=None):
     # Copy skills to workspace
     for src_path, target_path in copy_tasks:
         if os.path.exists(src_path):
-            try:
-                copied_skills = copytree_incremental(src_path, target_path, enable_skill_list=cfg.skill.enable_skill_list, disable_skill_list=cfg.skill.disable_skill_list)
-                if copied_skills:
-                    info(f"Copy {len(copied_skills)} new skill file(s)")
-            except Exception as e:
-                warning(f"Failed to copy skills: {e}")
+            copied_skills = copytree_incremental(
+                src_path, target_path, enable_skill_list=cfg.skill.enable_skill_list,
+                disable_skill_list=cfg.skill.disable_skill_list, on_copy=on_copy,
+            )
+            if copied_skills:
+                info(f"Copy {len(copied_skills)} new skill file(s)")
         else:
             info(f"Skills not found at {src_path}, skipping")
 
@@ -1356,8 +1368,11 @@ PROCESS_CANCELLATION = ContextVar("ucagent_process_cancellation", default=None)
 def run_shell_process(
     cwd, command, output_fc=None, *, cancel_event=None, interrupted_fc=None,
     idle_timeout=0, activity_fc=None, termination_grace=1.0, output_limit=1048576, env=None,
+    timeout=0,
 ):
-    """Run a POSIX shell process group and return its real exit and stream data.
+    """Run a POSIX process group. Strings use the shell, argv lists execute directly.
+
+    A positive timeout limits total elapsed execution even during output.
 
     Output is delivered as decoded chunks before process exit. Any output byte
     or positive activity probe refreshes the idle deadline. Cancellation sends
@@ -1367,9 +1382,13 @@ def run_shell_process(
     """
     if os.name != "posix":
         raise NotImplementedError("Managed shell process groups require POSIX.")
-    if not isinstance(command, str) or not command.strip():
-        raise ValueError("Shell command cannot be empty")
-    for name, value in (("idle_timeout", idle_timeout), ("termination_grace", termination_grace)):
+    shell = isinstance(command, str)
+    if shell:
+        if not command.strip():
+            raise ValueError("Shell command cannot be empty")
+    elif not isinstance(command, list) or not command or not all(isinstance(arg, str) for arg in command) or not command[0]:
+        raise ValueError("Expected a nonempty executable and string arguments")
+    for name, value in (("timeout", timeout), ("idle_timeout", idle_timeout), ("termination_grace", termination_grace)):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
             raise ValueError(f"{name} must be a finite non-negative number")
     if type(output_limit) is not int or output_limit < 1:
@@ -1380,13 +1399,13 @@ def run_shell_process(
         return {"pid": None, "returncode": None, "reason": "cancelled", "stdout": "", "stderr": "", "truncated": False}
     decoders = {name: codecs.getincrementaldecoder(locale.getpreferredencoding(False))(errors="replace")
                 for name in ("stdout", "stderr")}
-    process = subprocess.Popen(command, shell=True, cwd=cwd, stdin=subprocess.DEVNULL,
+    process = subprocess.Popen(command, shell=shell, cwd=cwd, stdin=subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                bufsize=0, start_new_session=True, env=env)
     streams = {"stdout": process.stdout, "stderr": process.stderr}
     captured = {name: "" for name in streams}
     truncated = False
-    last_activity = time.monotonic()
+    started = last_activity = time.monotonic()
     stop_at = None
     reason = "completed"
     activity_marks = []
@@ -1405,6 +1424,9 @@ def run_shell_process(
                         stop_at = now
                     elif process.poll() is not None:
                         stop_at = now
+                    elif timeout and now - started >= timeout:
+                        reason = "timeout"
+                        stop_at = now
                     if stop_at is not None:
                         # Do not skip group cleanup just because the shell exited.
                         try:
@@ -1418,7 +1440,10 @@ def run_shell_process(
                         pass
                     if now - stop_at > termination_grace + 1 and selector.get_map():
                         raise RuntimeError("Output pipes remained open after process-group cleanup")
-                for key, _ in selector.select(timeout=0.05):
+                wait = 0.05
+                if timeout and stop_at is None:
+                    wait = min(wait, max(0, started + timeout - time.monotonic()))
+                for key, _ in selector.select(timeout=wait):
                     try:
                         chunk = os.read(key.fd, 65536)
                     except BlockingIOError:

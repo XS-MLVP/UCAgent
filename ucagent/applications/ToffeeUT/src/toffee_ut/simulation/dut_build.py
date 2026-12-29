@@ -22,11 +22,15 @@ Simulator = Literal["verilator", "vcs", "gsim", "uvs"]
 LINE_COVERAGE_SIMULATORS = {"verilator", "vcs"}
 
 
-def package_entry(workspace, layout, native=None):
+def package_entry(workspace, layout, native=None, *, projected=None):
     """Select the same workspace package as project initialization."""
     from ..workspace.project_setup import has_layout
 
     entry = layout["root"] / "dut" / layout["dut"] / "__init__.py"
+    if projected is not None:
+        if entry not in projected and (native or not has_layout(layout["root"], includes=projected.__contains__)):
+            entry = local_path(workspace, native or layout["dut"]) / "__init__.py"
+        return projected.get(entry)
     if not entry.is_file() and (native or not has_layout(layout['root'])):
         entry = local_path(workspace, native or layout["dut"]) / "__init__.py"
     if entry.is_file():

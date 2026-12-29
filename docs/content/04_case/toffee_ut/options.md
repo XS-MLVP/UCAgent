@@ -16,7 +16,7 @@ runtime_options:
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `ut_document_mode` | `auto` | 自动模式下有文档即按 `provided` 处理，否则转为 `derive`；显式设为 `provided` 时至少需要一份非空文档。 |
-| `ut_documents` / `ut_rtl_dirs` | `null` | 文档和 RTL 路径列表；留空时沿用已登记路径或自动发现。 |
+| `ut_documents` / `ut_rtl_dirs` | `null` | 文档和 RTL 路径列表。`null` 沿用已登记路径或自动发现，`[]` 表示该类输入不选任何路径。 |
 | `ut_dut_package` | `null` | 复用与当前 Python 和 xcomm ABI 匹配的原生包（相对工作区路径）。工程内 `dut/<DUT>/` 优先级更高，换包前先归档旧包或换新工作区。 |
 | `ut_native_build_recipe` / `ut_simulator` | `null` | [构建配方和仿真器](../../02_usage/15_simulators.md)。均未指定且无现成包时默认用 Verilator。 |
 | `ut_task` / `ut_task_stages` | 空字符串 / `null` | [限定任务](ut.md#scope)时填入非空任务说明和去重后的阶段名列表，只跑已启用的阶段。 |
@@ -36,7 +36,7 @@ runtime_options:
 
 ## 约束引理插件与外部规范包 {#lemmas}
 
-UCAgent 内置能力插件 `lemmas`（`ucagent/plugins/Lemmas/`，可通过 `ucagent --list-plugins` 查看，不属于独立 application）提供 Tier 0 通用同步 RTL 底线引理 `core-rtl@0.1.0`（21 条），并通过标准 Python entry points 发现外部可选扩展包：
+UCAgent 内置能力插件 `lemmas`（`ucagent/plugins/Lemmas/`，可通过 `ucagent plugins` 查看，不属于独立 application）提供 Tier 0 通用同步 RTL 底线引理 `core-rtl@0.1.0`（21 条），并通过标准 Python entry points 发现外部可选扩展包：
 
 ```bash
 # 按需安装洁净室 SoC/CPU 领域引理包（Apache-2.0，19 个包 / 227 条）与官方 RISC-V PDF 规范包（CC-BY-4.0）
@@ -54,8 +54,8 @@ runtime_options:
 也可以通过命令行 `--override` 直接传入：
 
 ```bash
-ucagent toffee-ut "$(mktemp -d)" ALU754 --source examples/ALU754 \
-  --agent-mode single --backend opencode --no-embed-tools --use-skill --loop --exit-on-completion \
+ucagent run examples/ALU754 --root "$(mktemp -d)" --dut ALU754 --app toffee-ut \
+  --single --backend opencode --embed-tools off --skills --loop --exit-on-completion \
   --override "runtime_options.ut_lemma_packs=['fpu']" \
   --override "runtime_options.ut_lemma_layers=['ut', 'formal', 'static']"
 ```
@@ -97,14 +97,12 @@ runtime_options:
 然后在启动目录的 `global.yaml` 中[给工作流指定配置文件](../../02_usage/13_global_agent.md#配置工作流目录)，路径换成上一步文件的绝对路径：
 
 ```yaml
-multi:
-  global:
-    policy:
-      target_configs:
-        "toffee-ut:ut": /abs/ut-followup.yaml
+management:
+  target_configs:
+    "toffee-ut:ut": /abs/ut-followup.yaml
 ```
 
-运行 `ucagent --agent-mode multi --backend opencode --config global.yaml --tui` 提交新的 `toffee-ut:ut` 任务，完成后查看 `follow_up_failed_cases` 阶段以及各 CASE 旁的 `reproduce.md`。如果要对已有报告单独复核，先[定位原任务工作区](project.md#from-global)。
+运行 `ucagent global --backend opencode --config global.yaml --ui tui` 提交新的 `toffee-ut:ut` 任务，完成后查看 `follow_up_failed_cases` 阶段以及各 CASE 旁的 `reproduce.md`。如果要对已有报告单独复核，先[定位原任务工作区](project.md#from-global)。
 
 ## 主验证阶段名速查 {#ut-stages}
 

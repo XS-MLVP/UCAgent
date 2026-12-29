@@ -103,7 +103,7 @@ def test_system_prompt_always_declares_runtime_tree_read_only(tmp_path, use_skil
     agent.cfg = Config({
         "mission": {"prompt": {"system": "Configured mission. {skill_system}",
                                "skill_system": "Available Skills: {general_skill_list}"}},
-        "skill": {"use_skill": use_skill, "general_skill_list": []},
+        "skill": {"enabled": use_skill, "general_skill_list": []},
     })
 
     prompt = agent.get_default_system_prompt(custom_tips)

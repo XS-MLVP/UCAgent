@@ -35,7 +35,7 @@ outputs:
 tests:
   - name: basic_read
     input:
-      path: examples/input_example.json
+      path: README.md
     expected:
       ok: true
       return_type: dict

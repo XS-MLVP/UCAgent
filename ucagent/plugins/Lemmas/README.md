@@ -24,8 +24,8 @@ pip install uca-lemma-riscv-spec
 The standalone `ucagent-lemmas` and `ucagent-toffee-ut` distributions require `UCAgent>=2.8.0,<4.0.0`. Verify the plugin and the optional pack catalog separately:
 
 ```bash
-ucagent --list-plugins
-ucagent --validate-plugin lemmas
+ucagent plugins
+ucagent plugin validate lemmas
 uca-lemma-soc packs
 ```
 

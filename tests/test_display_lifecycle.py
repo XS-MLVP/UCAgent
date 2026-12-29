@@ -1,6 +1,8 @@
 """Presentation survives execution teardown without loading unrelated task history."""
 import copy
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -139,10 +141,10 @@ def test_scoped_active_counts_exclude_other_pages_and_history(tmp_path):
     store = TaskStore(tmp_path)
     try:
         for index in range(120):
-            store.tasks[str(index)] = {'task_id': str(index), 'workflow': 'app:flow', 'source_workspace': '/project/dut',
+            store.tasks[str(index)] = {'task_id': str(index), 'workflow': 'app:flow', 'agent_role': 'super', 'source_workspace': '/project/dut',
                                       'process_status': 'running', 'execution': 'waiting_human' if index == 119 else 'running'}
-        store.tasks['history'] = {'task_id': 'history', 'workflow': 'app:flow', 'source_workspace': '/project/dut', 'process_status': 'stopped'}
-        store.tasks['other'] = {'task_id': 'other', 'workflow': 'app:flow', 'source_workspace': '/project-other', 'process_status': 'running'}
+        store.tasks['history'] = {'task_id': 'history', 'workflow': 'app:flow', 'agent_role': 'super', 'source_workspace': '/project/dut', 'process_status': 'stopped'}
+        store.tasks['other'] = {'task_id': 'other', 'workflow': 'app:flow', 'agent_role': 'super', 'source_workspace': '/project-other', 'process_status': 'running'}
         store.flush()
         assert store.active_counts(['/project'], ['app:flow']) == {'active': 120, 'waiting_human': 1}
         for key, root in [('single', '/project/Adder'), ('nested', '/project/other/DUT'), ('external', '/src/DUT')]:
@@ -177,18 +179,31 @@ def test_reverse_sub_pages_do_not_need_a_navigation_stack(tmp_path):
 def test_capture_display_is_local_durable_and_freezes_final_values(tmp_path):
     """Final capture happens while counters are available and survives later backend teardown."""
     from ucagent.runtime.services import ServiceManager
-    import threading
     task = {'mission_name': 'Mission', 'task_index': 1, 'task_list': {'stage_list': [
         {'index': 0, 'title': 'Finished stage', 'fail_count': 3, 'time_cost': '05s', 'is_completed': True}]}}
     controller = SimpleNamespace(task_status=lambda: task, status=lambda: {'LLM': 'fixture', 'Tool Calls': 8},
         tool_list=lambda **kwargs: [{'name': 'Check', 'call_count': 8, 'is_hot': True}],
         changed_files=lambda **kwargs: [{'path': 'result.txt'}])
     agent = SimpleNamespace(workspace=str(tmp_path), cfg=Config({'agent_run': {'task_id': 'task', 'client_id': 'run'},
-        'agent': {'backend': {'key_name': 'fixture'}}, 'skill': {'use_skill': False}}))
+        'agent': {'backend': {'key_name': 'fixture'}}, 'skill': {'enabled': False}}))
     agent.runtime_host = SimpleNamespace(agent=agent, controller=controller)
-    service = object.__new__(ServiceManager)
-    service.agent, service.controller, service._lock = agent, controller, threading.RLock()
-    initial = service.capture_display(task=task)
+    service = ServiceManager(agent, controller=controller)
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked_task():
+        entered.set()
+        assert release.wait(5)
+        return task
+
+    controller.task_status = blocked_task
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        capture = pool.submit(service.capture_display)
+        try:
+            assert entered.wait(2)
+            assert pool.submit(service.status, "cmd").result(timeout=2)["state"] == "stopped"
+        finally:
+            release.set()
+        initial = capture.result(timeout=2)
     assert service.capture_display(task=task)['revision'] == initial['revision']
     final = service.capture_display(final=True, task=task)
     assert final['final'] and final['revision'] > initial['revision']
@@ -430,13 +445,21 @@ def test_final_sub_beats_delayed_active_snapshot_and_attempts_stay_separate(tmp_
         store.save_sub('task', 'run', {**sub, 'status': 'cancelled', 'final': True, 'captured_at': 102})
         latest = store.sub_page('task')['subs'][0]
         assert latest['sub_attempt'] == 2 and latest['status'] == 'running' and 'tools' not in latest
+        from ucagent.runtime.views.management import ManagementViews
+        from ucagent.runtime.task_contracts import TaskNotFound
+        views = ManagementViews(store, None)
+        prior = views.sub_detail('task', 'run', sub['sub_id'], 1)
+        assert prior['sub_attempt'] == 1 and prior['readonly'] and prior['status'] == 'cancelled'
+        assert prior['tools'] == [{**sub['tools'][0], 'is_hot': False}]
+        with pytest.raises(TaskNotFound):
+            views.sub_detail('task', 'run', sub['sub_id'], 3)
+        assert {r['sub_attempt'] for r in store.sub_page('task')['subs']} == {1, 2}
     finally:
         store.db.close()
 
 
 def test_live_capture_contains_scoped_sub_details_before_completion(tmp_path):
     """Periodic parent captures include the sub's own telemetry, never the Super's counters."""
-    import threading
     task = {'mission_name': 'Super', 'task_index': 0, 'task_list': {'stage_list': []}}
     sub = {'mission': {'mission_name': 'Sub', 'stages': [{'index': 1, 'title': 'Build'}]},
               'statistics': {'Tool Calls': 3}, 'tools': [{'name': 'ReadTextFile', 'call_count': 3}],
@@ -444,7 +467,7 @@ def test_live_capture_contains_scoped_sub_details_before_completion(tmp_path):
               'state': 'running', 'stage_index': 1, 'display_name': '2-build-1'}
     multi = SimpleNamespace(_cv=threading.RLock(), sub_snapshots=lambda: {'stage-002-build-sub-001': sub},
         records={'sub': SimpleNamespace(key='stage-002-build-sub-001', display_name='2-build-1',
-                                        state='running', sub_attempt=1, stage_index=1)})
+                                        state='running', sub_attempt=1, stage_index=1, sub=None)})
     controller = SimpleNamespace(status=lambda: {'Tool Calls': 100}, tool_list=lambda **kwargs: [],
                                  changed_files=lambda **kwargs: [])
     from ucagent.runtime.services import ServiceManager
@@ -467,6 +490,62 @@ def test_live_capture_contains_scoped_sub_details_before_completion(tmp_path):
     assert restarted['revision'] > snapshot['revision']
     saved = json.loads((tmp_path / '.ucagent/display/run.json').read_text())
     assert saved == restarted
+
+
+def test_tool_changes_refresh_display_on_heartbeat_without_idle_rescans(tmp_path, monkeypatch):
+    """Counts, hot-to-idle transitions and periodic file refresh have independent triggers."""
+    from ucagent.runtime.services import ServiceManager
+    from ucagent.core.agent.settings import validate_scopes
+    from ucagent.util.config import get_config
+
+    clock = [0]
+    scans = []
+    monkeypatch.setattr("ucagent.runtime.services.time.monotonic", lambda: clock[0])
+    project = tmp_path / "config.yaml"
+    project.write_text("applications: []\n")
+    cfg = get_config(str(project), {"services.master.display_snapshot_interval": 7}, workspace=str(tmp_path))
+    validate_scopes(cfg)
+    cfg = Config({"agent_run": {"task_id": "task", "client_id": "run"},
+                  "agent": {"backend": {"key_name": "fixture"}}, "services": cfg.services.as_dict()})
+    task = {"mission_name": "Super", "task_index": 0, "task_list": {"stage_list": []}}
+    parent = {"name": "SubAgentTool", "call_count": 1, "is_hot": False}
+    tool = {"name": "EditTextFile", "call_count": 1, "is_hot": True}
+    sub = SimpleNamespace(display=SimpleNamespace(tool_snapshot=lambda: [tool.copy()]))
+    record = SimpleNamespace(key="sub", state="running", sub_attempt=1, sub=sub)
+    multi = SimpleNamespace(_cv=threading.RLock(), records={"sub": record}, issue=None,
+        sub_snapshots=lambda: {"sub": {"state": "running", "sub_attempt": 1,
+            "tools": sub.display.tool_snapshot(), "statistics": {"Tool Calls": tool["call_count"]}}})
+    controller = SimpleNamespace(status=lambda: {}, tool_list=lambda **kwargs: [parent.copy()],
+        changed_files=lambda **kwargs: scans.append(clock[0]) or [])
+    agent = SimpleNamespace(cfg=cfg, workspace=str(tmp_path), multi_agent=multi)
+    agent.runtime_host = SimpleNamespace(agent=agent, controller=controller)
+    services = ServiceManager(agent, controller=controller)
+
+    def heartbeat(at):
+        clock[0] = at
+        return services.capture_display(task=task)
+
+    first = heartbeat(0)
+    assert heartbeat(1) == first and scans == [0]
+    tool["call_count"] = 2
+    second = heartbeat(2)
+    assert second["children"][0]["statistics"]["Tool Calls"] == 2
+    assert second["revision"] > first["revision"]
+    tool["is_hot"] = False
+    settled = heartbeat(3)
+    assert not settled["children"][0]["tools"][0]["is_hot"]
+    assert second["children"][0]["tools"][0]["is_hot"]
+    parent.update(call_count=2, is_hot=True)
+    assert heartbeat(4)["tools"] == [parent]
+    parent["is_hot"] = False
+    idle = heartbeat(5)
+    assert idle["tools"] == [parent]
+    assert heartbeat(11) == idle and scans == [0, 2, 3, 4, 5]
+    assert heartbeat(12) == idle and scans == [0, 2, 3, 4, 5, 12]
+    tool["is_hot"] = True
+    final = services.capture_display(task=task, final=True)
+    assert not final["children"][0]["tools"][0]["is_hot"]
+    assert heartbeat(20) == final
 
 
 def test_sub_terminal_update_wins_capture_during_cleanup(tmp_path):

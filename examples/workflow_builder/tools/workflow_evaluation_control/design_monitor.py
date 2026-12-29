@@ -12,6 +12,10 @@ from typing import Any
 
 import yaml
 
+from ucagent import runtime_progress_path
+
+from ..runtime_contract import TASK_DIRECTORY, completed_progress
+
 from .json_store import JsonStoreError
 from .wfgen_artifacts import artifact_kind, build_artifact_view
 
@@ -21,6 +25,7 @@ MONITORED_FILES = (
     "wfgen/workflow_build.yaml",
     "wfgen/requirements_manifest.yaml",
     "wfgen/workflow_implementation_plan.md",
+    "wfgen/mcp_baseline_evidence.yaml",
     "eval/applied_changes.json",
     "eval/incremental_report.json",
 )
@@ -66,7 +71,7 @@ def _metadata(path: Path, relative: str) -> dict[str, Any]:
 
 
 def monitored_file_catalog(workspace: Path) -> list[dict[str, Any]]:
-    """Return metadata for the exact six design files exposed by the console."""
+    """Return metadata for the design files exposed by the console."""
     files = []
     for relative in MONITORED_FILES:
         metadata = _metadata(workspace / relative, relative)
@@ -112,7 +117,7 @@ def workflow_tree(workspace: Path) -> dict[str, Any]:
                 "name": path.name,
                 "parent": Path(relative).parent.as_posix() if "/" in relative else "",
                 "depth": len(Path(relative).parts) - 1,
-                "runtime": Path(relative).parts[0] in RUNTIME_DIRECTORIES,
+                "runtime": Path(relative).parts[0] in RUNTIME_DIRECTORIES or bool(TASK_DIRECTORY.match(relative)),
             })
             nodes.append(node)
             if node["kind"] == "directory":
@@ -157,21 +162,25 @@ def _checker_summary(stage: dict[str, Any]) -> list[dict[str, Any]]:
 
 def ucagent_progress(workspace: Path) -> dict[str, Any]:
     """Normalize the root UCAgent state file for a compact read-only status rail."""
-    path = workspace / ".ucagent/ucagent_info.json"
+    try:
+        path = Path(runtime_progress_path(workspace))
+        relative = path.relative_to(workspace.resolve()).as_posix()
+    except (OSError, ValueError) as error:
+        return {"state": "invalid", "exists": False, "error": str(error)}
     if not path.is_file():
-        return {"state": "not_started", "exists": False, "path": ".ucagent/ucagent_info.json"}
+        return {"state": "not_started", "exists": False, "path": relative}
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         return {
             "state": "invalid",
             "exists": True,
-            "path": ".ucagent/ucagent_info.json",
+            "path": relative,
             "error": str(exc),
             "modified_at": _timestamp(path.stat()),
         }
     if not isinstance(value, dict):
-        return {"state": "invalid", "exists": True, "path": ".ucagent/ucagent_info.json", "error": "root value must be an object"}
+        return {"state": "invalid", "exists": True, "path": relative, "error": "root value must be an object"}
     stages = value.get("stages_info") if isinstance(value.get("stages_info"), dict) else {}
     ordered = sorted(
         ((int(key), stage) for key, stage in stages.items() if str(key).isdigit() and isinstance(stage, dict)),
@@ -179,8 +188,8 @@ def ucagent_progress(workspace: Path) -> dict[str, Any]:
     )
     stage_index = value.get("stage_index") if isinstance(value.get("stage_index"), int) else 0
     current = stages.get(str(stage_index)) if isinstance(stages.get(str(stage_index)), dict) else None
-    completed = sum(bool(stage.get("is_completed")) for _, stage in ordered)
-    all_completed = bool(value.get("all_completed"))
+    completed = sum((stage.get("is_completed") is True) for _, stage in ordered)
+    all_completed = completed_progress(value)
     if all_completed:
         state = "completed"
     elif value.get("is_agent_exit") or value.get("time_end") is not None:
@@ -209,7 +218,7 @@ def ucagent_progress(workspace: Path) -> dict[str, Any]:
     return {
         "state": state,
         "exists": True,
-        "path": ".ucagent/ucagent_info.json",
+        "path": relative,
         "version": value.get("version", ""),
         "stage_index": stage_index,
         "stage_title": task.get("title", ""),

@@ -31,7 +31,7 @@ def test_unit_log_captures_intent_actual_diff_and_result(tmp_path, monkeypatch, 
     """Both Skill settings expose every measured outcome, including restored failed sources."""
 
     checker, base_id = _prepare_iteration_workspace(tmp_path, iterations=1, max_iterations=1)
-    checker.cfg.set_value("skill", {"use_skill": skills_enabled})
+    checker.cfg.set_value("skill", {"enabled": skills_enabled})
     _write_candidate_report(tmp_path, base_id, area=9.0, delay=2.0 if outcome == "rejected" else 1.0)
     candidate_hash = sha256_file(tmp_path / "output/rtl/dut.v")
     monkeypatch.setattr("design_with_ppa.checkers.runtime._run_pytest", lambda *args, **kwargs:
@@ -156,7 +156,7 @@ def test_repo_log_preserves_failures_rejected_measurements_and_resume(measured_r
     """Unmeasured failures survive a retry while formal rounds stay unique and source-bound."""
 
     paths, controls = measured_repo
-    paths.cfg.set_value("skill", {"use_skill": skills_enabled})
+    paths.cfg.set_value("skill", {"enabled": skills_enabled})
     candidate = paths.edit / "candidate"
     hypothesis = "Share carry logic to reduce area <script>alert(1)</script> | timing\nExpected lower area."
     atomic_yaml(candidate / "candidate.yaml", {"variant_id": "carry", "hypothesis": hypothesis,

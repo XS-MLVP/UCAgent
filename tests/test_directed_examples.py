@@ -1,5 +1,6 @@
 """Exercise the example configurations through their real framework entry points."""
 
+import json
 import os
 from pathlib import Path
 import shlex
@@ -26,7 +27,7 @@ def test_mini_workflow_assembly(tmp_path, monkeypatch):
     shutil.copytree(example / 'Calculator', tmp_path / 'Calculator')
     agent = VerifyAgent(str(tmp_path), 'Calculator', None, config_file=str(example / 'mini.yaml'),
                         guide_doc_path=[str(example / 'guide_doc')], no_embed_tools=True, no_history=True,
-                        cfg_override=[{'common.agent.backend.key_name': 'blank'},
+                        cfg_override=[{'common.agent.backend.key_name': 'langchain'},
                                       {'common.agent.langfuse.enable': False}])
     host = RuntimeHost(agent)
     host.start()
@@ -100,7 +101,7 @@ def test_custom_checker_stage(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(example))
     agent = VerifyAgent(str(tmp_path), 'fish', None, config_file=str(example / 'joke.yaml'),
                         no_embed_tools=True, no_history=True,
-                        cfg_override=[{'common.agent.backend.key_name': 'blank'},
+                        cfg_override=[{'common.agent.backend.key_name': 'langchain'},
                                       {'common.agent.langfuse.enable': False}])
     host = RuntimeHost(agent)
     host.start()
@@ -135,7 +136,7 @@ def test_gencov_checks_the_task_workspace_from_another_directory(tmp_path, monke
     monkeypatch.chdir(tmp_path)
     agent = VerifyAgent(str(workspace), 'IFU', 'checks', config_file=str(example / 'gencov.yaml'),
                         no_embed_tools=True, no_history=True,
-                        cfg_override=[{'common.agent.backend.key_name': 'blank'},
+                        cfg_override=[{'common.agent.backend.key_name': 'langchain'},
                                       {'common.agent.langfuse.enable': False}])
     try:
         stage = next(s for s in agent.stage_manager.stages if s.name == 'consistency_check')
@@ -184,11 +185,26 @@ def test_increment_projects(tmp_path, monkeypatch, isolated_make, custom):
     standard.mkdir(parents=True)
     (standard / 'keep').write_text('standard project')
     project_root = tmp_path / 'workspace/increment-test'
-    command = ['make', '-j1', '-C', str(example), f'PYTHON={sys.executable}', 'UCAGENT=true']
+    runner = tmp_path / 'client.py'
+    runner.write_text("""
+from pathlib import Path
+import sys
+from ucagent.interfaces.cli.arguments import get_args
+from ucagent.core.plugins import resolve_application_selection
+from ucagent.runtime.task_workspaces import prepare_new_task
+args = get_args()
+if args.source:
+    _, (_, workflow) = resolve_application_selection(args.applications)
+    prepare_new_task(workspace_root=args.workspace, source=args.source, dut=args.dut,
+                     workflow_ref='toffee-ut:ut', workflow=workflow, task_name=args.task_name)
+else:
+    assert Path(args.workspace, '.ucagent/workspace.json').is_file()
+""")
+    command = ['make', '-j1', '-C', str(example), f'PYTHON={sys.executable}', f'UCAGENT={sys.executable} "{runner}"']
     if custom:
         project_root = tmp_path / 'custom root'
     command.append(f'PROJECT_ROOT={project_root}')
-    for action in ('baseline', 'prepare', 'verify'):
+    for action in ('baseline', 'verify'):
         subprocess.run([*command, action], check=True, timeout=45)
     baseline = next(project_root.glob('task-*@Adder@toffee-ut@ut@baseline'))
     changed = next(project_root.glob('task-*@Adder@toffee-ut@ut@changed'))
@@ -199,7 +215,7 @@ def test_increment_projects(tmp_path, monkeypatch, isolated_make, custom):
     assert (baseline / 'result').read_text() == 'saved state'
     (baseline / 'Adder/README.md').write_text('local spec')
     (changed / 'Adder/Adder.v').write_text('local edits')
-    for action in ('baseline', 'resume_baseline', 'prepare', 'verify'):
+    for action in ('baseline', 'resume_baseline', 'verify'):
         assert subprocess.run([*command, action], timeout=20).returncode != 0
     assert (baseline / 'Adder/README.md').read_text() == 'local spec'
     assert (changed / 'Adder/Adder.v').read_text() == 'local edits'
@@ -218,7 +234,7 @@ def test_increment_rejects_unsafe_paths(tmp_path, isolated_make, override):
     for name in ('Makefile', 'workspace.py'):
         shutil.copyfile(ROOT / 'examples/IncrementTest' / name, example / name)
     (example / 'link').symlink_to(tmp_path, target_is_directory=True)
-    result = subprocess.run(['make', 'prepare', f'PYTHON={sys.executable}', override], cwd=example,
+    result = subprocess.run(['make', 'verify', f'PYTHON={sys.executable}', override], cwd=example,
                             text=True, capture_output=True, timeout=15)
     assert result.returncode != 0 and 'Traceback' not in result.stderr
     assert not (tmp_path / 'sub').exists() and not (example / 'changed').exists()
@@ -235,19 +251,20 @@ def test_builder_starts_and_creates_a_sibling_candidate(tmp_path, isolated_make,
     monkeypatch.chdir(tmp_path)
     recipe = subprocess.check_output(['make', '-n', '-C', str(example), 'run', 'LOCAL_CONFIG=/dev/null',
                                       f'UCAGENT_HOME={ROOT}', f'WS={tmp_path}'], text=True, timeout=10)
-    output, = [line.split()[1] for line in recipe.splitlines() if line.strip().startswith('--output ')]
-    monkeypatch.setenv('UCAGENT_OUTPUT', output)
+    output, = [shlex.split(line.rstrip("\\ "))[1] for line in recipe.splitlines() if line.strip().startswith('--output ')]
     shutil.copytree(example / 'wfgen', tmp_path / 'wfgen')
     agent = VerifyAgent(str(tmp_path), 'workflow', output, config_file=str(example / 'config.yaml'),
                         guide_doc_path=[str(example / 'guide_doc')], no_embed_tools=True,
-                        cfg_override=[{'common.agent.backend.key_name': 'blank'},
+                        cfg_override=[{'common.agent.backend.key_name': 'langchain'},
                                       {'common.agent.langfuse.enable': False}])
     try:
         assert (tmp_path / '.ucagent/history/wfgen/workflow_build_schema.yaml').is_file()
         assert not (tmp_path / 'workflow').exists()
         stages = {stage.name: stage for stage in agent.stage_manager.stages}
         assert "base_dir='.'" in str(stages['build_initial_template'].task())
-        assert 'wfgen/workflow/' not in str(stages['design_complete_runtime_configs'].task())
+        design_stage = stages['design_complete_runtime_configs']
+        spec_path = 'workflow/.workflow/workflow_spec.yaml'
+        assert spec_path in design_stage.reference_file_patterns
         spec = yaml.safe_load((example / 'tools/workflow_builder/test_data/workflow_build.yaml').read_text())
         spec['root'] = {'path': 'workflow', 'overwrite': False}
         (tmp_path / 'wfgen/workflow_build.yaml').write_text(yaml.safe_dump(spec, allow_unicode=True))
@@ -255,6 +272,20 @@ def test_builder_starts_and_creates_a_sibling_candidate(tmp_path, isolated_make,
         args = {'build_config_path': 'wfgen/workflow_build.yaml'}
         assert 'WorkflowBuilder completed' in tool.invoke(args)
         assert (tmp_path / 'workflow/config.yaml').is_file()
+        design_stage.refresh_reference_files()
+        assert spec_path in design_stage.reference_files
+        from examples.workflow_builder.tools.workflow_builder.uc_checkers import validate_runtime_contract
+
+        candidate = tmp_path / 'workflow'
+        passed, report = validate_runtime_contract(candidate)
+        assert not passed  # The initial skeleton still lacks the incremental workflow.
+        assert not (candidate / 'config/inc.yaml').exists()
+        assert report['runtime_input_errors'] == []
+        makefile = candidate / 'Makefile'
+        makefile.write_text(makefile.read_text().replace('--root "$(WORKFLOW_WORKSPACE)"', '--root elsewhere', 1))
+        passed, report = validate_runtime_contract(candidate)
+        assert not passed
+        assert [error.split(':')[0] for error in report['runtime_input_errors']] == ['run']
         assert 'PATH-004' in tool.invoke({**args, 'base_dir': '.'})
     finally:
         agent._startup_cleanup.close()
@@ -289,7 +320,10 @@ def test_generated_workflow_launches(tmp_path, isolated_make, monkeypatch, custo
     from examples.workflow_builder.tools.workflow_builder.core import generate_makefile
     from ucagent.interfaces.cli.arguments import get_args
 
-    (tmp_path / 'Makefile').write_text(generate_makefile({'workflow': {'name': 'demo'}}))
+    (tmp_path / 'Makefile').write_text(generate_makefile({
+        'workflow': {'name': 'demo'},
+        'runtime_contract': {'required_input': [{'path': 'README', 'type': 'file'}]},
+    }))
     workspace = tmp_path / 'other' if custom else tmp_path
     if custom:
         monkeypatch.setenv('WORKFLOW_WORKSPACE', str(workspace))
@@ -301,9 +335,13 @@ def test_generated_workflow_launches(tmp_path, isolated_make, monkeypatch, custo
         launch, = [line.split('ucagent ', 1)[1] for line in result.stdout.replace('\\\n', '').splitlines()
                    if 'ucagent ' in line and '--config' in line]
         argv = shlex.split(launch.split(';', 1)[0].split('2>&1', 1)[0])
-        assert argv[:2] == [str(workspace), 'task']
+        if target in ("run", "run_inc", "smoke"):
+            assert "ucagent.interfaces.cli.automatic" in result.stdout and argv.pop(0) == "--"
+        assert argv[:4] == ['run', str(workspace), '--root', str(workspace)]
+        assert argv[argv.index('--dut') + 1] == 'task'
+        assert json.loads(argv[argv.index('--prepare') + 1]) == {'project_layout': True}
         args = get_args(argv)
-        assert args.stream_output and not args.mcp_server
+        assert args.stream_output and args.mcp in (None, "off")
         assert args.mcp_server_port == (5012 if custom else -1)
 
 
@@ -328,3 +366,106 @@ def test_native_seed_declaration(tmp_path, monkeypatch, backend, argument):
     finally:
         fixture.close()
     constructor.return_value.Finish.assert_called_once_with()
+
+
+def test_replay_checks_target_before_creating_controller_state(tmp_path, monkeypatch):
+    """A misplaced replay must leave unrelated directories untouched."""
+    from examples.ToffeeUT import run
+
+    monkeypatch.setattr(sys, "argv", ["run", "Mux", "--workspace", str(tmp_path), "--replay", "tests/test_mux.py::test_select[0]"])
+    with pytest.raises(SystemExit) as error:
+        run.main()
+    assert error.value.code == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_replay_is_bound_to_exact_node_and_existing_build(tmp_path, monkeypatch, capsys):
+    """Use the prepared task and current run evidence, never a partial selector or a different simulator."""
+    import json
+    from examples.ToffeeUT import run
+    from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity
+
+    run.load_plugin("toffee-ut")
+    from toffee_ut.simulation import pytest_runner
+    from toffee_ut.workspace import layout
+
+    task, path = allocate_task_workspace(tmp_path, "Mux", "toffee-ut:ut")
+    write_workspace_identity(path, "single", "Mux", prepared=True, task_id=task, workflow="toffee-ut:ut")
+    project = path / "ut_project"
+    (project / "results/run").mkdir(parents=True)
+    node = "tests/test_mux.py::test_select[0]"
+    cases = project / "results/run/cases.json"
+    cases.write_text(json.dumps({"collection": [node]}))
+    current = Mock(side_effect=lambda *args, **kwargs: print("Checking evidence"))
+    run_tests = Mock(return_value={"ok": True, "run": "results/run", "tests": {"PASS": 1}})
+    monkeypatch.setattr(layout, "project_layout", lambda *_: {"root": project})
+    monkeypatch.setattr(pytest_runner, "current_run", current)
+    monkeypatch.setattr(pytest_runner, "run_tests", run_tests)
+    argv = ["run", "Mux", "--workspace", str(path), "--replay", node]
+    monkeypatch.setattr(sys, "argv", argv)
+    capsys.readouterr()
+    assert run.main() == 0
+    output = capsys.readouterr()
+    assert json.loads(output.out)["nodes"] == [node]
+    assert "Checking evidence" in output.err
+    current.assert_called_once_with(path, "ut_project", "Mux", nodeid=node)
+    run_tests.assert_called_once_with(path, "Mux", targets=[node])
+    cases.write_text(json.dumps({"collection": [node, node.replace("[0]", "[1]")]}))
+    with pytest.raises(ValueError, match="exactly"):
+        run.main()
+    monkeypatch.setattr(sys, "argv", [*argv, "--simulator", "vcs"])
+    with pytest.raises(SystemExit) as error:
+        run.main()
+    assert error.value.code == 2
+    assert run_tests.call_count == 2
+
+
+def test_gencov_requires_nonempty_reference_labels(tmp_path):
+    script = ROOT / "examples/Gencov/GenCov/check_tp_consistency.py"
+    hvp, cov = tmp_path / "x.hvp", tmp_path / "x.sv"
+    for plan, actual, status in [("", "", 2), ("no labels", "no labels", 2), ("CK-A", "", 1),
+                                 ("CK-A", "CK-A CK-B", 1), ("CK-A", "CK-A", 0)]:
+        hvp.write_text(plan)
+        cov.write_text(actual)
+        result = subprocess.run([sys.executable, str(script), "--hvp", str(hvp), "--cov", str(cov)],
+                                capture_output=True, text=True, timeout=15)
+        assert result.returncode == status, result.stdout + result.stderr
+
+
+def test_gencov_every_launch_checks_prepared_inputs(tmp_path, isolated_make):
+    """Missing, inconsistent or stale inputs cannot be accepted or silently replaced."""
+    source = ROOT / "examples/Gencov"
+    for folder in ("GenCov", "IFU"):
+        shutil.copytree(source / folder, tmp_path / folder, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(source / "Makefile", tmp_path)
+
+    def make(target="prepare_IFU"):
+        return subprocess.run(["make", target, f"PYTHON={sys.executable}", "CMD=true"], cwd=tmp_path,
+                              capture_output=True, text=True, timeout=15)
+
+    plan, = (tmp_path / "IFU/hvp").glob("*.hvp")
+    other, = (tmp_path / "IFU/spec").glob("*.hvp")
+    original = plan.read_bytes()
+    plan.rename(tmp_path / "saved")
+    other.rename(tmp_path / "other")
+    assert make().returncode and not (tmp_path / "output/IFU").exists()
+    plan.write_bytes(original)
+    other.write_text("CK-CONFLICT")
+    assert make().returncode
+    other.write_bytes(original)
+    result = make()
+    assert not result.returncode, result.stdout + result.stderr
+    prepared = tmp_path / "output/IFU"
+    copied = prepared / "spec/IFU_verification_plan.hvp"
+    plan.write_text("CK-NEW")
+    other.write_text("CK-NEW")
+    assert make().returncode and copied.read_bytes() == original
+    plan.write_bytes(original)
+    other.write_bytes(original)
+    for path in (copied, prepared / "gencov/skeletons/fcov.sv",
+                 prepared / "rtl/bosc_Ifu.sv", prepared / "gencov/check_tp_consistency.py"):
+        saved = path.rename(tmp_path / "moved")
+        for target in ("prepare_IFU", "gencov_IFU", "gencov_mcp_IFU"):
+            assert make(target).returncode and not path.exists()
+        saved.rename(path)
+    assert not make().returncode

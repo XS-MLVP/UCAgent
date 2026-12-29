@@ -10,11 +10,23 @@ import shutil
 import tarfile
 import tempfile
 from fnmatch import fnmatch
+from urllib.parse import urlparse
 from typing import Iterable, Sequence, Tuple
 
 
 class WorkspaceArchiveError(ValueError):
     """Raised when a workspace archive is invalid or cannot be processed."""
+
+
+def is_workspace_archive_source(workspace: str) -> bool:
+    """Recognize local and HTTP tarball inputs."""
+    raw = str(workspace or "").strip()
+    if not raw:
+        return False
+    parsed = urlparse(raw)
+    if parsed.scheme in ("http", "https"):
+        return parsed.path.lower().endswith(".tar.gz")
+    return raw.lower().endswith(".tar.gz")
 
 
 def safe_archive_base(name: str, default: str = "workspace") -> str:

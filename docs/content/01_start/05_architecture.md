@@ -31,20 +31,20 @@ UCAgent 负责运行这些工作流。任务可以由一个 AI 助手执行，�
 应用是安装和发现的单位，一个应用可以提供多个工作流。工作流标识为 `应用ID:工作流名`，例如 `toffee-ut:ut`。先查看当前环境的应用与帮助：
 
 ```bash
-ucagent --list-apps
-ucagent toffee-ut --help
+ucagent apps
+ucagent run --app toffee-ut --help
 ```
 
-当前源码默认将新单任务指向 `toffee-ut:ut`（可通过用户配置覆盖）；pip 安装版以帮助输出和可用工作流为准。首次运行时建议直接写明应用前缀 `ucagent toffee-ut ...`，这样会选用该应用的默认工作流。例如下面两条命令等价（假设已按[普通模式](02_normal_mode.md)准备好 `workspace/task-1@Adder@toffee-ut@ut`）：
+`--app ID` 选择该应用的默认工作流。按[单任务指南](02_normal_mode.md)准备 `Adder/` 输入目录后，以下两条命令任选一条，都将创建一个 `toffee-ut:ut` 任务。
 
 ```bash
-ucagent toffee-ut workspace/task-1@Adder@toffee-ut@ut Adder --agent-mode single \
-  --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
+ucagent run Adder --app toffee-ut --single \
+  --backend opencode --mcp full --mcp-port -1 --ui tui --loop
 ```
 
 ```bash
-ucagent workspace/task-1@Adder@toffee-ut@ut Adder --application toffee-ut:ut --agent-mode single \
-  --backend opencode --mcp-server --mcp-server-port -1 --tui --loop
+ucagent run Adder --app toffee-ut:ut --single \
+  --backend opencode --mcp full --mcp-port -1 --ui tui --loop
 ```
 
 命令行显式指定工作流后会直接运行所选流程，不会先跑一遍默认 UT。需要调整工作流参数时，通过 `--config <file>` 传入项目配置覆盖即可，不用把整份框架配置复制出来改。
@@ -66,19 +66,19 @@ ToffeeUT 的主验证之外还附带了几个专项入口，平时上手不用�
 | `toffee-ut:fix` | 已有验收通过的复现记录，且操作者明确授权试修；在隔离副本中试修与复验，不替代全量回归 |
 | `toffee-ut:bug_review` | 从报告准备独立调试工作区；依赖独立插件环境的 `toffee-ut prepare-review`，框架主包的新手路径不提供此辅助命令 |
 
-要续跑已有任务，只需保持工作区、DUT、工作流、配置和输出目录和上次一致；如果换了工作流，就会开启一个新任务。想基于现有的 ToffeeUT 工程重跑时，可参考 [ToffeeUT 用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)先备份进度，再加 `--no-history` 启动。
+续跑时使用原编号任务目录、DUT 和输出目录。任务绑定主工作流，切换到无关工作流时需从管理根新建任务。已准备的 Single UT 可原地执行支持的辅助工作流，详见[工程接入](../04_case/toffee_ut/project.md)。
 
 ### 扩展应用与 Global 选择
 
-Formal（形式化验证）、RTL2Spec（RTL 设计文档）、DesignWithPPA（设计与 PPA 迭代）和 ACT4（RISC-V 测试套件）随源码仓库提供，不在框架 wheel 中分发。使用前除了安装或配好插件搜索路径，还要准备好各自依赖的 EDA 工具和模型——能被 `--list-apps` 列出只表示插件已发现，具体安装和环境要求见[应用与插件](../03_develop/09_plugins.md)。
+Formal（形式化验证）、RTL2Spec（RTL 设计文档）、DesignWithPPA（设计与 PPA 迭代）和 ACT4（RISC-V 测试套件）随源码仓库提供，不在框架 wheel 中分发。使用前除了安装或配好插件搜索路径，还要准备好各自依赖的 EDA 工具和模型——能被 `apps` 列出只表示插件已发现，具体安装和环境要求见[应用与插件](../03_develop/09_plugins.md)。
 
 Global 是自然语言任务入口，打开后不会擅自启动默认 UT。你可以在对话里直接点名应用（例如“用 ToffeeUT 验证……”）；如果没指定工作流，新的单元验证任务会优先选用 `toffee-ut:ut`，续跑任务则沿用原来的工作流。目录和任务选择规则见 [Global Agent](../02_usage/13_global_agent.md)。
 
 ## 配置与启动入口
 
-- `ucagent/setting.yaml` 提供后端、工具和启动等全局默认设置。
-- 框架语言配置提供公共提示和默认应用；工作流基线由所选应用提供。
-- 用户配置、工作区配置、项目 `--config` 和 CLI 覆盖共同决定本次运行的配置，加载顺序见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
+- `ucagent/setting.yaml` 声明默认应用、后端、工具和启动设置。
+- 框架语言配置提供公共提示；工作流基线由所选应用提供。
+- 个人偏好、项目配置、工作区配置和 CLI 覆盖共同决定本次运行的配置，加载顺序见[工作流配置](../03_develop/03_workflow.md#3-配置加载和模板变量)。
 - 源码仓库的 `Makefile` 封装工作区准备和 CLI 命令；通过 pip 安装后，可以直接使用 `ucagent` 命令。
 
 简单来说，TUI 和 Web 是你操作 UCAgent 的界面，后端负责和模型通信，真正决定阶段顺序和验收规则的是工作流——换用哪种界面都不会改变验收标准。如果想扩展框架本身，可以继续看[架构与工作原理](../03_develop/02_architecture.md)。

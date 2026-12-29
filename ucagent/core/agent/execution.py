@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Task execution, interaction, messages and statistics for one verification Agent."""
 
-from ucagent.util.log import echo_g, info, message, warning, msg_msg, MESSAGE_LOG_DEFERRED
+from ucagent.util.log import echo, info, message, warning, msg_msg, MESSAGE_LOG_DEFERRED
 from ucagent.util.functions import fmt_time_deta, fmt_time_stamp
-from ucagent.util.functions import yam_str, make_llm_tool_ret
+from ucagent.util.functions import yam_str
 import ucagent.util.functions as fc
 
 from ucagent.core.tools.skill import _list_skills, list_skills_in_format
@@ -50,7 +50,7 @@ class VerifyAgent:
         use_todo_tools: bool | None = None,
         reference_files: dict = None,
         no_history: bool = False,
-        enable_context_manage_tools: bool = False,
+        enable_context_manage_tools: bool | None = None,
         exit_on_completion: bool | None = None,
         meta: Optional[Dict[str, Any]] = None,
         plugins: Optional[List[Any]] = None,
@@ -66,6 +66,7 @@ class VerifyAgent:
         *,
         processes: ProcessDispatcher | None = None,
         _task_configuration=None,
+        _emulate_config=False,
         _run_backend_startup=True,
     ):
         """Construct a task with an optional dispatcher for process calls from tools.
@@ -78,55 +79,42 @@ class VerifyAgent:
         initialize_agent(self, parameters)
 
     def get_messages_cfg(self, keys: Optional[List[str]] = None) -> Dict[str, Any]:
-        if self.message_manage_node is None:
+        """Return the public limits without exposing other middleware attributes."""
+        from ucagent.core.agent.settings import SummarySettings
+        node = self.message_manage_node
+        if node is None:
             return {}
-        ret = {"__manage_class__": self.message_manage_node.__class__.__name__}
-        for k in keys:
-            if hasattr(self.message_manage_node, k):
-                ret[k] = getattr(self.message_manage_node, k)
-        return ret
+        limits = SummarySettings().limits()
+        selected = limits if keys is None else keys
+        return {"__manage_class__": type(node).__name__,
+                **{key: getattr(node, key) for key in selected if key in limits}}
 
     def set_messages_cfg(self, cfg: Dict[str, Any]):
-        success = {}
-        if self.message_manage_node is None:
-            return success
+        """Apply valid independent fields and validate the message-count pair atomically."""
+        from ucagent.core.agent.settings import SummarySettings
+        node = self.message_manage_node
+        if node is None:
+            return {}
+        limits = {key: getattr(node, key) for key in SummarySettings().limits()}
+        updated = {}
         for key, value in cfg.items():
-            if not hasattr(self.message_manage_node, key):
+            if key not in limits or type(value) not in (int, str):
                 continue
-            if key in {
-                "max_tokens",
-                "max_summary_tokens",
-                "max_keep_msgs",
-                "tail_keep_msgs",
-            }:
-                try:
-                    value = int(value)
-                except (TypeError, ValueError):
-                    continue
-                if value < 0 or (key == "max_summary_tokens" and value == 0):
-                    continue
-                candidate_max_keep = (
-                    value
-                    if key == "max_keep_msgs"
-                    else self.message_manage_node.max_keep_msgs
-                )
-                candidate_tail_keep = (
-                    value
-                    if key == "tail_keep_msgs"
-                    else self.message_manage_node.tail_keep_msgs
-                )
-                if (
-                    candidate_max_keep > 0
-                    and candidate_tail_keep > candidate_max_keep
-                ):
-                    continue
-            setattr(self.message_manage_node, key, value)
-            if hasattr(self, key):
-                setattr(self, key, value)
-            if key == "max_tokens":
-                self.max_token = value
-            success[key] = value
-        return success
+            try:
+                parsed = int(value)
+                SummarySettings.model_validate({key: parsed})
+            except ValueError:
+                continue
+            updated[key] = parsed
+        try:
+            SummarySettings.model_validate({**limits, **updated}).limits()
+        except ValueError:
+            updated.pop("max_keep_msgs", None)
+            updated.pop("tail_keep_msgs", None)
+        for key, value in updated.items():
+            setattr(node, key, value)
+            setattr(self, key, value)
+        return updated
 
     def summary_mode(self):
         if self.message_manage_node is None:
@@ -195,7 +183,14 @@ class VerifyAgent:
 
 
 
+    def require_backend(self):
+        """Only model-facing actions acquire the current execution session."""
+        if getattr(self, "execution_session", None) is not None:
+            return self.execution_session.acquire()
+        return self.backend
+
     def get_current_tips(self):
+        self.require_backend()
         if self._tool__call_error:
             return {"messages": copy.deepcopy(self._tool__call_error)}
         tips = self._continue_msg
@@ -225,7 +220,7 @@ class VerifyAgent:
     def get_default_system_prompt(self, sys_tips=None):
         """Render mission guidance with the invariant runtime-state boundary."""
         system = (sys_tips or self.cfg.mission.prompt.get_value("system", "")).strip()
-        if self.cfg.skill.use_skill:
+        if self.cfg.skill.enabled:
             formatted_skill_list = list_skills_in_format(_list_skills(self.workspace),self.workspace,self.cfg.skill.get_value("general_skill_list", []))
             skill_prompt = self.cfg.mission.prompt.get_value("skill_system", "").replace("{general_skill_list}", formatted_skill_list)
             system = system.replace("{skill_system}", skill_prompt)
@@ -269,11 +264,10 @@ class VerifyAgent:
             "version": self.__version__,
             "seed": self.seed,
             "dut_name": self.dut_name,
-            "DUT": self.dut_name,
             "config_file": self.config_file,
-            "config_arg": self.config_file,
             "workflow_config_file": self.workflow_config_file,
             "workflow_ref": self.workflow_ref,
+            "stage_plan_digest": self.stage_plan_digest,
             "applications": list(self.applications),
             "plugins": [item.selector for item in self.plugins],
             "mission_name": self.cfg.mission.name,
@@ -286,24 +280,11 @@ class VerifyAgent:
         return self._is_exit
 
 
-    def _cfg_bool(self, key: str, default: bool = False) -> bool:
-        value = self.cfg.get_value(key, default)
-        if isinstance(value, bool):
-            return value
-        if value is None:
-            return default
-        raw = str(value).strip().lower()
-        if raw in {"1", "true", "yes", "y", "on"}:
-            return True
-        if raw in {"0", "false", "no", "n", "off"}:
-            return False
-        return default
-
     def _sync_workspace_back_on_exit(self):
         if self._sync_workspace_back_on_exit_done:
             return
         self._sync_workspace_back_on_exit_done = True
-        if not self._cfg_bool("master_api.sync_workspace.on_exit", True):
+        if not self.cfg.get_value("services.master.sync_workspace.on_exit", True):
             return
         services = getattr(self, "services", None)
         if services is not None:
@@ -348,7 +329,7 @@ class VerifyAgent:
 
 
     def get_work_config(self):
-        return self.backend.get_work_config()
+        return self.require_backend().get_work_config()
 
     def pre_run(self):
         time_start = self._time_start = time.time()
@@ -498,7 +479,7 @@ class VerifyAgent:
         if service is not None:
             service.chat(msg)
             return
-        self.do_work({"messages": [self.backend.get_human_message(msg)]}, self.get_work_config())
+        self.do_work({"messages": [self.require_backend().get_human_message(msg)]}, self.get_work_config())
 
     def get_interaction_status(self):
         """Get the status of the interaction logic"""
@@ -595,6 +576,8 @@ class VerifyAgent:
             else:
                 self.do_work_values(instructions, config)
         except Exception as work_error:
+            if self.backend is None:
+                raise
             recovered_tool_calls = 0
             try:
                 recovered_tool_calls = self.backend.recover_pending_tool_calls(work_error)
@@ -615,7 +598,7 @@ class VerifyAgent:
 
     def messages_get_raw(self):
         """Get the messages from the agent's state."""
-        return self.backend.messages_get_raw()
+        return self.backend.messages_get_raw() if self.backend is not None else []
 
     def messages_count(self):
         """Get the count of messages in the agent's state."""
@@ -630,7 +613,7 @@ class VerifyAgent:
                 "count": len(messages),
                 "size": sum(len(m.text) for m in messages),
                 "last_20type": ">".join([m.type for m in messages[-20:]]),
-                "to_llm": self.backend.get_statistics(),
+                "to_llm": self.backend.get_statistics() if self.backend is not None else {},
             }
         )
 
@@ -647,14 +630,14 @@ class VerifyAgent:
         messages = self.messages_get_raw()
         if not messages:
             return
-        self.backend.prepare()
+        self.require_backend().prepare()
         self.message_manage_node.force_summary(messages)
 
     def status_info(self):
-        messages = self.backend.messages_get_status()
+        messages = self.backend.messages_get_status() if self.backend is not None else []
         msg_c = len(messages)
         msg_s = sum(len(message.text) for message in messages)
-        msg_stat = self.backend.get_statistics()
+        msg_stat = self.backend.get_statistics() if self.backend is not None else {}
         provider_usage_by_source = msg_stat.get("provider_usage", {})
         provider_usage = provider_usage_by_source.get("all", {})
         provider_usage_available = provider_usage.get("responses_with_usage", 0) > 0
@@ -713,8 +696,9 @@ class VerifyAgent:
         stats = OrderedDict(
             {
                 "UCAgent": self.__version__,
-                "LLM": self.backend.model_name(),
-                "Temperature": self.backend.temperature(),
+                "LLM": self.backend.model_name() if self.backend is not None else self.cfg.agent.backend.key_name,
+                "ModelState": self.execution_session.state,
+                "Temperature": self.backend.temperature() if self.backend is not None else None,
                 "IsBreak": self.is_break(),
                 "Stream": self.stream_output,
                 "Seed": self.seed,
@@ -722,9 +706,9 @@ class VerifyAgent:
                 "MessageCount": msg_c,
                 "MessageSize": msg_s,
                 "Interaction Mode": self.interaction_mode,
-                "AI-Message": self.backend._stat_msg_count_ai,
-                "Tool-Message": self.backend._stat_msg_count_tool,
-                "Sys-Message": self.backend._stat_msg_count_system,
+                "AI-Message": getattr(self.backend, "_stat_msg_count_ai", None),
+                "Tool-Message": getattr(self.backend, "_stat_msg_count_tool", None),
+                "Sys-Message": getattr(self.backend, "_stat_msg_count_system", None),
                 "ProviderTokens": provider_tokens,
                 "Context": context_status,
                 "Compression": compression_status,
@@ -843,35 +827,46 @@ class VerifyAgent:
                 timeouts[tool.name] = None
         return timeouts
 
-    def emulate_config(self):
-        """Emulate the configuration process.
-        Process:
-        1. Echo the system prompt.
-        2. Echo mission details.
-        3. Echo current_tips
-        4. Walk through all the stages.
-            a. Echo the stage prompt.
-            b. Call the 'Complete' tool.
-        """
-        echo_g("\nStart emulate config:")
-        echo_g("="*80)
-        echo_g("                First Tips (System Prompt)")
-        echo_g(make_llm_tool_ret(self.get_current_tips()))
-        echo_g("="*80)
-        echo_g(f"               Mission Details (Total stages: {len(self.stage_manager.stages)})")
-        # Force reset the stage index to 0
-        self.stage_manager.stage_index = 0
-        #echo_g(make_llm_tool_ret(self.stage_manager.detail()))
-        echo_g("="*80)
-        echo_g("                Config walkthrough")
-        current_stage = self.stage_manager.get_current_stage()
-        while current_stage is not None:
-            echo_g(f"   Check Stage: {current_stage.title()}")
-            echo_g("    - check stage task desc")
-            self.get_current_tips()
-            echo_g("    - check stage complete")
-            self.stage_manager.complete(self.cfg.get_value("agent.call_time_out", 300))
-            current_stage = self.stage_manager.next_stage()
-        echo_g("\n" + "="*80)
-        echo_g("                Config walkthrough completed successfully!")
-        echo_g("="*80)
+    def emulate_config(self) -> bool:
+        """Check each enabled stage once in a disposable workspace, without accepting it."""
+        from contextlib import nullcontext
+        from ucagent.core.stage.display import format_check_result
+
+        manager = self.stage_manager
+        timeout = self.cfg.get_value("agent.call_time_out", 300)
+        if not manager.stages:
+            raise ValueError("No executable stages in the selected workflow")
+        passed = checked = skipped = blocked = 0
+        multi = getattr(self, "multi_agent", None)
+        with multi.driver.ownership() if multi is not None else nullcontext():
+            # Complete advances the live cursor and may reopen pending work. A
+            # walkthrough has no journal or acceptance evidence to commit.
+            for index, stage in enumerate(tuple(manager.stages)):
+                if manager.is_break():
+                    echo("Config walkthrough interrupted.")
+                    return False
+                if stage.is_skipped():
+                    skipped += 1
+                    echo(f"Skipped stage {index}: {stage.title()}")
+                    continue
+                # Construction already initialized the first active stage.
+                if manager.stage_index != index:
+                    manager.stage_index = index
+                    manager.init_current_stage()
+                echo(f"Stage {index}: {stage.title()}")
+                if stage.entry_error:
+                    blocked += 1
+                    echo(f"Check | BLOCKED\n{stage.entry_error}")
+                    continue
+                if manager.is_break():
+                    echo("Config walkthrough interrupted.")
+                    return False
+                details = yam_str(stage.task_info())
+                echo(details if len(details) <= 4000 else details[:4000] + "\n…")
+                result = manager.check(timeout=timeout, stage_args={"full_output": True})
+                checked += 1
+                passed += result["check_pass"] is True
+                # Next steps for a live task (journal, Complete) do not apply here.
+                echo(format_check_result({k: v for k, v in result.items() if k != "message"}))
+        echo(f"Config walkthrough: {checked} checked, {passed} passed, {blocked} blocked, {skipped} skipped.")
+        return not blocked and passed == checked and not manager.is_break()

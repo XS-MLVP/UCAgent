@@ -63,7 +63,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 
 ## 修改约定
 
-- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.6.0,<4.0.0`。测试工作流时须核对 `multi.sub` 的配置结构和工具授权；`--validate-plugin` 通过只说明插件能被加载，不代表工作流可启动。
+- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.6.0,<4.0.0`。测试工作流时须核对 `multi.sub` 的配置结构和工具授权；`ucagent plugin validate` 通过只说明插件能被加载，不代表工作流可启动。
 - 格式或行为变化时，同步工作流、guide_doc、模板、Checker 和相关测试；阶段所需规范文件列入 `reference_files`。修改资源后用新工作区验证。
 - [设计和计划模板](../README.md#查看生成结果)在 DVSpec 中维护。[写作指南](../src/rtl2spec/guide_doc/design_document_guide.md)说明如何用实际证据填写设计正文。验证计划和索引从 [DVSpec 模型](../src/rtl2spec/guide_doc/verification_model.md)生成，不直接编辑。
 - `tests/fixtures/Sbuffer_design_document_zh.md` 用于检查图文结构，测试从捕获的 RTL 构建模型并生成配套计划。[DVSpec 示例](reference.md#dvspec)展示离线模型预览；仅在独立工作区用 `python -m rtl2spec.model_workflow render <workspace> generic GenericBlock Generic --preview` 额外输出简版设计，主流程保留 AI 编写的设计正文。
@@ -78,9 +78,8 @@ UCAgent/ucagent/applications/RTL2Spec/
 从 UCAgent 仓库根目录执行，使核心和插件都使用当前源码：
 
 ```bash
-python -m pip install -e .
+python -m pip install -e . 'pyslang>=9.1,<10' 'tomlkit>=0.13,<1' 'pytest>=8' 'build>=1'
 cd ucagent/applications/RTL2Spec
-python -m pip install -e '.[dev]'
 make repo-lint
 make plugin-check
 make test
@@ -101,7 +100,7 @@ git diff --check
 | 文件配置启动 | `test_launch.py`：两套模板、真实 CLI 和配置加载、相对路径、无覆盖导出、默认配置启动及非法输入拒绝 |
 | 初始规格 | `test_initial_specifications.py`：任意格式文本、空白与不可提取输入、阶段顺序、来源锁定、冲突引用、专家包和修订 |
 | FM-Agent 管理 | `test_fmagent_config.py`、`test_fmagent.py`、`test_install_script.py`、`test_launch_fmagent.py`：分层配对、TOML 保留、本地 Git、原生调用桩、skip 编排、init隔离和exec选路 |
-| 自动规格准备 | `test_fmagent_workflow.py`、`test_fmagent_checker.py`：原生CLI桩、真实进程组取消、永久迁出、路径/权限/部分失败、真实blank VerifyAgent阶段与ReadTextFile gate、证据后导出和零/空spec |
+| 自动规格准备 | `test_fmagent_workflow.py`、`test_fmagent_checker.py`：原生CLI桩、真实进程组取消、永久迁出、路径/权限/部分失败、不调用模型的真实 VerifyAgent 阶段与ReadTextFile gate、证据后导出和零/空spec |
 | 文档交付 | `test_delivery.py`：`run` / `reuse` 分支、调用方读取模型、完成与验收记录、插图及导出冲突 |
 
 修改后端权限或升级 UCAgent/OpenCode 时，在 UCAgent 仓库根目录运行框架的实机测试：
@@ -119,14 +118,14 @@ UCAGENT_TEST_OPENCODE=1 python -m pytest -q tests/test_opencode_backend_permissi
 ```bash
 python -m build
 python -m pip install --force-reinstall --no-deps dist/ucagent_rtl2spec-*.whl
-ucagent --validate-plugin rtl2spec
+ucagent plugin validate rtl2spec
 rtl2spec --help
 python -I -m pytest -q --import-mode=append -o pythonpath=''
 ```
 
 默认构建先生成 sdist，再从 sdist 构建 wheel。wheel 包含代码、脚本、工作流、启动配置模板及 guide_doc，并注册 `rtl2spec` 命令；sdist 还包含清单、`docs/`、示例和测试。构建 sdist 时从同仓 DVSpec 插件复制标准到 `standards/DVSpec/`，便于离线查阅和测试。只在 DVSpec 插件中维护规范原文。恢复源码开发时重新执行可编辑安装。
 
-DVSpec 由核心 wheel 提供，应用 wheel 不重复打包。验证独立安装时，请安装同一提交构建的两个 wheel。在仓库外清除 `PYTHONPATH`，先运行 `ucagent --validate-plugin dvspec`，再运行 `ucagent --validate-plugin rtl2spec`、`rtl2spec --init generic` 和 `rtl2spec fmagent status`。未安装 FM-Agent 时，`status` 返回 1 是预期结果。
+DVSpec 由核心 wheel 提供，应用 wheel 不重复打包。验证独立安装时，请安装同一提交构建的两个 wheel。在仓库外清除 `PYTHONPATH`，先运行 `ucagent plugin validate dvspec`，再运行 `ucagent plugin validate rtl2spec`、`rtl2spec --init generic` 和 `rtl2spec fmagent status`。未安装 FM-Agent 时，`status` 返回 1 是预期结果。
 
 检查应用 wheel 中的 `sv_frontend.py`、`assets/artifact_templates.json`、质量报告模板、Skill、运行指南和工作流均可加载。普通本地目录安装通过 `direct_url.json` 定位源码；独立安装的配置位置见 [FM-Agent 管理](reference.md#fm-agent-管理)。
 

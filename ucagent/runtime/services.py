@@ -14,7 +14,55 @@ import threading
 import time
 from typing import Callable
 
+from ucagent.core.task.launch import (
+    DEFAULT_CMD_PORT, DEFAULT_DISPLAY_SNAPSHOT_INTERVAL, DEFAULT_MASTER_PORT, DEFAULT_MCP_PORT,
+)
 from ucagent.runtime.control.controller import ControlError, Controller, public_data
+
+
+DEFAULT_WEB_TERMINAL = ("localhost", 8000)
+
+
+def listener_address(cfg, key, host, port, default_host, default_port, *, tcp=True):
+    """Resolve launch defaults once; a dynamically selected port is reported after bind."""
+    from ucagent.util.functions import find_available_port, is_port_free
+
+    key = "services." + {"cmd_api": "cmd", "master_api": "master", "mcp_server": "mcp", "terminal_api": "web_terminal"}[key]
+    host = host or cfg.get_value(f"{key}.host", default_host)
+    explicit = port is not None
+    port = port if explicit else cfg.get_value(f"{key}.port", default_port)
+    if type(port) is not int or not (0 if key == "services.master" else -1) <= port <= 65535:
+        raise ControlError("invalid_argument", "Port must be an integer from -1 through 65535.")
+    if port == -1:
+        port = 0
+    if key != "services.master" and tcp and port and not explicit and not is_port_free(host, port):
+        port = find_available_port(port + 1)
+    return host, port
+
+
+def web_console_address(spec, *, bind_automatically=False):
+    """Resolve one private listener specification without quoting credentials in errors."""
+    from ucagent.util.functions import find_available_port, is_port_free
+
+    raw = "127.0.0.1:0" if spec in (None, True, "") else str(spec).strip()
+    address, _, password = raw.partition(" ")
+    host, sep, port = address.rpartition(":")
+    if not host or not sep:
+        raise ValueError("Expected a Web console address in HOST:PORT form")
+    if not port.isdecimal():
+        raise ValueError("Port must be an integer")
+    port = int(port)
+    if port > 65535:
+        raise ValueError("Web console port must be in range 0..65535")
+    if not port:
+        if not bind_automatically:
+            port = find_available_port(start_port=8000, end_port=65535)
+        elif host.lower() == "localhost":
+            # Multiple localhost addresses can each receive a different ephemeral port.
+            host = "127.0.0.1"
+    elif not is_port_free(host, port):
+        raise ValueError(f"Web console port {port} on host '{host}' is unavailable")
+    return host, port, password
 
 
 def lifecycle_timeout(value):
@@ -178,11 +226,13 @@ class ServiceManager:
         self.last_command = last_command or (lambda: "")
         self.terminal_prepare = terminal_prepare
         self._lock = threading.RLock()
+        self._display_lock = threading.Lock()
         self._records = {}
         self._clients = {}
         self._self_master_url = None
         self._accepting = True
-        agent.services = self
+        if agent is not None:
+            agent.services = self
         manager = getattr(agent, "stage_manager", None)
         if manager is not None:
             manager.workspace_sync_callback = self.sync_workspace_back
@@ -240,7 +290,7 @@ class ServiceManager:
         with self._lock:
             record.state = "ready" if ok and resource.is_ready else ("stopping" if resource.is_running else "failed")
             record.message = message
-        if record.state == "ready" and name in {"cmd", "master"}:
+        if self.agent is not None and record.state == "ready" and name in {"cmd", "master"}:
             try:
                 self.ensure_self_connection()
             except Exception as error:
@@ -395,6 +445,9 @@ class ServiceManager:
                                   workspace=self.agent.workspace, cfg=self.agent.cfg, agent_id=agent_id or self.agent_id,
                                   interval=interval, reconnect_interval=reconnect_interval, access_key=access_key)
             multi = getattr(self.agent, "multi_agent", None)
+            host = getattr(self.agent, "runtime_host", None)
+            if host and master_url == host.workflow_owner_url:
+                client.notice_outbox = host.notice_outbox
             if multi is not None and self.agent.cfg.get_value("agent_run.task_id", None):
                 client.sub_updates = multi.sub_updates
                 client.sub_ack = multi.acknowledge_subs
@@ -472,7 +525,7 @@ class ServiceManager:
         from ucagent.util.log import info
 
         trigger = "on_stage_complete" if reason.startswith("stage_complete:") else "on_exit" if reason == "exit" else None
-        if trigger and not self.agent.cfg.get_value(f"master_api.sync_workspace.{trigger}", True):
+        if trigger and not self.agent.cfg.get_value(f"services.master.sync_workspace.{trigger}", True):
             return []
         clients = self.connections()
         if master_url:
@@ -519,6 +572,15 @@ class ServiceManager:
         result["web_console"] = public_data(getattr(self.agent, "web_console_session_info", None))
         return result
 
+    def _display_tools_match(self, previous, active_subs):
+        """Compare with the published sample, including hot flags that expire between calls."""
+        if self.controller.tool_list(include_schema=False) != previous["tools"]:
+            return False
+        if not active_subs:
+            return True
+        saved = {(item["sub_id"], item["sub_attempt"]): item["tools"] for item in previous["children"]}
+        return all(sub.display.tool_snapshot() == saved.get(identity) for identity, sub in active_subs)
+
     def capture_display(self, *, final=False, task=None):
         """Persist the latest managed presentation before sending it or releasing runtime objects."""
         import copy
@@ -528,7 +590,8 @@ class ServiceManager:
         runtime = getattr(self.agent, "runtime_host", None)
         if runtime is None or not self.agent.cfg.get_value("agent_run.task_id", None):
             return None
-        with self._lock:
+        # Serialize display writers through final capture without holding the service registry.
+        with self._display_lock:
             previous = getattr(self, "_display_snapshot", None)
             if previous and previous["final"]:
                 return copy.deepcopy(previous)
@@ -537,16 +600,23 @@ class ServiceManager:
                 "stages": [{key: value for key, value in stage.items() if key != "time_cost"}
                            for stage in task["task_list"]["stage_list"]]}
             multi = getattr(self.agent, "multi_agent", None)
+            active_subs = []
             if multi:
                 with multi._cv:
-                    observation["children"] = [(record.key, record.state, record.sub_attempt) for record in multi.records.values()]
+                    observation["children"] = [(record.key, record.state, record.sub_attempt)
+                                               for record in multi.records.values()]
+                    active_subs = [((record.key, record.sub_attempt), record.sub)
+                                   for record in multi.records.values() if record.sub is not None]
             now = time.monotonic()
-            # Heartbeats keep cheap lifecycle facts current. Full presentation is a periodic
-            # checkpoint, or an immediate capture at stage/Sub transitions and shutdown.
-            if (previous and not final and observation == self._display_observation
-                    and now - self._display_captured_at < 30):
-                return copy.deepcopy(previous)
+            interval = self.agent.cfg.get_value("services.master.display_snapshot_interval",
+                                                DEFAULT_DISPLAY_SNAPSHOT_INTERVAL)
             try:
+                # Only sample cheap counters on unchanged heartbeats. Never hold the
+                # scheduler lock during tool reads, file scans or persistence.
+                if (previous and not final and observation == self._display_observation
+                        and now - self._display_captured_at < interval
+                        and self._display_tools_match(previous, active_subs)):
+                    return copy.deepcopy(previous)
                 display = runtime_agent_display(runtime, task, final=final)
                 fields = set(display) - {"revision", "captured_at"}
                 if previous and all(previous.get(key) == display[key] for key in fields):
@@ -578,7 +648,9 @@ class ServiceManager:
         if not current_name and 0 <= index < len(rows):
             current_name = rows[index].get("title", "")
         services = self.server_info()
-        cmd = services["cmd_api"] or {}
+        # A registered Global can report status without exporting a browser control endpoint.
+        orchestration = getattr(self.agent, "global_service", None) is not None
+        cmd = {} if orchestration else services["cmd_api"] or {}
         server = self.get("cmd")
         # Checkpoint writes may overlap a heartbeat; optional metadata must not
         # turn that short-lived read failure into a lost Master connection.
@@ -604,43 +676,31 @@ class ServiceManager:
         if runtime and self.agent.cfg.has_attr("agent_run") and self.agent.cfg.get_value("agent_run.task_id"):
             from ucagent.runtime.agent_view import runtime_agent_summary
             managed_state["snapshot"] = runtime_agent_summary(runtime)
-        mission = f"Mission: {task['mission_name']}\nStage: {current_name} ({index}/{len(rows)})"
         return {"display_snapshot": self.capture_display(task=task),
                 "host": local_ip(), "version": __version__,
                 "cmd_api_tcp": f"http://{cmd['host']}:{cmd['port']}" if cmd.get("tcp") else "",
                 "cmd_api_sock": cmd.get("sock") or "",
                 "cmd_api_password": server.password if cmd else "",
-                "web_console": services["web_console"] or {}, "terminal_api": services["terminal_api"] or {},
+                "web_console": {} if orchestration else services["web_console"] or {},
+                "terminal_api": {} if orchestration else services["terminal_api"] or {},
                 "task_list": task, "current_stage_index": index, "total_stage_count": len(rows),
                 "is_mission_complete": bool(rows) and index >= len(rows), "current_stage_name": current_name,
                 "run_time": fmt_time_deta(self.agent.stage_manager.get_time_cost()),
                 "mcp_running": self.status("mcp")["state"] == "ready", "is_break": self.agent.is_break(),
                 "last_cmd": self.last_command(), "meta": public_data(meta),
-                "mission_info_ansi": mission,
                 "extra": {"workspace": self.agent.workspace, "pid": os.getpid(), "runtime": managed_state}}
 
     def start_mcp(self, *, host=None, port=None, no_file_ops=False, timeout=10):
         """Filter configured tools and expose only the MCP listener's actual ready port."""
         if self.mcp_factory is None:
             raise ControlError("unavailable", "No MCP service factory is attached.")
-        host, port = self.listener_address("mcp_server", host, port, "127.0.0.1", 5000)
+        host, port = self.listener_address("mcp_server", host, port, "127.0.0.1", DEFAULT_MCP_PORT)
         return self.start("mcp", lambda: self.mcp_factory(
             host=host, port=port, no_file_ops=no_file_ops), timeout=timeout)
 
     def listener_address(self, key, host, port, default_host, default_port, *, tcp=True):
-        """Resolve launch defaults once; a dynamically selected port is reported after bind."""
-        from ucagent.util.functions import find_available_port, is_port_free
-
-        host = host or self.agent.cfg.get_value(f"{key}.host", default_host)
-        explicit = port is not None
-        port = port if explicit else self.agent.cfg.get_value(f"{key}.port", default_port)
-        if type(port) is not int or not -1 <= port <= 65535:
-            raise ControlError("invalid_argument", "Port must be an integer from -1 through 65535.")
-        if port == -1:
-            port = 0
-        if tcp and port and not explicit and not is_port_free(host, port):
-            port = find_available_port(port + 1)
-        return host, port
+        cfg = self.agent.cfg if self.agent is not None else self.controller.cfg
+        return listener_address(cfg, key, host, port, default_host, default_port, tcp=tcp)
 
     def execute(self, command, arguments, session):
         """Execute registered service commands through the same ownership and readiness rules."""
@@ -652,9 +712,23 @@ class ServiceManager:
                       "master_api_stop": "master", "terminal_api_stop": "terminal"}
         if command in status_names:
             return self.status(status_names[command])
+        owner_url = getattr(getattr(self.agent, "runtime_host", None), "workflow_owner_url", None)
+        orchestration = getattr(self.agent, "global_service", None) is not None
+        if command == "terminal_api_start" and orchestration:
+            raise ControlError("invalid_state", "Use ucagent attach in a terminal to access Global.")
+        if command == "master_api_start" and owner_url:
+            raise ControlError("invalid_state", "This execution belongs to an existing Master. "
+                               "Use ucagent master <management-root> to open its Web interface.")
+        if command == "cmd_api_stop" and owner_url:
+            raise ControlError("invalid_state", "This workflow uses the command service for terminal and Master access. "
+                               "Leave the interface or run stop to end the execution.")
         if command in stop_names:
             return self.stop(stop_names[command])
+        if command == "stop_tasks" and self.agent is None:
+            return self.controller.client.local("stop-tasks", {"task_id": arguments.get("task_id")})
         if command == "stop_tasks":
+            if owner_url:
+                raise ControlError("invalid_state", "Use the management console for batch controls.")
             master = self.get("master")
             if master is None or not master.is_ready:
                 raise ControlError("unavailable", "Managed task stopping requires a ready local Master service.")
@@ -675,6 +749,9 @@ class ServiceManager:
             url = values.url
             if url and url != "all" and not url.startswith(("http://", "https://")):
                 url = "http://" + url
+            if command == "connect_master_close" and owner_url and url in {None, "all", owner_url}:
+                raise ControlError("invalid_state", "The workflow owner must remain connected until shutdown. "
+                                   "Select an individual observer URL to disconnect.")
             return (self.disconnect(None if url in {None, "all"} else url) if command == "connect_master_close"
                     else self.sync_workspace_back(master_url=url))
         if command == "connect_master_to":
@@ -689,7 +766,7 @@ class ServiceManager:
             host = values.host if "://" in values.host else "http://" + values.host
             parsed = urlsplit(host)
             port = values.option_port if values.option_port is not None else values.port
-            port = port if port is not None else parsed.port or 8800
+            port = port if port is not None else parsed.port or DEFAULT_MASTER_PORT
             if not parsed.hostname or not 1 <= port <= 65535:
                 raise ControlError("invalid_argument", "Master connection requires a host and a valid TCP port.")
             return self.connect(f"{parsed.scheme}://{parsed.hostname}:{port}", agent_id=values.agent_id,
@@ -699,18 +776,33 @@ class ServiceManager:
 
             parser.add_argument("--master", "-m")
             parser.add_argument("--passwd", "--password", default="")
-            parser.add_argument("--all", action="store_true")
+            selection = parser.add_mutually_exclusive_group()
+            selection.add_argument("--all", action="store_true")
+            selection.add_argument("--tasks", action="store_true")
+            selection.add_argument("--queue", action="store_true")
+            parser.add_argument("--after", default="")
             values = parser.parse_args(argv)
+            if values.after and not (values.tasks or values.queue):
+                raise ControlError("invalid_argument", "Use --after TASK_ID with --tasks or --queue.")
             url = values.master
             password = values.passwd
+            if not url and self.agent is None:
+                if values.tasks or values.queue:
+                    return self.controller.client.task_page(after=values.after, **({"status": "waiting"} if values.queue else {}))
+                return self.controller.client.request("GET", "/api/agents", params={"include_offline": values.all})
             if not url:
                 endpoint = self.require_endpoint("master")
                 if not endpoint["tcp"]:
                     raise ControlError("unavailable", "Provide a TCP Master URL for agent listing.")
                 url = endpoint["url"]
                 password = password or self.get("master").password
-            response = requests.get(url.rstrip("/") + "/api/agents",
-                                    params={"include_offline": values.all}, timeout=10,
+            path, params = "/api/agents", {"include_offline": values.all}
+            if values.tasks or values.queue:
+                path, params = "/api/tasks", {"after": values.after}
+                if values.queue:
+                    params["status"] = "waiting"
+            response = requests.get(url.rstrip("/") + path,
+                                    params=params, timeout=10,
                                     auth=("", password) if password else None)
             response.raise_for_status()
             return response.json()
@@ -726,19 +818,20 @@ class ServiceManager:
             values = parser.parse_args(argv)
             return self.start_mcp(host=values.host, port=values.port,
                                   no_file_ops=values.no_file_ops or command.endswith("no_file_ops"))
-        parser.add_argument("--passwd", "--password", default="")
+        defaults = self.controller.listeners.get(name, {}) if self.agent is None else {}
+        parser.add_argument("--passwd", "--password", default=defaults.get("password", ""))
         if name in {"cmd", "master"}:
             parser.add_argument("--sock", "-s")
             parser.add_argument("--no-tcp", action="store_true")
         if name == "cmd":
             parser.add_argument("--no-browser", action="store_true")
         if name == "master":
-            parser.add_argument("--key", default="")
+            parser.add_argument("--key", default=defaults.get("access_key", ""))
             parser.add_argument("--timeout", type=float, default=30)
         values = parser.parse_args(argv)
-        key, default_host, default_port = {"cmd": ("cmd_api", "127.0.0.1", 8765),
-                                          "master": ("master_api", "0.0.0.0", 8800),
-                                          "terminal": ("terminal_api", "localhost", 8000)}[name]
+        key, default_host, default_port = {"cmd": ("cmd_api", "127.0.0.1", DEFAULT_CMD_PORT),
+                                          "master": ("master_api", "127.0.0.1", DEFAULT_MASTER_PORT),
+                                          "terminal": ("terminal_api", *DEFAULT_WEB_TERMINAL)}[name]
         host, port = self.listener_address(key, values.host, values.port, default_host, default_port,
                                            tcp=not getattr(values, "no_tcp", False))
         options = {"host": host, "port": port, "password": values.passwd}
@@ -749,14 +842,16 @@ class ServiceManager:
             if self.command_factory is None:
                 raise ControlError("unavailable", "No command HTTP factory is attached.")
             result = self.start(name, lambda: self.command_factory(**options))
-            if result.get("ok") and not values.no_browser:
+            if self.agent is not None and result.get("ok") and not values.no_browser and not orchestration:
                 self._open_cmd_api_dashboard(result)
             return result
         if name == "master":
             if self.master_factory is None:
                 raise ControlError("unavailable", "No Master service factory is attached.")
-            return self.start(name, lambda: self.master_factory(**options, cfg=self.agent.cfg,
-                              workspace=self.agent.workspace, access_key=values.key, offline_timeout=values.timeout))
+            if self.agent is not None:
+                options.update(cfg=self.agent.cfg, workspace=self.agent.workspace)
+            return self.start(name, lambda: self.master_factory(**options, access_key=values.key,
+                                                              offline_timeout=values.timeout))
         if self.terminal_factory is None:
             raise ControlError("unavailable", "No terminal service factory is attached.")
         return self.start(name, lambda: self.terminal_factory(command=None, **options,

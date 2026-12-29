@@ -27,7 +27,7 @@
 - checks必须包含本评估类型全部强制ID。
 - 每个check必须包含id、status、summary和非空evidence。
 - finding必须包含expected、actual、severity_reason、confidence、requirement_refs和结构化evidence。
-- 流程评估转录静态审计发现时，保留原始 `rule_id`、`path` 和 `location`；增量报告按 `guide_doc/incremental_execution.md` 的「验证」要求记录可复现的高危发现。
+- 流程评估转录静态审计发现时，将原始 `rule_id` 写入 `finding.rule_id`，并在同一条 `evidence` 中保留原始 `path` 和 `location`；增量报告按 `guide_doc/incremental_execution.md` 的「验证」要求记录可复现的高危发现。
 - source证据至少包含kind、path、location、observation；command证据至少包含kind、command、returncode、observation。
 - artifact证据至少包含kind、path、observation；timeline证据至少包含kind、time、observation。
 - 任一检查为 `blocked` 时，报告状态为 `blocked`。

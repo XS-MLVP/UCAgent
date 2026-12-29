@@ -12,6 +12,7 @@ from typing import Any
 
 from .json_store import (
     REPORT_NAMES,
+    backup_location,
     JsonStoreError,
     load_document,
     mutate_document,
@@ -186,7 +187,7 @@ def repair_review_items(workspace: Path) -> list[dict[str, Any]]:
     entries = document.get("entries", [])
     latest_by_target: dict[tuple[str, str], str] = {}
     for entry in entries:
-        root = str(entry.get("workflow_root", "workflow"))
+        root = str(entry["workflow_root"])
         for change in entry.get("applied_changes", []):
             target = str(change.get("target", ""))
             if target:
@@ -195,7 +196,7 @@ def repair_review_items(workspace: Path) -> list[dict[str, Any]]:
     repairs: list[dict[str, Any]] = []
     for entry in reversed(entries):
         entry_id = str(entry.get("id", ""))
-        root = str(entry.get("workflow_root", "workflow"))
+        root = str(entry["workflow_root"])
         for change in entry.get("applied_changes", []):
             if change.get("console_deleted_at"):
                 continue
@@ -214,8 +215,6 @@ def repair_review_items(workspace: Path) -> list[dict[str, Any]]:
                 integrity = "drifted"
             else:
                 integrity = "verified"
-            stored_review = change.get("review") if isinstance(change.get("review"), dict) else None
-            review_current = bool(stored_review and stored_review.get("sha256") == expected_hash)
             backup = change.get("backup") if isinstance(change.get("backup"), dict) else None
             backup_status = "none"
             backup_actual_hash = ""
@@ -224,18 +223,7 @@ def repair_review_items(workspace: Path) -> list[dict[str, Any]]:
                     backup_status = "deleted"
                 else:
                     backup_path = (workspace / str(backup.get("path", ""))).resolve()
-                    legacy_history = (workspace / "tmp" / "change_history").resolve()
-                    run_history = (workspace / "tmp" / "inc_runs").resolve()
-                    run_relative = (
-                        backup_path.relative_to(run_history)
-                        if run_history in backup_path.parents
-                        else None
-                    )
-                    history_allowed = legacy_history in backup_path.parents or bool(
-                        run_relative
-                        and len(run_relative.parts) >= 3
-                        and run_relative.parts[1] == "history"
-                    )
+                    history_allowed = backup_path == workspace / backup_location(entry, target)
                     if not history_allowed or not backup_path.is_file():
                         backup_status = "missing"
                     else:
@@ -249,8 +237,8 @@ def repair_review_items(workspace: Path) -> list[dict[str, Any]]:
                 {
                     "repair_id": f"{entry_id}::{target}",
                     "entry_id": entry_id,
-                    "operation": entry.get("operation", "deploy"),
-                    "run_id": entry.get("run_id", "legacy"),
+                    "operation": entry["operation"],
+                    "run_id": entry["run_id"],
                     "batch_id": entry.get("batch_id", ""),
                     "attempt_id": entry.get("attempt_id", ""),
                     "workflow_root": root,
@@ -263,8 +251,6 @@ def repair_review_items(workspace: Path) -> list[dict[str, Any]]:
                     "approval_ids": change.get("approval_ids", []),
                     "rationale": change.get("rationale", ""),
                     "applied_at": entry.get("applied_at", ""),
-                    "legacy_review": stored_review if review_current else None,
-                    "legacy_stale_review": stored_review if stored_review and not review_current else None,
                     "supersedes": change.get("supersedes"),
                     "backup": backup,
                     "backup_status": backup_status,
@@ -340,75 +326,6 @@ def delete_repair_items(
         "formal_files_changed": False,
         "backup_files_changed": False,
     }
-
-
-def decide_repair(workspace: Path, repair_id: str, decision: str, reason: str) -> dict[str, Any]:
-    """Record user acceptance of one exact deployed file hash."""
-    if decision not in {"approved", "rejected", "deferred"}:
-        raise JsonStoreError("repair decision must be approved, rejected, or deferred")
-    if not reason.strip():
-        raise JsonStoreError("a non-empty repair decision reason is required")
-    matches = [item for item in repair_review_items(workspace) if item["repair_id"] == repair_id]
-    if not matches:
-        raise JsonStoreError(f"deployed repair not found: {repair_id}")
-    repair = matches[0]
-    if decision == "approved" and repair["integrity"] != "verified":
-        raise JsonStoreError(
-            f"only a current deployed file with matching SHA256 can be approved; integrity={repair['integrity']}"
-        )
-
-    document = load_document(workspace, "eval/applied_changes.json")
-    entry = next(item for item in document["entries"] if item.get("id") == repair["entry_id"])
-    updated = json.loads(json.dumps(entry))
-    change = next(item for item in updated["applied_changes"] if item.get("target") == repair["target"])
-    prior = change.get("review") if isinstance(change.get("review"), dict) else None
-    history = list(prior.get("history", [])) if prior else []
-    if prior:
-        history.append(
-            {
-                "decision": prior.get("decision"),
-                "reason": prior.get("reason", ""),
-                "reviewed_at": prior.get("reviewed_at", ""),
-                "sha256": prior.get("sha256", ""),
-            }
-        )
-    change["review"] = {
-        "decision": decision,
-        "reason": reason.strip(),
-        "reviewed_at": _now(),
-        "sha256": repair["sha256"],
-        "history": history,
-    }
-    return mutate_document(
-        workspace,
-        "upsert",
-        "eval/applied_changes.json",
-        record=updated,
-        record_id=repair["entry_id"],
-    )
-
-
-def decide_repairs(
-    workspace: Path,
-    repair_ids: list[str],
-    decision: str,
-    reason: str,
-) -> list[dict[str, Any]]:
-    """Record one decision for a validated collection of deployed file repairs."""
-    unique_ids = list(dict.fromkeys(repair_ids))
-    if not unique_ids:
-        raise JsonStoreError("at least one deployed repair is required")
-    if len(unique_ids) > 200:
-        raise JsonStoreError("a bulk repair decision is limited to 200 items")
-    available = {item["repair_id"]: item for item in repair_review_items(workspace)}
-    missing = [item for item in unique_ids if item not in available]
-    if missing:
-        raise JsonStoreError(f"deployed repair not found: {missing[0]}")
-    if decision == "approved":
-        invalid = [item for item in unique_ids if available[item]["integrity"] != "verified"]
-        if invalid:
-            raise JsonStoreError("bulk approval contains missing, drifted, or superseded repairs")
-    return [decide_repair(workspace, repair_id, decision, reason) for repair_id in unique_ids]
 
 
 def _delete_matching_approvals(workspace: Path, source: dict[str, Any]) -> int:

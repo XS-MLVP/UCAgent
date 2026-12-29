@@ -20,7 +20,7 @@ async def wait_for_initial_child_page(pilot, task):
     """Wait for the first child page and its in-flight refresh to finish."""
     app = pilot.app
     async with asyncio.timeout(5):
-        while app.refreshing or task not in app.child_pages:
+        while app._refresh_lock.locked() or task not in app.child_pages:
             await pilot.pause(.02)
             await app.refresh_global()
 
@@ -93,7 +93,8 @@ async def test_eviction_preserves_following_new_output(global_session, follow):
             assert app.screen.messages_panel.auto_scroll
             if task == tasks[0] and not follow:
                 app.screen.messages_panel._enter_manual_scroll()
-            app.screen.action_back()
+            # Escape exits manual scrolling first. Close the page with its scroll state intact.
+            app.close_agent_page()
             await pilot.pause(.05)
             await app.release_hidden_pages()
         assert tasks[0] not in app.pages
@@ -133,7 +134,6 @@ def test_parallel_subs_remain_visibly_distinguishable():
 def test_unchanged_files_age_does_not_force_display_rewrite(tmp_path, monkeypatch):
     """A derived file age alone cannot create another durable presentation revision."""
     import json
-    import threading
     from unittest.mock import Mock
     from ucagent.runtime.services import ServiceManager
     from ucagent.util.config import Config
@@ -151,8 +151,7 @@ def test_unchanged_files_age_does_not_force_display_rewrite(tmp_path, monkeypatc
         'agent': {'backend': {'key_name': 'fixture'}}}))
     record_warning = Mock()
     agent.runtime_host = SimpleNamespace(agent=agent, controller=controller, record_warning=record_warning)
-    service = object.__new__(ServiceManager)
-    service.agent, service.controller, service._lock = agent, controller, threading.RLock()
+    service = ServiceManager(agent, controller=controller)
     first = service.capture_display(task=task)
     age[0] = 6
     second = service.capture_display(task=task)
@@ -199,7 +198,7 @@ def test_real_task_pages_match_test_transport_boundaries(managed, count):
     """Use the production route to validate the fake's forward and reverse metadata."""
     from test_global_agent import Client
     server, _ = managed
-    fake = Client()
+    fake = Client(management_root=server.workspace)
     for index in range(count):
         key = f'page-{index:03d}'
         status = ('stopped', 'running', 'failed', 'starting')[index % 4]
@@ -330,8 +329,8 @@ async def test_global_retries_late_children_until_confirmed(global_session):
 @pytest.mark.asyncio
 async def test_global_refresh_stops_when_screen_stack_is_removed():
     """A timer firing during teardown must not access the already removed active screen."""
-    app = SimpleNamespace(refreshing=False, is_mounted=True, screen_stack=[])
-    await GlobalApp.refresh_global(app)
+    app = SimpleNamespace(is_mounted=True, screen_stack=[])
+    await GlobalApp._refresh_tree(app)
 
 
 @pytest.mark.asyncio
@@ -342,8 +341,8 @@ async def test_scope_exit_removes_tree_row_before_failed_reload(global_session, 
     saved_output(runtime, task)
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
-        await pilot.pause()
-        await app.refresh_global()
+        app.global_timer.pause()
+        await asyncio.wait_for(app.refresh_global(), timeout=5)
         assert task in app.agent_rows and task in app.child_pages
         runtime.client.rows[task]["source_workspace"] = "/outside"
 
@@ -379,3 +378,23 @@ async def test_scope_exit_stops_events_and_control_on_open_page(global_session, 
         monkeypatch.setattr(page.view, "cancel_operation", lambda: pytest.fail("revoked interruption"))
         await page.refresh_events()
         await page.action_interrupt()
+
+
+@pytest.mark.parametrize(("state", "facts", "expected"), [
+    ("waiting", {}, {"cancel"}),
+    ("starting", {}, {"stop"}),
+    ("running", {"execution": "running"}, {"pause", "stop"}),
+    ("running", {"execution": "idle"}, {"continue", "stop"}),
+    ("running", {"execution": "paused", "agent_model_enabled": False}, {"stop"}),
+    ("running", {"execution": "idle", "recovery": {"issue": "blocked"}}, {"stop"}),
+    ("running", {"execution": "running", "awaiting_finalization": True}, {"stop"}),
+    ("stopped", {"started_at": 1, "receipt_required": True}, set()),
+    ("stopped", {"started_at": 1, "receipt_required": True, "evidence_status": "accepted"}, {"delete"}),
+    ("failed", {"subs_drained": False, "launch_mode": "docker"}, set()),
+    ("failed", {}, {"delete"}),
+])
+def test_task_actions_follow_execution_facts(state, facts, expected):
+    """An old heartbeat must never authorize controls after exit or before settlement."""
+    from ucagent.runtime.task_contracts import task_controls
+    task = dict(process_status=state, cmd_api={"status": "running"}, **facts)
+    assert task_controls(task) == dict.fromkeys(expected, True)

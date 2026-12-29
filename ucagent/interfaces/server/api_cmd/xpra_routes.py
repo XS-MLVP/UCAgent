@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import posixpath
-from typing import Literal
 from urllib.parse import quote, unquote, urlsplit
 
 import aiohttp
@@ -10,46 +9,20 @@ from fastapi import HTTPException, APIRouter, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, TypeAdapter, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, TypeAdapter, ValidationError
 
 from ucagent.util.config import Config
+from ucagent.util.viewer_settings import ApplicationSession, SessionPreset
 
 from ucagent.interfaces.server.api_cmd.actor_workspace import actor_key, live_target
 from ucagent.interfaces.server.api_cmd.transport import XpraBrowserAccess, authorize_websocket, relay_websocket
 from ucagent.interfaces.server.api_cmd.xpra import XpraError
 
 
-class _CreateSession(BaseModel):
-    """Launch one application, with explicit working directory and environment."""
-
-    model_config = ConfigDict(extra="forbid")
-    command: StrictStr = Field(min_length=1, max_length=16384, description="Program and quoted arguments; use an explicit shell for shell syntax.")
-    mode: Literal["gui", "console"] = "gui"
-    name: StrictStr = Field(default="", max_length=200)
-    cwd: StrictStr = Field(default=".", max_length=4096)
-    env: dict[StrictStr, StrictStr] = Field(default_factory=dict)
-    idle_timeout: int = Field(default=-1, strict=True, ge=-1, le=4_294_967,
-                              description="Seconds without a connected client before exiting; -1 disables the timeout.")
-
-    @field_validator("idle_timeout")
-    @classmethod
-    def validate_idle_timeout(cls, value):
-        """Require a disabled timeout or a positive whole number of seconds."""
-        if value == 0:
-            raise ValueError("Use -1 or a positive number of seconds.")
-        return value
-
-
 class _WaveSession(BaseModel):
     """Open exact waveform metadata using the operator-configured application."""
     model_config = ConfigDict(extra="forbid")
     wave_meta: StrictStr = Field(min_length=1)
-
-
-class _SessionPreset(_CreateSession):
-    """An explicitly published form preset using the normal session fields."""
-
-    label: StrictStr = Field(min_length=1, max_length=80, pattern=r"\S")
 
 
 class _XpraRoute(APIRoute):
@@ -69,15 +42,15 @@ class _XpraRoute(APIRoute):
                 errors = exc.errors()
                 # Report the chosen public request branch without internal union names.
                 if isinstance(exc.body, dict):
-                    branch = "_WaveSession" if "wave_meta" in exc.body else "_CreateSession"
+                    branch = "_WaveSession" if "wave_meta" in exc.body else "ApplicationSession"
                     errors = [error for error in errors if len(error["loc"]) < 2
-                              or error["loc"][1] not in {"_WaveSession", "_CreateSession"}
+                              or error["loc"][1] not in {"_WaveSession", "ApplicationSession"}
                               or error["loc"][1] == branch]
                 return JSONResponse(status_code=422, content={"detail": dict(
                     error_code="XPRA_REQUEST_INVALID", message="The Xpra request has invalid fields.",
                     next_action="Correct the named fields using the API schema.",
                     fields=[".".join(str(part) for part in error["loc"]
-                                      if part not in {"_WaveSession", "_CreateSession"})
+                                      if part not in {"_WaveSession", "ApplicationSession"})
                             for error in errors[:10]])})
         return handle
 
@@ -104,17 +77,17 @@ def register_xpra_routes(app, server, *, allow_waveform=True):
         """Publish configured form defaults without launching or probing programs."""
         cfg = getattr(server.agent, "cfg", None)
         try:
-            configured = cfg.get_value("cmd_api.xpra.presets", []) if cfg is not None else []
+            configured = cfg.get_value("services.cmd.xpra.presets", []) if cfg is not None else []
         except AttributeError:
             configured = []
         if isinstance(configured, list):
             configured = [item.as_dict() if isinstance(item, Config) else item for item in configured]
         try:
-            validated = TypeAdapter(list[_SessionPreset]).validate_python(configured)
+            validated = TypeAdapter(list[SessionPreset]).validate_python(configured)
         except ValidationError as exc:
             # Validation errors may contain configured env values; return only locations.
             raise XpraError(503, "XPRA_PRESETS_INVALID", "The configured Xpra session presets have invalid fields.",
-                            "Correct cmd_api.xpra.presets in the config and restart the CMD service. Manual session creation remains available.",
+                            "Correct services.cmd.xpra.presets in the config and restart the CMD service. Manual session creation remains available.",
                             fields=[".".join(str(part) for part in error["loc"]) for error in exc.errors()[:10]]) from None
         return JSONResponse({"presets": [item.model_dump() for item in validated]},
                             headers={"Cache-Control": "no-store"})
@@ -125,7 +98,7 @@ def register_xpra_routes(app, server, *, allow_waveform=True):
         return server._xpra.list(actor=actor_key(request.query_params))
 
     @router.post("/sessions", status_code=201)
-    def create(body: _CreateSession | _WaveSession, request: Request):
+    def create(body: ApplicationSession | _WaveSession, request: Request):
         """Launch a session and return only after its HTML5 endpoint is ready."""
         if isinstance(body, _WaveSession):
             if not allow_waveform:

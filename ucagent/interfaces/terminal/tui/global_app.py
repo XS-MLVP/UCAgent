@@ -15,7 +15,7 @@ from ucagent.interfaces.terminal.tui.widgets.messages_panel import MessagesPanel
 from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView, SubAgentView
 from ucagent.runtime.task_contracts import TaskUnavailable
 from ucagent.runtime.agent_view import task_status
-from ucagent.core.multi_agent.global_agent.display import session_summary
+from ucagent.core.orchestration.display import session_summary
 from ucagent.interfaces.terminal.tui.agent_screen import AgentScreen
 from ucagent.interfaces.terminal.tui.widgets.recovery import reason_label, status_label
 
@@ -30,7 +30,8 @@ Screen { background: $background; }
 #global-pages { display: none; height: 3; }
 #global-pages Button { width: 1fr; min-width: 0; }
 #global-input { height: 3; margin: 0 1; }
-#session-status { height: auto; padding: 0 1; }
+#session-status { width: 1fr; padding: 0 1; }
+#global-header, #global-close, #agent-back { height: 1; border: none; }
 #global-attention { height: auto; max-height: 2; padding: 0 1; color: $warning; }
 """
 
@@ -41,22 +42,48 @@ class SessionApp(App):
         self.pages = {}
         from ucagent.interfaces.terminal.tui.page_state import PageStateStore
         self.page_states = PageStateStore()
+    task_root = False
+
     def open_view(self, view):
-        key = view.task_id + (f"/{view.client_id}/{view.sub_id}" if isinstance(view, SubAgentView) else "")
+        """Cache widgets by execution, actor and explicit attempt, independent of navigation origin."""
+        child = isinstance(view, SubAgentView)
+        parent = view.parent if child else view
+        archived_client = parent.archived_client if isinstance(parent, SuperAgentView) else None
+        client = archived_client or (parent.last_snapshot or {}).get("client_id")
+        key = f"{view.task_id}/{view.client_id or client}/{view.sub_id}/{view.attempt}" if child else f"{view.task_id}/{client}"
+
+        if not child and archived_client:
+            key += "/saved"
         if key not in self.pages:
-            page = AgentScreen(view)
+            page = AgentScreen(view, root=self.task_root and not child)
             self.pages[key] = page
             self.install_screen(page, key)
         self.pages[key] = self.pages.pop(key)
+        if self.pages[key] in self.screen_stack:
+            return
         self.push_screen(key)
         self.call_after_refresh(self.release_hidden_pages)
 
     def close_agent_page(self):
-        if isinstance(self, AttachApp) and len(self.screen_stack) <= 2: self.exit()
-        elif len(self.screen_stack) > 1:
-            self.pop_screen()
-            self.call_after_refresh(self.release_hidden_pages)
-        else: self.exit()
+        """A direct child selection has a logical parent even before that page is mounted."""
+        page = self.screen
+        if page.is_task_root:
+            page.save_ui_state()
+            self.exit()
+            return
+        self.pop_screen()
+        if isinstance(page.view, SubAgentView):
+            parent = page.view.parent
+            selected = page.view.client_id
+            target = self.screen.view if isinstance(self.screen, AgentScreen) else parent
+            if selected and selected != (target.last_snapshot or {}).get("client_id"):
+                # A tree may group several executions. Never expose another run's controls on Back.
+                if isinstance(self.screen, AgentScreen):
+                    self.pop_screen()
+                self.open_view(SuperAgentView(parent.views, parent.task_id, archived_client=selected))
+            elif not isinstance(self.screen, AgentScreen):
+                self.open_view(parent)
+        self.call_after_refresh(self.release_hidden_pages)
 
     async def release_hidden_pages(self):
         """Keep two recent hidden pages for drafts; release every older page and its buffers."""
@@ -76,8 +103,8 @@ class SessionApp(App):
 
 class GlobalApp(SessionApp):
     TITLE = "UCAgent · Global"
-    BINDINGS = [Binding("ctrl+c", "interrupt", "Interrupt Global", priority=True),
-                Binding("ctrl+q", "detach", "Return to console", priority=True)]
+    BINDINGS = [Binding("ctrl+c", "interrupt", "Cancel foreground operation", priority=True),
+                Binding("ctrl+q", "detach", "Close TUI", priority=True)]
     BINDINGS += [Binding(key, "split_" + direction, show=False, priority=True)
                  for key, direction in (("ctrl+left", "left"), ("ctrl+right", "right"),
                                         ("ctrl+h", "left"), ("ctrl+l", "right"))]
@@ -85,6 +112,7 @@ class GlobalApp(SessionApp):
 
     def __init__(self, session=None, *, remote=None):
         super().__init__()
+        self.session = session
         self.host = session.host if session else None
         self.runtime = remote if remote else self.host.agent_sessions
         self.views = self.runtime.views
@@ -108,15 +136,15 @@ class GlobalApp(SessionApp):
         self.counts_at = 0.0
         self.history = []
         self.history_index = 0
-        self.refreshing = False
+        self._refresh_lock = asyncio.Lock()
         self.capture = None
         self.global_timer = None
         self.session_output = ""
-        self.previous_tool_suppression = False
-        self.previous_human_suppression = False
 
     def compose(self):
-        yield Static(f"Global | {self.runtime.workspace} | /help", id="session-status")
+        with Horizontal(id="global-header"):
+            yield Static(f"Global | {self.runtime.workspace} | /help", id="session-status")
+            yield Button("Close TUI", id="global-close")
         with Horizontal(id="global-body"):
             yield MessagesPanel(id="global-conversation")
             yield VerticalSplitter("tree_width", invert=True, owner=self, id="global-split")
@@ -137,17 +165,13 @@ class GlobalApp(SessionApp):
         self.status_panel = self.query_one("#session-status", Static)
         self.attention_panel = self.query_one("#global-attention", Static)
         if self.host:
-            self.previous_tool_suppression = getattr(self.host.agent, "suppress_tool_result_messages", False)
-            self.host.agent.suppress_tool_result_messages = True
-            self.previous_human_suppression = getattr(self.host.agent, "suppress_human_message_echo", False)
-            self.host.agent.suppress_human_message_echo = True
             self.host.attach_control("global-tui", interrupt=self.action_interrupt, messages=True)
             self.capture = self.host.output.capture()
             self.capture.__enter__()
         self.query_one("#global-input", Input).focus()
         if self.readonly:
             self.query_one("#global-input", Input).placeholder = "Read-only history · /open TASK_ID · /quit"
-        self.global_timer = self.set_interval(1.0, self.refresh_global)
+        self.global_timer = self.set_interval(1.0, self._poll_global)
         self.call_after_refresh(self.refresh_global)
         if self.host:
             self.host.startup.release()
@@ -171,6 +195,12 @@ class GlobalApp(SessionApp):
         """Clamp the split again when the terminal viewport changes."""
         self.call_after_refresh(lambda: setattr(self, "tree_width", self.tree_width))
 
+    def check_action(self, action, parameters):
+        """Leave task-page bindings and shortcuts entirely to the selected task screen."""
+        if action in {"detach", "interrupt", "split_left", "split_right"} and isinstance(self.screen, AgentScreen):
+            return False
+        return super().check_action(action, parameters)
+
     def action_split_left(self):
         """Move the visible divider left on the active page."""
         if isinstance(self.screen, AgentScreen):
@@ -185,16 +215,34 @@ class GlobalApp(SessionApp):
         else:
             self.tree_width -= 2
 
+    async def _poll_global(self):
+        """Coalesce timer reads while preserving explicit post-command refreshes."""
+        if self._refresh_lock.locked():
+            return
+        state = getattr(self.runtime, "connection_state", "connected")
+        if self.host and state != "connected" and self.host.snapshot()["instance"] == "ready":
+            last = self.runtime.last_synced
+            age = f"Last sync {int(time.monotonic() - last)}s ago." if last else "Waiting for first sync."
+            retry = max(0, int(self.runtime.retry_at - time.monotonic()))
+            self.attention_panel.update(Text(f"Master {state} · {age} Retrying in {retry}s."))
+            return
+        await self.refresh_global()
+
     async def refresh_global(self):
         """Refresh the visible tree without depending on a live Master during shutdown."""
-        if self.refreshing or not self.is_mounted or not self.screen_stack:
+        # A caller awaiting a command refresh must see changes made after an
+        # earlier snapshot started. Serialize reads instead of losing that request.
+        async with self._refresh_lock:
+            await self._refresh_tree()
+
+    async def _refresh_tree(self):
+        if not self.is_mounted or not self.screen_stack:
             return
         if self.host and self.host.snapshot()["instance"] in {"closed", "failed"}:
             self.exit()
             return
         if isinstance(self.screen, AgentScreen):
             return
-        self.refreshing = True
         generation = self.page_generation
         try:
             if not self.host and not self.readonly:
@@ -355,6 +403,10 @@ class GlobalApp(SessionApp):
             waiting = [a for a in state["agents"] if a["status"] == "waiting_human"]
             self.status_panel.update(Text(f"Global · {status_label(task_status(self.host.snapshot() if self.host else self.runtime.state))} | {active} active · {self.counts['waiting_human']} need attention | {pending} queued messages | /next: more tasks · /first · /help"))
             notice = "Earlier output is no longer in memory; saved text logs are available only when logging was enabled." if page.get("gap") else ""
+            if inbox.get("historical"):
+                notice = f"{inbox['historical']} historical update(s) pending. Check current task status before acting."
+            if inbox.get("interrupted"):
+                notice = f"{inbox['interrupted']} interrupted turn(s). Verify task status before issuing new instructions."
             if waiting:
                 selected = waiting[0]
                 notice = f"⏸ {selected.get('dut_name', '')} · {reason_label(selected.get('recovery', {}).get('issue'))}   /open {selected['task_id']} for details and recovery"
@@ -370,8 +422,6 @@ class GlobalApp(SessionApp):
         except (TaskUnavailable, ValueError) as error:
             if generation == self.page_generation and self.attention_panel.is_attached:
                 self.attention_panel.update(Text(f"Task refresh failed: {error}"))
-        finally:
-            self.refreshing = False
 
     async def on_input_submitted(self, event: Input.Submitted):
         if event.input.id != "global-input": return
@@ -386,31 +436,50 @@ class GlobalApp(SessionApp):
             if self.readonly and text == "/help":
                 panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /quit\n")
             elif text == "/help":
-                panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /pause TASK_ID · /cancel TASK_ID · /continue TASK_ID · /quit · Ctrl-Q: console · Drag divider / Ctrl-Left/Right: resize\n")
+                panel.append_message("/agents · /next · /previous · /first · /open TASK_ID · /pause TASK_ID · /stop TASK_ID · /continue TASK_ID · /resume TASK_ID [options] · q or Ctrl-Q: close TUI · Drag divider / Ctrl-Left/Right: resize\n")
             elif text == "/agents":
                 panel.append_message(str(self.runtime.root) + "\n" + session_summary(await asyncio.to_thread(self.views.tasks)) + "\n")
             elif text in {"/next", "/previous", "/first"}:
                 await self.navigate_tasks(text[1:])
             elif text.startswith("/open "):
                 self.open_agent(text.split(maxsplit=1)[1])
-            elif self.readonly and text != "/quit":
+            elif text.removeprefix("/") in {"q", "quit", "exit"}:
+                self.action_detach()
+            elif self.readonly:
                 panel.append_message("This execution is read-only. Use /help for navigation.\n")
-            elif text.startswith(("/pause ", "/cancel ", "/continue ")):
+            elif text.startswith("/resume "):
+                import shlex
+                from ucagent.interfaces.cli.resume import resume_arguments
+                options = resume_arguments(shlex.split(text)[1:], global_session=True)
+                task_id = options.pop("task")
+                row = self.agent_rows.get(task_id) or await asyncio.to_thread(self.task_views.initial_snapshot, task_id)
+                if self.host:
+                    result = await asyncio.to_thread(self.runtime.resume_workflow, task_id,
+                                                     expected_client_id=row["client_id"], options=options)
+                else:
+                    result = await asyncio.to_thread(self.runtime.control, "resume", task_id, row["client_id"], options=options)
+                panel.append_message(session_summary(result) + "\n")
+            elif text.startswith(("/pause ", "/stop ", "/continue ")):
                 action, task_id = text[1:].split(maxsplit=1)
                 row = self.agent_rows.get(task_id) or await asyncio.to_thread(self.task_views.initial_snapshot, task_id)
                 if self.host:
-                    controls = {"pause": self.runtime.pause_super, "cancel": self.runtime.cancel_super,
-                                "continue": self.runtime.continue_super}
+                    controls = {"pause": self.runtime.pause_workflow, "stop": self.runtime.cancel_workflow,
+                                "continue": self.runtime.continue_workflow}
                     result = await asyncio.to_thread(controls[action], task_id, expected_client_id=row["client_id"])
                 else:
                     result = await asyncio.to_thread(self.runtime.control, action, task_id, row["client_id"])
                 panel.append_message(session_summary(result) + "\n")
-            elif text == "/quit":
-                if self.host: self.host.request_shutdown("operator_exit")
-                else: self.exit()
+            elif text.removeprefix("/") == "stop":
+                panel.append_message("Select a task with /stop TASK_ID.\n")
             elif text.startswith("/"): panel.append_message("Unknown interface command. Use /help.\n")
             else:
-                await asyncio.to_thread(self.runtime.submit_input, text)
+                if text.split(maxsplit=1)[0] == "loop":
+                    panel.append_message("Open a Single or Super task to run loop. Enter a message for Global.\n")
+                    return
+                if self.session:
+                    await asyncio.to_thread(self.runtime.submit_input, text, session_id=self.session.session.id)
+                else:
+                    await asyncio.to_thread(self.runtime.submit_input, text)
         except Exception as error: panel.append_message(f"Error: {error}\n")
 
     async def navigate_tasks(self, direction):
@@ -429,7 +498,10 @@ class GlobalApp(SessionApp):
 
     async def on_button_pressed(self, event: Button.Pressed):
         """Expose page navigation to both mouse and keyboard users."""
-        if (event.button.id or "").startswith("tasks-"):
+        if event.button.id == "global-close":
+            event.stop()
+            self.action_detach()
+        elif (event.button.id or "").startswith("tasks-"):
             await self.navigate_tasks(event.button.id.removeprefix("tasks-"))
             event.stop()
 
@@ -466,13 +538,18 @@ class GlobalApp(SessionApp):
             return
         if self.readonly:
             return
+        if self.session:
+            self.session.cancel_foreground()
+            return
         operation_id = self.views.inbox_state()["active_operation"]
         if operation_id:
             self.runtime.cancel_turn(operation_id)
 
     def action_detach(self):
-        if isinstance(self.screen, AgentScreen): self.screen.action_back()
-        else: self.exit()
+        if isinstance(self.screen, AgentScreen):
+            self.screen.action_leave()
+        elif len(self.screen_stack) == 1:
+            self.exit()
 
     def on_unmount(self):
         # A shutdown request can arrive before the first mount finishes.
@@ -481,8 +558,6 @@ class GlobalApp(SessionApp):
         if not self.host or self.capture is None:
             return
         self.host.detach_control("global-tui")
-        self.host.agent.suppress_tool_result_messages = self.previous_tool_suppression
-        self.host.agent.suppress_human_message_echo = self.previous_human_suppression
 
     def _release_capture(self):
         if self.capture is not None:
@@ -502,7 +577,24 @@ class GlobalApp(SessionApp):
         finally: self._release_capture()
 
 class AttachApp(SessionApp):
-    def __init__(self, view):
+    """Own a task navigation stack with no Global page or controller."""
+
+    task_root = True
+
+    def __init__(self, view, *, terminal=None):
+        """Share the execution connection across all live presentations."""
         super().__init__()
         self.view = view
-    def on_mount(self): self.open_view(self.view)
+        self.terminal = terminal
+
+    def _check_connection(self):
+        """Return control to the launcher when the selected worker stops."""
+        if self.terminal.snapshot()["instance"] in {"closing", "closed", "failed"}:
+            self.exit()
+
+    def on_mount(self):
+        """Release initial execution once the selected task UI is ready."""
+        self.open_view(self.view)
+        if self.terminal:
+            self.terminal.release_startup()
+            self.set_interval(.2, self._check_connection)

@@ -219,7 +219,7 @@ class CommandRegistry:
             return self.resolve(command).describe()
         return [spec.describe() for spec in sorted(self._specs.values(), key=lambda item: item.name)]
 
-    def execute(self, line: str, session: CommandSession) -> CommandResult | None:
+    def execute(self, line: str, session: CommandSession, *, foreground: bool | None = None) -> CommandResult | None:
         """Parse and dispatch one input; an empty line repeats only by session policy."""
         line = line.strip()
         if not line:
@@ -234,13 +234,13 @@ class CommandRegistry:
             readable = {"help", "status", "task_status", "task_detail", "current_tips", "mission_info",
                         "stage_outcome", "stage_file_content", "stage_cfile_content", "changed_files",
                         "list_checkers", "tool_list", "tool_timeout_list", "messages_info", "messages_print",
-                        "get_sys_tips", "short_prompt_list", "list_rw_paths", "config_detail", "show_web_session",
-                        "logo_and_version", "agent_is_break", "hmcheck_cstat", "hmcheck_list", "lmcheck_plist",
+                        "get_sys_tips", "short_prompt_list", "list_rw_paths", "config_detail", "config_explain", "show_web_session",
+                        "logo_and_version", "pause_status", "hmcheck_cstat", "hmcheck_list", "lmcheck_plist",
                         "lmcheck_flist", "mcp_server_status", "cmd_api_status", "master_api_status",
-                        "terminal_api_status", "connect_master_list", "pwd", "ls", "quit"}
+                        "terminal_api_status", "connect_master_list", "pwd", "ls", "quit", "stop"}
             if spec.name not in readable:
                 raise ControlError("closing", "Runtime is closing; new mutations are unavailable.")
-        token = COMMAND_ORIGIN.set((session.id, line, session.foreground))
+        token = COMMAND_ORIGIN.set((session.id, line, session.foreground if foreground is None else foreground))
         try:
             if spec.handler is not None:
                 data = spec.handler(**arguments)
@@ -260,7 +260,7 @@ class CommandRegistry:
         session.last_command = line
         return result
 
-    def submit(self, line: str, session: CommandSession) -> CommandResult | None:
+    def submit(self, line: str, session: CommandSession, *, foreground: bool | None = None) -> CommandResult | None:
         """Apply the same nonblocking dispatch policy to every control frontend."""
         command = line.strip() or (session.last_command if session.repeat else "")
         if not command:
@@ -269,7 +269,7 @@ class CommandRegistry:
         spec = self.resolve(name)
         spec.parse(tail[0] if tail else "")
         if spec.owner not in {"services", "stages"} and not spec.blocking:
-            result = self.execute(command, session)
+            result = self.execute(command, session, foreground=foreground)
             host = getattr(self.controller, "host", None)
             if host and session.workspace == Path(host.agent.workspace).resolve() and spec.owner != "view":
                 data = result.data
@@ -277,7 +277,7 @@ class CommandRegistry:
                     host.events.command(spec.name, command, data, session_id=session.id)
             return result
         owner = self.controller._operation_owner()
-        request = replace(session)
+        request = replace(session, foreground=session.foreground if foreground is None else foreground)
         request.cwd = session.cwd
 
         def dispatch(context):
@@ -286,7 +286,7 @@ class CommandRegistry:
             result = self.execute(command, request)
             return result.data if result is not None else None
 
-        token = COMMAND_ORIGIN.set((session.id, command, session.foreground))
+        token = COMMAND_ORIGIN.set((session.id, command, request.foreground))
         try:
             record = owner.submit(spec.name, dispatch, result_kind="command")
         finally:
@@ -400,6 +400,8 @@ def create_registry(controller: Controller, *, executors=None) -> CommandRegistr
                     arguments=(Argument("command", default=None),), aliases=("h",),
                     handler=registry.describe, completion="commands"),
         CommandSpec("status", "Read agent statistics.", handler=c.status),
+        CommandSpec("list_demo_cmds", "Read configured TUI command demos.",
+                    handler=lambda: c.agent.cfg.get_value("tui.demo_cmds", [])),
         CommandSpec("task_status", "Read mission progress.", handler=c.task_status),
         CommandSpec("task_detail", "Read mission or stage details.", arguments=(Argument("index", "int", None),),
                     handler=c.task_detail, completion="stages"),
@@ -429,7 +431,7 @@ def create_registry(controller: Controller, *, executors=None) -> CommandRegistr
                     arguments=(Argument("name"), Argument("seconds", "int")), handler=c.tool_timeout_set, completion="tools"),
         CommandSpec("tool_invoke", "Invoke a tool with a JSON object, for example Tool '{\"key\": \"value\"}'.",
                     arguments=(Argument("name"), Argument("arguments", "json", None, rest=True)),
-                    owner="operations", completion="tools", model=True),
+                    owner="operations", completion="tools"),
         CommandSpec("messages_info", "Read conversation statistics.", handler=c.messages_info),
         CommandSpec("messages_print", "Read message data by relative index and size.",
                     arguments=(Argument("start", "int", -10), Argument("size", "int", 10)), blocking=True, handler=c.messages_print),
@@ -438,7 +440,6 @@ def create_registry(controller: Controller, *, executors=None) -> CommandRegistr
         CommandSpec("messages_config", "Read or set message management configuration using JSON scalars or text.",
                     arguments=(Argument("key", default=None), Argument("value", "scalar", None, rest=True)),
                     aliases=("message_config",), handler=c.messages_config, allowed_counts=(0, 2)),
-        CommandSpec("messages_summary", "Summarize conversation history through an owned operation.", owner="operations", model=True),
         CommandSpec("get_sys_tips", "Read the pending system message.", handler=c.get_sys_tips),
         CommandSpec("set_sys_tips", "Set or clear the pending system message.",
                     arguments=(Argument("message", "text", "", rest=True),), handler=c.set_sys_tips),
@@ -465,6 +466,8 @@ def create_registry(controller: Controller, *, executors=None) -> CommandRegistr
                     arguments=(Argument("force", "force", False, choices=("force",)),), handler=c.render_template),
         CommandSpec("config_detail", "Read resolved configuration.", arguments=(Argument("key", default=None),),
                     handler=c.config_detail, completion="config"),
+        CommandSpec("config_explain", "Explain public task settings and their sources.",
+                    arguments=(Argument("key", default=None),), handler=c.config_explain),
         CommandSpec("workflow_message", "Queue guidance at the next workflow planning boundary.",
                     arguments=(Argument("message", "text", rest=True),), handler=c.workflow_message),
         CommandSpec("workflow_recovery", "Read the pause reason, budgets and available recovery actions.", handler=c.workflow_recovery),
@@ -473,7 +476,10 @@ def create_registry(controller: Controller, *, executors=None) -> CommandRegistr
         CommandSpec("show_web_session", "Read web session launch metadata.", handler=c.show_web_session),
         CommandSpec("logo_and_version", "Read product identity and version.", handler=c.logo_and_version),
     )
+    global_session = getattr(controller.agent, "global_service", None) is not None
     for spec in specs + DEFERRED_COMMANDS:
+        if spec.name == ("stop" if global_session else "stop_tasks"):
+            continue
         registry.register(spec)
     return registry
 
@@ -481,24 +487,24 @@ def create_registry(controller: Controller, *, executors=None) -> CommandRegistr
 # Each owner accepts canonical names and parsed arguments via CommandExecutor.
 # No command is discovered from methods on the agent or a frontend superclass.
 DEFERRED_COMMANDS = (
-    CommandSpec("continue", "Resume verification through the operation owner.", "operations", aliases=("c", "cont"), model=True),
-    CommandSpec("continue_with_message", "Resume with a message.", "operations", (Argument("message", "text", rest=True),), model=True),
+    CommandSpec("messages_summary", "Summarize conversation history through an owned operation.", owner="operations", model=True),
     CommandSpec("next_round", "Run exactly one model round.", "operations", aliases=("nr",), model=True),
     CommandSpec("next_round_with_message", "Run one round with a message.", "operations",
                 (Argument("message", "text", rest=True),), aliases=("nrm",), model=True),
     CommandSpec("chat", "Discuss task state; Super chat does not advance workflow execution.", "operations", (Argument("message", "text", rest=True),), model=True),
-    CommandSpec("loop", "Run verification with progress-aware retry.", "operations", (Argument("message", "text", "", rest=True),), model=True),
+    CommandSpec("loop", "Start or continue the verification loop, optionally with an instruction.", "operations",
+                (Argument("message", "text", "", rest=True),), aliases=("continue", "c", "cont"), model=True),
     CommandSpec("short_prompt", "Chat using a configured named prompt.", "operations",
                 (Argument("name"), Argument("message", "text", "", rest=True)), completion="prompts", model=True),
-    CommandSpec("agent_break", "Request cooperative pause.", "operations"),
-    CommandSpec("agent_unbreak", "Clear pause state without starting another operation.", "operations"),
-    CommandSpec("agent_is_break", "Read pause state.", "operations"),
+    CommandSpec("pause", "Pause this execution at a safe boundary.", "host"),
+    CommandSpec("clear_pause", "Clear pause state without starting another operation.", "operations"),
+    CommandSpec("pause_status", "Read pause state.", "operations"),
     CommandSpec("shell", "Run an explicit shell command in the session directory.", "operations",
                 (Argument("command", "raw", rest=True),), completion="shell"),
     CommandSpec("cmd_timeout", "Read or set shell idle timeout (seconds or off).", "operations", (Argument("timeout", default=None),)),
     CommandSpec("sleep", "Wait with cooperative cancellation.", "operations", (Argument("seconds", "float"),)),
-    CommandSpec("quit", "Close the instance (shutdown); TUI bare q/quit/exit only detach. Optional force terminates the process.", "host",
-                (Argument("force", "force", False, choices=("force",)),), aliases=("exit", "q", "shutdown")),
+    CommandSpec("quit", "Leave this view. Closing a task terminal keeps its execution alive.", "view", aliases=("q", "exit")),
+    CommandSpec("stop", "Stop the current task gracefully and save progress.", "host"),
     CommandSpec("stop_tasks", "Stop all queued, preparing or running verification tasks, or one task by task-N ID.", "services",
                 (Argument("task_id", default=None),)),
     CommandSpec("skip_stage", "Skip a future stage under mutation coordination.", "stages", (Argument("index", "int"),)),
@@ -530,7 +536,7 @@ DEFERRED_COMMANDS = (
     CommandSpec("master_api_start", "Start Master: [--sock path|none] [--no-tcp] [--key key] [--passwd pwd] [host [port]].", "services", (Argument("argv", "words", (), rest=True),)),
     CommandSpec("master_api_stop", "Stop the Master service.", "services"),
     CommandSpec("master_api_status", "Read Master lifecycle state.", "services"),
-    CommandSpec("master_api_list", "List Master-connected agents.", "services", (Argument("argv", "words", (), rest=True),)),
+    CommandSpec("master_api_list", "List connected agents [--all] or task summaries [--tasks|--queue] [--after TASK_ID].", "services", (Argument("argv", "words", (), rest=True),)),
     CommandSpec("connect_master_to", "Connect to Master: host [port] [--port n] [--interval n] [--id id] [--reconnect n] [--key key].", "services", (Argument("argv", "words", rest=True),)),
     CommandSpec("connect_master_close", "Close a Master connection: [id|all].", "services", (Argument("argv", "words", (), rest=True),)),
     CommandSpec("connect_master_list", "List Master connections.", "services"),
@@ -542,10 +548,61 @@ DEFERRED_COMMANDS = (
     CommandSpec("repeat_mode", "Read or set empty-line repetition for this session.", "session",
                 (Argument("mode", default="status", choices=("on", "off", "status", "enable", "disable", "true", "false")),)),
     CommandSpec("tui", "Attach the TUI from a local terminal.", "view"),
-    CommandSpec("list_demo_cmds", "Read configured TUI command demos.",
-                handler=lambda: c.agent.cfg.get_value("tui.demo_cmds", [])),
     CommandSpec("clear", "Clear the current local display.", "view"),
 )
+
+def startup_requires_model(commands):
+    """Use the registered names and aliases, including commands supplied in configuration."""
+    names = {name for spec in DEFERRED_COMMANDS if spec.model for name in (spec.name, *spec.aliases)}
+    return any(words and words[0] in names for words in (shlex.split(line) for line in commands))
+
+
+def validate_model_startup(cfg, commands, *, automatic, loop=False):
+    """Validate the same execution intent at admission and at local startup."""
+    requested = loop or automatic or startup_requires_model(commands)
+    if requested and not cfg.get_value("runtime_options.agent_model_enabled", True):
+        reason = "loop startup" if loop else "one-shot execution without a console or service" if automatic else "a model startup command"
+        raise ValueError(f"runtime_options.agent_model_enabled=false conflicts with {reason}. "
+                         "Use --no-loop and a console, TUI or MCP server without model startup commands.")
+    return requested
+
+
+def _task_backend_services(path, environment):
+    """Import an external backend in its worker environment without changing the owner's module cache."""
+    import json
+    import subprocess
+    import sys
+    probe = (
+        "import json, sys\n"
+        "from ucagent.core.backends import resolve_backend_class\n"
+        "backend = resolve_backend_class(sys.argv[1])\n"
+        "print(json.dumps([backend.requires_mcp, backend.capabilities.managed_sessions]))"
+    )
+    try:
+        result = subprocess.run([sys.executable, "-P", "-c", probe, path], env=environment,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30, check=True)
+        return json.loads(result.stdout.splitlines()[-1])
+    except (subprocess.SubprocessError, IndexError, ValueError) as error:
+        raise ValueError(f"Cannot load backend {path!r} in the task environment. Check --append-py-path and dependencies.") from error
+
+
+def validate_backend_services(cfg, model_requested, start_mcp, *, environment=None):
+    """Check service requirements without opening a backend session or starting a listener."""
+    from ucagent.core.backends import get_backend_class
+    key = cfg.agent.backend.key_name
+    backend = cfg.agent.backend.get_value(key)
+    path = backend.get_value("clss") if backend else None
+    if environment is not None and path and not path.startswith("ucagent."):
+        requires_mcp, managed = _task_backend_services(path, environment)
+    else:
+        backend_class = get_backend_class(cfg)
+        requires_mcp, managed = backend_class.requires_mcp, backend_class.capabilities.managed_sessions
+    if model_requested and requires_mcp and not start_mcp and not managed:
+        raise ValueError(f"backend={cfg.agent.backend.key_name!r} requires '--mcp full' or '--mcp restricted': "
+                         "command-line backends communicate with UCAgent through MCP; "
+                         "enable '--mcp full' for the full configured tool set. Use '--mcp restricted' "
+                         "only when the workflow does not require file tools.")
+
 
 class SessionCommands:
     """Handle frontend-local directory and repetition state without changing process cwd."""

@@ -70,6 +70,7 @@ def _check_runtime_config_reference_audit() -> None:
         workspace = Path(temp)
         workflow_root = workspace / "workflow"
         _write(workflow_root / "guide_doc/analyze.md", "# Analyze\n")
+        _write(workflow_root / "checkers/report.py", "class Report:\n    pass\n")
         stages = [
             {
                 "name": "prepare",
@@ -89,7 +90,11 @@ def _check_runtime_config_reference_audit() -> None:
                 "checker": [],
             },
         ]
-        config = {"template_overwrite": {}, "tools": {}, "stage": stages}
+        for stage in stages:
+            stage["desc"] = stage["name"]
+            stage["checker"] = [{"name": "Report", "args": {}, "clss": "checkers.report.Report",
+                                 "extra_args": {"options": [True, 2]}}]
+        config = {"applications": [], "common": {}, "mission": {}, "template_overwrite": {}, "tools": {}, "stage": stages}
         workflow_spec = {
             "runtime_contract": {
                 "input_root": "input",
@@ -99,8 +104,10 @@ def _check_runtime_config_reference_audit() -> None:
                 ],
             },
             "stages": yaml.safe_load(yaml.safe_dump(stages)),
-            "checkers": [],
+            "checkers": [{"name": "Report", "entry": {"file": "checkers/report.py", "class_name": "Report"}}],
         }
+        for declaration in workflow_spec["stages"]:
+            del declaration["checker"][0]["clss"]
         _write(
             workflow_root / "config.yaml",
             yaml.safe_dump(config, allow_unicode=True, sort_keys=False),
@@ -131,6 +138,16 @@ def _check_runtime_config_reference_audit() -> None:
         ok, details = _checker(checker, workspace)
         assert ok, details
         assert details["checked_reference_count"] == 3
+        binding = stages[0]["checker"][0]
+        for broken in ([], [binding, binding], [{**binding, "clss": "checkers.report.Other"}],
+                       [{**binding, "extra_args": {"options": [1, 2]}}],
+                       [{**binding, "extra_args": {"options": [2, True]}}],
+                       [{**binding, "unexpected": True}]):
+            stages[0]["checker"] = broken
+            _write(workflow_root / "config.yaml", yaml.safe_dump(config))
+            ok, details = _checker(checker, workspace)
+            assert not ok and details["static_audit_findings"], details
+        stages[0]["checker"] = [binding]
 
         config["stage"][0]["reference_files"].append("input/{DUT}/invented.md")
         workflow_spec["stages"][0]["reference_files"].append(
@@ -497,13 +514,13 @@ def main() -> None:
             encoding="utf-8"
         )
     )
-    misplaced_loop = {**config_spec, "loop_settings": {"max_loop_retry": 4}}
+    unknown_setting = {**config_spec, "unexpected_setting": {"max_loop_retry": 4}}
     try:
-        validate_config_spec(misplaced_loop)
+        validate_config_spec(unknown_setting)
     except ConfigGenerationError as exc:
-        assert "common.agent.loop_settings" in str(exc)
+        assert "unexpected_setting" in str(exc)
     else:
-        raise AssertionError("unscoped Agent loop settings must be rejected")
+        raise AssertionError("Unknown configuration fields must be rejected")
     config_spec["stages"][0]["reference_files"] = [
         ".//workflow/.workflow/workflow_spec.yaml"
     ]
@@ -539,18 +556,18 @@ def main() -> None:
             encoding="utf-8"
         )
     )
-    legacy_build = yaml.safe_load(yaml.safe_dump(complete_build))
-    legacy_build["workflow_spec"].pop("checkers")
-    for stage in legacy_build["workflow_spec"]["stages"]:
+    incomplete_build = yaml.safe_load(yaml.safe_dump(complete_build))
+    incomplete_build["workflow_spec"].pop("checkers")
+    for stage in incomplete_build["workflow_spec"]["stages"]:
         stage.pop("reference_files")
         stage.pop("output_files")
         stage.pop("checker")
     try:
-        validate_build_config(legacy_build)
+        validate_build_config(incomplete_build)
     except WorkflowBuildError as exc:
         assert "BUILD-SPEC-001" in str(exc)
     else:
-        raise AssertionError("legacy workflow_spec without checker planning must be rejected")
+        raise AssertionError("workflow_spec without checker planning must be rejected")
     incomplete_checker_build = yaml.safe_load(yaml.safe_dump(complete_build))
     incomplete_checkers = incomplete_checker_build["workflow_spec"]["checkers"]
     incomplete_checkers[0]["entry"].pop("file")
@@ -606,7 +623,7 @@ def main() -> None:
         generate_tools(
             generated,
             tool_names=["run_command_tool"],
-            overwrite=True,
+            existing_policy="force_replace",
             update_config=True,
         )
         command_module_path = generated / "tools/run_command_tool.py"
@@ -754,9 +771,8 @@ def main() -> None:
         assert default_config["applications"] == [], "Regeneration must not activate the default UT application"
         direct = resolve_task_configuration(str(generated), "sample", "out", str(generated_default))
         assert not direct.applications and direct.cfg.stage[0].name == "analyze"
-        assert direct.cfg.get_value("runtime_options.workflow_mode") == "default"
+        assert direct.cfg.get_value("template_overwrite.workflow_mode") == "default"
         assert default_config["common"] == runtime_spec["common"]
-        assert "loop_settings" not in default_config
         planned_stage = complete_build["workflow_spec"]["stages"][0]
         generated_stage = default_config["stage"][0]
         assert generated_stage["reference_files"] == planned_stage["reference_files"]
@@ -784,7 +800,7 @@ def main() -> None:
             capture_output=True,
         )
         assert invalid_config.returncode != 0
-        assert "CFG-005" in invalid_config.stdout
+        assert "tools.GeneratedTools must be a list" in invalid_config.stdout
         generated_config["tools"]["GeneratedTools"] = generated_tools
         _write(generated_config_path, yaml.safe_dump(generated_config, sort_keys=False))
         portable_environment_files = (
@@ -803,7 +819,6 @@ def main() -> None:
             "docs/05开发者文档-checkers.md",
         )
         assert all((generated / path).is_file() for path in required)
-        assert not (generated / "quickstart.md").exists()
         assert not (generated / ".workflow/generation_plan.md").exists()
         ok, details = _checker(
             WorkflowEnvironmentSetupChecker(
@@ -868,19 +883,19 @@ def main() -> None:
             ],
         )
         config = yaml.safe_load((generated / "config.yaml").read_text(encoding="utf-8"))
-        assert "guide_doc/operation.md" in config["runtime_options"]["guide_docs"]
-        assert "docs/06额外说明.md" not in config["runtime_options"]["guide_docs"]
+        assert "guide_doc/operation.md" in config["template_overwrite"]["guide_docs"]
+        assert "docs/06额外说明.md" not in config["template_overwrite"]["guide_docs"]
         guide = generated / "guide_doc/operation.md"
         before = guide.read_bytes()
         guide_checker = WorkflowGeneratedGuideDocChecker(str(generated), required_docs=["guide_doc/operation.md"])
         config_checker = WorkflowGeneratedConfigChecker(str(generated), spec_path=".workflow/config_specs/main.yaml")
         for bad in (None, "default", {"workflow_mode": "default", "guide_docs": "guide_doc/operation.md.bak"},
                     {"workflow_mode": "default", "guide_docs": ["guide_doc/operation.md", None]}):
-            _write(generated_config_path, yaml.safe_dump({**config, "runtime_options": bad}))
+            _write(generated_config_path, yaml.safe_dump({**config, "template_overwrite": bad}))
             for checker in (guide_checker, config_checker):
                 ok, details = _checker(checker, workspace)
-                assert not ok and "runtime_options" in details["error"], details
-            assert "runtime_options" in str(validate_runtime_contract(generated)[1]["root_config_errors"])
+                assert not ok and "template_overwrite" in details["error"], details
+            assert "template_overwrite" in str(validate_runtime_contract(generated)[1]["root_config_errors"])
             guide.write_text("keep existing guide")
             try:
                 generate_guidedocs(generated, [".workflow/guidedoc_specs/operation.yaml"])
@@ -892,7 +907,7 @@ def main() -> None:
         guide.write_bytes(before)
         _write(generated_config_path, yaml.safe_dump(config))
         generate_config(generated, ".workflow/config_specs/main.yaml")
-        assert yaml.safe_load(generated_config_path.read_text())["runtime_options"] == config["runtime_options"]
+        assert yaml.safe_load(generated_config_path.read_text())["template_overwrite"] == config["template_overwrite"]
         assert _checker(config_checker, workspace)[0]
         assert _checker(guide_checker, workspace)[0]
 
@@ -946,7 +961,7 @@ def main() -> None:
             return {"ok": False, "errors": ["source_path is required"]}
         return {"ok": True, "data": {"source_path": source_path}}
 """
-        analyze_checker_source = """from ucagent.core.checkers.base import Checker
+        analyze_checker_source = """from ucagent import Checker
 
 
 class AnalyzeChecker(Checker):
@@ -976,6 +991,7 @@ class AnalyzeChecker(Checker):
         config["tools"]["GeneratedTools"].append(
             {
                 "name": "AnalyzeTool",
+                "file": "tools/analyze_tool.py",
                 "spec": ".workflow/tool_specs/AnalyzeTool.yaml",
                 "enabled": True,
             }
@@ -1111,7 +1127,7 @@ setup.py、environment.schema.yaml、Makefile 和 shell 受控区块支持迁移
             _write(generated / path, f"# 文档\n\n{prose}\n")
         _write(
             generated / "docs/README.md",
-            "# 文档目录\n\n"
+            "# 文档地图\n\n## 快速入口\n\n"
             + "\n".join(f"- {Path(path).name}" for path in required[2:])
             + "\n"
             + prose,
@@ -1126,7 +1142,7 @@ setup.py、environment.schema.yaml、Makefile 和 shell 受控区块支持迁移
         )
         _write(
             generated / "docs/03步骤及检查.md",
-            "# 步骤及检查\n\nanalyze AnalyzeChecker\n" + prose,
+            "# 步骤及检查\n\n阶段 analyze 使用 AnalyzeChecker\n" + prose,
         )
         _write(
             generated / "docs/04开发者文档-tools.md",
@@ -1171,6 +1187,8 @@ setup.py、environment.schema.yaml、Makefile 和 shell 受控区块支持迁移
             spec_rel = f".workflow/guidedoc_specs/fixed_user_{index}.yaml"
             fixed_doc_specs.append(spec_rel)
             content = (generated / rel).read_text(encoding="utf-8")
+            if rel.endswith(("-tools.md", "-checkers.md")):
+                content = "关键代码分析与测试\n\n" + content
             _write(
                 generated / spec_rel,
                 yaml.safe_dump(
