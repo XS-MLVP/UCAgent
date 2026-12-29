@@ -7,6 +7,8 @@
 
 ## 1. 哪些内容需要扩展
 
+带源码、图册或评审记录的交付，见[交付字段速查](delivery.md)。是否附带这些材料由项目决定，附带后编号和字段含义不能由生成工具自行改写。
+
 | 需求 | 处理方式 |
 | --- | --- |
 | 增加寄存器表、跨时钟域协议等模块专题 | 属于[设计描述](../Design/README.md)。可选章节仍是设计文档的一部分 |
@@ -29,7 +31,9 @@
 
 知识库给出的是待核实的建议，不是设计依据。使用它时，提供本次采用的行为与场景配对表，或可唯一定位该表的版本。没有引入候选时可省略 `reviews`，但仍须按[行为与场景评审](../Model/README.md#yaml-scenario-review)检查本模块的必查组合。
 
-下表是[寄存器示例](../Model/example/GenericBlock_model.yaml#L302)采用的配对表，适用对象是 `data_out`。`pair` 中的两个名字来自表里的通用建议，不是本模块的 `BEH` 和 `SCN` 标签。
+下表是[寄存器示例](../Model/example/GenericBlock_model.yaml#L307)采用的配对表，适用对象是 `data_out`。`pair` 中的两个名字来自表里的通用建议，不是本模块的 `BEH` 和 `SCN` 标签。
+
+独立评审示例的 `features` 是知识库盘点范围：每项用 `topics` 和 `required_scenarios` 选取候选，`decisions` 按配对名记 `applicable`（布尔值）、`basis` 和可选 `plan`（单个目标关联引用）。它没有指定某个被比较的端口，不能直接替代交付模型中按对象记录的 `reviews[].plans[]`。
 
 | `pair` | 本模块中如何判断 | 采纳后引用的检查 |
 | --- | --- | --- |
@@ -38,4 +42,4 @@
 | `reset_value.simultaneous` | 同拍请求复位与写入，复位优先 | `BEH-CLEAR.zero` |
 | `register_load.after_reset` | 解除复位后的首个上升沿即可写入 | `BEH-LOAD.input` |
 
-评审按 `(subject, pair)` 唯一定位。采纳时引用已有验证关联；排除时说明依据；无法确定时引用 `OPEN`。即使两条建议复用同一项检查，也不能据此合并场景或声称已执行。完整字段见 [`reviews` 与 `plan`](../Model/README.md#yaml-candidate-review)。
+评审按 `(subject, pair)` 唯一定位。采纳时逐项引用已有验证关联，区分直接比较、间接推断与仅作条件；排除时说明依据；无法确定时引用 `OPEN`。即使两条建议复用同一项检查，也不能据此合并场景或声称已执行。完整字段见 [`reviews` 与 `plans`](../Model/README.md#yaml-candidate-review)。

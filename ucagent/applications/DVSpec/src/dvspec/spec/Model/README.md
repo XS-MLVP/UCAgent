@@ -7,11 +7,15 @@
 
 本册规定[设计描述](../Design/README.md)和[验证计划](../Verification/README.md)共用的记录格式。每份 `<DUT>_model.yaml` 只描述一个模块在一种配置、一个源码基线下的设计和验证要求。下游程序直接读取它，不从 Markdown 的标题、图或行号恢复计划。**模型不记录测试用例、执行结果、实测命中次数或签核状态。**
 
+修订请求和发布记录单独保存，不在模型中增加历史字段。变更路径使用本册定义的键；见[修订记录与交付摘要](../Traceability/README.md#revision)。
+
 [文件与端口](#yaml-root) · [功能与来源](#yaml-feature) · [行为与检查](#yaml-behavior) · [事务](#yaml-transaction) · [场景与评审](#yaml-scenario) · [目标与关联](#yaml-testpoint) · [覆盖点与交叉](#yaml-coverpoint) · [分档](#yaml-bin) · [未决问题](#yaml-issue) · [知识库评审](#yaml-candidate-review) · [校验与自测](#validation) · [返回术语表](../../../../README.md#glossary)
 
 ## 1　文件、类型与引用约定
 
 读取模型时依次检查 YAML 写法、字段结构、引用和语义。`schema.yaml` 是用 YAML 表示的 JSON Schema，可供不同语言的程序校验解析后的对象，不要求安装任何特定应用。它不检查原文中的重复键、跨对象引用或源码真伪。例如 `BEH-CLEAR.missing` 符合引用格式，但若清零行为下没有 `missing` 检查，仍必须拒绝。遇到不支持的版本、未知字段或错误引用，报告字段路径、实值和要求，不要猜测或忽略。
+
+模型键值和设计正文不得含 Unicode 替换字符 `U+FFFD`。它通常表示转码丢失了原始内容；按报错位置核对原文后重新生成计划和索引，不要直接删掉字符。
 
 - **格式**：UTF-8，单篇 YAML，根节点用块映射，子项可用行内映射和列表。只允许字符串键，区分大小写。拒绝重复键、锚点、别名、合并键、显式标签、未知字段和无法解析的引用。允许先引用、后定义。
 - **标量**：只用文本、整数和 `null`。整数写十进制，不加引号。容易被解析为其他类型的键或文本值要加引号，如 `'on'`、`'off'`、`'01'`、`'2026-01-01'`。`value: '01'` 表示两位命令，`value: 1` 表示整数。不要让解析器把二者混为一谈。
@@ -36,7 +40,7 @@
 
 不要把标签规则套用到其他名字上。字段名及枚举值严格按字段表书写，如 `priority: P0`、`method: simulation`；模块、端口和参数名保留设计中的大小写，如 `GenericBlock`、`data_out`、`WIDTH`。[验证关联](#yaml-binding)使用组合键定位，不另设全局 ID。
 
-**从一项关联查回定义。** 以 [`TP-RESET` 的第二项关联](example/GenericBlock_model.yaml#L295-L297)为例，下面用数组下标定位示例，实际追溯要用[关联的唯一键](#yaml-binding)。
+**从一项关联查回定义。** 以 [`TP-RESET` 的第二项关联](example/GenericBlock_model.yaml#L300-L302)为例，下面用数组下标定位示例，实际追溯要用[关联的唯一键](#yaml-binding)。
 
 ```text
 testpoints["TP-RESET"].bindings[1]
@@ -58,7 +62,7 @@ testpoints["TP-RESET"].bindings[1]
 
 | 字段 | 类型 | 要求 / 默认值 | 含义与取值 |
 | --- | --- | --- | --- |
-| `version` | 整数 | 必填 | 只接受 `9`，不接受 `"9"`。表示文件格式版本，不是 DUT 版本 |
+| `version` | 整数 | 必填 | 只接受 `10`，不接受 `"10"`。表示文件格式版本，不是 DUT 版本 |
 | `module` | 文本 | 必填 | RTL 顶层模块名，满足 `^[A-Za-z_][A-Za-z0-9_]*$`，如 `GenericBlock` |
 | `config` | 文本 | 必填 | 本次设计的配置名，如 `Generic`。建议与 `module` 使用相同的命名格式 |
 | `parameters` | 参数名 → 整数 | 必填 | 当前编译参数，如 `{WIDTH: 32}`。未指定参数写 `{}`，不从 RTL 默认值猜测本次配置 |
@@ -162,6 +166,7 @@ testpoints["TP-RESET"].bindings[1]
 | --- | --- | --- | --- |
 | `sample` | 文本 | 必填 | 何时检查，包括触发条件和观察时刻。需同时用到沿前、沿后数据时分别说明 |
 | `observe` | 文本 | 必填 | 要读取的信号、字段、历史值或在途记录 |
+| `checked_ports` | 端口名数组 | 可选，`[]` | 此判据直接比较的顶层输出或双向端口。取自本行为 `ports`，精确名称、不可重复。空数组不表示已检查任何输出 |
 | `compare` | 文本 | 必填 | 如何计算期望值、什么情况判错，必要时说明未知值处理 |
 | `implementation_hint` | 文本 | 可选，`null` | 实现建议，不替代 `compare`，也不表示已有可执行检查 |
 
@@ -246,7 +251,22 @@ testpoints["TP-RESET"].bindings[1]
 | `goal` | 文本 | 必填 | 要确认的要求或要防止的错误 |
 | `priority` | 枚举 | 必填 | `P0`、`P1`、`P2`，优先级从高到低。不能按分档数推算 |
 | `method` | 枚举 | 必填 | `simulation` 仿真；`formal` 形式验证；`review` 审阅。每个目标选一种，不是检查名 |
+| `prerequisites` | 对象 | 可选，`null` | 本目标的默认[实施前提](#yaml-prerequisites)。目标和关联都未填表示尚未评审，不代表只需顶层接口 |
 | `bindings` | 对象数组 | 必填 | 至少一项[验证关联](#yaml-binding)，每项引用一个检查 |
+
+<a id="yaml-prerequisites"></a>
+
+### 实施前提 `testpoints[TP].prerequisites`
+
+| 字段 | 类型 | 要求 / 默认值 | 含义与取值 |
+| --- | --- | --- | --- |
+| `scope` | 枚举 | 必填 | `module` 单模块，可接环境模型；`integration` 需要真实对端或系统联调 |
+| `observation` | 枚举 | 必填 | `ports` 只看模块边界；`internal` 还须访问内部事件或状态。参考模型自己的状态不算 DUT 内部观测 |
+| `internal_signals` | 文本数组 | 条件，`[]` | 仅 `internal` 必须非空，逐项说明需要的内部信号或状态和采样条件；`ports` 时须为空 |
+| `environment` | 文本数组 | 条件，`[]` | 所需对端及职责，例如提供 CSR 异常目标。`integration` 必须非空 |
+| `assumptions` | 文本数组 | 可选，`[]` | 成立条件，如相邻两拍无冲刷。前提不成立不能据此判 DUT 错误 |
+
+各数组内不可重复。`scope` 和 `observation` 是两个独立条件：单模块也可能需要内部观测，联调也可以只看接口。不同场景可以单独指定前提；判错规则变化时应另设检查。前提尚不明确时，把问题挂到受影响行为的 `issues`，不要编造内部路径。
 
 <a id="yaml-binding"></a>
 
@@ -258,6 +278,8 @@ testpoints["TP-RESET"].bindings[1]
 | `check` | BEH.CHK | 必填 | 一个完整检查引用。左侧就是行为 ID，不能另填 `behavior`；目标 ID 来自外层键，不能另填 `target` |
 | `bins` | 分档引用数组 | 可选，`[]` | 零个或多个 `CP.BIN` 或 `CROSS.BIN`，可混用，只能指向 `policy=cover` 的分档 |
 | `coverage_issues` | OPEN[] | 可选，`[]` | 尚未确定的统计条件。可以和 `bins` 同时填写；判据本身未定时应在行为或调查问题中说明 |
+| `checked_ports` | 端口名数组 | 可选，`null` | 省略或 `null` 继承 `check` 所指 CHK 的比较清单；显式指定时须为其非空、不重复的子集，仅比较这一组输出。不能用 `[]` 取消判据 |
+| `prerequisites` | 对象 | 可选，`null` | 省略或 `null` 继承所属 TP 的实施前提。指定时按[同一格式](#yaml-prerequisites)整体替换，不逐字段合并。未列出的数组取空数组 |
 
 **唯一键为 `(TP, scenario, check)`。** 省略场景时用 `null` 参与比较。同一目标、场景和行为可以安排不同的检查；同一检查增加分档时必须更新原关联。数组下标、`bins` 和 `coverage_issues` 都不是身份的一部分。
 
@@ -379,12 +401,12 @@ testpoints["TP-RESET"].bindings[1]
 | `sources` | SRC[] | 必填 | 至少一项。`applicable`、`excluded` 不能只有背景资料。自动候选须有覆盖相应赋值位置的实现依据 |
 | `basis` | 文本 | 必填 | 在当前配置作此判断的依据。未触发过不能作为排除理由 |
 | `decision` | 枚举 | 必填 | `applicable` 适用；`excluded` 不适用；`unknown` 待确认。注意这里没有 `required` |
-| `plan` | 对象 | 条件，可空 | 仅 `applicable` 必须给出[已有计划的引用](#yaml-plan-link)，其他结论不关联计划 |
-| `issue` | OPEN | 条件，可空 | 仅 `unknown` 必须关联一个未决问题，其他结论不关联问题。`excluded` 时 `plan`、`issue` 都省略 |
+| `plans` | 对象数组 | 条件，`[]` | `applicable` 须引用一项或多项[已有验证关联](#yaml-plan-link)，其余结论须为空。每个三元键只出现一次 |
+| `issue` | OPEN | 条件，可空 | 仅 `unknown` 必须关联一个未决问题，其余结论不关联问题 |
 
 <a id="yaml-plan-link"></a>
 
-### 采纳后引用计划 `reviews[].plan`
+### 采纳后引用计划 `reviews[].plans[]`
 
 | 字段 | 类型 | 要求 / 默认值 | 含义与取值 |
 | --- | --- | --- | --- |
@@ -393,10 +415,14 @@ testpoints["TP-RESET"].bindings[1]
 | `check` | BEH.CHK | 必填 | 同一关联的完整检查引用。自动候选的 `subject` 须出现在该行为的 `ports` 中 |
 | `bins` | 分档引用数组 | 条件，`[]` | 取自该关联 `bins` 的子集，只选与候选有关的普通或交叉档 |
 | `coverage_issues` | OPEN[] | 条件，`[]` | 取自该关联 `coverage_issues` 的子集，不能从另一关联借用 |
+| `role` | 枚举 | 必填 | `direct` 直接判定 `subject` 对错；`indirect` 由其他观测结果推断；`condition` 只作为触发或采样条件，不检查对象本身 |
+| `via` | 文本 | 条件，`null` | `direct` 省略或为 `null`；`indirect` 写出观测对象、采样点及推导理由；`condition` 写明如何影响触发或采样 |
 
-先用 `(target, scenario, check)` 找到唯一关联。如果该关联有已定分档或待定覆盖问题，`plan` 至少选其中一项；如果两者都没有，引用也不带覆盖要求。`plan` 不会创建新的关联。
+用 `(target, scenario, check)` 逐项找到唯一关联。若该关联有分档或待定覆盖问题，引用至少选其中一项；两者都没有时不带覆盖要求。引用不会创建关联。一个选择器控制多个字段时，按字段分别评审；同一字段两支由不同场景检查时，分别列入 `plans`，在 `basis` 写明各自负责哪一支。
 
-例如[连续写入的关联](example/GenericBlock_model.yaml#L281-L283)有四个档，[对应的候选评审](example/GenericBlock_model.yaml#L303-L312)只引用 `CP-SEQUENCE.pair`。这说明候选关心连续写入，不表示原关联的其他三个档被删除。
+若 `subject` 是端口，必须列在关联行为的 `ports` 中。解析继承后，只有 `direct` 必须且允许将它列入该关联的 `checked_ports`。`indirect` 还须有其他实际比较的输出或 `internal_signals`。例如依据退休记录反推派发结果，应说明如何匹配同一指令、何时排除冲刷。仅把 `valid` 用作采样门控属于 `condition`。文字中的推导、分支是否完备仍需人工复核。
+
+例如[连续写入的关联](example/GenericBlock_model.yaml#L285-L287)有四个档，[对应的候选评审](example/GenericBlock_model.yaml#L308-L317)只引用 `CP-SEQUENCE.pair`。这说明候选关心连续写入，不表示原关联的其他三个档被删除。
 
 <a id="validation"></a>
 

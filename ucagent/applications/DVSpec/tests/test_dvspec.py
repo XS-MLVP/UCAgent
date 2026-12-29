@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "src/dvspec/spec"
 README = ROOT / "README.md"
 INTEGRATION = ROOT / "docs/integration.md"
+API = ROOT / "docs/api.md"
+GUIDES = (README, INTEGRATION, API)
 
 
 def test_dvspec_assets_and_reader(tmp_path):
@@ -21,14 +23,17 @@ def test_dvspec_assets_and_reader(tmp_path):
     plugin = loaded.plugin
     assert plugin.kind == "plugin" and not plugin.workflows
     assert plugin.root == ROOT
-    assert set(plugin.assets) == {README, INTEGRATION, SPEC}
-    for document in (README, INTEGRATION):
+    assert set(plugin.assets) == {*GUIDES, SPEC}
+    for document in GUIDES:
         assert str(document) in plugin.launch_hooks.cli_help()
     context = PluginContext(tmp_path, "output", (), (), None, plugin.root)
     reader, = create_plugin_tools([loaded], context)
     assert reader.name == "ReadDVSpec"
     schema = to_mcp_tool(reader).parameters
     documents = schema["properties"]["document"]["enum"]
+    reference = API.read_text(encoding="utf-8")
+    for name in (reader.name, *documents, *(checker.__name__ for checker in plugin.checkers)):
+        assert f"`{name}`" in reference, name
     assert {"Design", "Verification", "Model", "Traceability", "Extensions"} <= set(documents)
     overview = reader.invoke({})
     assert overview == reader.invoke({"document": "handbook"})
@@ -52,14 +57,15 @@ def test_dvspec_is_a_self_contained_reference():
     for section in ("Design", "Verification", "Model", "Traceability", "Extensions"):
         assert f"(src/dvspec/spec/{section}/README.md)" in README.read_text()
     assert "(docs/integration.md)" in README.read_text()
-    for document in (README, INTEGRATION, *SPEC.rglob("*.md")):
+    assert "(docs/api.md)" in README.read_text()
+    for document in (*GUIDES, *SPEC.rglob("*.md")):
         body = document.read_text()
         assert not markdown_heading_spacing_errors(body), document
         assert not re.search(r"\ufffd|\.svg\b|<svg\b", body, re.IGNORECASE), document
         for link in re.findall(r"\]\(([^)]+)\)", body):
             path, _, anchor = link.partition("#")
             target = (document.parent / path).resolve() if path else document
-            assert target in (README, INTEGRATION) or target.is_relative_to(SPEC), (document, link)
+            assert target in GUIDES or target.is_relative_to(SPEC), (document, link)
             assert target.is_file(), (document, link)
             if not anchor:
                 continue

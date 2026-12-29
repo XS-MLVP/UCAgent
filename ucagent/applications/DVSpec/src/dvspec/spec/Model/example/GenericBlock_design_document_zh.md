@@ -37,7 +37,7 @@
 
 复位能清除已有数据，也能阻止同拍的写入。
 
-<a id="BEH-CLEAR"></a>[reset=1，enable 任意](GenericBlock_model.yaml#L107)：输出清零，忽略写入。本次上升沿后清零。
+<a id="BEH-CLEAR"></a>[reset=1，enable 任意](GenericBlock_model.yaml#L109)：输出清零，忽略写入。本次上升沿后清零。
 
 ### 接口和数据流
 
@@ -54,7 +54,7 @@
 | 触发条件 | 模块动作 | 生效时机 |
 | --- | --- | --- |
 | <a id="BEH-LOAD"></a>[reset=0，enable=1](GenericBlock_model.yaml#L80) | 保存本拍输入的新值 | 本次上升沿后更新，可连续写入 |
-| <a id="BEH-HOLD"></a>[reset=0，enable=0](GenericBlock_model.yaml#L94) | 保持原值 | 直到下一次写入或复位 |
+| <a id="BEH-HOLD"></a>[reset=0，enable=0](GenericBlock_model.yaml#L95) | 保持原值 | 直到下一次写入或复位 |
 
 ### 接口和数据流
 
@@ -76,4 +76,5 @@
 [全部行为](GenericBlock_model.yaml#L79) · [端口与位宽](GenericBlock_model.yaml#L35) · [时钟与复位](GenericBlock_model.yaml#L34) · [设计依据](GenericBlock_model.yaml#L61) · [双向索引](GenericBlock_trace.md)
 
 
-<!-- GenericBlock_model.yaml sha256:cdc262d8cdb238760e04700daf4455e49a36398099cb4069387ac96dfef39893 -->
+<!-- GenericBlock_model.yaml sha256:e06b28f1ef692f6170e301c14edfabef817a47ad8e2289ce07a8428d2046178a -->
+<!-- dvspec-generated:68bebdcb167234c20341f299237914e26171a9f3b11a97a703409f869fdd7629 -->

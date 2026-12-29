@@ -23,7 +23,7 @@
 
 正文按以下顺序组织三个一级章节。开头标明模块、配置，链接到配套模型和验证计划。版本、参数和证据可以从模型或索引查到，不必在每章重复。
 
-模板给出带图表和证据附录的写法。按模块选取适用章节，删除占位符和编辑提示。附录里的 `E-*`、`FIG-*`、`STATE-*` 仅用于文档内定位，不是模型标签，不能代替 `SRC-*`。简单模块也可像示例那样直接链接模型和索引。
+模板给出带图表和证据附录的写法。按模块选取适用章节，删除占位符和编辑提示。附录里的 [`E-*`、`FIG-*`、`STATE-*`](../Extensions/delivery.md#labels) 仅用于文档内定位，不是模型标签，不能代替 `SRC-*`。简单模块也可像示例那样直接链接模型和索引。
 
 | 一级章节 | 必须说明的内容 | 对应模型字段 |
 | --- | --- | --- |
@@ -46,9 +46,11 @@
 >
 > **接口和数据流**：上游在上升沿前拉高 `reset`。这次更新忽略 `data_in`，下游在更新稳定后从 `data_out` 读到零。解除复位后的第一个上升沿即可写入。
 
-上述说明对应 [BEH-CLEAR](../Model/example/GenericBlock_model.yaml#L107) 和[复位分支](../Model/example/inputs/GenericBlock/GenericBlock.sv#L11-L14)。怎样构造冲突、何时判错、命中哪个分档，写在[验证计划](../Model/example/GenericBlock_verification_plan_zh.md#TP-RESET)中。
+上述说明对应 [BEH-CLEAR](../Model/example/GenericBlock_model.yaml#L109) 和[复位分支](../Model/example/inputs/GenericBlock/GenericBlock.sv#L11-L14)。怎样构造冲突、何时判错、命中哪个分档，写在[验证计划](../Model/example/GenericBlock_verification_plan_zh.md#TP-RESET)中。
 
 ## 4. 明细与可选专题
+
+在一个 `BEH` 下，可用一张短表对比典型输入和预期结果：首列表头含“示例”，2–3 列、1–3 行数据，每格不超过 40 字。它不能替代端口、地址、位宽或证据清单。跨节链接优先使用稳定 ID，例如 `[复位](#BEH-CLEAR)` 对应 `<a id="BEH-CLEAR"></a>`，不依赖标题文字。显式 ID 须唯一，不能与标题锚点冲突。代码块和行内代码中的锚点不算目的地。
 
 端口明细必须可查，至少给出精确 RTL 名、方向、位宽及维度、时钟域和用途。可放在附录，或直接链接到模型的[端口表](../Model/example/GenericBlock_model.yaml#L35)。图表紧跟需要它们的说明，图注解释读图要点，来源和长清单放入索引或附录。
 

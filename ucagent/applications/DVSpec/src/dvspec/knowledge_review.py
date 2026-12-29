@@ -4,7 +4,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .verification_model import PlanLink, parse_model
+from .verification_model import PlanReference, parse_model
 
 
 class ReviewInput(BaseModel):
@@ -24,7 +24,7 @@ class Decision(ReviewInput):
 
     applicable: bool
     basis: str
-    plan: PlanLink | None = None
+    plan: PlanReference | None = None
 
     @model_validator(mode="after")
     def check_exclusion(self):

@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validat
 from .knowledge import load_catalog
 from .model_yaml import load_yaml_record
 
-MODEL_VERSION = 9
+MODEL_VERSION = 10
 
 
 def identifier(prefix: str):
@@ -119,6 +119,7 @@ class Check(Record):
     sample: str
     observe: str
     compare: str
+    checked_ports: list[str] = Field(default_factory=list)
     implementation_hint: str | None = None
 
 
@@ -455,7 +456,7 @@ class Cross(CoverageDefinition):
             )
 
 
-class Binding(Record):
+class BindingRef(Record):
     """Pair a scenario and check with the target's known and pending coverage."""
 
     scenario: ScenarioId | None = None
@@ -489,11 +490,22 @@ class Binding(Record):
             yield (*key, None, issue)
 
 
-class PlanLink(Binding):
+class PlanReference(BindingRef):
     target: TargetId
 
     def matches(self, index: set[tuple]) -> bool:
         return all(ref in index for ref in self.references(self.target))
+
+
+class PlanLink(PlanReference):
+    role: Literal["direct", "indirect", "condition"]
+    via: str | None = None
+
+    @model_validator(mode="after")
+    def check_role(self):
+        if (self.via is None) != (self.role == "direct"):
+            raise ValueError("direct 不填 via；indirect 或 condition 必须用 via 说明观测路径或采样条件")
+        return self
 
 
 class CandidateReview(Record):
@@ -502,22 +514,50 @@ class CandidateReview(Record):
     sources: list[SourceId] = Field(min_length=1)
     basis: str
     decision: Literal["applicable", "excluded", "unknown"]
-    plan: PlanLink | None = None
+    plans: list[PlanLink] = Field(default_factory=list)
     issue: IssueId | None = None
 
     @model_validator(mode="after")
     def check_disposition(self):
-        if (self.plan is not None) != (self.decision == "applicable"):
-            raise ValueError("applicable 必须填写 plan，其他判断不得填写")
+        if bool(self.plans) != (self.decision == "applicable"):
+            raise ValueError("applicable 必须填写非空 plans，其他判断不得关联计划")
+        if len({link.identity(link.target) for link in self.plans}) != len(self.plans):
+            raise ValueError("plans 不得重复引用同一关联，请合并分档和未决问题")
         if (self.issue is not None) != (self.decision == "unknown"):
             raise ValueError("unknown 必须用 issue 引用 OPEN，其他判断不得填写")
         return self
+
+
+class Prerequisites(Record):
+    scope: Literal["module", "integration"]
+    observation: Literal["ports", "internal"]
+    internal_signals: list[str] = Field(default_factory=list)
+    environment: list[str] = Field(default_factory=list)
+    assumptions: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_observation(self):
+        if bool(self.internal_signals) != (self.observation == "internal"):
+            raise ValueError("仅 observation=internal 必须列出 internal_signals；只看顶层端口时留空")
+        if self.scope == "integration" and not self.environment:
+            raise ValueError("integration 必须用 environment 说明联调对象与职责")
+        for field in ("internal_signals", "environment", "assumptions"):
+            values = getattr(self, field)
+            if len(set(values)) != len(values):
+                raise ValueError(f"{field} 不得重复")
+        return self
+
+
+class Binding(BindingRef):
+    checked_ports: list[str] | None = Field(default=None, min_length=1)
+    prerequisites: Prerequisites | None = None
 
 
 class Testpoint(Record):
     goal: str
     priority: Literal["P0", "P1", "P2"]
     method: Literal["simulation", "formal", "review"]
+    prerequisites: Prerequisites | None = None
     bindings: list[Binding] = Field(min_length=1)
 
 
@@ -586,6 +626,32 @@ class VerificationModel(Record):
         return {
             ref for target, row in self.obligations() for ref in row.references(target)
         }
+
+    def effective_checked_ports(self, row: Binding) -> list[str]:
+        """Resolve the exact comparison set for one planned association."""
+        if row.checked_ports is not None:
+            return row.checked_ports
+        behavior, method = row.check.split(".")
+        return self.behaviors[behavior].checks[method].checked_ports
+
+    def effective_prerequisites(self, target: str, row: Binding) -> Prerequisites | None:
+        return row.prerequisites or self.testpoints[target].prerequisites
+
+    def check_candidate_link(self, review: CandidateReview, link: PlanLink, row: Binding, location: str):
+        subject = review.subject
+        owner = f"{location} {subject} / {review.pair} → {link.target} / {link.scenario or '—'} / {link.check}"
+        if subject in self.ports and subject not in self.behaviors[row.behavior_id].ports:
+            raise ValueError(f"{owner}: 所关联行为的 ports 必须包含 {subject}")
+        outputs = self.effective_checked_ports(row)
+        if link.role == "direct" and subject not in outputs:
+            options = [f'{target}/{other.scenario or "—"}/{other.check}' for target, other in self.obligations()
+                       if subject in self.effective_checked_ports(other)]
+            raise ValueError(f"{owner}: direct 的对象不在此关联的 checked_ports；核对实际比较它的关联 {options[:5]}，或说明间接观测路径")
+        if link.role != "direct" and subject in outputs:
+            raise ValueError(f"{owner}: 已列入 checked_ports，标注 direct 或修正比较范围")
+        requirements = self.effective_prerequisites(link.target, row)
+        if link.role == "indirect" and not outputs and not (requirements and requirements.internal_signals):
+            raise ValueError(f"{owner}: indirect 需声明可比较的输出或内部观测信号")
 
     def targets_by_ref(self) -> dict[str, tuple[str, ...]]:
         """Index planned targets, including constituent bins of a cross, without counting hits."""
@@ -750,6 +816,11 @@ class VerificationModel(Record):
             ):
                 raise ValueError(f"{name}: 端口重复或未定义：{rule.ports}")
             rule.check_transaction(name, self.ports)
+            outputs = {port for port in rule.ports if self.ports[port].shape.startswith(("O/", "IO/"))}
+            for method, check in rule.checks.items():
+                invalid = set(check.checked_ports) - outputs
+                if invalid or len(set(check.checked_ports)) != len(check.checked_ports):
+                    raise ValueError(f"{name}.{method}: checked_ports 只能列出本行为中不重复的输出或双向端口：{sorted(invalid)[:5]}")
         checks = {
             f"{name}.{method}"
             for name, rule in self.behaviors.items()
@@ -777,6 +848,11 @@ class VerificationModel(Record):
                     )
                 seen.add(key)
                 require(name, [row.check], checks)
+                if row.checked_ports is not None:
+                    behavior, method = row.check.split(".")
+                    declared = self.behaviors[behavior].checks[method].checked_ports
+                    if len(set(row.checked_ports)) != len(row.checked_ports) or set(row.checked_ports) - set(declared):
+                        raise ValueError(f"{key}: checked_ports 必须是不重复的 {row.check}.checked_ports 子集")
                 checked_behaviors.add(row.behavior_id)
                 if target.method == "simulation" and not row.scenario:
                     raise ValueError(f"{name}: 仿真需要 scenario")
@@ -828,9 +904,10 @@ class VerificationModel(Record):
                 for row in load_catalog()["bindings"]
             }
             index = self.plan_index()
+            bindings = {row.identity(target): row for target, row in self.obligations()}
             reviewed = set()
-            for review in self.reviews:
-                owner = f"{review.subject} / {review.pair}"
+            for position, review in enumerate(self.reviews):
+                owner = f"reviews[{position}] {review.subject} / {review.pair}"
                 key = review.subject, review.pair
                 if review.pair not in pairs or key in reviewed:
                     raise ValueError(f"{owner}: 未知或重复的知识库配对")
@@ -841,10 +918,11 @@ class VerificationModel(Record):
                     require_basis(owner, review.sources)
                 if review.issue:
                     require(owner, [review.issue], self.issues)
-                if review.plan and not review.plan.matches(index):
-                    raise ValueError(
-                        f"{owner}: plan 的场景、检查方法和每项覆盖要求必须来自同一目标的同一项关联"
-                    )
+                for index_in_review, link in enumerate(review.plans):
+                    location = f'reviews[{position}].plans[{index_in_review}]'
+                    if not link.matches(index):
+                        raise ValueError(f"{location} {review.subject} / {link.check}: 场景、检查方法和每项覆盖要求必须来自同一目标的同一项关联")
+                    self.check_candidate_link(review, link, bindings[link.identity(link.target)], location)
         self.check_scenario_reviews(require)
         for index, exclusion in enumerate(self.scope_exclusions):
             owner = f"scope_exclusions[{index}]"

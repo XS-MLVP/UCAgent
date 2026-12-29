@@ -1,4 +1,4 @@
-version: 9
+version: 10
 module: GenericBlock
 config: Generic
 parameters:
@@ -89,6 +89,7 @@ behaviors:
       input:
         sample: 每个 reset=0 且 enable=1 的上升沿完成寄存器更新后
         observe: data_out
+        checked_ports: [data_out]
         compare: 逐位比较本沿采到的 data_in；连续写入必须逐拍检查，遇未知位也报错
         implementation_hint: 在沿前保存期望字，沿后等寄存器更新稳定再比较
   BEH-HOLD:
@@ -103,6 +104,7 @@ behaviors:
       previous:
         sample: reset=0 且 enable=0 的上升沿更新后
         observe: data_out
+        checked_ports: [data_out]
         compare: 与已知的沿前保存值逐位比较，不与当前输入比较
   BEH-CLEAR:
     feature: FEAT-RESET
@@ -116,6 +118,7 @@ behaviors:
       zero:
         sample: 每个 reset=1 的上升沿完成寄存器更新后
         observe: data_out
+        checked_ports: [data_out]
         compare: 32 位必须全部为已知零，不因 enable 为高而跳过
 scenarios:
   SCN-PAIR:
@@ -277,6 +280,7 @@ testpoints:
     goal: 连续写入时每拍都更新，禁止写入后不再变化
     priority: P1
     method: simulation
+    prerequisites: {scope: module, observation: ports}
     bindings:
       - scenario: SCN-PAIR
         check: BEH-LOAD.input
@@ -288,6 +292,7 @@ testpoints:
     goal: 复位压过写入，解除后第一拍即可写入
     priority: P0
     method: simulation
+    prerequisites: {scope: module, observation: ports}
     bindings:
       - scenario: SCN-RESET
         check: BEH-CLEAR.zero
@@ -305,38 +310,42 @@ reviews:
     decision: applicable
     sources: [SRC-WRITE]
     basis: 写入条件不依赖上一拍，需检查相邻两拍是否都更新。
-    plan:
-      target: TP-UPDATE
-      scenario: SCN-PAIR
-      check: BEH-LOAD.input
-      bins: [CP-SEQUENCE.pair]
+    plans:
+      - role: direct
+        target: TP-UPDATE
+        scenario: SCN-PAIR
+        check: BEH-LOAD.input
+        bins: [CP-SEQUENCE.pair]
   - subject: data_out
     pair: register_hold.unselected_change
     decision: applicable
     sources: [SRC-WRITE]
     basis: 不复位且禁止写入时没有其他赋值，改变输入可以检验保持。
-    plan:
-      target: TP-UPDATE
-      scenario: SCN-HOLD
-      check: BEH-HOLD.previous
-      bins: [CROSS-CMD.idle]
+    plans:
+      - role: direct
+        target: TP-UPDATE
+        scenario: SCN-HOLD
+        check: BEH-HOLD.previous
+        bins: [CROSS-CMD.idle]
   - subject: data_out
     pair: reset_value.simultaneous
     decision: applicable
     sources: [SRC-RESET]
     basis: 实现先判断 reset。两个请求同拍时，应区分清零、保持和误写。
-    plan:
-      target: TP-RESET
-      scenario: SCN-BOTH
-      check: BEH-CLEAR.zero
-      bins: [CROSS-CMD.both]
+    plans:
+      - role: direct
+        target: TP-RESET
+        scenario: SCN-BOTH
+        check: BEH-CLEAR.zero
+        bins: [CROSS-CMD.both]
   - subject: data_out
     pair: register_load.after_reset
     decision: applicable
     sources: [SRC-RESET, SRC-WRITE]
     basis: 实现没有额外等待条件，解除复位后的首个上升沿就能写入。
-    plan:
-      target: TP-RESET
-      scenario: SCN-PAIR
-      check: BEH-LOAD.input
-      bins: [CP-SEQUENCE.first]
+    plans:
+      - role: direct
+        target: TP-RESET
+        scenario: SCN-PAIR
+        check: BEH-LOAD.input
+        bins: [CP-SEQUENCE.first]

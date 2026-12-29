@@ -154,7 +154,7 @@ testpoints:
 | `SCN-BOTH` | 先写 A，再同时请求复位和写入 B。A、B 非零且不同 | 输出 A 表示保留旧值，B 表示写入抢先，只有零才正确 |
 | `SCN-PAIR` | 复位后紧接着写 A，下一拍写 B | 解除复位晚一拍或连续写入漏掉一拍 |
 
-`SCN` 说明前提和操作顺序，激励是用具体信号值实现这些操作。下面只写冲突场景，另见[四个场景的完整定义](../Model/example/GenericBlock_model.yaml#L120-L139)。
+`SCN` 说明前提和操作顺序，激励是用具体信号值实现这些操作。下面只写冲突场景，另见[四个场景的完整定义](../Model/example/GenericBlock_model.yaml#L123-L142)。
 
 ```yaml
 scenarios:
@@ -164,7 +164,7 @@ scenarios:
     steps: [在同一上升沿前置 reset=1、enable=1，输入不同的非零值 0xA5A5A5A5，保持一拍。]
 ```
 
-若采用[知识库建议](../Extensions/README.md#catalog)，需按接口的接受条件细化场景。例如，寄存器连续写入要求相邻两个上升沿都采到 `reset=0, enable=1`；对握手接口，连续两拍拉高 `valid` 未必连续接收，还要看 `ready`。是否采纳候选要有设计依据，见[候选评审](../Model/example/GenericBlock_model.yaml#L302)。
+若采用[知识库建议](../Extensions/README.md#catalog)，需按接口的接受条件细化场景。例如，寄存器连续写入要求相邻两个上升沿都采到 `reset=0, enable=1`；对握手接口，连续两拍拉高 `valid` 未必连续接收，还要看 `ready`。是否采纳候选要有设计依据，见[候选评审](../Model/example/GenericBlock_model.yaml#L307)。
 
 <a id="behavior-checks"></a>
 
@@ -206,14 +206,17 @@ behaviors:
       zero:
         sample: 每个 reset=1 的上升沿完成寄存器更新后
         observe: data_out
+        checked_ports: [data_out]
         compare: 32 位必须全部为已知零，不因 enable 为高而跳过
 ```
+
+`BEH.ports` 说明哪些信号与行为有关，`observe` 说明计算和判错要读什么，`checked_ports` 只列判据直接比较的顶层输出或双向端口。上例读取 `reset` 来决定何时检查，但被判定对错的是 `data_out`。不能把全部关联端口复制进比较清单。
 
 <a id="scenario-matrix"></a>
 
 ### 步骤三：评审必查的行为与场景组合
 
-先对照设计依据列出必查组合，不要从已有的测试倒推。以下摘自[行为与场景评审](../Model/example/GenericBlock_model.yaml#L140-L160)：
+先对照设计依据列出必查组合，不要从已有的测试倒推。以下摘自[行为与场景评审](../Model/example/GenericBlock_model.yaml#L143-L163)：
 
 | BEH | SCN | 结论 | 原因 |
 |---|---|---|---|
@@ -295,7 +298,7 @@ CP-ENABLE ───┘       │
 | 1 | 0 | CROSS-CMD.reset | 单独复位 |
 | 1 | 1 | CROSS-CMD.both | 复位与写入冲突 |
 
-[CROSS-CMD](../Model/example/GenericBlock_model.yaml#L249-L274) 的 `points` 列出参与交叉的 `CP`，`mode: full` 要求列全组合。以冲突档为例，`combinations` 按 `points` 的顺序引用两个普通分档：
+[CROSS-CMD](../Model/example/GenericBlock_model.yaml#L252-L277) 的 `points` 列出参与交叉的 `CP`，`mode: full` 要求列全组合。以冲突档为例，`combinations` 按 `points` 的顺序引用两个普通分档：
 
 ```yaml
 crosses:
@@ -332,13 +335,13 @@ CP-SEQUENCE
 
 `SCN-PAIR` 的命令依次为 `10 → 01 → 01`。第 2 拍能命中 `TP-RESET` 要求的 `CP-SEQUENCE.first`；第 3 拍若写入不同数据，还能命中 `TP-UPDATE` 要求的 `CP-SEQUENCE.pair`。两个目标共用一个覆盖点，关注不同分档。
 
-见 [CP-SEQUENCE 的 YAML 定义](../Model/example/GenericBlock_model.yaml#L220-L247)。`steps` 匹配同一场景内的连续样本，`guard` 在末步判断两次写入的数据是否不同。
+见 [CP-SEQUENCE 的 YAML 定义](../Model/example/GenericBlock_model.yaml#L223-L250)。`steps` 匹配同一场景内的连续样本，`guard` 在末步判断两次写入的数据是否不同。
 
 ### 步骤四：按分档统计达标情况
 
 每次采样先判断命中哪些分档，再把各档的累计命中次数与各自的 `at_least` 比较。一档多命中几次，不能弥补另一档的漏测。
 
-以 [CROSS-CMD](../Model/example/GenericBlock_model.yaml#L249-L274) 为例，假设四档的命中次数如下。这是计算示例，不是仿真结果。
+以 [CROSS-CMD](../Model/example/GenericBlock_model.yaml#L252-L277) 为例，假设四档的命中次数如下。这是计算示例，不是仿真结果。
 
 | 交叉分档 | 要求次数 | 假设命中次数 | 结果 |
 |---|---|---|---|
@@ -375,6 +378,7 @@ testpoints:
     goal: 复位压过写入，解除后第一拍即可写入
     priority: P0
     method: simulation
+    prerequisites: {scope: module, observation: ports}
     bindings:
       - scenario: SCN-RESET
         check: BEH-CLEAR.zero
@@ -443,6 +447,12 @@ flowchart TB
 
 ### 评审验证计划
 
+从设计接口反查计划，而非只看已建的目标。若三路查询只比较了第一路，即使索引值分档都命中，另外两路接反仍可能漏检。逐组确认每个通道的选择、边界、并发与取消；无法确定的单独列为 `OPEN`。端口有判据也不能证明所有位、所有模式均已安排。
+
+再按[验证关联](../Model/README.md#yaml-binding)逐项核对比较对象和实施前提。默认取 CHK 的 `checked_ports` 和 TP 的 `prerequisites`。例如一个 PC 读检查适用于十路输出，`SCN-PC-LANES` 检查全部十路，可直接继承；`SCN-PC-WRAP` 只比较普通口 1 和目标口 0，应在该关联列出这两个实际端口。如果只有回绕场景需要看到内部指针，就只给它填写完整的内部观测前提。不能因为另一个场景比较过十路，就把十路都计入本次安排。
+
+核对每条[候选引用](../Model/README.md#yaml-plan-link)究竟直接检查哪个字段，哪些只作条件。若以 ROB 内部冲刷为起点验证重定向，列出内部触发事件、接收端和 CSR 响应约束。没有观察到触发，不能算作通过；没有规定等待上限，不能将测试环境超时当成设计违例。
+
 沿功能树逐级核对每条行为，再检查计划能否暴露预想的错误。第一种遗漏可以通过[模型校验](../Model/README.md#validation)发现，后两种还要核对场景、采样和判据的实际含义：
 
 | 计划中的问题 | 怎么发现 |
@@ -461,7 +471,7 @@ flowchart TB
 
 ### 复位与写入冲突
 
-取[第二项关联](../Model/example/GenericBlock_model.yaml#L295-L297)，按 `SCN-BOTH` 先在非复位状态写入 A（`0x12345678`），确认已写入。下一上升沿前设 `reset=1`、`enable=1`，送入 B（`0xA5A5A5A5`）。
+取[第二项关联](../Model/example/GenericBlock_model.yaml#L300-L302)，按 `SCN-BOTH` 先在非复位状态写入 A（`0x12345678`），确认已写入。下一上升沿前设 `reset=1`、`enable=1`，送入 B（`0xA5A5A5A5`）。
 
 ```text
 操作前状态        冲突沿输入                         冲突沿更新后期望

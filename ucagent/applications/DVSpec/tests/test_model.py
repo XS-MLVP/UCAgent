@@ -8,8 +8,9 @@ from pathlib import Path
 import pytest
 import yaml
 from dvspec import SPEC
-from dvspec.model_views import design_scaffold, render_views
+from dvspec.model_views import design_scaffold, is_generated, render_views
 from dvspec.model_yaml import dump_model, load_yaml_record
+from dvspec.planning import plan_audit
 from dvspec.verification_model import Bin, VerificationModel, draft_model, parse_model
 
 from ucagent.util.markdown import markdown_heading_spacing_errors
@@ -17,6 +18,122 @@ from ucagent.util.markdown import markdown_heading_spacing_errors
 MODEL = SPEC / "Model/example/GenericBlock_model.yaml"
 VERIFICATION = SPEC / "Verification/README.md"
 EXAMPLE = MODEL.parent / "inputs/GenericBlock"
+
+
+def test_plan_audit_counts_distinct_outputs_and_separates_observation_from_scope():
+    data = load_yaml_record(MODEL.read_text())
+    complete = plan_audit(parse_model(dump_model(data)))
+    assert complete['status'] == 'accounted'
+    assert complete['in_scope_outputs'] == complete['checked_outputs'] == 1
+    assert complete['implementation_only']['count'] == 3
+    data['ports']['debug'] = dict(data['ports']['data_out'])
+    data['behaviors']['BEH-CLEAR']['ports'].append('debug')
+    del data['testpoints']['TP-UPDATE']['prerequisites']
+    data['testpoints']['TP-RESET']['prerequisites'] = dict(
+        scope='integration', observation='internal', internal_signals=['内部复位事件'],
+        environment=['上游产生同步复位'], assumptions=['输入稳定'])
+    model = parse_model(dump_model(data))
+    report = plan_audit(model, limit=1)
+    assert report['status'] == 'partial' and report['unchecked_outputs'] == 1
+    assert report['unchecked_by_group']['数据通路']['examples'] == ['debug']
+    assert report['unspecified_prerequisites']['examples'] == ['TP-UPDATE']
+    assert report['internal_observation']['examples'] == report['integration']['examples'] == ['TP-RESET']
+    assert report['implementation_only']['count'] == 3 and len(report['implementation_only']['examples']) == 1
+    plan = render_views(model, dump_model(data))['GenericBlock_verification_plan_zh.md']
+    assert '实施前提待确认' in plan and '系统联调，内部观测' in plan and '上游产生同步复位' in plan
+
+
+def test_plan_audit_does_not_transfer_a_comparison_between_behaviors():
+    data = load_yaml_record(MODEL.read_text())
+    del data['behaviors']['BEH-CLEAR']['checks']['zero']['checked_ports']
+    data['reviews'] = []
+    report = plan_audit(parse_model(dump_model(data)))
+    assert report['checked_outputs'] == 1 and report['unchecked_outputs'] == 0
+    assert report['status'] == 'partial'
+    assert report['unchecked_by_behavior']['examples'] == [dict(behavior='BEH-CLEAR', count=1, examples=['data_out'])]
+
+
+def test_binding_subsets_and_complete_prerequisite_override():
+    data = load_yaml_record(MODEL.read_text())
+    data['ports']['debug'] = dict(data['ports']['data_out'])
+    behavior = data['behaviors']['BEH-CLEAR']
+    behavior['ports'].append('debug')
+    behavior['checks']['zero']['checked_ports'].append('debug')
+    target = data['testpoints']['TP-RESET']
+    target['prerequisites']['assumptions'] = ['默认外部条件']
+    target['bindings'][0].update(checked_ports=['data_out'], prerequisites={
+        'scope': 'integration', 'observation': 'internal', 'internal_signals': ['内部清零脉冲'], 'environment': ['复位控制器']})
+    model = parse_model(dump_model(data))
+    first, second, _ = model.testpoints['TP-RESET'].bindings
+    assert model.effective_checked_ports(first) == ['data_out']
+    assert model.effective_checked_ports(second) == ['data_out', 'debug']
+    assert model.effective_prerequisites('TP-RESET', first).assumptions == []
+    assert model.effective_prerequisites('TP-RESET', second).assumptions == ['默认外部条件']
+    assert plan_audit(model)['internal_observation']['examples'] == ['TP-RESET']
+    target['bindings'][1]['checked_ports'] = ['data_out']
+    raw = dump_model(data)
+    model = parse_model(raw)
+    assert plan_audit(model)['unchecked_outputs'] == 1
+    plan = render_views(model, raw)['GenericBlock_verification_plan_zh.md']
+    assert '本项比较 1 个端口' in plan and '本项：系统联调，内部观测' in plan
+    target['bindings'][1]['checked_ports'] = ['debug']
+    with pytest.raises(ValueError, match='direct.*checked_ports'):
+        parse_model(dump_model(data))
+
+
+@pytest.mark.parametrize('ports', [[], ['data_out', 'data_out'], ['reset']])
+def test_binding_cannot_expand_or_erase_comparisons(ports):
+    data = load_yaml_record(MODEL.read_text())
+    data['testpoints']['TP-RESET']['bindings'][0]['checked_ports'] = ports
+    with pytest.raises(ValueError, match='checked_ports'):
+        parse_model(dump_model(data))
+
+
+def test_multiple_candidate_links_and_indirect_observation():
+    data = load_yaml_record(MODEL.read_text())
+    review = data['reviews'][2]
+    review['plans'].append(dict(role='direct', target='TP-RESET', **data['testpoints']['TP-RESET']['bindings'][0]))
+    assert len(parse_model(dump_model(data)).reviews[2].plans) == 2
+    with pytest.raises(ValueError, match='重复引用'):
+        review['plans'].append(deepcopy(review['plans'][0]))
+        parse_model(dump_model(data))
+    review['plans'].pop()
+    for link in review['plans']:
+        link.update(role='indirect', via='在沿后读取寄存器副本并核对清零')
+    with pytest.raises(ValueError, match='标注 direct'):
+        parse_model(dump_model(data))
+    del data['behaviors']['BEH-CLEAR']['checks']['zero']['checked_ports']
+    with pytest.raises(ValueError, match='内部观测'):
+        parse_model(dump_model(data))
+    data['testpoints']['TP-RESET']['prerequisites'].update(observation='internal', internal_signals=['q'])
+    assert parse_model(dump_model(data)).reviews[2].plans[1].role == 'indirect'
+    review['plans'][0].update(role='condition', via='仅用来判断输出是否有效')
+    raw = dump_model(data)
+    plan = render_views(parse_model(raw), raw)['GenericBlock_verification_plan_zh.md']
+    assert '仅作条件' in plan and '间接检查' in plan
+    del review['plans'][0]['via']
+    with pytest.raises(ValueError, match='via'):
+        parse_model(dump_model(data))
+
+
+@pytest.mark.parametrize('ports', [['reset'], ['missing'], ['data_out', 'data_out']])
+def test_checked_outputs_must_be_distinct_and_belong_to_the_behavior(ports):
+    data = load_yaml_record(MODEL.read_text())
+    data['behaviors']['BEH-CLEAR']['checks']['zero']['checked_ports'] = ports
+    with pytest.raises(ValueError, match='checked_ports'):
+        parse_model(dump_model(data))
+
+
+@pytest.mark.parametrize('requirements', [
+    dict(scope='integration', observation='ports'), dict(scope='module', observation='internal'),
+    dict(scope='module', observation='ports', internal_signals=['state']),
+    dict(scope='module', observation='ports', assumptions=['stable', 'stable']),
+])
+def test_prerequisites_reject_incomplete_or_contradictory_declarations(requirements):
+    data = load_yaml_record(MODEL.read_text())
+    data['testpoints']['TP-RESET']['prerequisites'] = requirements
+    with pytest.raises(ValueError, match='prerequisites'):
+        parse_model(dump_model(data))
 
 
 def test_standard_projects_the_published_example_without_producer_markers():
@@ -27,7 +144,7 @@ def test_standard_projects_the_published_example_without_producer_markers():
     assert set(views) == {path.name for path in MODEL.parent.glob('*.md')}
     for name, content in views.items():
         assert content == (MODEL.parent / name).read_text()
-        assert 'rtl2spec-view:' not in content
+        assert is_generated(content) and 'rtl2spec' not in content.lower()
     refs = model.targets_by_ref()
     assert refs['BEH-CLEAR.zero'] == ('TP-RESET',)
     assert refs['CP-ENABLE.enabled'] == ('TP-UPDATE', 'TP-RESET')
@@ -75,12 +192,13 @@ def test_plan_example_matches_the_published_model():
 
 
 @pytest.mark.parametrize("raw", [
-    "", "[]", "version: [", "version: 9\n---\nversion: 9",
-    "version: 9\nfeatures: {name: first, name: second}",
-    "version: 9\nfeatures: &shared {}\nsources: *shared",
-    "version: 9\nfeatures: {<<: {}}", "version: 9\nfeatures: !!python/object:dict {}",
-    "version: 9\n1: value", "version: 9\nconfig: on", "version: 9\nconfig: 2026-01-01",
-    "version: 9\nvalue: 01", "version: 9\nvalue: 0x10",
+    "", "[]", "version: [", "version: 10\n---\nversion: 10",
+    "version: 10\nfeatures: {name: first, name: second}",
+    "version: 10\nfeatures: &shared {}\nsources: *shared",
+    "version: 10\nfeatures: {<<: {}}", "version: 10\nfeatures: !!python/object:dict {}",
+    "version: 10\n1: value", "version: 10\nconfig: on", "version: 10\nconfig: 2026-01-01",
+    "version: 10\nvalue: 01", "version: 10\nvalue: 0x10",
+    'name: "\\uFFFD"', 'name\ufffd: broken',
 ])
 def test_invalid_yaml_records_are_rejected(raw):
     with pytest.raises(ValueError, match="YAML"):
@@ -405,7 +523,7 @@ def reply_model(reply_requirements):
             "description": port,
         }
     return {
-        "version": 9,
+        "version": 10,
         "module": "Reply",
         "config": "Example",
         "parameters": {},
@@ -766,7 +884,7 @@ def test_grouped_bins_keep_independent_plan_references():
     assert "(#CP-SEQUENCE.pair)" in review and "(#CP-DATA.low)" not in review
     data = load_yaml_record(raw)
     data["testpoints"]["TP-UPDATE"]["bindings"][0]["bins"].reverse()
-    data["reviews"][0]["plan"]["bins"] = ["CP-DATA.low", "CP-SEQUENCE.pair"]
+    data["reviews"][0]["plans"][0]["bins"] = ["CP-DATA.low", "CP-SEQUENCE.pair"]
     assert parse_model(dump_model(data)).plan_index() == index
 
 
@@ -790,7 +908,7 @@ def test_grouped_bins_reject_inconsistent_coverage(change, diagnostic):
     bindings = data["testpoints"]["TP-UPDATE"]["bindings"]
     binding = bindings[0]
     bins = binding["bins"]
-    review = data["reviews"][0]["plan"]
+    review = data["reviews"][0]["plans"][0]
     if change == "duplicate":
         bins.append(bins[0])
     elif change == "split":
@@ -893,7 +1011,7 @@ def test_plan_links_select_only_requirements_of_one_binding():
         rows = data["testpoints"][target]["bindings"]
         binding = next(row for row in rows if row["scenario"] == "SCN-PAIR")
         binding["coverage_issues"] = [key]
-    review = data["reviews"][0]["plan"]
+    review = data["reviews"][0]["plans"][0]
     index = parse_model(dump_model(data)).plan_index()
     review["coverage_issues"] = ["OPEN-DATA"]
     assert parse_model(dump_model(data)).plan_index() == index
@@ -944,7 +1062,7 @@ def test_check_methods_are_local_and_traceable():
         method_start = raw.index("property:", raw.index(f"{behavior}:"))
         assert number == raw.count("\n", 0, method_start) + 1
         assert f"zh.md#{behavior})" in entry and f"zh.md#{ref})" in entry
-    data["reviews"][0]["plan"]["check"] = "BEH-LOAD.property"
+    data["reviews"][0]["plans"][0]["check"] = "BEH-LOAD.property"
     with pytest.raises(ValueError, match="同一目标"):
         parse_model(dump_model(data))
 
@@ -1246,7 +1364,7 @@ def test_full_cross_accounts_for_grouped_exclusions_without_counting_them():
     del rows[1]["bins"]
     for review in data["reviews"]:
         if review["pair"] == "reset_value.simultaneous":
-            del review["plan"]["bins"]
+            del review["plans"][0]["bins"]
     raw = dump_model(data)
     plan = render_views(parse_model(raw), raw)["GenericBlock_verification_plan_zh.md"]
     cross = plan.split("## 交叉覆盖")[1]
@@ -1339,7 +1457,7 @@ def test_cross_structure_and_completeness(change, diagnostic):
         del row["bins"]
         for review in data["reviews"]:
             if review["pair"] == "reset_value.simultaneous":
-                del review["plan"]["bins"]
+                del review["plans"][0]["bins"]
     with pytest.raises(ValueError, match=diagnostic):
         parse_model(dump_model(data))
 

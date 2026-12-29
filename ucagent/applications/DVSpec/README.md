@@ -3,7 +3,9 @@
 
 **DVSpec（Design and Verification Specification）** 是一套面向芯片模块的设计描述与验证计划规范。它让设计人员、验证人员和工具共用同一套设计规则，并能从一条规则找到验证安排，从一项检查查回设计依据。
 
-[总体介绍](#overview) · [五个分册](#architecture) · [标签与术语](#glossary) · [为什么区分 FEAT 和 TP](#feat-tp) · [工具接入与 API](docs/integration.md)
+[总体介绍](#overview) · [五个分册](#architecture) · [标签与术语](#glossary) · [为什么区分 FEAT 和 TP](#feat-tp)
+
+**开发者入口**：[接入指南](docs/integration.md) · [接口总览](docs/api.md) · [用 `load_package()` 读 DUT 文档](docs/api.md#package) · [用 `ReadDVSpec` 查规范](docs/api.md#reader) · [配置阶段 Checker](docs/api.md#checkers)
 
 <a id="overview"></a>
 
@@ -23,6 +25,8 @@ DVSpec 把设计规则和验证安排分开记录，再用标识把它们连起�
 | [双向索引](src/dvspec/spec/Model/example/GenericBlock_trace.md) | 评审者从文档跳到模型和原始依据，也能从一处改动反查受影响的目标。 |
 
 两份文档中的共同事实以模型为准。模型与原始依据不符时，先核对原文，修订模型或登记未决问题，再同步文档和索引。**计划写明要验证什么，不表示测试已经执行。** DVSpec 不限定编写工具、编程语言或验证框架。
+
+查交付物时，YAML 字段看 [Model 字段表](src/dvspec/spec/Model/README.md)；设计附录的 `E-*`、`FIG-*`、`STATE-*`、证据清单和验收统计看[交付字段速查](src/dvspec/spec/Extensions/delivery.md)。
 
 <a id="architecture"></a>
 
@@ -49,6 +53,10 @@ Extensions     知识库评审、项目附表等 ──按需引用──▶ 模
 
 **引用有效，不等于依据正确。** 模型校验能确认计划引用的行为确实存在。要判断这条行为是否符合本次使用的规格或源码，还要沿追溯关系核对原文。
 
+阅读或验证时发现文档有误，保留原版和依据，按[修订规则](src/dvspec/spec/Traceability/README.md#revision)提出改动。新版须同步设计、计划、模型和索引，并列出受影响的目标。
+
+开发者可以从[读取示例并反查验证目标](docs/integration.md#read-package)开始，再按需[预演修订](docs/integration.md#propose)、[检查交付物](docs/integration.md#checks)或[在任务中查阅规范](docs/integration.md#reader)。
+
 ### 同一条复位规则，五个分册各管哪一部分
 
 以 32 位寄存器 `GenericBlock` 为例。它的[实现代码](src/dvspec/spec/Model/example/inputs/GenericBlock/GenericBlock.sv#L11-L16)先判断复位，再判断写使能。下表中的预期由这段代码推导，尚未得到独立规格确认。
@@ -57,9 +65,9 @@ Extensions     知识库评审、项目附表等 ──按需引用──▶ 模
 | --- | --- |
 | Design | [设计文档](src/dvspec/spec/Model/example/GenericBlock_design_document_zh.md#BEH-CLEAR)说明：上升沿采到复位有效，寄存器就清零，即使同拍也请求写入。这条行为叫 `BEH-CLEAR`。 |
 | Verification | [验证计划](src/dvspec/spec/Model/example/GenericBlock_verification_plan_zh.md#TP-RESET)安排一次冲突：先存入非零值，再同时请求复位和写入。沿上记录冲突是否出现，更新后检查输出是否全零。 |
-| Model | [YAML 中的行为](src/dvspec/spec/Model/example/GenericBlock_model.yaml#L107-L119)把清零检查命名为 `zero`。[验证目标中的关联](src/dvspec/spec/Model/example/GenericBlock_model.yaml#L295-L297)用 `check: BEH-CLEAR.zero` 引用它，不再抄写判据。 |
+| Model | [YAML 中的行为](src/dvspec/spec/Model/example/GenericBlock_model.yaml#L109-L122)把清零检查命名为 `zero`。[验证目标中的关联](src/dvspec/spec/Model/example/GenericBlock_model.yaml#L300-L302)用 `check: BEH-CLEAR.zero` 引用它，不再抄写判据。 |
 | Traceability | 从[双向索引中的 `BEH-CLEAR`](src/dvspec/spec/Model/example/GenericBlock_trace.md#BEH-CLEAR)能找到设计段落、来源 `SRC-RESET` 和目标 `TP-RESET`。修改复位优先级时，可据此找出要复核的内容。 |
-| Extensions | 知识库提醒验证人员考虑“同时请求”。[候选评审](src/dvspec/spec/Model/example/GenericBlock_model.yaml#L323-L332)说明为什么适用，并指向已有的冲突检查。即使不用知识库，复位优先级仍然需要验证。 |
+| Extensions | 知识库提醒验证人员考虑“同时请求”。[候选评审](src/dvspec/spec/Model/example/GenericBlock_model.yaml#L328-L337)说明为什么适用，并指向已有的冲突检查。即使不用知识库，复位优先级仍然需要验证。 |
 
 <a id="glossary"></a>
 
@@ -100,7 +108,7 @@ Extensions     知识库评审、项目附表等 ──按需引用──▶ 模
 | [交叉覆盖（Cross）](src/dvspec/spec/Verification/README.md#cross-sampling) | 需要在同一次采样中组合哪些覆盖点？ | `CROSS-*` | [`crosses`](src/dvspec/spec/Model/README.md#yaml-cross) |
 | [交叉分档（Cross Bin）](src/dvspec/spec/Verification/README.md#cross-sampling) | 各点同次命中哪些档才算命中该组合？ | `CROSS.BIN`，如 `CROSS-CMD.both` | [`bins` / `combinations`](src/dvspec/spec/Model/README.md#yaml-bin) |
 | 未决问题（Open issue） | 哪项结论还不确定，影响什么，怎样解决？ | `OPEN-*` | [`issues`](src/dvspec/spec/Model/README.md#yaml-issue) |
-| [知识库候选评审](src/dvspec/spec/Extensions/README.md#catalog) | 通用建议是否适用，采纳后如何追溯？ | `(subject, pair)` | [`reviews`](src/dvspec/spec/Model/README.md#yaml-candidate-review) / [`plan`](src/dvspec/spec/Model/README.md#yaml-plan-link) |
+| [知识库候选评审](src/dvspec/spec/Extensions/README.md#catalog) | 通用建议是否适用，采纳后如何追溯？ | `(subject, pair)` | [`reviews`](src/dvspec/spec/Model/README.md#yaml-candidate-review) / [`plans`](src/dvspec/spec/Model/README.md#yaml-plan-link) |
 | 测试用例（Test case） | 如何把验证计划落实为可执行测试？ | 执行时引用关联 | [不写入模型](src/dvspec/spec/Verification/README.md#execution) |
 
 在复位例子中，即使输出错误地变成了写入值，两个请求也确实同拍出现了。因此可以同时得到“冲突分档命中”和“清零检查失败”。[正确性检查](src/dvspec/spec/Verification/README.md#behavior-checks)回答“做得对吗”，[功能覆盖](src/dvspec/spec/Verification/README.md#coverage)回答“这种情况出现过吗”。

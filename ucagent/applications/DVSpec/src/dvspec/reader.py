@@ -15,6 +15,7 @@ DOCUMENTS = {
     "Model": SPEC / "Model/README.md",
     "Traceability": SPEC / "Traceability/README.md",
     "Extensions": SPEC / "Extensions/README.md",
+    "delivery": SPEC / "Extensions/delivery.md",
     "schema": SPEC / "Model/schema.yaml",
     "design_template": DESIGN_TEMPLATE,
     "plan_template": PLAN_TEMPLATE,

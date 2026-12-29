@@ -25,6 +25,8 @@ def load_yaml_record(raw: str, *, key_lines: dict[tuple, int] | None = None) -> 
                 if key.tag != 'tag:yaml.org,2002:str':
                     raise ValueError(f"YAML 第 {line} 行：键必须是字符串，请加引号；不支持合并键")
                 name = key.value
+                if '\ufffd' in name:
+                    raise ValueError(f'YAML 第 {line} 行：键含 Unicode 替换字符 U+FFFD，请从原文恢复')
                 if name in result:
                     raise ValueError(f"重复的 YAML 键：{name}（第 {line} 行）")
                 location = (*path, name)
@@ -34,6 +36,9 @@ def load_yaml_record(raw: str, *, key_lines: dict[tuple, int] | None = None) -> 
             return result
         if isinstance(node, yaml.SequenceNode):
             return [read(item, (*path, index)) for index, item in enumerate(node.value)]
+        if '\ufffd' in node.value:
+            field = '.'.join(map(str, path))
+            raise ValueError(f'YAML 第 {node.start_mark.line + 1} 行 {field}：文本含 Unicode 替换字符 U+FFFD，请从原文恢复')
         if node.tag == 'tag:yaml.org,2002:int' and re.fullmatch(r'-?(0|[1-9][0-9]*)', node.value):
             return int(node.value)
         if node.tag not in {'tag:yaml.org,2002:str', 'tag:yaml.org,2002:null'}:

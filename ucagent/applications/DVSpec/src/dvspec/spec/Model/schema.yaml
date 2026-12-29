@@ -131,7 +131,6 @@ $defs:
     type: object
   Binding:
     additionalProperties: false
-    description: Pair a scenario and check with the target's known and pending coverage.
     properties:
       scenario:
         anyOf:
@@ -160,6 +159,21 @@ $defs:
           type: string
         title: Coverage Issues
         type: array
+      checked_ports:
+        anyOf:
+        - items:
+            minLength: 1
+            type: string
+          minItems: 1
+          type: array
+        - type: 'null'
+        default: null
+        title: Checked Ports
+      prerequisites:
+        anyOf:
+        - $ref: '#/$defs/Prerequisites'
+        - type: 'null'
+        default: null
     required:
     - check
     title: Binding
@@ -210,11 +224,11 @@ $defs:
         - unknown
         title: Decision
         type: string
-      plan:
-        anyOf:
-        - $ref: '#/$defs/PlanLink'
-        - type: 'null'
-        default: null
+      plans:
+        items:
+          $ref: '#/$defs/PlanLink'
+        title: Plans
+        type: array
       issue:
         anyOf:
         - minLength: 1
@@ -246,6 +260,12 @@ $defs:
         minLength: 1
         title: Compare
         type: string
+      checked_ports:
+        items:
+          minLength: 1
+          type: string
+        title: Checked Ports
+        type: array
       implementation_hint:
         anyOf:
         - minLength: 1
@@ -618,9 +638,24 @@ $defs:
         pattern: ^TP-[A-Z0-9]+(-[A-Z0-9]+)*$
         title: Target
         type: string
+      role:
+        enum:
+        - direct
+        - indirect
+        - condition
+        title: Role
+        type: string
+      via:
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        title: Via
     required:
     - check
     - target
+    - role
     title: PlanLink
     type: object
   Port:
@@ -648,6 +683,44 @@ $defs:
     - domain
     - description
     title: Port
+    type: object
+  Prerequisites:
+    additionalProperties: false
+    properties:
+      scope:
+        enum:
+        - module
+        - integration
+        title: Scope
+        type: string
+      observation:
+        enum:
+        - ports
+        - internal
+        title: Observation
+        type: string
+      internal_signals:
+        items:
+          minLength: 1
+          type: string
+        title: Internal Signals
+        type: array
+      environment:
+        items:
+          minLength: 1
+          type: string
+        title: Environment
+        type: array
+      assumptions:
+        items:
+          minLength: 1
+          type: string
+        title: Assumptions
+        type: array
+    required:
+    - scope
+    - observation
+    title: Prerequisites
     type: object
   Scenario:
     additionalProperties: false
@@ -809,6 +882,11 @@ $defs:
         - review
         title: Method
         type: string
+      prerequisites:
+        anyOf:
+        - $ref: '#/$defs/Prerequisites'
+        - type: 'null'
+        default: null
       bindings:
         items:
           $ref: '#/$defs/Binding'
@@ -993,7 +1071,7 @@ $defs:
 additionalProperties: false
 properties:
   version:
-    const: 9
+    const: 10
     title: Version
     type: integer
   module:

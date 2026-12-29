@@ -294,7 +294,7 @@ def test_unusable_plan_is_not_reported_as_a_successful_review(example_plan, caps
     """Reject duplicates, dangling references and incomplete inputs."""
     plan = load_yaml_record(example_plan.read_text())
     del plan["behaviors"]["BEH-CLEAR"]["checks"]["zero"]
-    for content in (dump_model(plan), "version: 9\nversion: 9", "[", "[]"):
+    for content in (dump_model(plan), "version: 10\nversion: 10", "[", "[]"):
         example_plan.write_text(content)
         with pytest.raises(SystemExit) as error:
             main(["--review", str(EXAMPLE), "--plan", str(example_plan), "--json"])

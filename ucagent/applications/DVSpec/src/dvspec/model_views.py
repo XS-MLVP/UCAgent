@@ -63,6 +63,10 @@ def text(value: str) -> str:
     return re.sub(r"([\\`*_\[\]~|#])", r"\\\1", escape(value, quote=False))
 
 
+def sentence(value: str) -> str:
+    return text(value) + ("" if value.endswith(("。", "？", "！", "?", "!")) else "。")
+
+
 def marker(key):
     return f'<a id="{key}"></a>'
 
@@ -402,6 +406,21 @@ def coverage_view(name, item, points, slots, trace, targets):
     return rows
 
 
+def seal_document(body: str, module: str, raw: str, *, generated: bool = False) -> str:
+    """Bind exact Markdown and model bytes, distinguishing editable prose from projections."""
+    source = model_files(module)[0]
+    identity = f"<!-- {source} sha256:{hashlib.sha256(raw.encode()).hexdigest()} -->"
+    content = f"{body}\n\n{identity}"
+    kind = 'generated' if generated else 'authored'
+    return f"{content}\n<!-- dvspec-{kind}:{hashlib.sha256(content.encode()).hexdigest()} -->\n"
+
+
+def is_generated(text: str) -> bool:
+    """Allow replacement only of an intact generated projection, never authored prose."""
+    content, separator, checksum = text.rpartition('\n<!-- dvspec-generated:')
+    return bool(separator) and checksum == f'{hashlib.sha256(content.encode()).hexdigest()} -->\n'
+
+
 def render_views(model: VerificationModel, raw: str, *, preview: bool = True) -> dict[str, str]:
     """Project one validated YAML snapshot into a plan, reverse index and optional design preview."""
     module = model.module
@@ -529,11 +548,15 @@ def render_views(model: VerificationModel, raw: str, *, preview: bool = True) ->
             investigations[issue.scenario].append(key)
         for source_id in issue.sources:
             source_refs[source_id].append(link(key, plan))
+    source_reviews = defaultdict(list)
     for review in model.reviews:
         for source_id in review.sources:
-            source_refs[source_id].append(
-                link(review_anchor(review), plan, review.pair)
-            )
+            source_reviews[source_id].append(review)
+    for source_id, reviews in source_reviews.items():
+        if len(reviews) > 5:
+            source_refs[source_id].append(link(f"reviews-{source_id}", plan, f"{len(reviews)} 项候选评审"))
+        else:
+            source_refs[source_id].extend(link(review_anchor(item), plan, item.pair) for item in reviews)
 
     def coverage_links(row):
         bins = "、".join(link(ref, label=bin_labels[ref]) for ref in row.bins)
@@ -627,6 +650,23 @@ def render_views(model: VerificationModel, raw: str, *, preview: bool = True) ->
             "",
             f"{link(name, trace)} · {target.priority} · {methods[target.method]}",
             "",
+        ]
+        requirements = target.prerequisites
+        if requirements is None and all(row.prerequisites for row in target.bindings):
+            test += ["实施前提按各场景分别列出。", ""]
+        elif requirements is None:
+            test += ["实施前提待确认，不能假定只需顶层接口。", ""]
+        else:
+            scope = "单模块" if requirements.scope == "module" else "系统联调"
+            observation = "内部观测" if requirements.internal_signals else "仅顶层接口"
+            test += [f"{record('实施前提', 'testpoints', name, 'prerequisites')}：{scope}，{observation}。", ""]
+            for label, values in (("内部信号", requirements.internal_signals), ("环境", requirements.environment),
+                                  ("假设", requirements.assumptions)):
+                if values:
+                    test += [f"- {label}：" + "；".join(map(text, values))]
+            if test[-1]:
+                test.append("")
+        test += [
             "| 功能 | 场景 | 预期行为 | 正确性检查 | 覆盖分档（命中条件） | 关联 |",
             "| --- | --- | --- | --- | --- | --- |",
         ]
@@ -637,12 +677,19 @@ def render_views(model: VerificationModel, raw: str, *, preview: bool = True) ->
             behaviors[behavior] = None
             scenario = scenario_link(row.scenario) if row.scenario else "—"
             coverage = coverage_links(row) or "—"
-            line = lines["testpoints", name, "bindings", position, "check"]
+            path = ("testpoints", name, "bindings", position)
+            details = [record("原文", *path, "check")]
+            if row.checked_ports is not None:
+                details.append(record(f"本项比较 {len(row.checked_ports)} 个端口", *path, "checked_ports"))
+            if row.prerequisites:
+                scope = "单模块" if row.prerequisites.scope == "module" else "系统联调"
+                observation = "内部观测" if row.prerequisites.internal_signals else "仅顶层接口"
+                details.append(record(f"本项：{scope}，{observation}", *path, "prerequisites"))
             issues = "".join(
                 " · " + link(issue) for issue in model.behaviors[behavior].issues
             )
             test.append(
-                f"| {link(feature, label=feature_labels[feature])} | {scenario} | {behavior_link(behavior, model.behaviors[behavior].expect)}{issues} | {link(row.check)} | {coverage} | [原文]({source}#L{line}) |"
+                f"| {link(feature, label=feature_labels[feature])} | {scenario} | {behavior_link(behavior, model.behaviors[behavior].expect)}{issues} | {link(row.check)} | {coverage} | {' · '.join(details)} |"
             )
         test.append("")
         entry(
@@ -717,12 +764,15 @@ def render_views(model: VerificationModel, raw: str, *, preview: bool = True) ->
                     test += [
                         f"{marker(key)}{link(key, trace)} · {targets(key)}",
                         "",
-                        f"{text(check.sample)}，观察 {text(check.observe)}。{text(check.compare)}。",
+                        f"采样：{sentence(check.sample)}观察：{sentence(check.observe)}判据：{sentence(check.compare)}",
                         "",
                     ]
+                    if check.checked_ports:
+                        label = f"默认比较的顶层端口（{len(check.checked_ports)}）"
+                        test += [record(label, section, name, "checks", method, "checked_ports"), ""]
                     if check.implementation_hint:
                         test += [
-                            f"实现建议（未执行）：{text(check.implementation_hint)}。",
+                            f"实现建议（未执行）：{sentence(check.implementation_hint)}",
                             "",
                         ]
                     entry(
@@ -784,11 +834,13 @@ def render_views(model: VerificationModel, raw: str, *, preview: bool = True) ->
                     "question": "待确认",
                 }[item.kind]
                 test += [
-                    f"**{kind}**：{text(item.question)} 影响：{text(item.impact)}。关闭条件：{text(item.resolve)}。"
+                    f"**{kind}**：{text(item.question)} 影响：{sentence(item.impact)}关闭条件：{sentence(item.resolve)}"
                 ]
                 if related != "—":
                     test += ["", f"涉及行为：{related}。"]
-                if item.ports:
+                if len(item.ports) > 8:
+                    test += ["", record(f"涉及 {len(item.ports)} 个端口，查看完整清单", section, name, "ports")]
+                elif item.ports:
                     test += [
                         "",
                         "涉及端口："
@@ -836,13 +888,20 @@ def render_views(model: VerificationModel, raw: str, *, preview: bool = True) ->
         for position, review in enumerate(model.reviews):
             subject = record(review.subject, "reviews", position, "subject")
             evidence = "、".join(link(key, trace) for key in review.sources)
-            if review.plan:
-                disposition = "适用：" + link(review.plan.target)
-                if review.plan.scenario:
-                    disposition += " · " + scenario_link(review.plan.scenario)
-                disposition += " · " + link(review.plan.check)
-                if coverage := coverage_links(review.plan):
-                    disposition += " · " + coverage
+            if review.plans:
+                roles = {"direct": "直接比较", "indirect": "间接检查", "condition": "仅作条件"}
+                entries = []
+                for ref in review.plans:
+                    parts = [roles[ref.role], link(ref.target)]
+                    if ref.scenario:
+                        parts.append(scenario_link(ref.scenario))
+                    parts.append(link(ref.check))
+                    if coverage := coverage_links(ref):
+                        parts.append(coverage)
+                    if ref.via:
+                        parts.append(text(ref.via))
+                    entries.append(" · ".join(parts))
+                disposition = "适用：" + "；".join(entries)
             elif review.issue:
                 disposition = "待确认：" + link(review.issue)
             else:
@@ -851,6 +910,11 @@ def render_views(model: VerificationModel, raw: str, *, preview: bool = True) ->
                 f"| {marker(review_anchor(review))}{subject} | {text(review.basis)}（{evidence}） | {disposition} |"
             )
         test.append("")
+        for source_id, reviews in source_reviews.items():
+            if len(reviews) > 5:
+                test += [marker(f"reviews-{source_id}") + f"{link(source_id, trace)} 的候选：", ""]
+                test += ["- " + link(review_anchor(item), label=f"{item.subject} · {item.pair}") for item in reviews]
+                test.append("")
     index += [
         "",
         marker("sources"),
@@ -878,8 +942,7 @@ def render_views(model: VerificationModel, raw: str, *, preview: bool = True) ->
         header="\n".join(header("验证计划")).rstrip(), features=feature_table,
         targets=target_tables, details="\n".join(test).rstrip(),
     )
-    identity = f"<!-- {source} sha256:{hashlib.sha256(raw.encode()).hexdigest()} -->"
     return {
-        filename: "\n".join([*parts, "", identity, ""])
+        filename: seal_document("\n".join(parts), module, raw, generated=True)
         for filename, parts in ((design, doc), (plan, [plan_text]), (trace, index)) if parts is not None
     }

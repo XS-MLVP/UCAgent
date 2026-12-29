@@ -29,8 +29,8 @@ L1 表示顶层功能，L2 表示下一级，依次类推。只列已评审的�
 
 | 预期行为 | 场景 | 适用性与理由 | 目标与检查 |
 | --- | --- | --- | --- |
-| [输出清零，忽略写入](GenericBlock_trace.md#BEH-CLEAR) | [单独复位](#SCN-RESET) | 必查，已规划：[先验证单独复位能清掉非零旧值。](GenericBlock_model.yaml#L144) | [TP-RESET](#TP-RESET)（仿真）· [BEH-CLEAR.zero](#BEH-CLEAR.zero) |
-| [输出清零，忽略写入](GenericBlock_trace.md#BEH-CLEAR) | [同时请求复位和写入](#SCN-BOTH) | 必查，已规划：[只测单独复位不能证明复位优先于写入。](GenericBlock_model.yaml#L148) | [TP-RESET](#TP-RESET)（仿真）· [BEH-CLEAR.zero](#BEH-CLEAR.zero) |
+| [输出清零，忽略写入](GenericBlock_trace.md#BEH-CLEAR) | [单独复位](#SCN-RESET) | 必查，已规划：[先验证单独复位能清掉非零旧值。](GenericBlock_model.yaml#L147) | [TP-RESET](#TP-RESET)（仿真）· [BEH-CLEAR.zero](#BEH-CLEAR.zero) |
+| [输出清零，忽略写入](GenericBlock_trace.md#BEH-CLEAR) | [同时请求复位和写入](#SCN-BOTH) | 必查，已规划：[只测单独复位不能证明复位优先于写入。](GenericBlock_model.yaml#L151) | [TP-RESET](#TP-RESET)（仿真）· [BEH-CLEAR.zero](#BEH-CLEAR.zero) |
 
 <a id="FEAT-UPDATE"></a>
 
@@ -40,9 +40,9 @@ L1 表示顶层功能，L2 表示下一级，依次类推。只列已评审的�
 
 | 预期行为 | 场景 | 适用性与理由 | 目标与检查 |
 | --- | --- | --- | --- |
-| [保存本拍输入的新值](GenericBlock_trace.md#BEH-LOAD) | [复位后连续写入两次](#SCN-PAIR) | 必查，已规划：[既要看解除复位的第一拍，也要看紧接着的第二拍。](GenericBlock_model.yaml#L152) | [TP-UPDATE](#TP-UPDATE)（仿真）· [BEH-LOAD.input](#BEH-LOAD.input)；[TP-RESET](#TP-RESET)（仿真）· [BEH-LOAD.input](#BEH-LOAD.input) |
-| [保存本拍输入的新值](GenericBlock_trace.md#BEH-LOAD) | [同时请求复位和写入](#SCN-BOTH) | 不适用：[冲突沿由复位接管，应检查清零，不能要求装入新值。](GenericBlock_model.yaml#L160) | — |
-| [保持原值](GenericBlock_trace.md#BEH-HOLD) | [禁止写入时改变输入](#SCN-HOLD) | 必查，已规划：[禁止写入时故意改变输入，才能发现误写。](GenericBlock_model.yaml#L156) | [TP-UPDATE](#TP-UPDATE)（仿真）· [BEH-HOLD.previous](#BEH-HOLD.previous) |
+| [保存本拍输入的新值](GenericBlock_trace.md#BEH-LOAD) | [复位后连续写入两次](#SCN-PAIR) | 必查，已规划：[既要看解除复位的第一拍，也要看紧接着的第二拍。](GenericBlock_model.yaml#L155) | [TP-UPDATE](#TP-UPDATE)（仿真）· [BEH-LOAD.input](#BEH-LOAD.input)；[TP-RESET](#TP-RESET)（仿真）· [BEH-LOAD.input](#BEH-LOAD.input) |
+| [保存本拍输入的新值](GenericBlock_trace.md#BEH-LOAD) | [同时请求复位和写入](#SCN-BOTH) | 不适用：[冲突沿由复位接管，应检查清零，不能要求装入新值。](GenericBlock_model.yaml#L163) | — |
+| [保持原值](GenericBlock_trace.md#BEH-HOLD) | [禁止写入时改变输入](#SCN-HOLD) | 必查，已规划：[禁止写入时故意改变输入，才能发现误写。](GenericBlock_model.yaml#L159) | [TP-UPDATE](#TP-UPDATE)（仿真）· [BEH-HOLD.previous](#BEH-HOLD.previous) |
 
 <a id="targets"></a>
 
@@ -54,10 +54,12 @@ L1 表示顶层功能，L2 表示下一级，依次类推。只列已评审的�
 
 [TP-UPDATE](GenericBlock_trace.md#TP-UPDATE) · P1 · 仿真
 
+[实施前提](GenericBlock_model.yaml#L283)：单模块，仅顶层接口。
+
 | 功能 | 场景 | 预期行为 | 正确性检查 | 覆盖分档（命中条件） | 关联 |
 | --- | --- | --- | --- | --- | --- |
-| [数据寄存器 / 写入与保持](#FEAT-UPDATE) | [复位后连续写入两次](#SCN-PAIR) | [保存本拍输入的新值](GenericBlock_design_document_zh.md#BEH-LOAD) | [BEH-LOAD.input](#BEH-LOAD.input) | [正常写入](#CROSS-CMD.write)、[写入低半区数据](#CP-DATA.low)、[写入高半区数据](#CP-DATA.high)、[连续两拍写入不同数据](#CP-SEQUENCE.pair) | [原文](GenericBlock_model.yaml#L282) |
-| [数据寄存器 / 写入与保持](#FEAT-UPDATE) | [禁止写入时改变输入](#SCN-HOLD) | [保持原值](GenericBlock_design_document_zh.md#BEH-HOLD) | [BEH-HOLD.previous](#BEH-HOLD.previous) | [保持](#CROSS-CMD.idle) | [原文](GenericBlock_model.yaml#L285) |
+| [数据寄存器 / 写入与保持](#FEAT-UPDATE) | [复位后连续写入两次](#SCN-PAIR) | [保存本拍输入的新值](GenericBlock_design_document_zh.md#BEH-LOAD) | [BEH-LOAD.input](#BEH-LOAD.input) | [正常写入](#CROSS-CMD.write)、[写入低半区数据](#CP-DATA.low)、[写入高半区数据](#CP-DATA.high)、[连续两拍写入不同数据](#CP-SEQUENCE.pair) | [原文](GenericBlock_model.yaml#L286) |
+| [数据寄存器 / 写入与保持](#FEAT-UPDATE) | [禁止写入时改变输入](#SCN-HOLD) | [保持原值](GenericBlock_design_document_zh.md#BEH-HOLD) | [BEH-HOLD.previous](#BEH-HOLD.previous) | [保持](#CROSS-CMD.idle) | [原文](GenericBlock_model.yaml#L289) |
 
 <a id="TP-RESET"></a>
 
@@ -65,11 +67,13 @@ L1 表示顶层功能，L2 表示下一级，依次类推。只列已评审的�
 
 [TP-RESET](GenericBlock_trace.md#TP-RESET) · P0 · 仿真
 
+[实施前提](GenericBlock_model.yaml#L295)：单模块，仅顶层接口。
+
 | 功能 | 场景 | 预期行为 | 正确性检查 | 覆盖分档（命中条件） | 关联 |
 | --- | --- | --- | --- | --- | --- |
-| [数据寄存器 / 同步复位](#FEAT-RESET) | [单独复位](#SCN-RESET) | [输出清零，忽略写入](GenericBlock_design_document_zh.md#BEH-CLEAR) | [BEH-CLEAR.zero](#BEH-CLEAR.zero) | [单独复位](#CROSS-CMD.reset) | [原文](GenericBlock_model.yaml#L293) |
-| [数据寄存器 / 同步复位](#FEAT-RESET) | [同时请求复位和写入](#SCN-BOTH) | [输出清零，忽略写入](GenericBlock_design_document_zh.md#BEH-CLEAR) | [BEH-CLEAR.zero](#BEH-CLEAR.zero) | [复位与写入同时请求](#CROSS-CMD.both) | [原文](GenericBlock_model.yaml#L296) |
-| [数据寄存器 / 写入与保持](#FEAT-UPDATE) | [复位后连续写入两次](#SCN-PAIR) | [保存本拍输入的新值](GenericBlock_design_document_zh.md#BEH-LOAD) | [BEH-LOAD.input](#BEH-LOAD.input) | [解除复位后立即写入](#CP-SEQUENCE.first) | [原文](GenericBlock_model.yaml#L299) |
+| [数据寄存器 / 同步复位](#FEAT-RESET) | [单独复位](#SCN-RESET) | [输出清零，忽略写入](GenericBlock_design_document_zh.md#BEH-CLEAR) | [BEH-CLEAR.zero](#BEH-CLEAR.zero) | [单独复位](#CROSS-CMD.reset) | [原文](GenericBlock_model.yaml#L298) |
+| [数据寄存器 / 同步复位](#FEAT-RESET) | [同时请求复位和写入](#SCN-BOTH) | [输出清零，忽略写入](GenericBlock_design_document_zh.md#BEH-CLEAR) | [BEH-CLEAR.zero](#BEH-CLEAR.zero) | [复位与写入同时请求](#CROSS-CMD.both) | [原文](GenericBlock_model.yaml#L301) |
+| [数据寄存器 / 写入与保持](#FEAT-UPDATE) | [复位后连续写入两次](#SCN-PAIR) | [保存本拍输入的新值](GenericBlock_design_document_zh.md#BEH-LOAD) | [BEH-LOAD.input](#BEH-LOAD.input) | [解除复位后立即写入](#CP-SEQUENCE.first) | [原文](GenericBlock_model.yaml#L304) |
 
 ## 场景与步骤
 
@@ -132,7 +136,9 @@ L1 表示顶层功能，L2 表示下一级，依次类推。只列已评审的�
 
 <a id="BEH-LOAD.input"></a>[BEH-LOAD.input](GenericBlock_trace.md#BEH-LOAD.input) · [TP-UPDATE](GenericBlock_verification_plan_zh.md#TP-UPDATE)、[TP-RESET](GenericBlock_verification_plan_zh.md#TP-RESET)
 
-每个 reset=0 且 enable=1 的上升沿完成寄存器更新后，观察 data\_out。逐位比较本沿采到的 data\_in；连续写入必须逐拍检查，遇未知位也报错。
+采样：每个 reset=0 且 enable=1 的上升沿完成寄存器更新后。观察：data\_out。判据：逐位比较本沿采到的 data\_in；连续写入必须逐拍检查，遇未知位也报错。
+
+[默认比较的顶层端口（1）](GenericBlock_model.yaml#L92)
 
 实现建议（未执行）：在沿前保存期望字，沿后等寄存器更新稳定再比较。
 
@@ -142,7 +148,9 @@ L1 表示顶层功能，L2 表示下一级，依次类推。只列已评审的�
 
 <a id="BEH-HOLD.previous"></a>[BEH-HOLD.previous](GenericBlock_trace.md#BEH-HOLD.previous) · [TP-UPDATE](GenericBlock_verification_plan_zh.md#TP-UPDATE)
 
-reset=0 且 enable=0 的上升沿更新后，观察 data\_out。与已知的沿前保存值逐位比较，不与当前输入比较。
+采样：reset=0 且 enable=0 的上升沿更新后。观察：data\_out。判据：与已知的沿前保存值逐位比较，不与当前输入比较。
+
+[默认比较的顶层端口（1）](GenericBlock_model.yaml#L107)
 
 ### 输出清零，忽略写入
 
@@ -150,7 +158,9 @@ reset=0 且 enable=0 的上升沿更新后，观察 data\_out。与已知的沿�
 
 <a id="BEH-CLEAR.zero"></a>[BEH-CLEAR.zero](GenericBlock_trace.md#BEH-CLEAR.zero) · [TP-RESET](GenericBlock_verification_plan_zh.md#TP-RESET)
 
-每个 reset=1 的上升沿完成寄存器更新后，观察 data\_out。32 位必须全部为已知零，不因 enable 为高而跳过。
+采样：每个 reset=1 的上升沿完成寄存器更新后。观察：data\_out。判据：32 位必须全部为已知零，不因 enable 为高而跳过。
+
+[默认比较的顶层端口（1）](GenericBlock_model.yaml#L121)
 
 ## 功能覆盖点与分档
 
@@ -247,10 +257,11 @@ reset=0 且 enable=0 的上升沿更新后，观察 data\_out。与已知的沿�
 
 | 对象 | 评审依据 | 处理方式 |
 | --- | --- | --- |
-| <a id="review-646174615f6f7574-register_load.back_to_back"></a>[data\_out](GenericBlock_model.yaml#L303) | 写入条件不依赖上一拍，需检查相邻两拍是否都更新。（[SRC-WRITE](GenericBlock_trace.md#SRC-WRITE)） | 适用：[TP-UPDATE](#TP-UPDATE) · [复位后连续写入两次](#SCN-PAIR) · [BEH-LOAD.input](#BEH-LOAD.input) · [连续两拍写入不同数据](#CP-SEQUENCE.pair) |
-| <a id="review-646174615f6f7574-register_hold.unselected_change"></a>[data\_out](GenericBlock_model.yaml#L313) | 不复位且禁止写入时没有其他赋值，改变输入可以检验保持。（[SRC-WRITE](GenericBlock_trace.md#SRC-WRITE)） | 适用：[TP-UPDATE](#TP-UPDATE) · [禁止写入时改变输入](#SCN-HOLD) · [BEH-HOLD.previous](#BEH-HOLD.previous) · [保持](#CROSS-CMD.idle) |
-| <a id="review-646174615f6f7574-reset_value.simultaneous"></a>[data\_out](GenericBlock_model.yaml#L323) | 实现先判断 reset。两个请求同拍时，应区分清零、保持和误写。（[SRC-RESET](GenericBlock_trace.md#SRC-RESET)） | 适用：[TP-RESET](#TP-RESET) · [同时请求复位和写入](#SCN-BOTH) · [BEH-CLEAR.zero](#BEH-CLEAR.zero) · [复位与写入同时请求](#CROSS-CMD.both) |
-| <a id="review-646174615f6f7574-register_load.after_reset"></a>[data\_out](GenericBlock_model.yaml#L333) | 实现没有额外等待条件，解除复位后的首个上升沿就能写入。（[SRC-RESET](GenericBlock_trace.md#SRC-RESET)、[SRC-WRITE](GenericBlock_trace.md#SRC-WRITE)） | 适用：[TP-RESET](#TP-RESET) · [复位后连续写入两次](#SCN-PAIR) · [BEH-LOAD.input](#BEH-LOAD.input) · [解除复位后立即写入](#CP-SEQUENCE.first) |
+| <a id="review-646174615f6f7574-register_load.back_to_back"></a>[data\_out](GenericBlock_model.yaml#L308) | 写入条件不依赖上一拍，需检查相邻两拍是否都更新。（[SRC-WRITE](GenericBlock_trace.md#SRC-WRITE)） | 适用：直接比较 · [TP-UPDATE](#TP-UPDATE) · [复位后连续写入两次](#SCN-PAIR) · [BEH-LOAD.input](#BEH-LOAD.input) · [连续两拍写入不同数据](#CP-SEQUENCE.pair) |
+| <a id="review-646174615f6f7574-register_hold.unselected_change"></a>[data\_out](GenericBlock_model.yaml#L319) | 不复位且禁止写入时没有其他赋值，改变输入可以检验保持。（[SRC-WRITE](GenericBlock_trace.md#SRC-WRITE)） | 适用：直接比较 · [TP-UPDATE](#TP-UPDATE) · [禁止写入时改变输入](#SCN-HOLD) · [BEH-HOLD.previous](#BEH-HOLD.previous) · [保持](#CROSS-CMD.idle) |
+| <a id="review-646174615f6f7574-reset_value.simultaneous"></a>[data\_out](GenericBlock_model.yaml#L330) | 实现先判断 reset。两个请求同拍时，应区分清零、保持和误写。（[SRC-RESET](GenericBlock_trace.md#SRC-RESET)） | 适用：直接比较 · [TP-RESET](#TP-RESET) · [同时请求复位和写入](#SCN-BOTH) · [BEH-CLEAR.zero](#BEH-CLEAR.zero) · [复位与写入同时请求](#CROSS-CMD.both) |
+| <a id="review-646174615f6f7574-register_load.after_reset"></a>[data\_out](GenericBlock_model.yaml#L341) | 实现没有额外等待条件，解除复位后的首个上升沿就能写入。（[SRC-RESET](GenericBlock_trace.md#SRC-RESET)、[SRC-WRITE](GenericBlock_trace.md#SRC-WRITE)） | 适用：直接比较 · [TP-RESET](#TP-RESET) · [复位后连续写入两次](#SCN-PAIR) · [BEH-LOAD.input](#BEH-LOAD.input) · [解除复位后立即写入](#CP-SEQUENCE.first) |
 
 
-<!-- GenericBlock_model.yaml sha256:cdc262d8cdb238760e04700daf4455e49a36398099cb4069387ac96dfef39893 -->
+<!-- GenericBlock_model.yaml sha256:e06b28f1ef692f6170e301c14edfabef817a47ad8e2289ce07a8428d2046178a -->
+<!-- dvspec-generated:ebee253ec159bf4b4a813d93c61e54f110eb7b06853e154c7f0aa1ba455e6097 -->
