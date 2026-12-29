@@ -38,12 +38,11 @@ class SignalPredicate(BaseModel):
         return bits == other if self.op in ('equals', 'signal_eq') else bits != other
 
 
-class CompoundCondition(BaseModel):
-    """Combine up to 16 predicates across at most four levels of groups."""
+class _ConditionGroup(BaseModel):
+    """Combine predicates and nested groups at one sampling instant."""
 
     model_config = ConfigDict(extra='forbid')
     logic: Literal['all', 'any'] = Field(default='all', description='Require all clauses or at least one.')
-    clauses: list[SignalPredicate | CompoundCondition] = Field(min_length=1, description='Signal predicates or nested groups.')
 
     def predicates(self, depth=1):
         """Visit every leaf, including branches that might short-circuit during sampling."""
@@ -66,6 +65,51 @@ class CompoundCondition(BaseModel):
         """Evaluate a group at one common sampling instant."""
         combine = all if self.logic == 'all' else any
         return combine(clause.matches(values) for clause in self.clauses)
+
+
+class LeafConditionGroup(_ConditionGroup):
+    """Combine signal predicates at the deepest allowed level."""
+
+    clauses: list[SignalPredicate] = Field(min_length=1, max_length=16, description='Signal predicates.')
+
+
+class Level3Condition(_ConditionGroup):
+    """Combine predicates with up to one more level of groups."""
+
+    clauses: list[SignalPredicate | LeafConditionGroup] = Field(
+        min_length=1, max_length=16, description='Signal predicates or nested groups.')
+
+
+class Level2Condition(_ConditionGroup):
+    """Combine predicates with up to two more levels of groups."""
+
+    clauses: list[SignalPredicate | Level3Condition] = Field(
+        min_length=1, max_length=16, description='Signal predicates or nested groups.')
+
+
+class CompoundCondition(_ConditionGroup):
+    """Combine up to 16 predicates across at most four levels of groups."""
+
+    clauses: list[SignalPredicate | Level2Condition] = Field(
+        min_length=1, max_length=16, description='Signal predicates or nested groups.')
+
+    @model_validator(mode='before')
+    @classmethod
+    def validate_limits(cls, data):
+        """Report group limits before individual clause types are validated."""
+        def check_group(group, depth):
+            """Check raw groups and leave malformed clauses to field validation."""
+            if not isinstance(group, dict) or not isinstance(group.get('clauses'), (list, tuple)):
+                return
+            if depth > 4:
+                raise ValueError('where 最多嵌套 4 层条件组。')
+            if len(group['clauses']) > 16:
+                raise ValueError('where 最多包含 16 个原子条件。')
+            for clause in group['clauses']:
+                check_group(clause, depth + 1)
+
+        check_group(data, 1)
+        return data
 
 
 class CycleSearchQuery(BaseModel):
@@ -121,10 +165,12 @@ def search_cycles(traces, query, *, first=None, last=None):
     clock = query.model_dump(include={'clock_signal', 'clock_edge', 'sample_phase', 'cycle_origin'})
     sampler = CycleSampler(traces, **clock, first=first, last=last)
     previous = False
-    # Seed the window from the preceding edge so pagination preserves transitions.
+    # Context signals only need values inside the requested window.
     if query.match_mode != 'each_sample' and query.start_cycle is not None and query.start_cycle + query.cycle_origin > 0:
+        predicate_traces = {name: traces[name] for name in dict.fromkeys(query.signal_names())}
+        priming_sampler = CycleSampler(predicate_traces, **clock, first=first, last=last)
         try:
-            prev_row = next(sampler.samples(query.start_cycle - 1, query.start_cycle), None)
+            prev_row = next(priming_sampler.samples(query.start_cycle - 1, query.start_cycle), None)
         except ValueError:
             prev_row = None  # The preceding edge may lack an initial value.
         if prev_row is not None:

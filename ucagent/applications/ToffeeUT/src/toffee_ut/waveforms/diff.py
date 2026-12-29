@@ -86,9 +86,7 @@ def diff_waveforms(baseline, target, query, *, baseline_revision=None, target_re
                 raise ValueError(f'baseline {key} 与 target {name} 位宽不同，请选择等宽信号。')
 
         # An explicit end limits the equality claim. An open end checks both tails.
-        left_start = max(0, -left.origin)
-        right_start = max(0, -right.origin)
-        start = query.start_cycle if query.start_cycle is not None else min(left_start, right_start)
+        start = 0 if query.start_cycle is None else query.start_cycle
         left_end = len(left.edges) - left.origin
         right_end = len(right.edges) - right.origin
         end = query.end_cycle if query.end_cycle is not None else max(left_end, right_end)
@@ -128,8 +126,9 @@ def diff_waveforms(baseline, target, query, *, baseline_revision=None, target_re
                 context.append(row)
 
     return {'status': 'diverged' if total else 'identical' if complete else 'length_mismatch',
-            'baseline_cycles': max(0, left_end - left_start),
-            'target_cycles': max(0, right_end - right_start), 'compared_cycles': count,
+            'baseline_cycles': max(0, min(end, left_end) - max(start, -left.origin)),
+            'target_cycles': max(0, min(end, right_end) - max(start, -right.origin)),
+            'compared_cycles': count,
             'first_divergence': divergences[0] if divergences else None, 'divergences': divergences,
             'total_diverging_cycles': total, 'context_window': context, 'next_start_cycle': next_start,
             'confirmed': False, 'note': 'Check cycle origins and transaction identity. Verify candidate differences in WaveInfo windows.'}

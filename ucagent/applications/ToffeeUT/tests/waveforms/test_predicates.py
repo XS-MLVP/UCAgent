@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from langchain_core.utils.function_calling import convert_to_openai_tool
 
 from ucagent import Config, to_mcp_tool
 from toffee_ut.tools.wave_info import WaveInfo
@@ -47,6 +48,56 @@ def test_enter_held_request(traces):
     assert set(result['matches'][0]) == {'cycle', 'time', 'values'}
     window = search_cycles(traces, query.model_copy(update={'start_cycle': 0, 'cycle_origin': 1}))
     assert window['matches'] == [] and window['scanned_cycles'] == 4
+
+
+def test_enter_with_late_context(traces):
+    """A missing context value at the preceding edge cannot create a new entry."""
+    traces = {'clk': Trace(traces['clk'].signal, [(i * 5, i % 2) for i in range(6)]), 'req': traces['req']}
+    where = {'clauses': [{'signal': 'req', 'op': 'equals', 'value': '1'}]}
+    query = CycleSearchQuery(clock_signal='clk', where=where, match_mode='enter', start_cycle=1, sample_phase='pre_edge')
+    assert search_cycles(traces, query)['matches'] == []
+    traces['data'] = Trace(Signal('data', 1, object()), [(6, 1)])
+    result = search_cycles(traces, query)
+    assert result['matches'] == [] and result['scanned_cycles'] == 2
+
+
+def test_waveinfo_enter_with_late_context(project, checked_evidence, attach_wave, monkeypatch):
+    """WaveInfo primes a held request independently of the requested signal groups."""
+    node = next(iter(checked_evidence['cases']['cases']))
+    attach_wave(node, trace='''$timescale 1ns $end
+$scope module TOP $end
+$var wire 1 ! clk $end
+$var wire 1 " req $end
+$var wire 1 # data $end
+$upscope $end
+$enddefinitions $end
+#0
+0!
+1"
+#5
+1!
+#6
+1#
+#10
+0!
+#15
+1!
+#20
+0!
+#25
+1!
+''')
+    monkeypatch.setattr('toffee_ut.simulation.waveform.current_run', lambda *args, **kwargs: checked_evidence)
+    tool = WaveInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
+    search = {'clock_signal': 'TOP.clk', 'match_mode': 'enter', 'start_cycle': 1, 'sample_phase': 'pre_edge',
+              'where': {'clauses': [{'signal': 'TOP.req', 'op': 'equals', 'value': '1'}]}}
+    groups = {'inputs': ['TOP.req'], 'outputs': ['TOP.data']}
+    args = {'test_case_name': node, 'cycle_search': search, 'signal_groups': groups}
+    result = tool.invoke(args)
+    assert result['ok'] and result['matches'] == [] and result['scanned_cycles'] == 2
+    search['where'] = {'clauses': [{'signal': 'TOP.data', 'op': 'equals', 'value': '1'}]}
+    assert tool.invoke(args)['matches'] == [{'cycle': 1, 'time': 15, 'values': {
+        'TOP.clk': '0', 'TOP.req': '1', 'TOP.data': '1'}}]
 
 
 @pytest.mark.parametrize('mode', ['enter', 'change'])
@@ -127,6 +178,10 @@ def test_compound_limits():
         CompoundCondition(clauses=[group])
     with pytest.raises(ValueError, match='16 个'):
         CompoundCondition(clauses=[{'clauses': [leaf] * 16}, leaf])
+    with pytest.raises(ValueError, match='16 个'):
+        CompoundCondition(clauses=[leaf] * 17)
+    with pytest.raises(ValueError):
+        CompoundCondition(clauses=[3])
 
 
 @pytest.mark.parametrize('bad', [
@@ -138,6 +193,28 @@ def test_reject_invalid_short_circuited_operand(traces, bad):
     where = {'logic': 'any', 'clauses': [{'signal': 'req', 'op': 'known'}, {'signal': 'a', **bad}]}
     with pytest.raises(ValueError, match='位|missing'):
         search_cycles(traces, CycleSearchQuery(clock_signal='clk', where=where))
+
+
+def test_waveinfo_condition_schemas(project):
+    """Both tool schemas describe every nested clause down to the fourth group."""
+    def assert_populated(node):
+        """Reject empty schemas at any depth, including alternatives and list items."""
+        if isinstance(node, dict):
+            assert node
+            for value in node.values():
+                assert_populated(value)
+        elif isinstance(node, list):
+            for value in node:
+                assert_populated(value)
+
+    tool = WaveInfo(workspace=str(project), project='ut_project', dut='Block', cfg=Config({}))
+    schema = to_mcp_tool(tool).parameters
+    assert_populated(schema['properties']['cycle_search'])
+    for name in ('CycleSearchQuery', 'CompoundCondition', 'Level2Condition', 'Level3Condition',
+                 'LeafConditionGroup', 'SignalPredicate'):
+        assert_populated(schema['$defs'][name])
+    parameters = convert_to_openai_tool(tool)['function']['parameters']
+    assert_populated(parameters['properties']['cycle_search'])
 
 
 def test_waveinfo_joint_search(project, waveform_input):

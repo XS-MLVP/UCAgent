@@ -74,6 +74,30 @@ def test_length_and_origins(tmp_path):
     assert diff_waveforms(base, delayed, query)['status'] == 'diverged'
 
 
+def test_default_start_with_negative_origins(tmp_path):
+    """Omitting the start still requests cycle zero when both recordings begin at cycle two."""
+    base = capture(tmp_path / 'a.vcd', ['00', '01', '10'])
+    target = capture(tmp_path / 'b.vcd', ['00', '01', '10'])
+    query = WaveDiffQuery(clock_signal='A.clk', signals=['A.data'], cycle_origin_baseline=-2,
+                          cycle_origin_target=-2, end_cycle=4)
+    result = diff_waveforms(base, target, query)
+    assert result == diff_waveforms(base, target, query.model_copy(update={'start_cycle': 0}))
+    assert result['status'] == 'length_mismatch'
+    assert (result['baseline_cycles'], result['target_cycles'], result['compared_cycles']) == (2, 2, 2)
+    assert diff_waveforms(base, target, query.model_copy(update={'start_cycle': 2}))['status'] == 'identical'
+
+
+def test_negative_cycles_in_comparison_range(tmp_path):
+    """Count the requested edges before cycle zero on both sides."""
+    base = capture(tmp_path / 'a.vcd', ['00', '01', '10'])
+    target = capture(tmp_path / 'b.vcd', ['00', '01', '10'])
+    query = WaveDiffQuery(clock_signal='A.clk', signals=['A.data'], cycle_origin_baseline=2,
+                          cycle_origin_target=2, start_cycle=-2, end_cycle=1)
+    result = diff_waveforms(base, target, query)
+    assert result['status'] == 'identical'
+    assert (result['baseline_cycles'], result['target_cycles'], result['compared_cycles']) == (3, 3, 3)
+
+
 def test_same_tick_diff_and_ignored_context(tmp_path):
     """The last edge write is observable only after the edge."""
     base = capture(tmp_path / 'a.vcd', ['00', '00'])
