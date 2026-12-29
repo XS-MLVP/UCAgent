@@ -1628,7 +1628,7 @@ class RoutesMixin:
                             raw = text.encode("utf-8")
                         response_headers = {}
                         for key, value in resp.headers.items():
-                            if key.lower() in {"content-length", "transfer-encoding", "content-encoding", "connection"}:
+                            if key.lower() in {"content-length", "transfer-encoding", "content-encoding", "connection", "www-authenticate"}:
                                 continue
                             response_headers[key] = value
                         return Response(content=raw, status_code=resp.status, headers=response_headers, media_type=None)

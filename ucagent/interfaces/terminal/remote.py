@@ -347,22 +347,31 @@ class GlobalConnection(TerminalState):
 
     def complete(self, line, session):
         """Offer only commands supported on this connection."""
-        return [cmd for cmd in ("q", "tui", "/agents", "/pause", "/stop", "/continue", "/help") if cmd.startswith(line)]
+        return [cmd for cmd in ("q", "tui", "/agents", "/pause", "/stop", "/continue", "/resume", "/help") if cmd.startswith(line)]
 
     def execute_line(self, line, *, confirmed=False):
         """Never expose the controller's local command registry through attachment."""
+        import shlex
         from ucagent.core.orchestration.display import session_summary
+        from ucagent.interfaces.cli.resume import resume_arguments
 
         self.record_cmd_history(line)
-        verb, _, task_id = line.partition(" ")
+        parts = line.split(maxsplit=1)
+        verb = parts[0] if parts else ""
+        tail = parts[1].strip() if len(parts) > 1 else ""
         try:
             if line in {"/help", "help"}:
-                return CommandResult("navigation", "tui · q · /agents · /pause TASK · /stop TASK · /continue TASK")
+                return CommandResult("navigation", "tui · q · /agents · /pause TASK · /stop TASK · /continue TASK · /resume TASK [options]")
             if line == "/agents":
                 return CommandResult("agents", session_summary(self.client.views.tasks()))
-            if verb in {"/pause", "/stop", "/continue"} and task_id:
+            if verb == "/resume" and tail:
+                options = resume_arguments(shlex.split(tail), global_session=True)
+                task_id = options.pop("task")
                 row = self.client.initial_snapshot(task_id)
-                return CommandResult("control", self.client.control(verb[1:], task_id, row["client_id"]))
+                return CommandResult("control", self.client.control("resume", task_id, row["client_id"], options=options))
+            if verb in {"/pause", "/stop", "/continue"} and tail and len(tail.split()) == 1:
+                row = self.client.initial_snapshot(tail)
+                return CommandResult("control", self.client.control(verb[1:], tail, row["client_id"]))
             if line.startswith("/") or verb in {"stop", "loop"}:
                 raise ValueError("Use /help for available Global commands.")
             return CommandResult("message", self.client.submit_input(line))

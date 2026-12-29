@@ -1463,10 +1463,13 @@ def collect_plugin_resources(
             for ep in metadata.entry_points(group=group):
                 provider = ep.load()
                 raw_dir = provider() if callable(provider) else provider
-                directory = Path(raw_dir).resolve()
+                raw_path = Path(raw_dir)
+                if raw_path.is_symlink():
+                    raise PluginError(f"Unexpected symlink in entry-point Skill collection: {raw_path}")
+                directory = raw_path.resolve()
                 if not directory.is_dir():
                     continue
-                if directory.is_symlink() or any(p.is_symlink() for p in directory.rglob('*')):
+                if any(p.is_symlink() for p in directory.rglob('*')):
                     raise PluginError(f"Unexpected symlink in entry-point Skill collection: {directory}")
                 if not any(child.is_dir() and (child / 'SKILL.md').is_file() for child in directory.iterdir()):
                     continue

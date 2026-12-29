@@ -30,6 +30,8 @@ def _collect_mcp_tools(agent: Any, no_file_ops: bool) -> List[Any]:
         + agent.tool_list_task
         + agent.tool_list_ext
         + getattr(agent, "tool_list_plugin", [])
+        + list(getattr(agent, "planning_tools", []))
+        + list(getattr(agent, "context_tools", []))
     )
     if not no_file_ops:
         tools += agent.tool_list_file

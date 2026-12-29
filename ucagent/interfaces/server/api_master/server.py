@@ -905,8 +905,6 @@ class MasterApiServer(
         req = dict(req)
         normalize_log_arguments(req)
         default_args = web_options(self.cfg)
-        if hasattr(default_args, "as_dict"):
-            default_args = default_args.as_dict()
         workspace = self._workspaces.get(req.get("workspace_id"), {})
         if req.get("source_config") and workspace.get("workflow_preparation", {}).get("status") == "ready":
             staged = pathlib.Path(req.get("config") or "")
@@ -929,9 +927,6 @@ class MasterApiServer(
                     "stream_output", "human", "tui", "workspace_base", "force_stage_index"}}
                 if self.local_host and default_args.get("web_console"):
                     default_args["web_console"] = "127.0.0.1:0"
-            if req.get("agent_role") == "single" or workspace.get("agent_role") == "single":
-                # The form resolves explicit Skill choices before admission. Never override a workflow here.
-                default_args.pop("use_skill", None)
             default_args.pop("launch_mode", None)
             req = _merge_launch_default_args(req, default_args)
         validate_launch_fields(req, internal=True)
@@ -948,7 +943,8 @@ class MasterApiServer(
                     req["config"] = str(pathlib.Path(config_path).resolve())
                 elif req.get("config"):
                     raise ValueError("Configuration file not found. Select an existing task or operator configuration.")
-                application_cfg = get_config(req.get("config"), req.get("override"), str(root), discovery=True, config_cwd=root, auto_config=False)
+                from ucagent.util.config import discovery_overrides
+                application_cfg = get_config(req.get("config"), discovery_overrides(req.get("override")), str(root), discovery=True, config_cwd=root, auto_config=False)
                 application_cfg.update_template({"WORKSPACE": str(root), "DUT": req.get("dut_name") or "",
                                                  "OUT": req.get("output") or ""})
                 # The child resolves relative plugin roots from its workspace.

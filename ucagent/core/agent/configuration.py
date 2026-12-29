@@ -269,6 +269,13 @@ def resolve_task_configuration(workspace, dut_name, output=None, config_file=Non
                      *(global_catalog.plugins.values() if global_catalog is not None else ())]
                      for name in item.plugin.config_sections)
     object.__setattr__(cfg, "_plugin_config_sections", sections)
+    plugin_runtime_options = {
+        key.split(".", 1)[1] for key in keys
+        if isinstance(key, str) and key.startswith("runtime_options.") and "." not in key.split(".", 1)[1]
+    }
+    if plugin_runtime_options:
+        declared = set(cfg.__dict__.get("_runtime_option_names", {"agent_mode", "agent_model_enabled", "required_mcp_tools"}))
+        object.__setattr__(cfg, "_runtime_option_names", declared | plugin_runtime_options)
     validate_scopes(cfg, config_sections=sections)
     cfg = resolve_agent_config(cfg)
     from ucagent.core.configuration.resolver import validate_skill_request

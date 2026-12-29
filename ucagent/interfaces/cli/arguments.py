@@ -561,7 +561,7 @@ def get_args(argv=None):
         if not (test or global_session or a.source or path):
             p.error("SOURCE is required")
         if global_session and not a.source and any(x is not None for x in (
-                a.agent_mode, a.dut, a.applications, a.task_name, a.prepare_options, a.max_parallel_subs,
+                a.agent_mode, a.dut, a.applications, a.plugin, a.task_name, a.prepare_options, a.max_parallel_subs,
                 a.output, a.use_skill, a.extra_skill_path)):
             p.error("initial task options require --start SOURCE")
         if a.once and not (a.source or a.loop_msg):

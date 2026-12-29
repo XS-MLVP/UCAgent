@@ -515,8 +515,11 @@ def discover_package_skills() -> dict[str, dict]:
     for ep in metadata.entry_points(group=SKILL_ENTRY_POINT_GROUP):
         provider = ep.load()
         raw_root = provider() if callable(provider) else provider
-        root = Path(raw_root).resolve()
-        if not root.is_dir() or root.is_symlink():
+        raw_path = Path(raw_root)
+        if raw_path.is_symlink():
+            continue
+        root = raw_path.resolve()
+        if not root.is_dir():
             continue
         for child in sorted(root.iterdir()):
             skill_md = child / "SKILL.md"

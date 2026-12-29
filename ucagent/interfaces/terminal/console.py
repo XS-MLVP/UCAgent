@@ -45,22 +45,44 @@ class Console:
         if sessions is not None:
             if not line:
                 return None
+            if line in {"/help", "help"}:
+                return CommandResult("navigation", "tui · q · /agents · /pause TASK · /stop TASK · /continue TASK · /resume TASK [options]")
             if line == "/agents":
                 from ucagent.core.orchestration.display import session_summary
                 try:
                     return CommandResult("agents", session_summary(sessions.views.tasks()))
                 except (TaskUnavailable, ValueError) as error:
                     raise ControlError("global", str(error)) from error
-            if line.removeprefix("/").partition(" ")[0] == "loop":
+            head = line.removeprefix("/").split(maxsplit=1)[0]
+            if head == "loop" or (not line.startswith("/") and head in {"continue", "c", "cont"}):
                 raise ControlError("unsupported_mode", "Open a Single or Super task to run loop. Enter a message for Global.")
-            if line.removeprefix("/").partition(" ")[0] == "stop":
+            if line.startswith("/resume"):
+                import shlex
+                from ucagent.interfaces.cli.resume import resume_arguments
+                words = shlex.split(line)
+                if len(words) < 2:
+                    raise ControlError("invalid_argument", "Use /resume TASK_ID [options] to resume a stopped task.")
+                try:
+                    options = resume_arguments(words[1:], global_session=True)
+                    task_id = options.pop("task")
+                    task = sessions.agent_status(task_id, live=False)
+                    return CommandResult("resume_workflow", sessions.resume_workflow(
+                        task_id, expected_client_id=task["client_id"], options=options))
+                except (TaskUnavailable, ValueError) as error:
+                    raise ControlError("invalid_target", str(error)) from error
+            if head in {"stop", "pause", "continue"} and (line.startswith("/") or head == "stop"):
                 words = line.split()
                 if len(words) != 2 or not line.startswith("/"):
-                    raise ControlError("invalid_argument", "Use /stop TASK_ID to stop one task.")
+                    raise ControlError("invalid_argument", f"Use /{head} TASK_ID to {head} one task.")
                 try:
                     task = sessions.agent_status(words[1], live=False)
-                    return CommandResult("cancel_workflow", sessions.cancel_workflow(
-                        words[1], expected_client_id=task["client_id"]))
+                    controls = {
+                        "pause": ("pause_workflow", sessions.pause_workflow),
+                        "stop": ("cancel_workflow", sessions.cancel_workflow),
+                        "continue": ("continue_workflow", sessions.continue_workflow),
+                    }
+                    result_name, handler = controls[head]
+                    return CommandResult(result_name, handler(words[1], expected_client_id=task["client_id"]))
                 except (TaskUnavailable, ValueError) as error:
                     raise ControlError("invalid_target", str(error)) from error
             if line.startswith("/"):
