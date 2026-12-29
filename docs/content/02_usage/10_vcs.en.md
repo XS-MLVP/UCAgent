@@ -50,7 +50,7 @@ Before viewing Verdi in your browser, complete the server-side setup in [Graphic
 
 ### Use a Shared Workspace for Local Runs
 
-When Master and child Agents run as the same user on the same machine and you want to view results online, merge the following into `~/.ucagent/setting.yaml`, preserving existing `deployment` settings:
+When Master and child Agents run as the same user on the same machine and you want to view results online, `deployment.use_zip_workspace: false` is already the default (keep it `false` if overridden in a custom config):
 
 ```yaml
 deployment:

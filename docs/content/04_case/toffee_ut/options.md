@@ -36,7 +36,7 @@ runtime_options:
 
 ## 约束引理插件与外部规范包 {#lemmas}
 
-UCAgent 内置能力插件 `lemmas`（`ucagent/plugins/Lemmas/`，可通过 `ucagent --list-plugins` 查看，不属于独立 application）提供 Tier 0 通用同步 RTL 底线引理 `core-rtl@0.1.0`（21 条），并通过标准 Python entry points 发现外部可选扩展包：
+UCAgent 内置能力插件 `lemmas`（`ucagent/plugins/Lemmas/`，可通过 `ucagent plugins` 查看，不属于独立 application）提供 Tier 0 通用同步 RTL 底线引理 `core-rtl@0.1.0`（21 条），并通过标准 Python entry points 发现外部可选扩展包：
 
 ```bash
 # 按需安装洁净室 SoC/CPU 领域引理包（Apache-2.0，19 个包 / 227 条）与官方 RISC-V PDF 规范包（CC-BY-4.0）

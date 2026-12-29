@@ -7,7 +7,7 @@
 
 - **New inputs**: Prepare the RTL, independent requirements, and [simulation environment](../../02_usage/15_simulators.md), then [submit through Global](../../01_start/first_verification.md) or [verify your circuit directly](../../01_start/02_normal_mode.md). For the bundled example, run `make test_Adder` at the repository root.
 - **Unfinished Global task**: [Resume the original task](../../02_usage/00_lifecycle.md) in the original project using its task ID.
-- **Existing single project**: Stop the previous instance and reuse the same workspace, DUT, workflow, configuration, and output directory. Replace `/abs/workspace` with your [task workspace](project.md#paths) and `MyDUT` with the DUT name (use `--output .` if the project sits at the workspace root).
+- **Existing single project**: Stop the previous instance and reuse the same workspace, DUT, workflow, configuration, and output directory. Resume with `ucagent resume --path <task-workspace>` (replace `<task-workspace>` with your [task workspace](project.md#paths) and `MyDUT` with the DUT name; use `--output .` if the project sits at the workspace root).
 
 ## 2. Choose full verification or specific stages {#scope}
 
@@ -27,11 +27,16 @@ Scoped tasks track progress separately from the full workflow while sharing proj
 
 ## 3. Launch and check evidence for this run
 
-The command below launches the default workflow—add `--config` as needed for your scope and original project settings. To enable automatic failure reproduction after delivery, [configure follow-up](options.md#case-followup) before launching.
+The first command below starts a fresh default workflow (for an existing numbered task directory, use `ucagent resume --path ...` instead)—add `--config` as needed for your scope and original project settings. To enable automatic failure reproduction after delivery, [configure follow-up](options.md#case-followup) before launching.
 
 ```bash
+# Start a new task
 ucagent run MyDUT --root /abs/workspace --app toffee-ut --output ut_project \
   --single --backend opencode --embed-tools off --ui tui --loop
+
+# Resume an existing Single task directory in place
+ucagent resume --path /abs/workspace/task-1@MyDUT@toffee-ut@ut --dut MyDUT \
+  --app toffee-ut --output ut_project --backend opencode --embed-tools off --ui tui --loop
 ```
 
 For the repository example, resume with `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'` along with the [original Make overrides](../../02_usage/15_workspaces.md). Check the phases that executed:

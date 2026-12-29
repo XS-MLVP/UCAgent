@@ -82,7 +82,7 @@ def main():
         with (directory / "settings.json").open("x") as stream:
             json.dump(local, stream)
         session = "ucagent-" + run
-        attach = shlex.join([sys.executable, "-m", "ucagent", "attach", str(workspace)])
+        attach = shlex.join([sys.executable, "-m", "ucagent", "attach", "--path", str(workspace)])
         print("MCP", endpoint, flush=True)
         subprocess.run(["tmux", "new-session", "-d", "-s", session, attach,
                         ";", "split-window", "-h", "-t", session, "-c", str(workspace),

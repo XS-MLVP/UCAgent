@@ -255,14 +255,14 @@ ucagent resume --path output/webapi_Adder/task-1@Adder@toffee-ut@ut --dut Adder 
 # http://192.168.1.10:8800/
 ```
 
-### 场景 C：同一 Agent 进程启动 Master API
+### 场景 C：为已运行的托管任务打开 Web Master 面板
+
+`ucagent run` 创建的任务已由对应管理根的 Master 托管（不能在受管子进程内再执行 `master_api_start`）。如需在浏览器查看面板，请直接针对同一管理根启动 Master Web 服务：
 
 ```bash
-# 在独立框架实例中自行管理服务
-ucagent run examples/Adder --root output/webapi_Adder --app toffee-ut:ut --ui console --no-loop --override runtime_options.agent_model_enabled=False \
-  --icmd "master_api_start" --icmd "connect_master_to 127.0.0.1"
+# 1. 启动受管任务
+ucagent run examples/Adder --root output/webapi_Adder --app toffee-ut:ut --ui console --no-loop --override runtime_options.agent_model_enabled=False
 
-# 或分两步在 UCAgent 终端输入
-master_api_start
-connect_master_to 127.0.0.1
+# 2. 在另一终端为同一管理根打开 Web Master 面板
+ucagent master output/webapi_Adder --listen 127.0.0.1:8800
 ```

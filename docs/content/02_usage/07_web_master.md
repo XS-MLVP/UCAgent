@@ -292,7 +292,7 @@ files:
 | **Workspace Base** | 指定压缩包解压位置。Web Launch 直接准备编号任务，修改此值不会改变管理根。 |
 | **Master Override** | 为 Single 添加额外的心跳接收方 `host:port [access_key]`。当前 Master 仍负责调度和验收。Multi 在表单中没有此选项。 |
 | **Web Terminal** 和 **Web Console** | 保留默认值可沿用服务配置，选 **On** 可填写监听地址，选 **Off** 关闭对应服务。 |
-| **Stage index**（恢复任务） | 从 0 开始计数。通常留空，回退对已保存进度的影响见第 3.1 节。 |
+| **Stage index**（恢复任务） | 从 0 开始计数。通常留空，回退对已保存进度的影响见[第 4 节（恢复任务）](#existing-task)。 |
 | **Extra Args** | 每行一个参数，选项和值分行填写。可补充日志、随机种子和参考文件等任务参数，例如 `--log`。应用、配置、执行模式、历史、服务与身份由专用字段和任务策略决定。管理命令需在终端单独执行。 |
 
 简单的准备参数和前序产物在 **Workflow** 中填写。每项前序产物引用需要 `task_id`、`client_id` 和 `path`，必须来自已验收的执行。**Advanced options** 可设置工作流配置和复杂的准备参数（JSON 对象）。

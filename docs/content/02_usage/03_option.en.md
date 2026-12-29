@@ -138,7 +138,7 @@ Read the command column before combining options. The management root defaults t
 | --- | --- | --- |
 | `--ui {none,console,tui,web}` | run, plan, global, master | none skips local input, console opens the prompt, and tui opens a screen that returns to Console. Only run and plan accept web for a browser terminal |
 | `--[no-]stream` | run, plan, global | Enable or disable streaming output |
-| `--[no-]log` | run, plan, global, master, resume | Enable or disable default logging. Explicit paths still apply |
+| `--[no-]log` | run, plan, global, master, resume | Enable or disable logging. `--no-log` clears inherited log paths and cannot be combined with `--log-file`/`--msg-file`; when omitted, explicit paths enable logging |
 | `--log-file FILE` | run, plan, global, master | System log file |
 | `--msg-file FILE` | run, plan, global, master | Message log file |
 | `--[no-]cmd-api` | run, plan, global, master | Enable or disable the command API |
@@ -204,6 +204,8 @@ UCAgent reads the environment placeholders in configuration files. If you use a 
 | `ANTHROPIC_AUTH_TOKEN` | Anthropic API key | None (must be configured) |
 | `GOOGLE_GENAI_MODEL` | Google Gemini model name | `gemini-2.5-pro` |
 | `GOOGLE_GENAI_API_KEY` | Google Generative AI API key | None (must be configured) |
+
+To override model connections per role, set role-scoped variables (`SINGLE_`, `GLOBAL_`, `SUPER_`, `SUB_` with `MODEL_NAME` / `API_BASE` / `API_KEY`, such as `SUPER_MODEL_NAME` or `SUB_API_KEY`); see the [Multi-Agent Guide](11_multi_agent.md).
 
 ### Embedding Model Configuration
 

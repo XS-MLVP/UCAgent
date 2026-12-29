@@ -93,27 +93,14 @@ check-deps:
 prepare-verilog-case:
 	@test -f "$(CASE_SOURCE_ROOT)/$(CASE)/README.md" || { echo "Missing case README: $(CASE_SOURCE_ROOT)/$(CASE)/README.md" >&2; exit 1; }
 	@test -d "$(CASE_SOURCE_ROOT)/$(CASE)/spec" || { echo "Missing case specs: $(CASE_SOURCE_ROOT)/$(CASE)/spec" >&2; exit 1; }
-	@if test -f "$(VERILOG_WORKSPACE)/$(CASE)/README.md" && test -d "$(VERILOG_WORKSPACE)/$(CASE)/spec"; then \
-		echo "Reusing existing read-only Verilog case snapshot: $(VERILOG_WORKSPACE)/$(CASE)"; \
-	else \
-		mkdir -p "$(VERILOG_WORKSPACE)/$(CASE)" && cp -R "$(CASE_SOURCE_ROOT)/$(CASE)/." "$(VERILOG_WORKSPACE)/$(CASE)/"; \
-	fi
 
 prepare-chisel-case:
 	@test -f "$(CASE_SOURCE_ROOT)/$(CASE)/README.md" || { echo "Missing case README: $(CASE_SOURCE_ROOT)/$(CASE)/README.md" >&2; exit 1; }
 	@test -d "$(CASE_SOURCE_ROOT)/$(CASE)/spec" || { echo "Missing case specs: $(CASE_SOURCE_ROOT)/$(CASE)/spec" >&2; exit 1; }
-	@if test -f "$(CHISEL_WORKSPACE)/$(CASE)/README.md" && test -d "$(CHISEL_WORKSPACE)/$(CASE)/spec"; then \
-		echo "Reusing existing read-only Chisel case snapshot: $(CHISEL_WORKSPACE)/$(CASE)"; \
-	else \
-		mkdir -p "$(CHISEL_WORKSPACE)/$(CASE)" && cp -R "$(CASE_SOURCE_ROOT)/$(CASE)/." "$(CHISEL_WORKSPACE)/$(CASE)/"; \
-	fi
 
 prepare-repo-case:
 	@test -n "$(SOURCE_PATH)" || { echo "Set SOURCE_PATH to the source Git repository root." >&2; exit 1; }
 	@test -f "$(CASE_SOURCE_ROOT)/$(CASE)/README.md" || { echo "Missing repository-module task README." >&2; exit 1; }
-	@if ! test -f "$(REPO_WORKSPACE)/$(CASE)/README.md"; then \
-		mkdir -p "$(REPO_WORKSPACE)/$(CASE)" && cp -R "$(CASE_SOURCE_ROOT)/$(CASE)/." "$(REPO_WORKSPACE)/$(CASE)/"; \
-	fi
 
 # Bootstrap the read-only source Git repository described by the
 # repo_byte_increment case so the repo-module-tdd workflow can be exercised
@@ -133,14 +120,16 @@ prepare-repo-demo-source:
 	fi
 
 run-repo: validate check-deps prepare-repo-case
-	SOURCE_PATH="$(SOURCE_PATH)" PATH="$(PYTHON_BIN_DIR):$${PATH}" $(UCAGENT) "$(REPO_WORKSPACE)" "$(CASE)" \
+	SOURCE_PATH="$(SOURCE_PATH)" PATH="$(PYTHON_BIN_DIR):$${PATH}" $(UCAGENT) run "$(CASE_SOURCE_ROOT)/$(CASE)" \
+		--root "$(REPO_WORKSPACE)" --dut "$(CASE)" \
 		--override 'plugin.search_paths=["$(PLUGIN)"]' \
 		--app design-with-ppa:repo-module-tdd \
 		--backend "$(BACKEND)" --mcp restricted --output "$(OUTPUT)" \
 		--stream --loop $(DF_ARGS) $(ARGS)
 
 run: validate check-deps prepare-verilog-case
-	PATH="$(PYTHON_BIN_DIR):$${PATH}" $(UCAGENT) "$(VERILOG_WORKSPACE)" "$(CASE)" \
+	PATH="$(PYTHON_BIN_DIR):$${PATH}" $(UCAGENT) run "$(CASE_SOURCE_ROOT)/$(CASE)" \
+		--root "$(VERILOG_WORKSPACE)" --dut "$(CASE)" \
 		--override 'plugin.search_paths=["$(PLUGIN)"]' \
 		--app design-with-ppa:unit-design-tdd \
 		--backend "$(BACKEND)" \
@@ -158,7 +147,8 @@ chisel-toolchain:
 	@mill_bin="$$(command -v "$(MILL)")"; toolchain_tmp="$$(mktemp -d "$${TMPDIR:-/tmp}/ucagent-chisel-toolchain.XXXXXX")"; trap 'rm -rf "$$toolchain_tmp"' EXIT INT TERM; cd "$$toolchain_tmp" && JAVA_HOME="$(CHISEL_JAVA_HOME)" "$(POSIX_SHELL)" "$$mill_bin" -i version | grep -x '0.4.2'
 
 run-chisel: validate check-deps chisel-toolchain prepare-chisel-case
-	PATH="$(PYTHON_BIN_DIR):$${PATH}" JAVA_HOME="$(CHISEL_JAVA_HOME)" $(UCAGENT) "$(CHISEL_WORKSPACE)" "$(CASE)" \
+	PATH="$(PYTHON_BIN_DIR):$${PATH}" JAVA_HOME="$(CHISEL_JAVA_HOME)" $(UCAGENT) run "$(CASE_SOURCE_ROOT)/$(CASE)" \
+		--root "$(CHISEL_WORKSPACE)" --dut "$(CASE)" \
 		--override 'plugin.search_paths=["$(PLUGIN)"]' \
 		--app design-with-ppa:unit-design-tdd \
 		--backend "$(BACKEND)" \

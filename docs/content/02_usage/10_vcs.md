@@ -50,7 +50,7 @@ GLIBC_TUNABLES=glibc.rtld.optional_static_tls=262144
 
 ### 同机运行时使用共享工作区
 
-Master 与子 Agent 同机、同用户运行且需要在线查看时，将以下配置合并到 `~/.ucagent/setting.yaml`，保留已有的 `deployment` 配置：
+Master 与子 Agent 同机、同用户运行且需要在线查看时，默认已设置 `deployment.use_zip_workspace: false`（如你在自定义配置中改为 `true`，请恢复为 `false`）：
 
 ```yaml
 deployment:

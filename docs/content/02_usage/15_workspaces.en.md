@@ -84,7 +84,7 @@ Each management root has its own numbering. To keep using current tasks, restart
 | --- | --- | --- |
 | Pause | `ucagent pause task-1 --root workspace` | Request a pause at a safe boundary. The process stays alive. |
 | Continue | `ucagent continue task-1 --root workspace` | Run the model loop in the current execution. |
-| Restart Super | `ucagent resume task-1 --root workspace` | Restart an exited, unfinished Super in its workspace. For completed work, [select a stage](00_lifecycle.md#super-resume). |
+| Restart task | `ucagent resume task-1 --root workspace` | Restart an exited Single or Super task in its workspace. For a completed Super, [select a stage](00_lifecycle.md#super-resume). |
 | Stop | `ucagent stop task-1 --root workspace` | End this execution and keep the workspace, history and progress. |
 | Cancel | `ucagent cancel task-1 --root workspace` | Withdraw a queued submission. Cancelling a resume restores the preceding execution. |
 | Delete permanently | `ucagent delete task-1 --root workspace` | Review the execution ID and directory, then enter `y`. Scripts must explicitly pass `--yes`. |

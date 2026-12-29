@@ -208,7 +208,7 @@ On success, the command prints two kinds of address:
 - `http://ucagent_master:8800` works only for containers on the overlay network.
 - `http://192.168.10.11:8800` is the browser address; use the actual manager address printed by the command.
 
-On Launch, select **Single** and **Docker Swarm**, choose the workflow, tag the RTL and requirements and click **Launch Task**. After preparation, the Swarm job `ucagent-<task-id>` registers with Master through `ucagent_master:8800`. Each eligible node needs the task image and overlay network.
+On Launch, select **Single** and **`docker_swarm`**, choose the workflow, tag the RTL and requirements and click **Launch Task**. After preparation, the Swarm job `ucagent-<task-id>` registers with Master through `ucagent_master:8800`. Each eligible node needs the task image and overlay network.
 
 The default `use_zip_workspace: false` mounts the task directory at its absolute path. Provide the same data at that path on every eligible node or constrain scheduling to nodes with that mount. A directory local to the manager alone cannot supply workers. For UVS, see the [simulator guide](15_simulators.md#uvs).
 

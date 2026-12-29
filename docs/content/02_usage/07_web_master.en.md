@@ -294,7 +294,7 @@ Configure the interface and services in `management.web` and managed task defaul
 | **Workspace Base** | Sets the archive extraction location. Web Launch prepares numbered tasks directly under the management root, regardless of this field. |
 | **Master Override** | Adds an extra heartbeat observer for Single at `host:port [access_key]`. The current Master retains scheduling and acceptance. The form disables this field for Multi. |
 | **Web Terminal** and **Web Console** | Keep the default, choose **On** to set a listening address, or select **Off** to disable the service. |
-| **Stage index** (resume) | Uses zero-based stage numbers. Normally leave it blank. Section 3.1 describes the effect of rewinding. |
+| **Stage index** (resume) | Uses zero-based stage numbers. Normally leave it blank. [Section 4 (Resume Task)](#existing-task) describes the effect of rewinding. |
 | **Extra Args** | Enter one argument per line, with an option and its value on separate lines. Add supplemental task options such as `--log`, a seed or reference files. Dedicated fields and task policy control the application, configuration, execution mode, history, services and identity. Run management commands separately in a terminal. |
 
 Fill in simple preparation fields and required artifacts under **Workflow**. Each artifact needs `task_id`, `client_id` and `path` from an accepted execution. **Advanced options** accepts workflow settings and complex preparation options as JSON objects.

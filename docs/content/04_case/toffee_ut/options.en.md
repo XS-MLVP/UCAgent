@@ -36,7 +36,7 @@ Remember that a custom `ut_native_coverage_thresholds` mapping replaces all defa
 
 ## Constraint lemma plugins and external spec bundles {#lemmas}
 
-UCAgent ships a built-in capability plugin `lemmas` (`ucagent/plugins/Lemmas/`, visible in `ucagent --list-plugins` and distinct from standalone workflow applications) providing 21 universal synchronous-RTL Tier 0 lemmas (`core-rtl@0.1.0`) plus entry-point discovery for external packages:
+UCAgent ships a built-in capability plugin `lemmas` (`ucagent/plugins/Lemmas/`, visible in `ucagent plugins` and distinct from standalone workflow applications) providing 21 universal synchronous-RTL Tier 0 lemmas (`core-rtl@0.1.0`) plus entry-point discovery for external packages:
 
 ```bash
 # Optional clean-room SoC/CPU lemma packs (Apache-2.0, 19 packs / 227 lemmas) and official RISC-V PDFs (CC-BY-4.0)

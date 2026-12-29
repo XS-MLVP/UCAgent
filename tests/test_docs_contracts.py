@@ -26,7 +26,8 @@ def test_documented_shell_commands_parse_with_the_public_cli(tmp_path, monkeypat
     monkeypatch.setenv("HOME", str(tmp_path))
     pages = [*ROOT.glob("README*.md"), *CONTENT.rglob("*.md"), *ROOT.glob("examples/*/README.md"),
              ROOT / "ucagent/SKILL.md", *ROOT.glob("examples/**/USAGE.md"),
-             *ROOT.glob("ucagent/applications/*/README.md"), *ROOT.glob("ucagent/applications/*/docs/*.md")]
+             *ROOT.glob("ucagent/applications/*/README.md"), *ROOT.glob("ucagent/applications/*/docs/*.md"),
+             *ROOT.glob("ucagent/plugins/*/README.md")]
     invocation = re.compile(r"\s*(?:\$ )?(?:\w+=\S+\s+)*(?:ucagent|\S+/ucagent|python3? (?:-m ucagent|\S*ucagent\.py)) (.+)")
     commands = set()
     for page in pages:

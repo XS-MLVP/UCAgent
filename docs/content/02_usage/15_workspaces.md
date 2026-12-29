@@ -84,7 +84,7 @@ CLI 恢复时默认继承原工作流。Single UT 任务可显式选择 `toffee-
 | --- | --- | --- |
 | 暂停 | `ucagent pause task-1 --root workspace` | 请求在安全边界暂停，进程继续存在。 |
 | 继续 | `ucagent continue task-1 --root workspace` | 在当前执行中运行模型循环。 |
-| 重启 Super | `ucagent resume task-1 --root workspace` | 在原工作区重启已退出、未完成的 Super。已完成时须[指定阶段](00_lifecycle.md#super-resume)。 |
+| 重启任务 | `ucagent resume task-1 --root workspace` | 在原工作区重启已退出的 Single 或 Super 任务。已完成 Super 须[指定阶段](00_lifecycle.md#super-resume)。 |
 | 停止 | `ucagent stop task-1 --root workspace` | 结束本次执行，保留工作区、历史和进度。 |
 | 撤销排队 | `ucagent cancel task-1 --root workspace` | 仅撤销仍在等待的提交。撤销续跑会恢复前一次执行。 |
 | 永久删除 | `ucagent delete task-1 --root workspace` | 核对执行编号和目录后输入 `y` 确认。脚本须显式加 `--yes`。 |

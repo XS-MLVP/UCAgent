@@ -138,7 +138,7 @@ ucagent config explain common.agent.cli_backend.extra_args --role single
 | --- | --- | --- |
 | `--ui {none,console,tui,web}` | run, plan, global, master | none 不读取本地输入，console 打开命令行，tui 先打开可返回 Console 的界面。仅 run 和 plan 可选 web 浏览器终端 |
 | `--[no-]stream` | run, plan, global | 启用或关闭流式输出 |
-| `--[no-]log` | run, plan, global, master, resume | 启用或关闭默认日志，显式文件路径仍生效 |
+| `--[no-]log` | run, plan, global, master, resume | 启用或关闭日志；`--no-log` 会清除继承的日志路径且不能与 `--log-file`/`--msg-file` 同传，省略时显式文件路径自动开启日志 |
 | `--log-file FILE` | run, plan, global, master | 指定系统日志文件 |
 | `--msg-file FILE` | run, plan, global, master | 指定消息日志文件 |
 | `--[no-]cmd-api` | run, plan, global, master | 启用或关闭命令服务 |
@@ -204,6 +204,8 @@ UCAgent 在加载配置文件时解析环境变量占位符。使用已登录的
 | `ANTHROPIC_AUTH_TOKEN` | Anthropic API 密钥 | 无（需配置） |
 | `GOOGLE_GENAI_MODEL` | Google Gemini 模型名称 | `gemini-2.5-pro` |
 | `GOOGLE_GENAI_API_KEY` | Google 生成式 AI API 密钥 | 无（需配置） |
+
+按角色覆写模型连接时，可使用角色前缀环境变量（`SINGLE_`、`GLOBAL_`、`SUPER_`、`SUB_` 搭配 `MODEL_NAME` / `API_BASE` / `API_KEY`，如 `SUPER_MODEL_NAME`、`SUB_API_KEY`），详见[多 Agent 与后端指南](11_multi_agent.md)。
 
 ### 嵌入模型配置
 

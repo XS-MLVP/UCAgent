@@ -152,8 +152,6 @@ Use **Super and Sub detail pages** to track progress and debug issues: Super's l
 
 Polling and panel rendering work as follows:
 
-Relaunching a Super in place retains Subs from earlier executions in the Agent tree. Historical pages show the retained Message and Console channels of the original execution in read-only mode. These records also survive a Master restart; unfinished historical Subs are marked `interrupted`.
-
 On first opening a Super/Sub page, the TUI displays task state already available in the Agent tree; direct attachment first reads saved Master state. Live status refreshes in the background about once per second. Messages and logs poll independently at 0.25-second intervals, while stage clocks still advance every second. Slow status queries do not block initial content, incoming messages, or input. Hidden pages stop polling; reopening retains their content and resumes updates.
 
 The first page contains up to 200 chunks each for Message and Console for the selected actor and attempt. Backlogs drain incrementally. The UI indicates eviction or truncation. Archived views use retained events and indicate missing transcripts.

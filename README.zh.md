@@ -211,7 +211,7 @@ make as_master  # 从源码启动同一 Web 管理服务
 
 1. 打开 **Launch**，选择应用工作流和 **Single** 或 **Multi**。
 2. 选择输入文件并核对 DUT 和后端。展开 **Launch preview** 检查命令，点击 **Launch Task**，收到回执后点击 **Open Task**。同一工作区里已启动的命令行任务可以直接从任务列表打开。
-3. 在 **Task** 页面查看执行状态、准备日志和运行日志；需要中断时使用停止操作。
+3. 在 **Tasks** 页面查看执行状态、准备日志和运行日志；需要中断时，在任务详情打开 **Show delete** 后点击 **Stop**（或在列表操作中停止）。
 4. 在 Dashboard 的 Agent 列表中点击 **Open** 进入 Agent 控制页，查看阶段进度和产物。点击 **Web Terminal** 打开在线终端；按钮不可用时，先在该 Agent 的命令输入框执行 `terminal_api_start` 启用终端服务。
 5. 再次启动 Master 时使用原工作区。从 **Tasks** 打开任务详情，查看历史或通过 **Resume task in Launch** 进入 **Resume Task** 确认续跑。
 

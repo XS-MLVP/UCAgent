@@ -7,7 +7,7 @@
 
 - **全新输入**：准备好 RTL、独立需求和[仿真环境](../../02_usage/15_simulators.md)，然后通过 [Global 提交](../../01_start/first_verification.md)或[直接验证自己的电路](../../01_start/02_normal_mode.md)。跑源码示例时，在仓库根目录执行 `make test_Adder` 即可。
 - **未完成的 Global 任务**：在原项目中[继续原任务](../../02_usage/00_lifecycle.md)，保留原任务编号。
-- **已有 single 工程**：先停掉旧实例，沿用原来的工作区、DUT、工作流、配置和输出目录。把下面命令中的 `/abs/workspace` 换成[任务工作区](project.md#paths)，`MyDUT` 换成实际 DUT 名；如果工程本身就在工作区根目录，使用 `--output .`。
+- **已有 single 工程**：先停掉旧实例，沿用原来的工作区、DUT、工作流、配置和输出目录。使用 `ucagent resume --path <任务工作区>` 续跑（把 `<任务工作区>` 换成[任务工作区](project.md#paths)，`MyDUT` 换成实际 DUT 名；如果工程本身就在工作区根目录，使用 `--output .`）。
 
 ## 2. 选择完整验证或指定阶段 {#scope}
 
@@ -27,11 +27,16 @@ runtime_options:
 
 ## 3. 启动并检查本轮证据
 
-下面的命令会启动默认工作流，请按上一步的范围和原工程设置补上对应的 `--config`。如果想在交付后自动复现本轮失败，记得在启动前[配好失败跟进](options.md#case-followup)。
+下面的命令会启动全新默认工作流（已有编号任务目录请改用 `ucagent resume --path /abs/workspace/task-1@MyDUT@toffee-ut@ut ...`），请按上一步的范围和原工程设置补上对应的 `--config`。如果想在交付后自动复现本轮失败，记得在启动前[配好失败跟进](options.md#case-followup)。
 
 ```bash
+# 新建任务
 ucagent run MyDUT --root /abs/workspace --app toffee-ut --output ut_project \
   --single --backend opencode --embed-tools off --ui tui --loop
+
+# 已有 Single 任务目录原地续跑
+ucagent resume --path /abs/workspace/task-1@MyDUT@toffee-ut@ut --dut MyDUT \
+  --app toffee-ut --output ut_project --backend opencode --embed-tools off --ui tui --loop
 ```
 
 源码示例用 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'` 续跑，并重传[原来的 Make 参数](../../02_usage/15_workspaces.md)。按实际走到的阶段检查结果：

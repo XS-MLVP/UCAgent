@@ -211,7 +211,7 @@ Visit `http://localhost:8800` to open the dashboard.
 
 1. Open **Launch**, choose an application workflow and select **Single** or **Multi**.
 2. Select the inputs and check the DUT and backend. Expand **Launch preview** to review the command. Click **Launch Task**, then **Open Task** when the receipt arrives. CLI tasks in the same workspace appear in the task list automatically.
-3. Use **Task** to inspect execution status, preparation logs, and runtime logs. Use the stop action to interrupt a task when needed.
+3. Use **Tasks** to inspect execution status, preparation logs, and runtime logs. To interrupt a task, toggle **Show delete** to reveal **Stop** when needed.
 4. In the dashboard's Agent list, click **Open** to open the Agent control page and inspect stages and artifacts. Click **Web Terminal** for an online terminal. If the button is unavailable, run `terminal_api_start` in that Agent's command input to enable the terminal service.
 5. Restart Master with the same workspace. In **Tasks**, open the task details to inspect history or follow **Resume task in Launch** to confirm under **Resume Task**.
 

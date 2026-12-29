@@ -78,15 +78,14 @@ sudo cmake --install build
 
 ## 运行设计案例
 
-从安装包运行时，将案例目录复制到一个新工作区，作为与 DUT 同名的子目录。安装包的案例位于
+从安装包运行时，将案例目录作为 `SOURCE` 传给 `ucagent run`，由 Master 自动准备到管理根 `workspace/` 下的编号任务目录。安装包的案例位于
 Python 环境数据目录的 `share/ucagent-design-with-ppa/cases/`：
 
 ```bash
 data_dir=$(python3 -c 'import sysconfig; print(sysconfig.get_path("data"))')
-mkdir -p workspace
-cp -R "$data_dir/share/ucagent-design-with-ppa/cases/LowPrecisionMatMul2x2" workspace/
 DESIGN_WITH_PPA_NO_REGRESSION_METRICS=performance,area,timing,power \
-ucagent run LowPrecisionMatMul2x2 --root workspace --app design-with-ppa:unit-design-tdd \
+ucagent run "$data_dir/share/ucagent-design-with-ppa/cases/LowPrecisionMatMul2x2" \
+  --root workspace --dut LowPrecisionMatMul2x2 --app design-with-ppa:unit-design-tdd \
   --output design --backend opencode --mcp restricted --ui tui --loop
 ```
 

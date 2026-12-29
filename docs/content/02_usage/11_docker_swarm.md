@@ -203,7 +203,7 @@ make swarm_master \
 - `http://ucagent_master:8800`：只适用于同一 overlay 网络中的容器。
 - `http://192.168.10.11:8800`：浏览器访问地址，应使用实际输出的 manager 地址。
 
-在 Launch 选择 **Single** 和 **Docker Swarm**，选好工作流，标记 RTL 和验证需求，再点击 **Launch Task**。准备完成后，Swarm 任务 `ucagent-<task-id>` 通过 `ucagent_master:8800` 注册回 Master。各可调度节点都需要任务镜像和 overlay 网络。
+在 Launch 选择 **Single** 和 **`docker_swarm`**，选好工作流，标记 RTL 和验证需求，再点击 **Launch Task**。准备完成后，Swarm 任务 `ucagent-<task-id>` 通过 `ucagent_master:8800` 注册回 Master。各可调度节点都需要任务镜像和 overlay 网络。
 
 默认 `use_zip_workspace: false`，容器按绝对路径挂载任务目录。请确保所有可调度节点在该路径访问同一份数据，或将任务限制在已有该挂载的节点。仅在 manager 本机创建目录无法供其他 worker 使用。UVS 的路径要求见[仿真器指南](15_simulators.md#uvs)。
 
