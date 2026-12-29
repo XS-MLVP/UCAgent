@@ -113,11 +113,18 @@ def submission_settings(workspace, cfg, req, workflow):
             validate_resume_settings(req["resume_state"], state)
         req["resume_state"] = state
     validate_backend_services(resolved, requested, mcp, environment=environment if client else None)
-    from ucagent.core.agent.stages import validate_stage_selection
+    from ucagent.core.agent.stages import saved_stage_skips, validate_stage_selection
+    from ucagent.util.functions import ucagent_info_path
+    from ucagent.util.progress import read_progress, runtime_progress_path
     options = (client or {}).get("task_options", {})
+    saved_skips = None
+    if req.get("force_stage_index") is not None:
+        progress_file = resolved.get_value("vmanager.progress_file", None)
+        path = ucagent_info_path(workspace, progress_file) if progress_file else runtime_progress_path(workspace)
+        saved_skips = saved_stage_skips(read_progress(path))
     validate_stage_selection(resolved, options.get("stage_skip_list", req.get("skip")),
                              options.get("stage_unskip_list", req.get("unskip")), req.get("force_stage_index"),
-                             require_stages=req.get("workflow") == YAML_WORKFLOW)
+                             require_stages=req.get("workflow") == YAML_WORKFLOW, saved_skips=saved_skips)
     return settings
 
 

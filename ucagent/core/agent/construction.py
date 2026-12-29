@@ -122,8 +122,9 @@ def prepare_task(agent, options):
         template_context_factory=options.template_context_factory,
         plugin_runtime_config_keys=options.plugin_runtime_config_keys, seed=options.seed,
     )
-    from ucagent.core.agent.stages import validate_stage_selection
-    validate_stage_selection(prepared.cfg, options.stage_skip_list, options.stage_unskip_list, options.force_stage_index)
+    from ucagent.core.agent.stages import saved_stage_skips, validate_stage_selection
+    validate_stage_selection(prepared.cfg, options.stage_skip_list, options.stage_unskip_list,
+                             options.force_stage_index, check_runnable=False)
     agent.cfg = resolve_agent_config(prepared.cfg)
     from ucagent.core.agent.settings import agent_scope, scope_path
     scope = scope_path(agent_scope(agent.cfg))
@@ -173,6 +174,9 @@ def prepare_task(agent, options):
         raise ValueError("Saved stage plan differs from the selected workflow. Reopen its matching configuration "
                          "or use a fresh workspace.")
     force_stage_index_explicit = options.force_stage_index is not None
+    if force_stage_index_explicit:
+        validate_stage_selection(prepared.cfg, options.stage_skip_list, options.stage_unskip_list,
+                                 options.force_stage_index, saved_skips=saved_stage_skips(saved_info))
     if not force_stage_index_explicit:
         options.force_stage_index = saved_info.get('stage_index', 0)
         if options.force_stage_index > 0:

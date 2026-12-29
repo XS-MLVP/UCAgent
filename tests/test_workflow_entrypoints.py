@@ -1002,3 +1002,109 @@ def test_fast_stop_during_console_attach_is_not_acceptance(already_stopped, monk
     assert stopped["evidence_status"] == "rejected"
     stopped["task_outcome"] = "failed"
     assert follow(Client(), stopped, request) == 1
+
+
+def _add_skipped_extra_stage(plugin: Path) -> None:
+    """Extend the offline multi-evidence workflow with a default-skipped stage 1."""
+    entry = next(plugin.glob("src/*/__init__.py"))
+    entry.write_text(entry.read_text().replace(
+        'return (path.is_file() and path.read_text() == "evidence"), "Write evidence to out/result.txt"',
+        'return (path.is_file() and path.read_text() == "evidence"), "Write evidence to out/result.txt"\n'
+        'class ExtraValidationChecker(Checker):\n'
+        '    def __init__(self, cfg):\n'
+        '        super().__init__()\n'
+        '        self.cfg = cfg\n'
+        '    def do_check(self, is_complete=False, **kwargs):\n'
+        '        """Record each completion check with the active execution client_id."""\n'
+        '        path = Path(self.workspace) / "out/result.txt"\n'
+        '        ok = path.is_file() and path.read_text() == "evidence"\n'
+        '        if ok and is_complete:\n'
+        '            log = Path(self.workspace) / "out/extra_validation_runs.log"\n'
+        '            client_id = str(self.cfg.get_value("agent_run.client_id", ""))\n'
+        '            with log.open("a", encoding="utf-8") as fh:\n'
+        '                fh.write(client_id + "\\n")\n'
+        '        return ok, "Confirm out/result.txt for extra_validation"',
+    ).replace(
+        "checkers=(EvidenceChecker,),",
+        "checkers=(EvidenceChecker, ExtraValidationChecker),",
+    ))
+    workflow_file = next(plugin.glob("src/*/workflow.yaml"))
+    wf = yaml.safe_load(workflow_file.read_text())
+    wf["stage"].append({
+        "name": "extra_validation",
+        "desc": "Run optional extra validation",
+        "skip": True,
+        "task": ["Verify out/result.txt, journal, Check, submit"],
+        "output_files": ["out/result.txt"],
+        "checker": [{"name": "extra_validation", "clss": "ExtraValidationChecker", "args": {}}],
+    })
+    workflow_file.write_text(yaml.safe_dump(wf))
+
+
+@pytest.mark.parametrize("from_stage", [1, 0])
+def test_super_resume_preserves_unskipped_stage_selection(offline_project, from_stage):
+    """Rewinding a completed Super must preserve --unskip 1 and actually rerun stage 1."""
+    root, plugin, config = offline_project
+    _add_skipped_extra_stage(plugin)
+
+    invoke([*command(root, plugin, config, "multi"), "--unskip", "1"])
+    client = MasterTaskClient.discover(root)
+    [first] = list(client.tasks())
+    assert first["task_id"] == "task-1"
+    assert (first["task_outcome"], first["evidence_status"]) == ("succeeded", "accepted")
+    first_receipt = json.loads(
+        (root / ".ucagent/master_db/task_history/task-1" / first["client_id"] / "accepted/receipt.json").read_text()
+    )
+    assert [(s["index"], s["completed"], s["skipped"]) for s in first_receipt["stages"]] == [
+        (0, True, False), (1, True, False),
+    ]
+    runs_log = Path(first["workspace_dir"]) / "out/extra_validation_runs.log"
+    assert first["client_id"] in runs_log.read_text().splitlines()
+
+    resume_cmd = [
+        sys.executable, str(ROOT / "ucagent.py"), "resume", "task-1",
+        "--root", str(root), "--from-stage", str(from_stage),
+    ]
+    preview = json.loads(invoke([*resume_cmd, "--preview"]).stdout)
+    assert preview["force_stage_index"] == from_stage
+
+    resumed = json.loads(invoke([*resume_cmd, "--exit-on-completion", "--loop"]).stdout)
+    assert resumed["task_id"] == "task-1" and resumed["client_id"] != first["client_id"]
+    second = wait_for_evidence(client, "task-1", client_id=resumed["client_id"], timeout=90)
+    assert (second["task_outcome"], second["evidence_status"]) == ("succeeded", "accepted")
+    second_receipt = json.loads(
+        (root / ".ucagent/master_db/task_history/task-1" / second["client_id"] / "accepted/receipt.json").read_text()
+    )
+    assert [(s["index"], s["completed"], s["skipped"]) for s in second_receipt["stages"]] == [
+        (0, True, False), (1, True, False),
+    ]
+    recorded_clients = runs_log.read_text().splitlines()
+    assert second["client_id"] in recorded_clients, (
+        f"extra_validation did not actually rerun on resume from stage {from_stage}: {recorded_clients}"
+    )
+
+
+def test_super_resume_rejects_unrunnable_skipped_stage(offline_project):
+    """Selecting a stage whose effective skip state is true must fail explicitly."""
+    root, plugin, config = offline_project
+    _add_skipped_extra_stage(plugin)
+
+    invoke(command(root, plugin, config, "multi"))
+    client = MasterTaskClient.discover(root)
+    [first] = list(client.tasks())
+    assert (first["task_outcome"], first["evidence_status"]) == ("succeeded", "accepted")
+    first_receipt = json.loads(
+        (root / ".ucagent/master_db/task_history/task-1" / first["client_id"] / "accepted/receipt.json").read_text()
+    )
+    assert [(s["index"], s["completed"], s["skipped"]) for s in first_receipt["stages"]] == [
+        (0, True, False), (1, False, True),
+    ]
+
+    for extra in (["--preview"], ["--exit-on-completion", "--loop"]):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "ucagent.py"), "resume", "task-1",
+             "--root", str(root), "--from-stage", "1", *extra],
+            cwd=ROOT, capture_output=True, text=True, timeout=60,
+        )
+        assert result.returncode != 0, result.stdout + result.stderr
+    assert client.task("task-1")["client_id"] == first["client_id"]

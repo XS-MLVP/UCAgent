@@ -78,11 +78,27 @@ def execution_order(stages):
             yield stage
 
 
-def validate_stage_selection(cfg, skip=None, unskip=None, start=None, *, require_stages=False):
+def saved_stage_skips(progress):
+    """Extract persisted per-stage skip flags from a loaded progress mapping."""
+    if not isinstance(progress, dict):
+        return None
+    records = progress.get("stages_info")
+    if not isinstance(records, dict) or not records:
+        return None
+    return {
+        int(idx): row["is_skipped"]
+        for idx, row in records.items()
+        if str(idx).isdigit() and isinstance(row, dict) and type(row.get("is_skipped")) is bool
+    }
+
+
+def validate_stage_selection(cfg, skip=None, unskip=None, start=None, *,
+                             require_stages=False, saved_skips=None, check_runnable=False):
     """Check explicit startup edits against the same indices the stage manager will execute."""
     if not require_stages and not skip and not unskip and start is None:
         return
-    count = sum(1 for _ in execution_order(stage_declarations(cfg.get_value("stage", []))))
+    ordered = list(execution_order(stage_declarations(cfg.get_value("stage", []))))
+    count = len(ordered)
     if require_stages and not count:
         raise ValueError("A YAML workflow must define at least one stage outside ignored subtrees")
     for name, indices in (("skip", skip or ()), ("unskip", unskip or ()),
@@ -91,6 +107,21 @@ def validate_stage_selection(cfg, skip=None, unskip=None, start=None, *, require
             raise ValueError(f"{name} must identify a stage in the selected workflow")
     if set(skip or ()).intersection(unskip or ()):
         raise ValueError("Conflicting skip and unskip requests for the same stage")
+    if start is not None and (check_runnable or saved_skips is not None):
+        skipped = [stage.skip for stage in ordered]
+        if saved_skips:
+            for idx, value in saved_skips.items():
+                if 0 <= idx < count and type(value) is bool:
+                    skipped[idx] = value
+        for idx in skip or ():
+            skipped[idx] = True
+        for idx in unskip or ():
+            skipped[idx] = False
+        if skipped[start]:
+            raise ValueError(
+                f"Stage {start} ({ordered[start].name}) is skipped and cannot run. "
+                "Select a runnable stage or unskip it first."
+            )
 
 
 def stage_plan_digest(cfg):

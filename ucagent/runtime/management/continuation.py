@@ -30,7 +30,7 @@ def _pid_alive(pid):
     return True
 
 
-def _client_launch_continuation(saved, body):
+def _client_launch_continuation(saved, body, *, has_saved_stages=False):
     """Retain the task's CLI tools and configuration without replaying a terminal session."""
     from ucagent.runtime.management.settings import single_overrides
     launch = copy.deepcopy(saved["client_launch"])
@@ -41,6 +41,10 @@ def _client_launch_continuation(saved, body):
                   commands=[], service_commands=[], web_console_session=None)
     launch["services"] = [s for s in launch["services"] if s in {"mcp", "http"}]
     options = launch["task_options"]
+    if has_saved_stages:
+        # Saved stages_info owns effective skip state after the first persist; do not replay old startup flags.
+        options["stage_skip_list"] = []
+        options["stage_unskip_list"] = []
     if saved["agent_role"] == "single":
         changes = single_overrides({**body, "agent_role": "single"})
         if changes:
@@ -100,10 +104,20 @@ def continuation_request(admission, body, status, current, original, normalize=N
             req.pop("source_config", None)
             req.pop("source_config_files", None)
             req.pop("config_root", None)
+    saved_stages = read_progress(runtime_progress_path(status["workspace"]["workspace_dir"])).get("stages_info")
+    has_saved_stages = isinstance(saved_stages, dict) and bool(saved_stages)
     if not body.get("client_launch") and saved.get("client_launch") and (
             saved.get("agent_role") == "single" or saved.get("workflow") == YAML_WORKFLOW):
         environment = {**saved.get("task_environment", {}), "UCAGENT_OBSERVER_ID": None}
-        req.update(client_launch=_client_launch_continuation(saved, body), task_environment=environment)
+        req.update(client_launch=_client_launch_continuation(saved, body, has_saved_stages=has_saved_stages),
+                   task_environment=environment)
+    if not has_saved_stages and not body.get("client_launch"):
+        initial_options = saved.get("client_launch", {}).get("task_options", {})
+        for req_key, opt_key in (("skip", "stage_skip_list"), ("unskip", "stage_unskip_list")):
+            if req_key not in body and req_key not in req:
+                values = initial_options.get(opt_key) or saved.get(req_key)
+                if values:
+                    req[req_key] = list(values)
     req.update(copy.deepcopy(body))
     if req.get("workflow"):
         admission.check_catalog(req, local_source=bool(req.get("client_launch")))

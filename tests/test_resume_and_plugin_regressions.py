@@ -318,3 +318,57 @@ def test_workflow_evidence_cancelled_message_does_not_claim_failure(tmp_path):
     assert out["task_outcome"] == "cancelled"
     assert "stopped before completion" in out["failure"]["next_action"]
     assert "Inspect the workflow failure" not in out["failure"]["next_action"]
+
+
+def test_stage_manager_rewind_preserves_saved_skip_selection_and_rejects_skipped_target(tmp_path):
+    """Rewinding clears completion from force_stage_index onward while preserving saved is_skipped flags."""
+    from ucagent.core.stage.vmanager import StageManager
+    from ucagent.core.agent.stages import validate_stage_selection
+
+    cfg = get_config(cfg_override=[{
+        "stage": [
+            {"name": "stage_zero", "desc": "Stage 0", "task": ["Do 0"], "checker": []},
+            {"name": "stage_one", "desc": "Stage 1", "skip": True, "task": ["Do 1"], "checker": []},
+            {"name": "stage_two", "desc": "Stage 2", "skip": False, "task": ["Do 2"], "checker": []},
+        ],
+    }])
+    cfg.un_freeze()
+    cfg.set_value("_temp_cfg", {"OUT": "out", "DUT": "DUT", "WORKSPACE": str(tmp_path)})
+    cfg.freeze()
+    # Saved progress reflects initial --unskip 1 --skip 2 after all runnable stages completed.
+    completed_record = lambda name: {
+        "name": name, "is_completed": True, "is_skipped": False,
+        "reached": True, "check_pass": True, "approved": True,
+        "meta_data": {"journal": "Completed stage"},
+    }
+    saved = {
+        "stage_index": 3,
+        "all_completed": True,
+        "stages_info": {
+            "0": completed_record("stage_zero"),
+            "1": completed_record("stage_one"),
+            "2": {"name": "stage_two", "is_completed": False, "is_skipped": True},
+        },
+    }
+    agent = SimpleNamespace(cfg=cfg, _single=False, is_break=lambda: False)
+    tool_read = SimpleNamespace(append_callback=lambda *a, **kw: None)
+
+    for target in (1, 0):
+        mgr = StageManager(str(tmp_path), cfg, agent, tool_read, saved,
+                           force_stage_index=target, force_stage_index_explicit=True, tool_inspect_file=[])
+        mgr.load_stages()
+        assert mgr.stage_index == target
+        assert mgr.all_completed is False
+        assert [s.is_skipped() for s in mgr.stages] == [False, False, True]
+        assert mgr.stages[1].is_completed() is False
+        assert mgr.stages[0].is_completed() is (target == 1)
+
+    # Explicitly targeting skipped stage 2 must fail loudly in both StageManager and validate_stage_selection.
+    with pytest.raises(ValueError, match="is skipped and cannot run"):
+        mgr = StageManager(str(tmp_path), cfg, agent, tool_read, saved,
+                           force_stage_index=2, force_stage_index_explicit=True, tool_inspect_file=[])
+        mgr.load_stages()
+    with pytest.raises(ValueError, match="is skipped and cannot run"):
+        validate_stage_selection(cfg, start=2, saved_skips={0: False, 1: False, 2: True})
+    # While stage 1 is runnable because saved_skips overrides YAML skip: true.
+    validate_stage_selection(cfg, start=1, saved_skips={0: False, 1: False, 2: True})

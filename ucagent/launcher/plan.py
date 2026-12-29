@@ -67,11 +67,20 @@ def build_launch_plan(request: LaunchRequest, cfg) -> LaunchPlan:
     """Validate actual backend needs and derive startup policy without creating runtime owners."""
     from ucagent.core.agent.settings import execution_config, launch_settings
     from ucagent.core.configuration.resolver import embedding_enabled
-    from ucagent.core.agent.stages import validate_stage_selection
+    from ucagent.core.agent.stages import saved_stage_skips, validate_stage_selection
+    from ucagent.util.progress import read_progress, runtime_progress_path
+    from ucagent.util.functions import ucagent_info_path
     options = request.task_options
+    saved_skips = None
+    workspace = options.get("workspace")
+    if workspace and not options.get("no_history") and options.get("force_stage_index") is not None:
+        progress_file = cfg.get_value("vmanager.progress_file", None)
+        path = ucagent_info_path(workspace, progress_file) if progress_file else runtime_progress_path(workspace)
+        saved_skips = saved_stage_skips(read_progress(path))
     validate_stage_selection(cfg, options.get("stage_skip_list"), options.get("stage_unskip_list"),
                              options.get("force_stage_index"),
-                             require_stages=request.emulate_config and not cfg.get_value("applications"))
+                             require_stages=request.emulate_config and not cfg.get_value("applications"),
+                             saved_skips=saved_skips)
     cfg = execution_config(cfg)
     role = agent_role(cfg)
     start_mcp = "mcp" in request.services

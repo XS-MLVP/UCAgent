@@ -675,9 +675,17 @@ class StageManager(object):
         info(f"Initialized StageManager with {len(self.stages)} stages.")
         info("Stages:\n" + "\n".join([f"{i:2d}:   {stage.title()}{' (skipped)' if stage.is_skipped() else ''}" for i, stage in enumerate(self.stages)]))
         self.stage_index = self.force_stage_index
+        saved_skips = {
+            int(idx): record["is_skipped"]
+            for idx, record in (self.ucagent_info.get("stages_info") or {}).items()
+            if isinstance(record, dict) and type(record.get("is_skipped")) is bool
+        }
         self._saved_info_truncated_by_force = self._truncate_loaded_info_for_forced_stage(self.stage_index)
         for i in range(min(self.stage_index + 1, len(self.stages))):
             self.stages[i].set_reached(True)
+        for idx, is_skipped in saved_skips.items():
+            if 0 <= idx < len(self.stages):
+                self.stages[idx].set_skip(is_skipped)
         stages_info = self.ucagent_info.get("stages_info", {})
 
         for stage_idx_str, stage_info in stages_info.items():
@@ -699,18 +707,30 @@ class StageManager(object):
                     )
             if idx < self.stage_index and stage_info["is_completed"]:
                 stage.restore_acceptance(stage_info)
+        for si in self.stage_skip_list or ():
+            if 0 <= si < len(self.stages):
+                self.stages[si].set_skip(True)
+                info(f"Stage {si} is set to be skipped.")
+            else:
+                warning(f"Invalid stage index: {si}, can not set skip.")
+        for sui in self.stage_unskip_list or ():
+            if 0 <= sui < len(self.stages):
+                self.stages[sui].set_skip(False)
+                info(f"Stage {sui} is set to be unskipped.")
+            else:
+                warning(f"Invalid stage index: {sui}, can not set unskip.")
+        if (self.force_stage_index_explicit
+                and 0 <= self.stage_index < len(self.stages)
+                and self.stages[self.stage_index].is_skipped()):
+            stage = self.stages[self.stage_index]
+            raise ValueError(
+                f"Stage {self.stage_index} ({stage.name}) is skipped and cannot run. "
+                "Select a runnable stage or unskip it first."
+            )
         self._go_skip_stage()
         for s in self.stages:
             s.set_stage_manager(self)
         self.last_check_info = {}
-        if self.stage_skip_list:
-            for si in self.stage_skip_list:
-                self.skip_stage(si)
-                info(f"Stage {si} is set to be skipped.")
-        if self.stage_unskip_list:
-            for sui in self.stage_unskip_list:
-                self.unskip_stage(sui)
-                info(f"Stage {sui} is set to be unskipped.")
         self._select_pending_at_end()
         self._refresh_all_completed()
         info("Current stage index is " + str(self.stage_index) + ".")
