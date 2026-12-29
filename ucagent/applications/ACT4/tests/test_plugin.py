@@ -278,7 +278,7 @@ def test_agent_starts_with_complete_workflow(
         assert agent.cfg.un_write_dirs == ["guide_doc", "act4-inputs", "act4-inputs-dependencies"]
         assert agent.cfg.write_dirs == ["act4_assets", "riscv-arch-test", "capabilities"]
         assert agent.cfg.template == ""
-        assert [tool.name for tool in agent.tool_list_plugin] == ["ACT4ReviewDocument", "ACT4Resources"]
+        assert [tool.name for tool in agent.tool_list_plugin] == ["ACT4ReviewDocument", "ACT4Resources", "ReadDVSpec"]
         assert all(tool.generation for tool in agent.tool_list_plugin if tool.name == "ACT4Resources")
         assert '"test_suite": "Sstc"' in agent.workflow_template_context["ACT4_SUITE_SCOPE"]
         assert "{ACT4_SUITE_SCOPE}" not in agent.cfg.mission.prompt.system

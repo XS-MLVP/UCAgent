@@ -67,12 +67,14 @@ def seed_native(root, *, snapshot=None):
 @pytest.mark.parametrize("skill", [False, True])
 def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, capture_evidence, skill):
     """Complete the first two real stages and scaffold both documents plus the report."""
+    import shutil
     root = hierarchy_workspace
     capture_evidence("earlier", fmagent_workflow.FMAgentAnalysisSettings())
     previous = (root / "earlier/evidence/fmagent_handoff.json").read_bytes()
     references = seed_native(root, snapshot=previous)
+    export_figures = bool(skill and shutil.which("dot"))
     agent = launch(root, skill=skill, no_history=True, config=[
-        {"fmagent.mode": "reuse"}, {"runtime_options.rtl2spec_export_figures": skill},
+        {"fmagent.mode": "reuse"}, {"runtime_options.rtl2spec_export_figures": export_figures},
     ])
     manager = agent.stage_manager
     stages = manager.stages
@@ -152,7 +154,7 @@ def test_analysis_evidence_reuse_and_downstream_references(hierarchy_workspace, 
     assert not (root / "outputs/specs").exists()
     with ZipFile(root / 'outputs/Sbuffer_ExpertReview.zip') as bundle:
         figures = {name for name in bundle.namelist() if name.startswith('figures/')}
-        assert figures == ({'figures/README.md', 'figures/FIG-FORWARD.svg', 'figures/FIG-FORWARD.mmd'} if skill else set())
+        assert figures == ({'figures/README.md', 'figures/FIG-FORWARD.svg', 'figures/FIG-FORWARD.mmd'} if export_figures else set())
 
 
 @pytest.mark.parametrize("scenario", ["skip-evidence", "skip-analysis", "force", "negative-force", "saved", "rewind", "saved-skip", "other-workflow"])

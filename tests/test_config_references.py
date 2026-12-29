@@ -333,7 +333,7 @@ def test_only_selected_or_referenced_providers_declare_task_sections(tmp_path, m
         resolve_child_settings(tmp_path, {"owner": owner, "shared": provider}, entry, req, {})
     with pytest.raises(ValueError, match="shared_data"):
         resolve_task_configuration(tmp_path, "DUT", config_file=config, applications=[entry.ref],
-                                   plugins=[owner], config_applications=[provider])
+                                   plugin_selectors=(), plugins=[owner], config_applications=[provider])
     catalog = {"owner": owner}
     (tmp_path / "fragment.yaml").write_text("value: selected\n")
     config.write_text('shared_data: "$(ref: shared:fragment.yaml::value)"\n')
@@ -341,5 +341,5 @@ def test_only_selected_or_referenced_providers_declare_task_sections(tmp_path, m
     _, settings = resolve_child_settings(tmp_path, catalog, entry, req, {})
     assert settings.shared_data == "selected" and catalog == {"owner": owner}
     prepared = resolve_task_configuration(tmp_path, "DUT", config_file=config, applications=[entry.ref],
-                                          plugins=[owner], config_applications=[provider])
+                                          plugin_selectors=(), plugins=[owner], config_applications=[provider])
     assert prepared.cfg.shared_data == "selected" and prepared.plugins == (owner,)
