@@ -47,7 +47,7 @@ PYTHONPATH=. python3 ../../ucagent.py run ./Calculator --root ./output \
 make run ARGS="--mcp full --backend=codex"
 ```
 
-该命令不自动进入模型循环。另一个终端先进入 `examples/MiniWorkflow/output/`，再按 [MCP 接入](../01_start/03_mcp_mode.md#33-手动双终端接入以-codex-为例)配置并启动 Codex。Mini 的任务要求使用 `EditTextFile`，因此这里启用完整 MCP 文件工具。
+该命令不自动进入模型循环。另一个终端先进入启动时打印的编号任务目录（例如 `examples/MiniWorkflow/output/task-1@Calculator@ucagent@yaml/`），再按 [MCP 接入](../01_start/03_mcp_mode.md#33-手动双终端接入以-codex-为例)配置并启动 Codex。Mini 的任务要求使用 `EditTextFile`，因此这里启用完整 MCP 文件工具。
 
 也可以复制整份 `MiniWorkflow/` 到其他目录运行。如果副本找不到仓库里的 `ucagent.py`，`make run` 会改用已安装的 `ucagent`，而 `make test` 只检查部分工具和 Checker 能否导入；即便副本仍引用到原仓库，pytest 跑的也还是原目录的用例。要验证副本中的改动，请在副本目录执行 `make run` 并核对两个阶段及生成的产物。
 

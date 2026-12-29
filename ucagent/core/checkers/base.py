@@ -2,10 +2,10 @@
 """Base checker class for UCAgent verification checkers."""
 
 import os
-import sys
 import json
 from typing import Tuple
 from ucagent.util.config import Config
+from ucagent.util.file_policy import normalize_relative_path, resolve_workspace_path
 from ucagent.util.functions import render_template, rm_workspace_prefix, fill_template
 import ucagent.util.functions as fc
 from ucagent.util.log import info, error, warning
@@ -305,8 +305,8 @@ class Checker:
         :param path: The relative path to be resolved.
         :return: The absolute path within the workspace.
         """
-        assert not path.startswith(os.sep), f"Path '{path}' should be relative, not absolute."
-        return os.path.abspath(self.workspace + os.sep + path)
+        relative = normalize_relative_path(path, allow_workspace=True)
+        return resolve_workspace_path(self.workspace, relative)
 
     def get_relative_path(self, path, target=None) -> str:
         if not path:
@@ -314,7 +314,8 @@ class Checker:
         path = os.path.abspath(self.get_path(path))
         if target:
             target = os.path.abspath(self.get_path(target))
-            assert path.startswith(target), f"Path '{path}' is not under target '{target}'"
+            if os.path.commonpath([path, target]) != target:
+                raise ValueError(f"Path '{path}' is not under target '{target}'")
         else:
             target = self.workspace
         return rm_workspace_prefix(target, path)
@@ -860,28 +861,31 @@ class UpdateTempFromDataChecker(Checker):
 
 
 class OrginFileMustExistChecker(Checker):
-    """File Must Exist Checker."""
+    """Require regular files in the active workspace at validation time."""
 
     def __init__(self, files, **kw):
         super().__init__()
-        self.file_path_list = files if isinstance(files, list) else [files]
-
-    def set_stage_manager(self, stage_manager):
-        super().set_stage_manager(stage_manager)
-        file_not_exist = []
-        for i in range(len(self.file_path_list)):
-            fpath = self.get_path(self.file_path_list[i])
-            if not os.path.exists(fpath):
-                file_not_exist.append(self.file_path_list[i])
-        if len(file_not_exist) > 0:
-            self.stage_manager.agent.exit()
-            error(f"File(s) {', '.join(file_not_exist)} do not exist in workspace {self.workspace}.")
-            sys.exit(1)
-        return self
+        paths = [files] if isinstance(files, str) else files
+        if not isinstance(paths, list) or not paths:
+            raise ValueError("files must be a nonempty path or list of workspace-relative paths")
+        self.file_path_list = [normalize_relative_path(path) for path in paths]
 
     def do_check(self, timeout=0, **kw) -> tuple[bool, object]:
-        """Check if the specified file exists."""
-        return True, f"File exist check passed."
+        """Check each required input after stage entry and again before acceptance."""
+        for path in self.file_path_list:
+            try:
+                if os.path.isfile(self.get_path(path)):
+                    continue
+                reason = "missing or not a regular file"
+            except (OSError, ValueError) as exc:
+                reason = str(exc)
+            return False, {
+                "error_code": "REQUIRED_INPUT_UNAVAILABLE",
+                "artifact": path,
+                "error": f"Required input {path!r} is unavailable ({reason}).",
+                "next_action": "Provide the required file inside the workspace and run Check again.",
+            }
+        return True, "All required input files exist."
 
 
 class FilesMustNotExist(Checker):

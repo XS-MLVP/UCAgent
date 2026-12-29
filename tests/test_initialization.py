@@ -177,15 +177,20 @@ def test_failed_service_start_stops_startup_and_shuts_down(tmp_path, cli_runtime
 def test_emulation_traverses_agent_checks(tmp_path, cli_runtime):
     """Configuration emulation runs stage validation rather than only loading YAML."""
     config = tmp_path / "launch.yaml"
-    config.write_text("applications: []\n")
+    config.write_text("applications: []\nservices: {cmd: {enabled: true}, mcp: {mode: full}}\n"
+                      "stage: [{name: inspect, desc: inspect, task: check}]\n")
+    caller = Path.cwd()
     with mock.patch("sys.argv", ["ucagent", "config", "test", str(config)]), \
          mock.patch("ucagent.core.agent.execution.VerifyAgent") as factory:
         run()
     factory.return_value.emulate_config.assert_called_once()
+    assert Path.cwd() == caller
+    cli_runtime.services.start_mcp.assert_not_called()
+    cli_runtime.registry.execute.assert_not_called()
     cli_runtime.services.start.assert_not_called()
     assert factory.call_args.kwargs["_run_backend_startup"] is False
     cli_runtime.startup.start.assert_not_called()
-    cli_runtime.request_shutdown.assert_called_once_with("emulation_finished")
+    cli_runtime.request_shutdown.assert_called_once_with("emulation_finished", exit_code=0)
 
 
 @pytest.mark.parametrize("option", ["--version", "plugins"])

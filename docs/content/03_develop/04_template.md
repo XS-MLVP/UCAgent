@@ -81,9 +81,9 @@ stage:
 ucagent run ./workspace/Calculator --root ./workspace --config ./config.yaml --guide-doc-path ./guide_doc --ui tui --loop
 ```
 
-先打开 `workspace/guide_doc/project_analysis_guide.md`，确认模型读到的是预期版本。本例通过 `--guide-doc-path` 提供的同名文件在工作区已存在时不会被覆盖。修改源指南后，用新工作区重新准备输入再测试。
+进入启动时打印的编号任务目录，先打开 `guide_doc/project_analysis_guide.md`，确认模型读到的是预期版本。本例通过 `--guide-doc-path` 提供的同名文件在工作区已存在时不会被覆盖。修改源指南后，用新工作区重新准备输入再测试。
 
-任务完成后打开 `workspace/output/Calculator_analysis.md`，按指南核对内容。这个例子只检查匹配文件的阅读记录和输出路径；`reference_files` 中没有匹配到文件的模式不会让检查失败。要强制要求输入存在或检查文档内容，请另加[检查器](07_checkers.md)。
+任务完成后打开 `output/Calculator_analysis.md`，按指南核对内容。这个例子只检查匹配文件的阅读记录和输出路径；`reference_files` 中没有匹配到文件的模式不会让检查失败。要强制要求输入存在或检查文档内容，请另加[检查器](07_checkers.md)。
 
 ## 编写模板的建议
 

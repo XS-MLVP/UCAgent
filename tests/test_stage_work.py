@@ -91,7 +91,7 @@ def test_stage_work_does_not_gate_approval_or_mission_completion(work_runtime, m
     manager.skip_stage(2)
     decision = Mock(return_value="Outstanding handoff evidence")
     manager.runtime_hooks = [SimpleNamespace(stage_work_handoff_blocker=decision)]
-    manager.completion_callback = Mock(wraps=r.agent.exit)
+    manager.completion_callback = Mock()
     manager.tool_stage_work("ready", "first", "Inspect report", "run-a")
     manager.set_current_stage_journal("First stage")
     assert not manager.complete(2)["complete"] and r.agent._need_human

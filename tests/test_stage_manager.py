@@ -2890,3 +2890,19 @@ def test_checkpoint_duplicate_keys_rejected_by_read_and_switch(tmp_path):
     with pytest.raises(ValueError, match="Duplicate"):
         switch_progress_config(path, "job.yaml", launch_root=tmp_path)
     assert path.read_text() == original
+
+
+@pytest.mark.parametrize("listed", [False, True])
+def test_passing_check_guides_required_skill_before_journal(tmp_path, listed):
+    stage = _make_precheck_gate_stage(tmp_path, [_RecordingChecker([], "check")])
+    stage.force_use_skill = True
+    stage.skill_list = {"ext/example": [listed, listed, False]}
+    manager = _bare_manager()
+    manager.stages = [stage]
+    manager.stage_index = 0
+    manager.last_check_info = None
+    result = manager.check(30)
+    assert result["check_pass"] and stage.check_pass
+    assert "SetSkillUsage" in result["message"] and "SetCurrentStageJournal" not in result["message"]
+    assert ("ListSkill" in result["message"]) is not listed
+    assert result["skill_usage"]["incomplete_skills"]["ext/example"]["read"] is listed

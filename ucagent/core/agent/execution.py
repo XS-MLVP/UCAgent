@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Task execution, interaction, messages and statistics for one verification Agent."""
 
-from ucagent.util.log import echo_g, info, message, warning, msg_msg, MESSAGE_LOG_DEFERRED
+from ucagent.util.log import echo, info, message, warning, msg_msg, MESSAGE_LOG_DEFERRED
 from ucagent.util.functions import fmt_time_deta, fmt_time_stamp
-from ucagent.util.functions import yam_str, make_llm_tool_ret
+from ucagent.util.functions import yam_str
 import ucagent.util.functions as fc
 
 from ucagent.core.tools.skill import _list_skills, list_skills_in_format
@@ -66,6 +66,7 @@ class VerifyAgent:
         *,
         processes: ProcessDispatcher | None = None,
         _task_configuration=None,
+        _emulate_config=False,
         _run_backend_startup=True,
     ):
         """Construct a task with an optional dispatcher for process calls from tools.
@@ -826,35 +827,46 @@ class VerifyAgent:
                 timeouts[tool.name] = None
         return timeouts
 
-    def emulate_config(self):
-        """Emulate the configuration process.
-        Process:
-        1. Echo the system prompt.
-        2. Echo mission details.
-        3. Echo current_tips
-        4. Walk through all the stages.
-            a. Echo the stage prompt.
-            b. Call the 'Complete' tool.
-        """
-        echo_g("\nStart emulate config:")
-        echo_g("="*80)
-        echo_g("                First Tips (System Prompt)")
-        echo_g(make_llm_tool_ret(self.get_current_tips()))
-        echo_g("="*80)
-        echo_g(f"               Mission Details (Total stages: {len(self.stage_manager.stages)})")
-        # Force reset the stage index to 0
-        self.stage_manager.stage_index = 0
-        #echo_g(make_llm_tool_ret(self.stage_manager.detail()))
-        echo_g("="*80)
-        echo_g("                Config walkthrough")
-        current_stage = self.stage_manager.get_current_stage()
-        while current_stage is not None:
-            echo_g(f"   Check Stage: {current_stage.title()}")
-            echo_g("    - check stage task desc")
-            self.get_current_tips()
-            echo_g("    - check stage complete")
-            self.stage_manager.complete(self.cfg.get_value("agent.call_time_out", 300))
-            current_stage = self.stage_manager.next_stage()
-        echo_g("\n" + "="*80)
-        echo_g("                Config walkthrough completed successfully!")
-        echo_g("="*80)
+    def emulate_config(self) -> bool:
+        """Check each enabled stage once in a disposable workspace, without accepting it."""
+        from contextlib import nullcontext
+        from ucagent.core.stage.display import format_check_result
+
+        manager = self.stage_manager
+        timeout = self.cfg.get_value("agent.call_time_out", 300)
+        if not manager.stages:
+            raise ValueError("No executable stages in the selected workflow")
+        passed = checked = skipped = blocked = 0
+        multi = getattr(self, "multi_agent", None)
+        with multi.driver.ownership() if multi is not None else nullcontext():
+            # Complete advances the live cursor and may reopen pending work. A
+            # walkthrough has no journal or acceptance evidence to commit.
+            for index, stage in enumerate(tuple(manager.stages)):
+                if manager.is_break():
+                    echo("Config walkthrough interrupted.")
+                    return False
+                if stage.is_skipped():
+                    skipped += 1
+                    echo(f"Skipped stage {index}: {stage.title()}")
+                    continue
+                # Construction already initialized the first active stage.
+                if manager.stage_index != index:
+                    manager.stage_index = index
+                    manager.init_current_stage()
+                echo(f"Stage {index}: {stage.title()}")
+                if stage.entry_error:
+                    blocked += 1
+                    echo(f"Check | BLOCKED\n{stage.entry_error}")
+                    continue
+                if manager.is_break():
+                    echo("Config walkthrough interrupted.")
+                    return False
+                details = yam_str(stage.task_info())
+                echo(details if len(details) <= 4000 else details[:4000] + "\n…")
+                result = manager.check(timeout=timeout, stage_args={"full_output": True})
+                checked += 1
+                passed += result["check_pass"] is True
+                # Next steps for a live task (journal, Complete) do not apply here.
+                echo(format_check_result({k: v for k, v in result.items() if k != "message"}))
+        echo(f"Config walkthrough: {checked} checked, {passed} passed, {blocked} blocked, {skipped} skipped.")
+        return not blocked and passed == checked and not manager.is_break()

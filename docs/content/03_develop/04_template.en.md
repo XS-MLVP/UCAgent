@@ -80,9 +80,9 @@ Prepare `MyWorkflow/workspace/Calculator/README.md` and the guide above. You can
 ucagent run ./workspace/Calculator --root ./workspace --config ./config.yaml --guide-doc-path ./guide_doc --ui tui --loop
 ```
 
-Open `workspace/guide_doc/project_analysis_guide.md` to confirm the model will read the intended version. In this example, `--guide-doc-path` does not overwrite a file already at that path. After editing the source guide, prepare the inputs in a fresh workspace and test again.
+In the numbered task directory printed at launch, open `guide_doc/project_analysis_guide.md` to confirm the model will read the intended version. In this example, `--guide-doc-path` does not overwrite a file already at that path. After editing the source guide, prepare the inputs in a fresh workspace and test again.
 
-When the task finishes, compare `workspace/output/Calculator_analysis.md` with the guide. This example only checks recorded reads of matched files and the output path. An unmatched `reference_files` pattern does not fail the check. Add a [checker](07_checkers.md) to require inputs to exist or validate document content.
+When the task finishes, compare `output/Calculator_analysis.md` with the guide. This example only checks recorded reads of matched files and the output path. An unmatched `reference_files` pattern does not fail the check. Add a [checker](07_checkers.md) to require inputs to exist or validate document content.
 
 ## Tips for Writing Templates
 

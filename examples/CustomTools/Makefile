@@ -17,6 +17,6 @@ clean:
 
 mcp_tool:
 	mkdir -p output
-	$(CMD) run . --root output --dut $(DUT) --config ./tools.yaml --ui tui --mcp restricted --embed-tools off --append-py-path `pwd` --ex-tools my_tools.MyCustomTool
+	$(CMD) run . --root output --dut $(DUT) --config ./tools.yaml --no-loop --override runtime_options.agent_model_enabled=False --ui tui --mcp restricted --mcp-port -1 --embed-tools off --append-py-path "$(CURDIR)" --ex-tools my_tools.MyCustomTool
 
 .PHONY: mcp_tool clean

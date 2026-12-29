@@ -156,8 +156,10 @@ def test_launch_logging_opens_after_workspace_source_is_ready(tmp_path, monkeypa
 
     monkeypatch.setattr("ucagent.launcher.preparation.init_log_logger", open_log)
     monkeypatch.setattr("ucagent.launcher.preparation.init_msg_logger", open_log)
+    config = tmp_path / "launch.yaml"
+    config.write_text("applications: []\nstage: [{name: inspect, desc: inspect, task: check}]\n")
     request = LaunchRequest(task_options={"workspace": str(workspace), "dut_name": "empty", "output": None,
-        "config_file": str(Path(__file__).parent / "fixtures/runtime/framework.yaml"), "cfg_override": [{"common.agent.backend.key_name": "langchain", "single.execution.embed_tools": "off"}]},
+        "config_file": str(config), "cfg_override": [{"common.agent.backend.key_name": "langchain", "single.execution.embed_tools": "off"}]},
         create_workspace=True, emulate_config=True, log=True)
     prepare_launch(request)
     assert events == ["log", "log"]

@@ -3,6 +3,7 @@
 
 
 from ucagent.core.checkers.base import Checker
+from ucagent.util.functions import run_shell_process
 from typing import Tuple
 import re
 import fnmatch
@@ -11,49 +12,62 @@ import fnmatch
 class BashScriptChecker(Checker):
     """Checker for bash scripts."""
 
-    def __init__(self, cmd:str, arguments: list[str]=[], pass_pattern: dict = {}, fail_pattern: dict = {}, need_human_check: bool = False, timeout: int = 0, **kw):
+    def __init__(self, cmd: str, arguments: list[str] | None = None,
+                 pass_pattern: dict | None = None, fail_pattern: dict | None = None,
+                 need_human_check: bool = False, timeout: int = 0, **kw):
         super().__init__()
-        self.cmd = [cmd] + arguments
-        self.arguments = arguments
-        self.pass_pattern = pass_pattern # e.g., {"All tests passed": "success_message1", "Passed": "success_message2", ...}
-        self.fail_pattern = fail_pattern # e.g., {"Error": "error_message1", "Failed": "error_message2", ...}
+        if not isinstance(cmd, str) or not cmd.strip():
+            raise ValueError("A nonempty script executable is required")
+        if arguments is not None and (not isinstance(arguments, list) or
+                                      not all(isinstance(arg, str) for arg in arguments)):
+            raise ValueError("Script arguments must be a list of strings")
+        self.arguments = [] if arguments is None else arguments
+        self.cmd = [cmd] + self.arguments
+        self.pass_pattern = {} if pass_pattern is None else pass_pattern
+        self.fail_pattern = {} if fail_pattern is None else fail_pattern
+        for patterns in (self.pass_pattern, self.fail_pattern):
+            if not isinstance(patterns, dict) or any(
+                not isinstance(key, str) or not key.strip() or not isinstance(value, str)
+                for key, value in patterns.items()
+            ):
+                raise ValueError("Script patterns must map nonempty patterns to messages")
+            for pattern in patterns:
+                if not self.is_normal_str(pattern) and not self.is_global_str(pattern):
+                    try:
+                        re.compile(pattern)
+                    except re.error as exc:
+                        raise ValueError(f"Invalid script output pattern: {exc}") from exc
         self.set_human_check_needed(need_human_check)
         self.timeout = timeout
 
     def do_check(self, timeout=0, **kw) -> Tuple[bool, object]:
-        """Check bash cmd and script output against patterns."""
-        import subprocess
+        """Require exit zero, no failure match and a success match when requested."""
         try:
-            _timeout = timeout if timeout > 0 else self.timeout
-            completed_process = subprocess.run(
-                self.cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=_timeout if _timeout > 0 else None,
-                text=True
+            result = run_shell_process(
+                self.workspace, self.cmd, timeout=timeout if timeout > 0 else self.timeout,
+                interrupted_fc=self.stage_manager.is_break if self.stage_manager is not None else None,
             )
-            output = completed_process.stdout + completed_process.stderr
-            for pattern, message in self.fail_pattern.items():
-                if self.pattern_search(pattern, output):
-                    return False, {"message": message,
-                                   "STDOUT": completed_process.stdout,
-                                   "STDERR": completed_process.stderr}
+        except (OSError, ValueError) as exc:
+            return False, f"Cannot run {self.cmd[0]}: {exc}"
+        if result["reason"] != "completed":
+            reason = "timed out" if result["reason"] == "timeout" else "was cancelled"
+            return False, f"Command {self.cmd[0]} {reason}."
 
-            for pattern, message in self.pass_pattern.items():
-                if self.pattern_search(pattern, output):
-                    return True, {"message": message}
-
-            if completed_process.returncode == 0:
-                return True, "Command executed successfully."
-            else:
-                return False, {"message": f"Command failed without matching patterns and exit with non-zero status ({completed_process.returncode}).",
-                               "STDOUT": completed_process.stdout,
-                               "STDERR": completed_process.stderr}
-
-        except subprocess.TimeoutExpired:
-            return False, f"Command: {' '.join(self.cmd)} timed out."
-        except Exception as e:
-            return False, f"An error occurred: {str(e)} when executing command: {' '.join(self.cmd)}"
+        streams = (result["stdout"], result["stderr"])
+        failure = {"STDOUT": streams[0], "STDERR": streams[1]}
+        if result["truncated"] and (self.pass_pattern or self.fail_pattern):
+            return False, {**failure, "message": "Script output was truncated. Reduce output before matching patterns."}
+        for pattern, message in self.fail_pattern.items():
+            if any(self.pattern_search(pattern, stream) for stream in streams):
+                return False, {**failure, "message": message}
+        if result["returncode"] != 0:
+            return False, {**failure, "message": f"Command exited with non-zero status ({result['returncode']})."}
+        for pattern, message in self.pass_pattern.items():
+            if any(self.pattern_search(pattern, stream) for stream in streams):
+                return True, {"message": message}
+        if self.pass_pattern:
+            return False, {**failure, "message": "Command output did not match any required success pattern."}
+        return True, "Command executed successfully."
 
     def pattern_search(self, pattern: str, target: str) -> bool:
         """Search for a pattern in the target string.
@@ -70,12 +84,7 @@ class BashScriptChecker(Checker):
         elif self.is_global_str(pattern):
             return fnmatch.fnmatch(target, pattern)
         # Finally try as regex
-        else:
-            try:
-                return re.search(pattern, target) is not None
-            except re.error:
-                # If regex is invalid, fall back to substring match
-                return pattern in target
+        return re.search(pattern, target) is not None
 
     def is_normal_str(self, pattern: str) -> bool:
         """Check if the pattern is a normal string (no special characters)."""

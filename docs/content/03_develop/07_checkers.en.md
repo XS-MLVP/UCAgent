@@ -136,6 +136,10 @@ When a required input or capability is missing, an explicit diagnostic can inclu
 
 `BashScriptChecker` prefers a positive `timeout` passed into the current check (typically the tool budget supplied by `Check` or `Complete`), falling back to its constructor setting otherwise. When troubleshooting, inspect both the call budget and the script output, since a failing script may return only `message`, `STDOUT`, and `STDERR` without an `error_code`.
 
+The command must exit with status zero. A match in `fail_pattern` rejects the result. If `pass_pattern` is set, at least one pattern must match. Each stream is matched separately. A timeout or cancellation stops the process group. Truncated output cannot prove a pattern check.
+
+`OrginFileMustExistChecker` takes a workspace-relative path or a nonempty list in `files`. Each `Check` and `Complete` verifies regular files after stage entry. Skipped stages impose no input checks. Missing files, directories and links outside the workspace fail validation.
+
 ## Batch Checker
 
 When processing test cases, features, or line mappings in batches, use `BatchTask` instead of writing separate checkpoints and batch state machines:

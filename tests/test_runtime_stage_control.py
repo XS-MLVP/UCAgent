@@ -82,10 +82,6 @@ class Agent:
         """Read mission exit independently from human review."""
         return self._is_exit
 
-    def exit(self):
-        """Record the domain's successful mission exit."""
-        self._is_exit = True
-
     def try_exit_on_completion(self):
         """Keep this test process alive after mission completion."""
         return None
@@ -397,6 +393,22 @@ def test_flags_review_and_revision_survive_real_checkpoint_restore(runtime):
             restored.control.review_stage(0, review["control_revision"], True)
     finally:
         assert restored.owner.close(2)["closed"]
+
+
+def test_walkthrough_does_not_accept_partial_batches_or_commit_stages(tmp_path, capsys):
+    """An advanced batch is still incomplete even when subsequent stages pass."""
+    from ucagent.core.agent.execution import VerifyAgent
+
+    runtime = build_runtime(tmp_path, batch=True)
+    try:
+        assert not VerifyAgent.emulate_config(runtime.agent)
+        assert "Check | PROGRESS" in capsys.readouterr().out
+        assert runtime.gate.batch.tbd_task_list == ["b"]
+        for stage in runtime.manager.stages:
+            assert stage.checker[0].calls == 1
+            assert not stage.is_completed() and stage.meta_get_journal() is None
+    finally:
+        assert runtime.owner.close(3)["closed"]
 
 
 def test_real_batch_progress_does_not_complete_stage_early(tmp_path):

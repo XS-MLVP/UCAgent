@@ -1,7 +1,7 @@
 """Construct Agent-owned stages, tools and backends without depending on application startup."""
 
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import ExitStack, chdir
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -89,6 +89,11 @@ def initialize_agent(agent, parameters):
     try:
         history = prepare_task(agent, options)
         agent.processes = options.processes if options.processes is not None else ProcessDispatcher()
+        agent.config_walkthrough = options._emulate_config
+        if agent.config_walkthrough:
+            # Resolve and copy caller-relative inputs before running stage hooks
+            # and checker commands in the disposable workspace.
+            agent._startup_cleanup.enter_context(chdir(agent.workspace))
         assemble_stage_tools(agent, options, history)
         assemble_tools(agent, options)
         initialize_execution(agent, options)
@@ -274,10 +279,13 @@ def assemble_stage_tools(agent, options, history):
         if agent.multi_agent_settings is not None and not get_backend_class(agent.cfg).capabilities.model_rounds:
             raise ValueError("Managed external backends do not implement internal embedding tools; "
                              "pass --embed-tools off to select an all-external execution path")
-        agent.tool_reference = SemanticSearchInGuideDoc(agent.cfg.agent.embed, workspace=agent.workspace, doc_path='guide_doc')
+        if agent.cfg.guide_doc.enable:
+            agent.tool_reference = SemanticSearchInGuideDoc(
+                agent.cfg.agent.embed, workspace=agent.workspace, doc_path=agent.cfg.guide_doc.path)
+            agent.tool_list_base.append(agent.tool_reference)
         agent.tool_memory_put = MemoryPut().set_store(agent.cfg.agent.embed)
         agent.tool_memory_get = MemoryGet().set_store(store=agent.tool_memory_put.get_store())
-        agent.tool_list_base += [agent.tool_reference, agent.tool_memory_put, agent.tool_memory_get]
+        agent.tool_list_base += [agent.tool_memory_put, agent.tool_memory_get]
     agent.cwd_read_only_files = apply_file_protection(agent.cfg, agent.workspace, options.no_write_targets, agent.prepared_resources.permissions)
 
 

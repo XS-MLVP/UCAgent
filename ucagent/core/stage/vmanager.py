@@ -1565,7 +1565,11 @@ class StageManager(object):
         if ck_pass or batch_advanced:
             self._reset_repeat_failure_state(self.stage_index)
         if ck_pass:
-            if stage.meta_get_journal() is None:
+            readiness = stage.skill_usage_diagnostic() if getattr(stage, "skill_list", None) else None
+            if readiness:
+                ret_data["skill_usage"] = readiness["observed"]
+                ret_data["message"] = f"Stage {self.stage_index} checks passed. " + readiness["next_action"]
+            elif stage.meta_get_journal() is None:
                 ret_data["message"] = (
                     f"Stage {self.stage_index} checks passed successfully. "
                     "Use 'SetCurrentStageJournal' to record the current stage's "
