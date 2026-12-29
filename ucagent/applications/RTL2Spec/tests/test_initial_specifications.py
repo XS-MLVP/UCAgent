@@ -49,7 +49,7 @@ def config(root, selected=None, fmagent=False):
         settings['specifications'] = selected
     path = root / 'rtl2spec.yaml'
     path.write_text(yaml.safe_dump({'rtl2spec': settings, 'fmagent': {'enabled': fmagent, 'mode': 'reuse'},
-                                    'common': {'agent': {'backend': {'key_name': 'blank'}, 'langfuse': {'enable': False}}}}))
+                                    'common': {'agent': {'backend': {'key_name': 'langchain'}, 'langfuse': {'enable': False}}}}))
     return path
 
 
@@ -63,7 +63,7 @@ def agent_for(command, skill=False, **options):
     args = get_args(command[4:])
     return VerifyAgent(workspace=args.workspace, dut_name=args.dut, output=args.output, config_file=args.config,
                        applications=args.applications, no_embed_tools=True, no_history=True, **options,
-                       cfg_override=[*args.override, {'skill.use_skill': skill}, {'common.agent.backend.key_name': 'blank'},
+                       cfg_override=[*args.override, {'skill.enabled': skill}, {'common.agent.backend.key_name': 'langchain'},
                                      {'common.agent.langfuse.enable': False}])
 
 

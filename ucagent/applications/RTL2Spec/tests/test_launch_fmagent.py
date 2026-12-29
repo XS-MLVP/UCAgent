@@ -64,7 +64,7 @@ def test_generation_uses_enabled_default(tmp_path, fmagent):
         data["fmagent"] = fmagent
     target.write_text(yaml.safe_dump(data))
     command = build_command(target)
-    assert command[command.index("--application") + 1] == "rtl2spec:xiangshan-design-document-fmagent"
+    assert command[command.index("--app") + 1] == "rtl2spec:xiangshan-design-document-fmagent"
 
 
 @pytest.mark.parametrize("settings", [{"enabled": "true"}, {"root": "/old"}, {"mode": "reuse", "resume": True}])
@@ -113,7 +113,7 @@ def test_analysis_init_and_launch_never_probe(tmp_path, monkeypatch, mode):
     monkeypatch.setattr("rtl2spec.launch.os.execv", lambda executable, command: calls.append(command))
     assert main(["--config", str(target)]) == 0
     assert calls == [build_command(target)]
-    assert calls[0][calls[0].index("--application") + 1] == f"rtl2spec:{ANALYSIS_WORKFLOW}"
+    assert calls[0][calls[0].index("--app") + 1] == f"rtl2spec:{ANALYSIS_WORKFLOW}"
 
 
 @pytest.mark.parametrize("profile", ["generic", "xiangshan"])

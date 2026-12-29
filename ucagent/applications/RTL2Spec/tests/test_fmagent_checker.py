@@ -341,7 +341,7 @@ def test_saved_stage_bypass_rejected_before_writes(tmp_path, saved):
     agent = make_agent(root, "generic", enabled=False)
     plugin = get_plugin()
     selected = next(item for item in plugin.workflows if item.name == "generic-design-document-fmagent")
-    cfg = get_config(None, [{"skill.use_skill": agent.cfg.skill.use_skill}, {"fmagent": {"enabled": True, "mode": "reuse"}}], str(root),
+    cfg = get_config(None, [{"skill.enabled": agent.cfg.skill.enabled}, {"fmagent": {"enabled": True, "mode": "reuse"}}], str(root),
                      workflow_config_file=str(selected.config_file))
     cfg.un_freeze()
     cfg.set_value("_temp_cfg", {"DUT": "Top", "OUT": "outputs", "WORKSPACE": str(root)})

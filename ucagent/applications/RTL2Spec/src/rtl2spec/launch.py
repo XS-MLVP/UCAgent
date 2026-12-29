@@ -172,7 +172,7 @@ def _run_task(workspace: Path, module: str, command: list[str]) -> None:
 
     run_info = workspace / ".ucagent/ucagent_info.json"
     before = run_info.stat().st_mtime_ns if run_info.exists() else None
-    command = [*command, "--loop", "--exit-on-completion", "--mcp-server-port", "-1"]
+    command = [*command, "--loop", "--exit-on-completion", "--mcp-port", "-1"]
     result = subprocess.run(command, check=False)
     info = load_ucagent_info(str(workspace))
     updated = run_info.exists() and run_info.stat().st_mtime_ns != before

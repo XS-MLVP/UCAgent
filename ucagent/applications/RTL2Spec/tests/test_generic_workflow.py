@@ -148,14 +148,14 @@ def test_revise_documents_uses_real_revision_stages(generic_workspace, generic_c
 
     def worker(task, module, command):
         args = get_args(command[4:])
-        assert args.applications == ["rtl2spec:generic-design-document"] and args.no_history
+        assert args.applications == ["rtl2spec:generic-design-document"]
         assert task.parent == root and module == "GenericBlock"
         assert (task / "revision-input/feedback/feedback.txt").read_bytes() == observation.read_bytes()
         assert not (task / "outputs").exists()
         agent = VerifyAgent(workspace=str(task), dut_name=module, output=args.output, no_history=True,
                             applications=args.applications, plugins=[LoadedPlugin(get_plugin(), "rtl2spec", "test")],
-                            no_embed_tools=True, cfg_override=[*args.override, {"common.agent.backend.key_name": "blank"},
-                            {"common.agent.langfuse.enable": False}, {"skill.use_skill": decision == "approve"}])
+                            no_embed_tools=True, cfg_override=[*args.override, {"common.agent.backend.key_name": "langchain"},
+                            {"common.agent.langfuse.enable": False}, {"skill.enabled": decision == "approve"}])
         tool = next(tool for tool in agent.test_tools if tool.name == "RTL2SpecCommand")
         manager = agent.stage_manager
         assert "revision-input/request.yaml" in manager.stages[1].reference_files

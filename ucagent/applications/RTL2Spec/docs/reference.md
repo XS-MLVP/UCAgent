@@ -44,7 +44,7 @@ RTL2Spec 根据实际赋值和协议条件筛选候选，核对源码、端口�
 | `rtl2spec.source` | `reuse` 的文档源目录，相对 YAML 文件解析，也支持绝对路径和 `~` |
 | `rtl2spec.specifications` | 可选，默认 `[]`。`run` 时按顺序读取[初始规格](#initial-specifications)，路径相对 `rtl2spec.workspace` |
 | `common.agent.backend.key_name` | UCAgent 后端；三个模板均使用 `codex` |
-| `skill.use_skill` | 在启动 YAML 顶层写 `skill: {use_skill: false}` 可关闭可选分析方法；采证、起草、复核及最终验收照常执行 |
+| `skill.enabled` | 在启动 YAML 顶层写 `skill: {enabled: false}` 可关闭可选分析方法；采证、起草、复核及最终验收照常执行 |
 | `template_overwrite.GENERIC_CONFIG` | 通用 RTL 的文档配置标签；实际编译选项仍来自输入目录中的 `rtl2spec.json` |
 | `template_overwrite.XS_CONFIG` | 香山生成时使用的配置类名 |
 
@@ -52,7 +52,7 @@ RTL2Spec 根据实际赋值和协议条件筛选候选，核对源码、端口�
 
 `rtl2spec --init generic` 和 `rtl2spec --init xiangshan` 生成的配置默认启用 `fmagent.enabled`。启动器据此为通用 RTL 或香山自动选择对应的 `-fmagent` 工作流；裸选 `rtl2spec` 应用时默认使用香山 FM-Agent 工作流。若要跳过 FM-Agent，在启动 YAML 中设置 `fmagent.enabled: false`，启动器会选择 RTL-only 工作流。配置文件放在输入目录之外，避免被作为 DUT 源码捕获；它与工作区可以分别存放。
 
-直接使用 `ucagent --application` 时，用命令行指定工作区、模块和输出目录，不执行启动器的文档复用或平铺导出。按需显式选择相应的 `-fmagent` 工作流或 `rtl2spec:xiangshan-fmagent-analysis`；选择不带后缀的设计文档工作流会使用 RTL-only 流程。
+直接使用 `ucagent run --app` 时，用命令行指定输入目录、模块和输出目录，不执行启动器的文档复用或平铺导出。按需显式选择相应的 `-fmagent` 工作流或 `rtl2spec:xiangshan-fmagent-analysis`；选择不带后缀的设计文档工作流会使用 RTL-only 流程。
 
 直接启动新任务可执行 `ucagent run <root> --root <root> --dut <module> --app rtl2spec:<workflow> --config <yaml> --output <output> --mcp full`。要续跑未完成的普通文档任务，用实际任务编号执行 `ucagent resume task-1 --root <root>`。使用专用入口时，只需在原 YAML 中将 `rtl2spec.workspace` 改为该目录。已有证据必须与当前任务的模块、配置和源码一致。FM-Agent 原生 `resume` 只控制规格生成工具，文档工作流仍须从新任务的准备阶段开始。
 

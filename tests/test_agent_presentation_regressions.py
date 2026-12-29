@@ -20,7 +20,7 @@ async def wait_for_initial_child_page(pilot, task):
     """Wait for the first child page and its in-flight refresh to finish."""
     app = pilot.app
     async with asyncio.timeout(5):
-        while app.refreshing or task not in app.child_pages:
+        while app._refresh_lock.locked() or task not in app.child_pages:
             await pilot.pause(.02)
             await app.refresh_global()
 

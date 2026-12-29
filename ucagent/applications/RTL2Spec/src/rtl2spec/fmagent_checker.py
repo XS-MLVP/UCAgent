@@ -143,7 +143,7 @@ class RTL2SpecFMAgentAnalysisChecker(Checker):
                 or manager.stage_index != 0 or manager.force_stage_index != 0
                 or set(range(prefix)).intersection(manager.stage_skip_list or [])
                 or (manager.force_stage_index_explicit and manager._saved_info_truncated_by_force)):
-            raise ValueError("Evidence and run_fmagent_analysis cannot be bypassed; start a new task with --no-history and no stage skip/force")
+            raise ValueError("Evidence and run_fmagent_analysis cannot be bypassed. Start a new task without skipping or forcing a stage.")
         return self
 
     def on_init(self):

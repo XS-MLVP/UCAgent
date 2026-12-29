@@ -63,7 +63,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 
 ## 修改约定
 
-- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.6.0,<4.0.0`。测试工作流时须核对 `multi.sub` 的配置结构和工具授权；`--validate-plugin` 通过只说明插件能被加载，不代表工作流可启动。
+- 发行包依赖与 `requires_ucagent` 均声明 `UCAgent>=2.6.0,<4.0.0`。测试工作流时须核对 `multi.sub` 的配置结构和工具授权；`ucagent plugin validate` 通过只说明插件能被加载，不代表工作流可启动。
 - 格式或行为变化时，同步工作流、guide_doc、模板、Checker 和相关测试；阶段所需规范文件列入 `reference_files`。修改资源后用新工作区验证。
 - [设计和计划模板](../README.md#查看生成结果)在 DVSpec 中维护。[写作指南](../src/rtl2spec/guide_doc/design_document_guide.md)说明如何用实际证据填写设计正文。验证计划和索引从 [DVSpec 模型](../src/rtl2spec/guide_doc/verification_model.md)生成，不直接编辑。
 - `tests/fixtures/Sbuffer_design_document_zh.md` 用于检查图文结构，测试从捕获的 RTL 构建模型并生成配套计划。[DVSpec 示例](reference.md#dvspec)展示离线模型预览；仅在独立工作区用 `python -m rtl2spec.model_workflow render <workspace> generic GenericBlock Generic --preview` 额外输出简版设计，主流程保留 AI 编写的设计正文。

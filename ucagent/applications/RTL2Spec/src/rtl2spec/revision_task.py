@@ -77,7 +77,7 @@ def _revision_flags(revision, workflow, config, model_digest):
         "stage[-2].task[0:0]": instructions + "独立核实修改前后的设计、判据和场景，不得照抄旧复核结论。",
         "stage[-2].reference_files[0:0]": "revision-input/request.yaml",
     }
-    return ["--no-history", *(arg for key, value in overrides.items() for arg in ("--override", f"{key}={value!r}"))]
+    return [arg for key, value in overrides.items() for arg in ("--override", f"{key}={value!r}")]
 
 
 def seed_revision(checker):
@@ -143,7 +143,7 @@ def revise_documents(
     source = Path(source).expanduser().resolve(strict=True)
     root = Path(workspace).expanduser().resolve(strict=True)
     identity = read_workspace_identity(root)
-    if root.is_relative_to(source) or (identity and identity["mode"] != "multi"):
+    if root.is_relative_to(source) or (identity and identity.get("agent_mode") != "multi"):
         raise ValueError("Use a separate management workspace, not the source or an existing task")
     if not isinstance(request, Revision):
         raise TypeError("request must be a DVSpec Revision")

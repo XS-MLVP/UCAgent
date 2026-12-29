@@ -54,8 +54,8 @@ runtime_options:
 Or pass overrides on the CLI:
 
 ```bash
-ucagent toffee-ut "$(mktemp -d)" ALU754 --source examples/ALU754 \
-  --agent-mode single --backend opencode --no-embed-tools --use-skill --loop --exit-on-completion \
+ucagent run examples/ALU754 --root "$(mktemp -d)" --dut ALU754 --app toffee-ut \
+  --single --backend opencode --embed-tools off --skills --loop --exit-on-completion \
   --override "runtime_options.ut_lemma_packs=['fpu']" \
   --override "runtime_options.ut_lemma_layers=['ut', 'formal', 'static']"
 ```
