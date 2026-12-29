@@ -652,13 +652,22 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         return True
 
     def capacity(self, req, *, exclude=None):
-        """Apply session execution and named resource limits in the shared launch queue."""
+        """Apply current management-root ceilings and per-session limits in the shared launch queue."""
+        limits = ManagementPolicy.from_config(self.cfg).execution_policy()
         with self.launch_lock, self.tasks_lock, self.store.db.lock:
-            return self.queue.capacity(self._slot_tasks(), req, exclude=exclude)
+            return self.queue.capacity(self._slot_tasks(), req, exclude=exclude, limits=limits)
 
     def charge(self, req, *, previous=None):
-        """Durably charge only real submissions, never attaches or uncertain duplicate requests."""
-        req["failure_count"] = self.store.charge(req, previous)
+        """Durably charge only real submissions, bounded by current management-root limits."""
+        limits = ManagementPolicy.from_config(self.cfg).execution_policy()
+        policy = req.get("execution_policy")
+        bounded = req
+        if isinstance(policy, dict) and type(policy.get("max_runs_per_request")) is int:
+            bounded = {**req, "execution_policy": {
+                **policy,
+                "max_runs_per_request": min(policy["max_runs_per_request"], limits["max_runs_per_request"]),
+            }}
+        req["failure_count"] = self.store.charge(bounded, previous)
 
     def task_for_submission(self, key, request, *, exact_execution=False):
         """Validate a retry and return its original receipt or the current task for management."""

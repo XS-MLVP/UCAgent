@@ -562,3 +562,98 @@ def test_local_orchestration_cannot_expand_configured_roots_via_web_picker(proce
         assert not owner.waiting_tasks()
     finally:
         assert owner.close()
+
+
+@pytest.mark.parametrize("limit_kind", ["simulator", "max_parallel_supers"])
+def test_master_restart_rechecks_queue_limits_before_dispatch(process_fixture, limit_kind):
+    """Lowering management.resources or max_parallel_supers across a Master restart bounds recovered waiting tasks."""
+    workspace, plugin, config = process_fixture
+    initial_cfg = Config({"management": {"max_parallel_supers": 2, "resources": {"simulator": 2}}})
+    owner = MasterManagement(workspace, initial_cfg)
+    try:
+        base = {
+            **_workflow_request(workspace, plugin, config, "super"),
+            "resources": ["simulator"],
+            "execution_policy": {"max_parallel_supers": 2, "max_runs_per_request": 3, "resources": {"simulator": 2}},
+        }
+        first = owner.submit({**base, "submission_key": "sim-1"})
+        second = owner.submit({**base, "submission_key": "sim-2"})
+        # Mark both waiting tasks as already prepared so dispatch exercises execution limits directly.
+        from ucagent.util.workspace_identity import write_workspace_identity
+        for row in (first, second):
+            owner.workspace_record(row["workspace_id"])["workflow_preparation"]["status"] = "ready"
+            write_workspace_identity(Path(row["workspace_dir"]), "super", "DUT",
+                                     task_id=row["task_id"], workflow="multi-evidence:verify", prepared=True)
+        owner.flush()
+    finally:
+        assert owner.close()
+
+    lowered = ({"max_parallel_supers": 2, "resources": {"simulator": 1}}
+               if limit_kind == "simulator"
+               else {"max_parallel_supers": 1, "resources": {"simulator": 2}})
+    restarted = MasterManagement(workspace, Config({"management": lowered}))
+    try:
+        dispatched = []
+
+        def fake_launch(req):
+            dispatched.append(req["task_id"])
+            restarted.task(req["task_id"])["process_status"] = "running"
+
+        restarted.dispatch(fake_launch)
+        assert dispatched == [first["task_id"]]
+        assert restarted.task(first["task_id"])["process_status"] == "running"
+        assert restarted.task(second["task_id"])["process_status"] == "waiting"
+
+        restarted.task(first["task_id"])["process_status"] = "stopped"
+        restarted.dispatch(fake_launch)
+        assert dispatched == [first["task_id"], second["task_id"]]
+        assert restarted.task(second["task_id"])["process_status"] == "running"
+    finally:
+        assert restarted.close()
+
+
+def test_master_restart_blocks_removed_resource_and_preserves_stricter_caller_limit(process_fixture):
+    """Removing a resource stops recovered tasks; raising root limits never weakens a stricter caller policy."""
+    workspace, plugin, config = process_fixture
+    owner = MasterManagement(workspace, Config({"management": {"max_parallel_supers": 2, "resources": {"simulator": 2}}}))
+    try:
+        base = {
+            **_workflow_request(workspace, plugin, config, "super"),
+            "resources": ["simulator"],
+            "execution_policy": {"max_parallel_supers": 1, "max_runs_per_request": 3, "resources": {"simulator": 2}},
+        }
+        first = owner.submit({**base, "submission_key": "strict-1"})
+        second = owner.submit({**base, "submission_key": "strict-2"})
+        from ucagent.util.workspace_identity import write_workspace_identity
+        for row in (first, second):
+            owner.workspace_record(row["workspace_id"])["workflow_preparation"]["status"] = "ready"
+            write_workspace_identity(Path(row["workspace_dir"]), "super", "DUT",
+                                     task_id=row["task_id"], workflow="multi-evidence:verify", prepared=True)
+        owner.flush()
+    finally:
+        assert owner.close()
+
+    # Without simulator capacity in the restarted root, neither task can dispatch.
+    no_sim = MasterManagement(workspace, Config({"management": {"max_parallel_supers": 3, "resources": {}}}))
+    try:
+        started = []
+        no_sim.dispatch(lambda req: started.append(req["task_id"]))
+        assert started == []
+        assert [t["task_id"] for t in no_sim.waiting_tasks()] == [first["task_id"], second["task_id"]]
+    finally:
+        assert no_sim.close()
+
+    # Raising root limits to 3 still respects the caller's stricter max_parallel_supers=1.
+    raised = MasterManagement(workspace, Config({"management": {"max_parallel_supers": 3, "resources": {"simulator": 3}}}))
+    try:
+        started = []
+
+        def fake_launch(req):
+            started.append(req["task_id"])
+            raised.task(req["task_id"])["process_status"] = "running"
+
+        raised.dispatch(fake_launch)
+        assert started == [first["task_id"]]
+        assert raised.task(second["task_id"])["process_status"] == "waiting"
+    finally:
+        assert raised.close()
