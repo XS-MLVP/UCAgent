@@ -45,13 +45,21 @@ def runtime_probe(import_root, workspace):
 
 
 def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout(tmp_path):
-    """Both build routes ship and resolve the ToffeeUT workflow and DVSpec plugin."""
+    """Both build routes ship and resolve ToffeeUT, DVSpec and Lemmas."""
     source = tmp_path / "source"
     source.mkdir()
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "NOTICE.md", "README.en.md"):
         shutil.copy2(ROOT / name, source / name)
-    shutil.copytree(ROOT / "ucagent", source / "ucagent",
-                    ignore=shutil.ignore_patterns("__pycache__", ".venv", "build", "plugins", "*.egg-info"))
+    def _ignore_dev_artifacts(directory, names):
+        ignored = set(shutil.ignore_patterns("__pycache__", ".venv*", "build", "*.egg-info")(directory, names))
+        # Preserve bundled capability plugins (e.g. Lemmas) while excluding legacy pre-rename
+        # untracked directories that may remain in older developer checkouts under ucagent/plugins/.
+        if Path(directory).resolve() == (ROOT / "ucagent/plugins").resolve():
+            allowed = {"__init__.py", "Lemmas"}
+            ignored.update(name for name in names if name not in allowed)
+        return ignored
+
+    shutil.copytree(ROOT / "ucagent", source / "ucagent", ignore=_ignore_dev_artifacts)
     # A preceding standalone plugin build leaves setuptools metadata alongside its package.
     metadata_dir = source / 'ucagent/applications/ToffeeUT/src/ucagent_toffee_ut.egg-info'
     metadata_dir.mkdir()
@@ -85,7 +93,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             runtime_roots = [source / "ucagent" / path for path in (
                 "core/backends/assets", "core/locales", "launcher/presets", "scripts",
                 "interfaces/server/static", "interfaces/server/templates", "interfaces/terminal/tui/styles",
-                "applications/ToffeeUT/src", "applications/DVSpec/src")]
+                "applications/ToffeeUT/src", "applications/DVSpec/src", "plugins/Lemmas/src")]
             for directory in runtime_roots:
                 for file in directory.rglob("*"):
                     if (not file.is_file() or metadata_dir in file.parents or "__pycache__" in file.parts
@@ -130,6 +138,8 @@ plugin = load_plugin(str(root / 'applications/ToffeeUT'), check_dependencies=Fal
 assert plugin.plugin.name == 'toffee-ut'
 assert load_plugin('toffee-ut', check_dependencies=False).plugin.root == plugin.plugin.root
 assert any(entry.config_file.resolve() == workflow for entry in plugin.plugin.workflows)
+lemmas_plugin = load_plugin('lemmas', check_dependencies=False)
+assert lemmas_plugin.plugin.kind == 'plugin' and lemmas_plugin.plugin.workflows == ()
 workspace = Path.cwd() / 'workspace'
 workspace.mkdir()
 task = resolve_task_configuration(workspace, 'DUT')
@@ -160,8 +170,9 @@ assert get_args(['toffee-ut', 'workspace', 'DUT']).applications == ['toffee-ut']
 def copy_plugin_project(tmp_path, name):
     """Recreate the checkout layout used to include root license notices."""
     repository = tmp_path / "repository"
-    project = repository / "ucagent/applications" / name
-    shutil.copytree(ROOT / "ucagent/applications" / name, project,
+    collection = 'ucagent/plugins' if name == 'Lemmas' else 'ucagent/applications'
+    project = repository / collection / name
+    shutil.copytree(ROOT / collection / name, project,
                     ignore=shutil.ignore_patterns("__pycache__", ".venv", "build", "*.egg-info"))
     if name == "RTL2Spec":
         shutil.copytree(ROOT / "ucagent/applications/DVSpec", project.parent / "DVSpec",
@@ -172,7 +183,7 @@ def copy_plugin_project(tmp_path, name):
     return project
 
 
-@pytest.mark.parametrize("name", ["Formal", "ToffeeUT", "ACT4", "RTL2Spec", "DesignWithPPA"])
+@pytest.mark.parametrize("name", ["Formal", "ToffeeUT", "Lemmas", "ACT4", "RTL2Spec", "DesignWithPPA"])
 def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
     """pip must reject old hosts before an entry point constructs a new PluginWorkflow."""
     project = copy_plugin_project(tmp_path, name)
@@ -194,7 +205,8 @@ installed = Path(sys.argv[1])
 sys.path[:0] = sys.argv[1:]
 distribution, = distributions(path=[str(installed)])
 host, = (req for req in map(Requirement, distribution.requires) if req.name.lower() == 'ucagent')
-assert host == Requirement('UCAgent>=2.6.0,<4.0.0'), host
+minimum = '2.8.0' if distribution.name in ('ucagent-toffee-ut', 'ucagent-lemmas') else '2.6.0'
+assert host == Requirement(f'UCAgent>={minimum},<4.0.0'), host
 entry, = (ep for ep in distribution.entry_points if ep.group == 'ucagent.plugins')
 plugin = entry.load()()
 assert plugin.root.is_relative_to(installed)

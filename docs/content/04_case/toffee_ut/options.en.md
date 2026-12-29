@@ -27,8 +27,43 @@ runtime_options:
 | `ut_line_coverage` | `null` | Physical line review defaults to on for Verilator and VCS; unsupported on GSim and UVS. |
 | `ut_native_coverage_thresholds` | `default` | Defaults: 99% lines, 99% branches, and 90% toggles when collected. With line review on, set 0–100 percentages for `line`, `branch`, or `toggle`. |
 | `ut_waveform_readers` | `{}` | [Waveform reader settings](../../03_develop/10_waveform_analysis.md). |
+| `ut_lemma_packs` | `[]` | Explicit list of external constraint lemma pack IDs to opt into (e.g. `[cache]`, `[axi4, chi]`); when empty, only built-in Tier 0 `core-rtl@0.1.0` loads. |
+| `ut_lemma_pack_paths` | `null` | Optional local directories containing uninstalled lemma packs (for local development); unnecessary once `uca-lemma-soc` is installed. |
+| `ut_lemma_layers` | `null` | All layers by default. Select a nonempty subset of `ut`, `formal`, `static`, `it`, `system` by `best_layer`; `[ut, formal, static]` retains combinational logic, latch and CDC hints. |
+| `ut_lemma_auto_hint` | `true` | Scan the DUT name and RTL ports at startup to suggest matching unloaded packs without force-loading them. |
 
 Remember that a custom `ut_native_coverage_thresholds` mapping replaces all defaults. Setting `{line: 95}` alone leaves branches and toggles unconstrained; to keep all three thresholds, write `{line: 95, branch: 99, toggle: 90}` and confirm the simulator actually collects each metric.
+
+## Constraint lemma plugins and external spec bundles {#lemmas}
+
+UCAgent ships a built-in capability plugin `lemmas` (`ucagent/plugins/Lemmas/`, visible in `ucagent --list-plugins` and distinct from standalone workflow applications) providing 21 universal synchronous-RTL Tier 0 lemmas (`core-rtl@0.1.0`) plus entry-point discovery for external packages:
+
+```bash
+# Optional clean-room SoC/CPU lemma packs (Apache-2.0, 19 packs / 227 lemmas) and official RISC-V PDFs (CC-BY-4.0)
+pip install uca-lemma-soc uca-lemma-riscv-spec
+```
+
+`toffee-ut:ut` needs no extra `--plugin lemmas`. Start with the built-in pack for a FIFO or UART; select `fpu` for floating point or `cache` for a cache. Run `uca-lemma-soc packs` to list packs or `uca-lemma-soc show L-FPU-NAN-SIGNZERO-01` to inspect a card. For the single-precision ALU:
+
+```yaml
+runtime_options:
+  ut_lemma_packs: [fpu]
+  ut_lemma_layers: [ut, formal, static]
+```
+
+Or pass overrides on the CLI:
+
+```bash
+ucagent toffee-ut "$(mktemp -d)" ALU754 --source examples/ALU754 \
+  --agent-mode single --backend opencode --no-embed-tools --use-skill --loop --exit-on-completion \
+  --override "runtime_options.ut_lemma_packs=['fpu']" \
+  --override "runtime_options.ut_lemma_layers=['ut', 'formal', 'static']"
+```
+
+- **Screen and revisit:** The startup shortlist uses RTL and the existing profile. Omission does not mean inapplicability. Refresh it with `UTProject(action="lemmas", lemma_view="candidates")`. Omit `lemma_view` for the configured layers. During coverage improvement, use `lemma_view="all"` for every loaded layer, including `static`, without selecting more packs. With 0.1.0 packages, this example returns `core-rtl@0.1.0` and `fpu@0.1.0` in `loaded_packs`, 26 cards in the configured layers and 27 in all.
+- **Verify:** Expand `UTProject(action="lemmas", lemma_ids=["L-FPU-NAN-SIGNZERO-01"])` for stimuli and observation points. Record the evidence and `targets` for each `APPLIES` entry in `lemma_dispositions`. Add a TestPlan checkpoint per target with `lemma` and `target`, optionally alongside a functional `requirement`. An applicable lemma can independently establish an RTL defect with a failed comparison and waveform from the same node. Delivery `lemma_results` use current full-run evidence; handoffs do not count as passes. See runtime `guide_doc/ut_contracts.md`.
+- **Sources and skills:** For normative PDFs use `uca-lemma-riscv-spec path riscv-aia` and copy into the task workspace's `inputs/docs/` or list all documents in `ut_documents`. Use `ListSkill` when Skills are enabled; `UTProject(action="lemmas", skill="uca-lemma-soc")` reads the package guide directly.
+- **Cross-workflow reuse:** Other applications (`formal`, `rtl2spec`, etc.) can enable `plugin.selectors: [lemmas]` to attach the shared `QueryLemmas` tool and configure `runtime_options.lemma_packs` / `lemma_layers`.
 
 ## Current failures or historical cases? {#case-followup}
 

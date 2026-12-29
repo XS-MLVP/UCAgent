@@ -16,6 +16,8 @@ In the [four Adder tests](../../01_start/adder_lab.md), both failures share one 
 
 This fixed regression generates simulation records only. In full verification, even if a single bit-width bug explains both symptoms, register a separate CASE for each failure—each needs its own independent waveform evidence.
 
+The first `ut_check` mismatch stops the current node. Other nodes continue. Parameterize independent inputs, including random vectors, so each node gets its own DUT. For checks that rely on earlier transactions, such as FIFO ordering, keep the entire sequence in one node. The `checked`, `passed`, and `failed` counts in the mismatch message cover only that matrix ID in that node, including the current mismatch.
+
 ## 2. Find the first mismatch
 
 In an active [ut](ut.md) task, fill in the actual path and node in this prompt to the verification agent:

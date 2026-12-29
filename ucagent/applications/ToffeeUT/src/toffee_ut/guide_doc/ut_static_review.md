@@ -47,7 +47,7 @@ candidates:
 ````
 
 允许 `unconfirmed`、`ruled-out`、`out-of-domain` 和具有实际根因证据的 `rtl`。
-`ruled-out` 须填写已确认的 `requirement` 和能区分原假设的 `scenario`。该场景在验证规格中须为 `active` 且关联此要求。引用仍匹配当前输入的定向或全量 `run`，并列出该轮实际执行此场景的非自检原生 PASS 用例 `nodeids`。用 `evidence` 解释合法刺激、独立比较和实际观察如何推翻原假设；只写 PASS 或引用同一要求下的其他场景都不够。
+`ruled-out` 须填写已确认的 `requirement` 或实际比较通过的引理 `checkpoint`，以及能区分原假设的 `active` 场景 `scenario`。引用仍匹配当前输入的定向或全量 `run`，并列出该轮实际执行此场景的非自检原生 PASS 用例 `nodeids`。场景须关联所引要求；若使用引理，各节点须有该场景和 CK 的 `ut_check` 比较。用 `evidence` 解释合法刺激、独立比较和实际观察如何推翻原假设；只写 PASS 或引用其他场景都不够。
 
 `guide_doc/ut_contracts.md` 中的 `Q-RESET` 仍为 `open`，上例复位候选应保留 `unconfirmed`。以下是另一条背压候选，使用同一合同中已确认的 `Q-ORDER` 和 `guide_doc/ut_environment.md` 中的用例。仅在取得相应反证后填写，路径、行号、运行和观察均以实际材料为准：
 
@@ -64,7 +64,7 @@ nodeids: ["testbenches/queue/tests/test_response.py::test_order_after_backpressu
 evidence: 依次送入 0x12 和 0xA7，背压三周期后两次出队的身份和值与独立输入队列逐项一致，随后两个观察周期无额外响应，排除了该条件下的首项重复。
 ```
 
-`out-of-domain` 须说明承接范围和独立依据；`rtl` 须在该候选中增加已确认的
-`requirement`、当前 `run`、失败 `nodeids`，以及 `guide_doc/ut_waveform.md` 定义的
+`out-of-domain` 须说明承接范围和独立依据；`rtl` 须引用已确认的 `requirement` 或每个节点实测失败的引理 `checkpoint`，
+并提供当前 `run`、失败 `nodeids`，以及 `guide_doc/ut_waveform.md` 定义的
 `waveform_evidence`。纯文本备注不生成用例或波形；证据未齐保留原始 FAIL 与未确认状态，
 不能据此宣称完成要求根因确认的任务。

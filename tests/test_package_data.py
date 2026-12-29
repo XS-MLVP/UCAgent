@@ -17,7 +17,7 @@ def test_package_data_declares_every_runtime_resource_type() -> None:
     root = REPOSITORY_ROOT / "ucagent"
     included = {path.relative_to(root).as_posix() for pattern in patterns["ucagent"]
                 for path in root.glob(pattern) if path.is_file()}
-    assert not any(path.startswith("applications/") for path in included)
+    assert not any(path.startswith(("applications/", "plugins/")) for path in included)
     assert {
         "setting.yaml", "SKILL.md", "core/locales/zh.yaml", "core/multi_agent/global_agent/workflow.yaml",
         "interfaces/terminal/tui/styles/default.tcss",
@@ -33,4 +33,7 @@ def test_package_data_declares_every_runtime_resource_type() -> None:
         "DVSpec/ucagent-plugin.toml", "DVSpec/README.md", "DVSpec/docs/integration.md", "DVSpec/docs/api.md",
         "DVSpec/src/**/*",
         "ToffeeUT/ucagent-plugin.toml", "ToffeeUT/src/**/*",
+    }
+    assert set(patterns["ucagent.plugins"]) == {
+        "Lemmas/ucagent-plugin.toml", "Lemmas/src/**/*",
     }

@@ -59,6 +59,7 @@ metadata:
 
 ## 如何验收
 
+- 按 `guide_doc/ut_contracts.md` 逐对象核对 `APPLIES` 的 CK 和本轮 `lemma_results`；补测可用 `UTProject(action="lemmas", lemma_view="all")` 复查初筛外条目。`DEFERRED` 必须披露移交理由，不算通过。
 - 每个必验要求有适用运行与比较证据，或明确未完成/阻塞。
 - 不用残余登记、旧覆盖配新结果、PASS 数替代 oracle 等手段偷换标准。
 - 可声明约定范围达到标准，不能扩成“没有 bug”或“整个系统已验收”。

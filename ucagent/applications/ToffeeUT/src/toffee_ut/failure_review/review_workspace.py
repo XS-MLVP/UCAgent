@@ -371,12 +371,15 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
             if issue.get('classification') == 'rtl':
                 # A prior label cannot stand in for the original node's recorded observation.
                 try:
-                    validate_rtl_issue(workspace, dut, project, checked, requirements, issue, report)
+                    basis = validate_rtl_issue(workspace, dut, project, checked, requirements, issue, report)
                 except (ValueError, OSError):
                     # Still allow an inconclusive review or a fresh verified replay observation.
                     pass
                 else:
-                    registered[node]['rtl_requirement'] = issue['requirement']
+                    if basis:
+                        registered[node]['rtl_lemma'] = basis
+                    else:
+                        registered[node]['rtl_requirement'] = issue['requirement']
             if origin:
                 files = origin['files']
                 dest.mkdir(parents=True)
@@ -408,7 +411,8 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
                 for name in sorted(files):
                     if not name.endswith(WAVE_SUFFIXES) or name + '.json' not in files:
                         continue
-                    sample = issue['waveform_evidence'][0] if 'rtl_requirement' in registered[node] else None
+                    verified = 'rtl_requirement' in registered[node] or 'rtl_lemma' in registered[node]
+                    sample = issue['waveform_evidence'][0] if verified else None
                     old_url, = view_urls(report.parent.relative_to(workspace), [name, name + '.json'])
                     url, payload = case_view(output, dest, name, node, sample)
                     meta, copy = dest / (name + '.json'), dest / 'report.md'
@@ -422,6 +426,7 @@ def prepare_review(workspace, project, dut, reports, output, mode='reproduce', *
                  'nodes': registered, 'source_identity': sources,
                  'extra_inputs': extra, 'independent_sources': independent_sources,
                  'confirmed_requirements': confirmed_requirements,
+                 'lemma_cards': record.get('lemma_cards', {}),
                  'line_coverage_required': record['line_coverage_required'],
                  'reports': {node: selection[1] for node, selection in selected.items()},
                 'recipe': recipe, 'rtl_inputs': rtl_inputs, 'handoff_files': handoff,

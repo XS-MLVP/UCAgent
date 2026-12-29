@@ -46,11 +46,13 @@
 - `operations`：`id`、`requirement`、七项必填卡片（`initiator`、`accept`、`effective`、`read_at`、`effect`、`visible_at`、`default`）及可选 `api`、`touches`（触达的 `objects_state` ID）
 - `hazards`：`id`、`requirements`/`operations`、`interactions`（处置 `op_a x op_b` 与 `op @ st.phase` 候选键）、`rule`/`priority`、`forwarding`/`flush_effect`/`backpressure_effect`（排除时填 `status: na|out-of-domain` + `reason`）
 - `events`：`id`、`requirement`、`predicate`、`rtl`、`sample_at`（可选 `object`）
+- `lemma_dispositions`：可选。写引理 `id`、`status`、`evidence`；`APPLIES` 还须列 `targets`（设计锚点或 DUT 名），说明每个对象的适用条件与例外排除依据。
 
 ```yaml
 kind: design
 dut: {{DUT}}
 profile: {}
 behavior_groups: []
+lemma_dispositions: []
 requirements: []
 ```

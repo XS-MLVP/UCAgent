@@ -123,7 +123,7 @@ error propagation, and cold imports.
 
 ## Co-located Bundled and Optional Plugins
 
-Co-located plugins are maintained under `ucagent/applications/` (the loader is `ucagent/core/plugins.py`). The framework wheel bundles ToffeeUT and DVSpec as package data, scoped by the `ucagent.applications` package-data key, `packages.find` excludes, and `MANIFEST.in` prunes. The remaining plugins are published as independent distributions on demand. Each plugin manages its own dependencies, entry points, configuration, resources, tests, and maintenance commands; it does not add plugin-specific entries to core dependencies, defaults, or Tool and Checker exports.
+The loader in `ucagent/core/plugins.py` discovers applications and the workflow-free DVSpec plugin under `ucagent/applications/`, and capability plugins such as Lemmas under `ucagent/plugins/`. The framework wheel bundles ToffeeUT, DVSpec, and Lemmas. The standalone distributions of ToffeeUT and Lemmas require `UCAgent>=2.8.0,<4.0.0`. Each plugin manages its own dependencies, entry points, configuration, resources, tests, and maintenance commands; it does not add plugin-specific entries to core dependencies, defaults, or Tool and Checker exports.
 
 | Content | Maintenance Location |
 | :--- | :--- |
@@ -145,7 +145,7 @@ The table lists the current co-located applications. See each README for runtime
 | [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` and their `-fmagent` variants / `rtl2spec:xiangshan-fmagent-analysis` | Produce a Chinese design specification and a separate verification plan from supplied RTL or XiangShan source |
 | [ACT4](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md) | `act4:privileged-suite-generation` / `act4:unprivileged-suite-generation` / `act4:xiangshan-v3-handoff` | Generate, validate, and hand off RISC-V ACT4 test assets |
 
-The framework wheel bundles the ToffeeUT workflows and the DVSpec plugin. The `toffee-ut prepare-review` command for preparing a separate `toffee-ut:bug_review` workspace comes from the standalone `ucagent-toffee-ut` package. For the remaining plugins, first install the core, then install the plugin from the repository root, for example:
+The `toffee-ut prepare-review` command for preparing a separate `toffee-ut:bug_review` workspace comes from the standalone `ucagent-toffee-ut` package. For applications or plugins not bundled with the framework, first install the core, then install the extension from the repository root, for example:
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec
@@ -371,6 +371,7 @@ The required descriptor identity fields are `name`, `version`, `description`, an
 | `checkers` | Registers one or more `Checker` subclasses; does not depend on Tools or workflows |
 | `guide_doc_paths` | Includes runtime `guide_doc` files or directories when the plugin is activated |
 | `skill_paths` | Copies the Skill collection directory when the plugin is activated and Skill functionality is enabled |
+| `skill_entry_point_groups` | `Plugin` and `PluginWorkflow` accept a tuple of Skill entry-point groups, e.g. `("ucagent.skill_packages",)`. Providers return a directory of Skill subdirectories with `SKILL.md`. Targets must be unique within the plugin. |
 | `workflows` | Optional complete configuration entry points and workflow-specific resources |
 | `manager_tools` | Register `ManagerTool` subclasses that accept no constructor arguments; the framework attaches the task through `bind(manager)` |
 | `runtime_hooks` | Register [runtime hook](#runtime-hooks) factories for snapshots, stage entry, and handoff |

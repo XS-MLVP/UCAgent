@@ -30,6 +30,8 @@ class StageCheckContext:
     rtl_dirs: list[str] | None = None
     documents: list[str] | None = None
     document_mode: str | None = None
+    lemma_packs: tuple[str, ...] | None = None
+    lemma_pack_paths: tuple[str, ...] | None = None
 
     @classmethod
     def from_config(cls, workspace, project, dut, phase, cfg):
@@ -61,11 +63,30 @@ class StageCheckContext:
             from ..tools.build_toffee_dut import registered_build_options
 
             build_options = registered_build_options(cfg)
+        raw_lemma_packs = cfg.get_value("runtime_options.ut_lemma_packs", None)
+        lemma_packs = tuple(raw_lemma_packs) if raw_lemma_packs is not None else ()
+        raw_lemma_paths = cfg.get_value("runtime_options.ut_lemma_pack_paths", None)
+        lemma_pack_paths = tuple(raw_lemma_paths) if raw_lemma_paths is not None else None
         return cls(workspace, project, dut, phase, line_coverage_required=line_coverage, thresholds=thresholds,
                    seed=seed, random_required=needs_random, enabled_stages=enabled_stages, build_options=build_options,
                    wave_readers=configured_readers(cfg), rtl_dirs=cfg.get_value("runtime_options.ut_rtl_dirs", None),
                    documents=cfg.get_value("runtime_options.ut_documents", None),
-                   document_mode=cfg.get_value("runtime_options.ut_document_mode", None))
+                   document_mode=cfg.get_value("runtime_options.ut_document_mode", None),
+                   lemma_packs=lemma_packs, lemma_pack_paths=lemma_pack_paths)
+
+    @cached_property
+    def lemma_catalog(self):
+        """Resolve the task's selected rules only when the design uses them."""
+        if not self.design.get('lemma_dispositions'):
+            return None
+        from ..lemmas import lemma_catalog
+
+        return lemma_catalog(self.lemma_packs, self.lemma_pack_paths)
+
+    @property
+    def valid_lemma_ids(self):
+        """Use all selected layers for validation, irrespective of initial screening."""
+        return self.lemma_catalog.keys() if self.lemma_catalog is not None else None
 
     @cached_property
     def layout(self):

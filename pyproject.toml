@@ -68,10 +68,10 @@ include-package-data = true
 
 [tool.setuptools.packages.find]
 include = ["ucagent*"]
-# The bundled workflow-plugin projects under ucagent/applications/ carry their own
-# src layouts and must never be discovered as ucagent subpackages (their code
-# imports through the plugin manifest roots, not as ucagent.applications.<P>.src.*).
-exclude = ["ucagent.applications.*"]
+# The bundled application and capability-plugin projects under ucagent/applications/
+# and ucagent/plugins/ carry their own src layouts and must never be discovered as
+# ucagent subpackages (their code imports through their plugin manifest roots).
+exclude = ["ucagent.applications.*", "ucagent.plugins.*"]
 
 [tool.setuptools.package-data]
 ucagent = [
@@ -87,7 +87,7 @@ ucagent = [
     "interfaces/terminal/**/*.tcss",
     "scripts/**/*",
 ]
-# ToffeeUT and DVSpec are bundled with the framework. The
+# ToffeeUT, DVSpec and Lemmas are bundled with the framework. The
 # project manifest and the full src tree (workflows, presets, templates,
 # skills, docs) ship as package data; tests do not. The other plugin projects
 # stay source-tree only and are distributed as their own packages. The key is quoted because the package name contains a
@@ -101,6 +101,10 @@ ucagent = [
     "DVSpec/src/**/*",
     "ToffeeUT/ucagent-plugin.toml",
     "ToffeeUT/src/**/*",
+]
+"ucagent.plugins" = [
+    "Lemmas/ucagent-plugin.toml",
+    "Lemmas/src/**/*",
 ]
 
 [tool.setuptools.exclude-package-data]

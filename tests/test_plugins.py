@@ -1009,6 +1009,54 @@ def test_workflow_skills_are_scoped_to_declared_distribution_files(tmp_path, mon
     assert collect_plugin_resources([loaded], selected) == ([], [])
 
 
+def test_skill_entry_groups_preserve_existing_positional_plugin_arguments(tmp_path):
+    """New opt-in fields must not silently capture plugin snapshots or workflow adoption rules."""
+    plugin = Plugin('demo', '1.0', 'Example.', tmp_path, (), (), '', (), (), (), 1, (), (), (),
+                    ('runtime_options.demo',))
+    workflow = PluginWorkflow('demo', tmp_path / 'demo.yaml', (), None, (), (), (), None, None,
+                              (), None, None, '', {}, {}, {}, ('ut',))
+    assert plugin.runtime_config_keys == ('runtime_options.demo',)
+    assert workflow.in_place_for == ('ut',)
+    assert plugin.skill_entry_point_groups == workflow.skill_entry_point_groups == ()
+
+
+def test_workflow_optional_entry_point_skills(tmp_path, monkeypatch):
+    """Workflows opting into skill_entry_point_groups load non-symlink skill roots safely."""
+    config = tmp_path / 'workflow.yaml'
+    config.write_text('template: ""\n')
+    with pytest.raises(PluginError, match='skill_entry_point_groups'):
+        PluginWorkflow('demo', config, skill_entry_point_groups=('bad-group!',))
+    workflow = PluginWorkflow('demo', config, skill_entry_point_groups=('ucagent.skill_packages',))
+    plugin = validate_plugin(Plugin('demo', '1.0', 'Example.', tmp_path, workflows=(workflow,)), check_dependencies=False)
+    loaded = LoadedPlugin(plugin, 'demo', 'test')
+    selected = (loaded, plugin.workflows[0])
+
+    skills_root = tmp_path / 'ext_pkg/skills'
+    skill_md = skills_root / 'uca-lemma-soc/SKILL.md'
+    skill_md.parent.mkdir(parents=True)
+    skill_md.write_text('---\nname: uca-lemma-soc\ndescription: Lemma pack skill.\n---\n', encoding='utf-8')
+
+    class FakeSkillEP:
+        name = 'uca-lemma-soc'
+        group = 'ucagent.skill_packages'
+
+        def load(self):
+            return lambda: skills_root
+
+    monkeypatch.setattr(
+        plugin_module.metadata,
+        'entry_points',
+        lambda group=None: [FakeSkillEP()] if group == 'ucagent.skill_packages' else [],
+    )
+    assert collect_plugin_resources([loaded], selected, include_package_skills=False) == ([], [])
+    assert collect_plugin_resources([loaded], selected) == ([], [('demo', skills_root)])
+
+    bad_link = skill_md.with_name('link.md')
+    bad_link.symlink_to(config)
+    with pytest.raises(PluginError, match='Unexpected symlink'):
+        collect_plugin_resources([loaded], selected)
+
+
 def test_plugin_skill_roots_cannot_overwrite_the_same_runtime_target(
     tmp_path: Path,
 ) -> None:

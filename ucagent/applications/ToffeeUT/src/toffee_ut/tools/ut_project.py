@@ -32,14 +32,22 @@ class ProjectArgs(BaseModel):
     """Select a deterministic operation on the active UT project."""
 
     model_config = ConfigDict(extra="forbid")
-    action: Literal["inspect", "scaffold", "audit", "summary", "runs", "export_case", "focus_wave", "api"] = Field(description="Inspect inputs, initialize a project, audit a phase, derive the summary, view runs, publish one CASE, focus the viewer, or query the installed Toffee API.")
+    action: Literal["inspect", "scaffold", "audit", "summary", "runs", "export_case", "focus_wave", "api", "lemmas"] = Field(description="Inspect inputs, initialize a project, audit a phase, derive the summary, view runs, publish one CASE, focus the viewer, query the installed Toffee API, or inspect constraint lemma cards.")
+    lemma_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] | None = Field(
+        default=None, min_length=1, max_length=10,
+        description='For lemmas only: up to ten lemma IDs (such as ["L-HS-HOLD-01"]) to expand full structured cards. Omit for the loaded index and unloaded pack suggestions.')
+    lemma_view: Literal['candidates', 'all'] | None = Field(
+        default=None, description='For the lemmas index: candidates screens by RTL and profile; all rechecks every loaded layer, including static. Omit to respect configured layers without screening.')
+    skill: str | None = Field(
+        default=None, pattern='^[a-z][a-z0-9-]{0,63}$',
+        description='For lemmas only: read a bundled SKILL.md exposed by an installed lemma/spec extension package (such as "uca-lemma-soc" or "uca-lemma-riscv-spec").')
     symbols: list[Annotated[str, Field(min_length=1, max_length=80)]] | None = Field(
         default=None, min_length=1, max_length=6,
         description='For api only: up to six public names such as ["Bundle.bind", "Bundle.sample"]. Omit for the topic index.')
     topic: str | None = Field(default=None, pattern='^[a-z][a-z0-9-]{0,47}$',
         description='For api only: select a name from references. Use index for the official Toffee skill and its source map, or ports for the Bundle guide. Omit both topic and symbols to list available references.')
     section: str | None = Field(default=None, min_length=1, max_length=160,
-        description='For api with a guide topic: use a heading or section ID from sections. Long guides return an outline by default.')
+        description='For api with a guide topic, or lemmas with a skill: use a heading or section ID from sections.')
     observation_id: str | None = Field(default=None, description='For focus_wave only: create a viewer link at this WaveInfo observation in the current task.')
     report: str | None = Field(default=None, description="For export_case: project-relative docs/bugs/open/BUG-…-CASE-…-description/report.md. For read-only rechecks, closed is also allowed; omit markdown.")
     markdown: str | None = Field(default=None, min_length=1, max_length=80000,
@@ -51,7 +59,7 @@ class UTProject(UCTool):
     """Create and inspect project artifacts without requiring a generation Skill."""
 
     name: str = "UTProject"
-    description: str = 'Query installed Toffee signatures, guides and examples (action="api"), inspect inputs, scaffold, audit, summarize, view runs or publish a CASE.'
+    description: str = 'Query installed Toffee signatures, guides and examples (action="api"), inspect constraint lemmas (action="lemmas"), inspect inputs, scaffold, audit, summarize, view runs or publish a CASE.'
     args_schema: type[BaseModel] = ProjectArgs
     workspace: str
     project: str
@@ -74,19 +82,45 @@ class UTProject(UCTool):
             self.workspace, self.dut, self.project, self.cfg.get_value("runtime_options.ut_documents", None))
 
     def _run(self, action, phase="tests", run_manager=None, report=None, markdown=None, observation_id=None,
-             symbols=None, topic=None, section=None):
+             symbols=None, topic=None, section=None, lemma_ids=None, skill=None, lemma_view=None):
         """Dispatch a fixed operation under the configured workspace write policy."""
         try:
             args = ProjectArgs(action=action, phase=phase, report=report, markdown=markdown, observation_id=observation_id,
-                               symbols=symbols, topic=topic, section=section)
-            if section is not None and (action != 'api' or not topic):
-                raise ValueError('Provide section only with action=api and a guide topic')
+                               symbols=symbols, topic=topic, section=section, lemma_ids=lemma_ids, skill=skill, lemma_view=lemma_view)
+            if lemma_view is not None and (action != 'lemmas' or lemma_ids is not None or skill is not None):
+                raise ValueError('Provide lemma_view only for the action=lemmas index.')
+            if section is not None and not ((action == 'api' and topic) or (action == 'lemmas' and skill)):
+                raise ValueError('Provide section only with action=api + topic or action=lemmas + skill')
             if (symbols is not None or topic is not None) and action != 'api':
                 raise ValueError('Provide symbols and topic only for action=api')
+            if (lemma_ids is not None or skill is not None) and action != 'lemmas':
+                raise ValueError('Provide lemma_ids or skill only for action=lemmas')
+            if lemma_ids is not None and skill is not None:
+                raise ValueError('Provide either lemma_ids or skill for action=lemmas, not both')
             if (args.report is not None) != (action == "export_case") or (args.markdown is not None and action != "export_case"):
                 raise ValueError("Provide report and optional markdown only for action=export_case")
             if (args.observation_id is not None) != (action == 'focus_wave'):
                 raise ValueError('Provide observation_id only for action=focus_wave')
+            if action == 'lemmas':
+                from ..lemmas import query_lemmas, query_package_skill, screening_inputs
+
+                if args.skill is not None:
+                    return query_package_skill(args.skill, section=args.section)
+
+                get = self.cfg.get_value
+                auto_hint = get('runtime_options.ut_lemma_auto_hint', True)
+                candidates = args.lemma_view == 'candidates'
+                signal_text, design = '', {}
+                if not args.lemma_ids and (auto_hint or candidates):
+                    inventory = inspect_inputs(self.workspace, self.dut, self.project,
+                                               get('runtime_options.ut_documents', None),
+                                               get('runtime_options.ut_rtl_dirs', None))
+                    signal_text, design = screening_inputs(self.workspace, self.dut, inventory)
+                return query_lemmas(get('runtime_options.ut_lemma_packs', None),
+                                     extra_paths=get('runtime_options.ut_lemma_pack_paths', None),
+                                     lemma_ids=args.lemma_ids, signal_text=signal_text, auto_hint=auto_hint,
+                                     layers=None if args.lemma_view == 'all' else get('runtime_options.ut_lemma_layers', None),
+                                     candidates=candidates, profile=design.get('profile'), option='ut_lemma_packs')
             if action == 'api':
                 from .toffee_api import query_api
                 return query_api(Path(self.workspace).resolve(), local_path(self.workspace, self.project, allow_root=True),
@@ -161,7 +195,9 @@ class UTProject(UCTool):
                 write_json(root / "results/input_inventory.json", data)
                 return {"ok": True, **data}
             with reader_scope(configured_readers(self.cfg)):
+                ctx = StageCheckContext.from_config(self.workspace, self.project, self.dut, 'summary', self.cfg)
                 data = summarize(self.workspace, self.dut, self.project,
+                                 lemma_catalog=ctx.lemma_catalog,
                                  documents=self.cfg.get_value('runtime_options.ut_documents', None),
                                  rtl_dirs=self.cfg.get_value('runtime_options.ut_rtl_dirs', None),
                                  document_mode=self.cfg.get_value('runtime_options.ut_document_mode', None),
@@ -173,6 +209,7 @@ class UTProject(UCTool):
                     "problems": data["problems"],
                     "specification_issues": data["specification_issues"][:12],
                     "tier_summary": data['tier_summary'],
+                    "lemma_results": {key: row['status'] for key, row in data.get('lemma_results', {}).items()},
                     "weak_assertions": {node: hits[:2] for node, hits in list(data['weak_assertions'].items())[:12]},
                     "weak_assertions_total": len(data['weak_assertions']),
                     "functional_coverage_state": coverage['state'],

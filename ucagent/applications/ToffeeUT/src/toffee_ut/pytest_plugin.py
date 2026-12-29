@@ -29,7 +29,10 @@ def _record_check_site(item, caller):
 
 @pytest.fixture
 def ut_check(request):
-    """Compare one planned matrix cell using Toffee, preserving the first mismatch."""
+    """Reuse one direct Toffee Scoreboard per matrix cell within this test node."""
+    scoreboards: dict[str, Scoreboard] = {}
+    request.addfinalizer(scoreboards.clear)
+
     def compare(cell, *, expected, actual):
         """Only a comparison reached during the test call can supply cell evidence."""
         results = request.node.stash.get(_COMPARISONS, None)
@@ -47,8 +50,10 @@ def ut_check(request):
                 f'ut_check({cell!r}) compared the same mutable object or iterator to itself; '
                 'pass independent expected and actual snapshots'
             )
+        if cell not in scoreboards:
+            scoreboards[cell] = Scoreboard(cell)
         try:
-            Scoreboard(cell).check(expected=expected, actual=actual)
+            scoreboards[cell].check(expected=expected, actual=actual)
         except ScoreboardMismatch:
             results[cell] = 'FAIL'
             raise

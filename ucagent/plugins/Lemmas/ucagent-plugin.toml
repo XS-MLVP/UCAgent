@@ -1,0 +1,4 @@
+schema_version = 1
+name = "lemmas"
+entry = "ucagent_lemmas.plugin:get_plugin"
+python_path = ["src"]

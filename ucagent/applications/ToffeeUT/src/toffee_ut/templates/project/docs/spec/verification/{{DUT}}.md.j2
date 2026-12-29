@@ -4,6 +4,7 @@
 本计划描述如何验证 `docs/spec/design/{{DUT}}.md`，通过 `FG / FC`（及可选 `OP / CH / ST / HZ / EV` 锚点）单向引用设计规格。
 `checkpoints`（`CK-*`）、`scenarios`（`S-*`）和 `behavior_matrix`（`M-*`）在本文件维护；实际运行 `run`、`nodeid` 与结果写入 `docs/reviews/` 或交付报告，避免回填使运行输入失效。
 格式与完整示例见 `guide_doc/ut_contracts.md`。
+每个 CK 是一条原子验证需求。来源填写 `requirement`、`lemma` + `target` 或两者。每个 `APPLIES` 对象单独建 CK；移交的引理 CK 写 `status: deferred`、`layer`、`reason`，不列入实测矩阵。场景引用 `requirement`，或以 `checkpoint` 指向纯引理 CK。
 
 ## 范围、风险、覆盖目标与退出条件
 

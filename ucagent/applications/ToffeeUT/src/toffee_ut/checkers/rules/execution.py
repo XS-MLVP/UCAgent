@@ -380,6 +380,7 @@ def rtl_failure_problem(ctx, checked, cases):
     Accepting the evidence never changes the test's recorded FAIL.
     """
     from ...failure_review.report_index import scan_current_issues
+    from ...lemmas import verified_cards
 
     record = checked.get("record", {})
     if record.get("dut") != ctx.dut:
@@ -396,6 +397,7 @@ def rtl_failure_problem(ctx, checked, cases):
         if not scenarios or any(tag not in ctx.scenarios for tag in scenarios):
             return (f"功能 FAIL 需要已声明的场景身份，当前为 {list(scenarios)[:12]!r}：{node}；"
                     f"seed={record.get('seed')}。")
+    verified_cards(ctx.design, record, ctx.lemma_catalog)
     issues, problems = scan_current_issues(ctx.workspace, ctx.dut, ctx.project, checked,
                                            ctx.requirements, nodeids=set(failures))
     if problems:
@@ -405,10 +407,10 @@ def rtl_failure_problem(ctx, checked, cases):
         if any(issue["classification"] == "verification" for issue in related):
             return (f"推进前修复当前验证基础设施失败，验证侧问题不能算作 RTL FAIL：{node}；"
                     f"seed={record.get('seed')}。")
-        linked = {ctx.scenarios[tag]["requirement"] for tag in case["scenarios"]}
+        linked = {ctx.scenarios[tag].get('requirement') for tag in case['scenarios']}
         if not any(issue["state"] == "open" and issue["classification"] == "rtl"
-                   and issue["requirement"] in linked for issue in related):
-            return ("功能 FAIL 需要其已确认 requirement 的当前 open RTL issue，以及逐节点已验证的 WaveInfo 证据："
+                   and ('checkpoint' in issue or issue.get('requirement') in linked) for issue in related):
+            return ("功能 FAIL 需要其已确认 requirement 或实测失败的引理 checkpoint 的当前 open RTL issue，以及逐节点已验证的 WaveInfo 证据："
                     + node + f"；seed={record.get('seed')}。")
     return None
 

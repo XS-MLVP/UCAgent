@@ -106,7 +106,7 @@ print(loaded.plugin.name, [flow.name for flow in loaded.plugin.workflows])
 
 ## 同仓维护的内置与可选插件
 
-同仓插件维护在 `ucagent/applications/` 下（由 `ucagent/core/plugins.py` 加载）。框架 wheel 将 ToffeeUT 和 DVSpec 作为 package data 随框架发布（范围由 `pyproject.toml` 的 `ucagent.applications` package-data 键、`packages.find` 的 exclude 与 `MANIFEST.in` 的 prune 共同限定），其余插件则按需作为独立发行包发布。无论采用哪种发布形式，插件的日常开发都应限定在各自目录内：依赖、入口、配置、资源、测试和维护命令均由插件自行管理，不要向核心的依赖清单、默认配置或 Tool/Checker 导出表里写入插件专有内容。
+`ucagent/core/plugins.py` 从 `ucagent/applications/` 加载应用和无工作流的 DVSpec 插件，从 `ucagent/plugins/` 加载 Lemmas 等能力插件。框架 wheel 内置 ToffeeUT、DVSpec 和 Lemmas。ToffeeUT 和 Lemmas 的独立包要求 `UCAgent>=2.8.0,<4.0.0`。插件各自管理依赖、入口、配置、资源、测试和维护命令，不向核心的依赖清单、默认配置或 Tool/Checker 导出表写入插件专有内容。
 
 | 内容 | 维护位置 |
 | :--- | :--- |
@@ -128,7 +128,7 @@ print(loaded.plugin.name, [flow.name for flow in loaded.plugin.workflows])
 | [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` 及各自的 `-fmagent` 变体 / `rtl2spec:xiangshan-fmagent-analysis` | 根据通用 RTL 或香山源码生成中文设计文档和独立的验证计划 |
 | [ACT4](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md) | `act4:privileged-suite-generation` / `act4:unprivileged-suite-generation` / `act4:xiangshan-v3-handoff` | RISC-V ACT4 测试资产生成、验收与交接 |
 
-框架 wheel 内置 ToffeeUT 工作流和 DVSpec 插件。为 `toffee-ut:bug_review` 准备独立工作区的 `toffee-ut prepare-review` 命令由独立包 `ucagent-toffee-ut` 提供。其余插件先安装核心，再从 UCAgent 仓库根目录按需安装，例如：
+为 `toffee-ut:bug_review` 准备独立工作区的 `toffee-ut prepare-review` 命令由独立包 `ucagent-toffee-ut` 提供。对于未内置的应用或插件，先安装核心，再从 UCAgent 仓库根目录按需安装，例如：
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec
@@ -370,6 +370,7 @@ def create_tools(context: PluginContext) -> list[AnalyzePPA]:
 | `checkers` | 注册一个或多个 `Checker` 子类；不依赖 Tool 或工作流 |
 | `guide_doc_paths` | 插件激活时合入 runtime `guide_doc` 的文件或目录 |
 | `skill_paths` | 插件激活且 Skill 功能开启时复制的 Skill 集合目录 |
+| `skill_entry_point_groups` | `Plugin` 或 `PluginWorkflow` 可声明技能入口组元组，如 `("ucagent.skill_packages",)`。提供者返回包含多个技能子目录的根路径，各子目录带 `SKILL.md`。同一插件内目标名不能冲突。 |
 | `workflows` | 可选择的完整配置入口及该工作流专属资源 |
 | `manager_tools` | 注册可无参实例化的 `ManagerTool` 子类，由框架调用 `bind(manager)` 绑定当前任务 |
 | `runtime_hooks` | 注册[运行期 hook](#runtime-hooks) 工厂，扩展快照、阶段入口和工作交接 |

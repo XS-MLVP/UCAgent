@@ -92,8 +92,9 @@ def parse_review_note(text, report, dut, node, document):
             raise ValueError(f'reproduce.md：请把 {node} 分类为 rtl、verification 或 inconclusive。')
         if type(row.get('same_failure')) is not bool:
             raise ValueError('reproduce.md：same_failure 必须填写 true 或 false。')
-        if row['verdict'] == 'rtl' and (not isinstance(row.get('requirement'), str) or not row['requirement'].strip()):
-            raise ValueError(f'reproduce.md：请为 {node} 的 rtl 结论填写已确认的 requirement 和对应来源 refs；'
+        if row['verdict'] == 'rtl' and (('requirement' in row) == ('checkpoint' in row) or not any(
+                isinstance(row.get(field), str) and row[field].strip() for field in ('requirement', 'checkpoint'))):
+            raise ValueError(f'reproduce.md：请为 {node} 的 rtl 结论填写已确认的 requirement 或原引理 checkpoint 和对应来源 refs；'
                              '缺少独立依据时填写 inconclusive。')
         for field in ('first_mismatch', 'stimulus', 'oracle', 'sampling', 'next_action'):
             if not isinstance(row.get(field), str) or not row[field].strip():
@@ -210,6 +211,8 @@ def parse_case_submission(text):
         raise ValueError('请选择只绑定一个失败 nodeid 的问题记录。')
     if classification not in CASE_CLASSIFICATIONS:
         raise ValueError(f"问题记录的 classification 必须是 {'、'.join(CASE_CLASSIFICATIONS)} 之一。")
+    if 'rtl_lemma' in issue:
+        raise ValueError('请只填写 checkpoint，具体引理、目标和失败比较由本轮实测记录确定。')
     lines = text.splitlines()
     head = re.sub(r"(?m)^## 机器关联\s*\Z", "", '\n'.join(lines[:start]))
     prose = '\n'.join([head, *lines[end:]]).strip()
@@ -233,10 +236,12 @@ def write_original_files(workspace, project, dut, report, prose, issue, checked,
     wrapper = selected_wrapper(layout)
     instances = [identity for identity in case['native_duts'] if wrapper.items() <= identity.items()]
     waves = sorted({row['path'] for row in case.get('waveforms', []) if row['native_dut'] in instances})
-    sample = None
+    sample = basis = None
     if classification == 'rtl':
         _, requirements = contracts(workspace, dut, project)
-        validate_rtl_issue(workspace, dut, project, checked, requirements, issue, report)
+        basis = validate_rtl_issue(workspace, dut, project, checked, requirements, issue, report)
+        if basis:
+            issue['rtl_lemma'] = basis
         sample, = issue['waveform_evidence']
         waves = [sample['waveform']]
 
@@ -284,6 +289,9 @@ def write_original_files(workspace, project, dut, report, prose, issue, checked,
     validate_case_links(prose, names, 'original.log')
     references = (f"- 交付波形：{'；'.join(links)}\n- 核验记录：`{case['status']}` / `{classification}`；"
                   f"`{run}`；`{node}`；[原运行的本例日志](original.log)。")
+    if basis:
+        references += (f"\n- 引理判据：`{basis['lemma']}@{basis['version']}`，目标 `{basis['target']}`，"
+                       f"检查点 `{basis['checkpoint']}`，失败矩阵项 `{', '.join(basis['cells'])}`。")
     text = f"\n{prose}\n\n{references}\n"
     validate_reader_layout(text.strip())
     validate_case_links(text, names, 'original.log', viewers=view_urls(report.parent.relative_to(Path(workspace).resolve()), files))

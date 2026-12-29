@@ -116,7 +116,9 @@ def _bound_plan(root, original, row, node, mode):
     plan = load_review(root)
     if (plan['original_run'] != original['run'] or plan['mode'] != mode or plan['seed'] != original['seed']
             or plan['source_identity'] != original['source_after']
+            or plan.get('lemma_cards', {}) != original.get('lemma_cards', {})
             or set(plan['nodes']) != {node}
+            or (plan['nodes'][node].get('rtl_lemma') and plan['nodes'][node]['rtl_lemma'] != row.get('rtl_lemma'))
             or plan['nodes'][node]['case'] != case_slug(row['path'])
             or plan['reports'][node] != row['report_sha256']):
         raise ValueError(f'{root}/review-plan.json 与 {node} 的原始运行不符；请按原 CASE 重新准备复核。')
@@ -247,7 +249,8 @@ def _deliver(workspace, project, root, plan, row, node, cfg, action, execution, 
     project_root = local_path(workspace, project, allow_root=True)
     source = _direct(local_path(project_root, row['path']))
     private = root / case_directory(plan, node)
-    original = {'run': plan['original_run'], 'seed': plan['seed'], 'source_after': plan['source_identity']}
+    original = {'run': plan['original_run'], 'seed': plan['seed'], 'source_after': plan['source_identity'],
+                'lemma_cards': plan.get('lemma_cards', {})}
     public = case_folder(workspace, project, original, row)
     originals = {Path(name).name: sha for name, sha in plan['handoff_files'].items()
                  if (root / name).parent == private}
@@ -301,6 +304,8 @@ def _deliver(workspace, project, root, plan, row, node, cfg, action, execution, 
     archived = {key: execution[key] for key in
                 ('statuses', 'failures', 'secondary_failures', 'phases', 'native_bound', 'native_seeds', 'seed')}
     archived['run'] = run
+    if execution.get('lemma_comparisons'):
+        archived['lemma_comparisons'] = execution['lemma_comparisons']
     if action == 'fix':
         archived.update({key: execution[key] for key in ('patch_sha256', 'baseline_run')}, build=build)
     elif decision['verdict'] == 'rtl':
@@ -533,6 +538,7 @@ class CaseFollowup:
                                          cancelled=self.cancelled, progress=self.progress, baseline=baseline)
             return {**response, **result, 'editable_rtl': list(plan['rtl_inputs']) if mode == 'fix' else [],
                     'original_rtl_requirement': plan['nodes'][node].get('rtl_requirement'),
+                    'original_rtl_lemma': plan['nodes'][node].get('rtl_lemma'),
                     'original_failure': plan['nodes'][node]['failure'],
                     'comparable_build': bool(plan['recipe'])}
         if action == 'edit_rtl':
