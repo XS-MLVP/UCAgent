@@ -45,8 +45,11 @@ class ManagedWorkflowMixin:
             return req
         history = Path(self._db_dir) / "task_history" / req["task_id"] / req["client_id"]
         if req["agent_role"] == "single" and (not req.get("workflow") or req.get("auxiliary_workflow")):
-            # Attach to this execution without issuing a primary workflow receipt.
-            req["launch_config"] = {"layers": [], "overrides": [{"agent_run.client_id": req["client_id"]}]}
+            # Attach to this execution without issuing a primary workflow receipt,
+            # while preserving Master's managed_defaults and worker execution_config.
+            context = child_launch_context(req, result_path=None)
+            context["overrides"].append({"agent_run.client_id": req["client_id"]})
+            req["launch_config"] = context
             return req
         req["launch_config"] = child_launch_context(req, result_path=history / "run_result.json")
         if req["agent_role"] == "single":

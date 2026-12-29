@@ -30,8 +30,8 @@ def _pid_alive(pid):
     return True
 
 
-def _yaml_continuation(saved, body):
-    """Retain the task's tools and configuration without replaying a terminal session."""
+def _client_launch_continuation(saved, body):
+    """Retain the task's CLI tools and configuration without replaying a terminal session."""
     from ucagent.runtime.management.settings import single_overrides
     launch = copy.deepcopy(saved["client_launch"])
     # The private control endpoint remains available for an interactive task.
@@ -100,9 +100,10 @@ def continuation_request(admission, body, status, current, original, normalize=N
             req.pop("source_config", None)
             req.pop("source_config_files", None)
             req.pop("config_root", None)
-    if not body.get("client_launch") and saved.get("client_launch") and saved.get("workflow") == YAML_WORKFLOW:
+    if not body.get("client_launch") and saved.get("client_launch") and (
+            saved.get("agent_role") == "single" or saved.get("workflow") == YAML_WORKFLOW):
         environment = {**saved.get("task_environment", {}), "UCAGENT_OBSERVER_ID": None}
-        req.update(client_launch=_yaml_continuation(saved, body), task_environment=environment)
+        req.update(client_launch=_client_launch_continuation(saved, body), task_environment=environment)
     req.update(copy.deepcopy(body))
     if req.get("workflow"):
         admission.check_catalog(req, local_source=bool(req.get("client_launch")))

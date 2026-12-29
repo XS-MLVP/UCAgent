@@ -638,15 +638,13 @@ class GlobalSession:
                         payload["instruction"] = continuation["message"]
                 else:
                     from ucagent.core.agent.settings import child_launch_config
-                    profile = self.settings.launch.profiles[row.get("launch_profile", "standard")]
-                    config = self._task_file(row["workflow"], profile)
                     execution_config = (child_launch_config(self.cfg, "single")
                                         if self.cfg is not None else {"layers": [], "overrides": []})
                     execution_config["overrides"].append({"single.execution.loop": False})
-                    payload.update(execution_config=execution_config, resources=profile.resources,
-                                   execution_policy=self.settings.execution_policy(),
-                                   config=config,
-                                   profile=profile.model_dump(exclude_unset=True))
+                    # Preserve the task's pinned profile, resources and config from its saved
+                    # launch record (including initial_options such as --no-skills/--output).
+                    payload.update(execution_config=execution_config,
+                                   execution_policy=self.settings.execution_policy())
                 sending = True
                 task = self.client.relaunch(payload)
                 sending = False

@@ -48,8 +48,12 @@ class WorkflowEvidence:
                 update["error"] = task.get("error") or task["launch_error"]
             else:
                 failure = {"client_id": task["client_id"]}
-                action = ("Inspect the workflow failure and correct its inputs before resuming." if phase == "execution"
-                          else "Inspect the final receipt, stages and artifacts for this execution.")
+                if phase == "execution":
+                    action = ("Execution stopped before completion. Resume the task when ready."
+                              if outcome == "cancelled"
+                              else "Inspect the workflow failure and correct its inputs before resuming.")
+                else:
+                    action = "Inspect the final receipt, stages and artifacts for this execution."
                 update["error"] = record_failure(failure, phase, cause, action)
                 update["failure"] = failure["failure"]
             return update

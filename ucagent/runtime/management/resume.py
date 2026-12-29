@@ -92,9 +92,9 @@ def _merge_settings(patch, layer):
         scope = path + "."
         model = layer.get(scope + "connection.model_name")
         if model:
-            for provider in ("openai", layer.get(scope + "model_type", patch.get(scope + "model_type"))):
+            for provider in ("openai", "anthropic", "google_genai"):
                 key = f"{scope}{provider}.model_name"
-                if key in patch:
+                if key in patch and key not in layer:
                     patch[key] = model
     patch.update(layer)
 
@@ -292,6 +292,7 @@ def prepare_resume(body, original, workspace, environment, *, cfg):
             if opts.get(key) and opts[key] != initial.get(key):
                 errors.append(key + " is not adjustable")
         transport = []
+        decoder = Config()
         for patch in opts.get("cfg_override") or []:
             for key, value in flatten_config_values(patch).items():
                 if (key == "runtime_options.agent_mode" and value == "multi") or key == "plugin.search_paths":
@@ -300,6 +301,11 @@ def prepare_resume(body, original, workspace, environment, *, cfg):
                         "services.cmd.enabled", "services.cmd.host", "services.cmd.port"}:
                     transport.append({key: value})
                 else:
+                    if isinstance(value, str) and "@@" in value and not value.startswith("@base64:"):
+                        try:
+                            value = decoder._unescape_override_string(value)
+                        except ValueError:
+                            pass
                     changes[key] = value
         opts["cfg_override"] = transport
     changes.update(flatten_config_values(body.pop("override", {})))

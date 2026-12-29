@@ -167,10 +167,19 @@
       advanced.hidden=preview.hidden=retry||!superTask;
       (superTask?extra:standard).prepend(backendLabel,configLabel);
       backend.placeholder=settings.backend||'Keep saved settings';
+      const isBoolSelect=field=>field.tagName==='SELECT'&&Array.from(field.options).some(o=>o.value==='true'||o.value==='false');
       for(const field of fields){
         const saved=settings[field.dataset.option];
-        if(field.tagName==='SELECT')field.options[0].textContent=saved==null?'Inherit':'Inherit · '+(saved?'On':'Off');
-        else field.placeholder=saved==null?'Inherit':String(saved);
+        if(field.tagName==='SELECT'){
+          if(isBoolSelect(field)){
+            field.options[0].textContent=saved==null?'Inherit':'Inherit · '+(saved?'On':'Off');
+          }else{
+            const match=saved==null?null:Array.from(field.options).find(o=>o.value===String(saved));
+            field.options[0].textContent=saved==null?'Inherit':'Inherit · '+(match?match.textContent:String(saved));
+          }
+        }else{
+          field.placeholder=saved==null?'Inherit':String(saved);
+        }
       }
       instruction.closest('label').hidden=!superTask;
       stage.closest('label').hidden=retry;
@@ -221,9 +230,10 @@
       if(config.value.trim())body.config=config.value.trim();
       if(backend.value.trim())body.backend=backend.value.trim();
       if(overrides.value.trim())body.override=JSON.parse(overrides.value);
+      const isBoolSelect=field=>field.tagName==='SELECT'&&Array.from(field.options).some(o=>o.value==='true'||o.value==='false');
       for(const field of fields){
         if(!field.checkValidity())throw Error('Invalid '+field.dataset.option);
-        if(field.value.trim())body[field.dataset.option]=field.tagName==='SELECT'?field.value==='true':
+        if(field.value.trim())body[field.dataset.option]=isBoolSelect(field)?field.value==='true':
           field.type==='number'?field.valueAsNumber:field.value.trim();
       }
     }else{

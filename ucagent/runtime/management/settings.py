@@ -200,6 +200,11 @@ def single_overrides(req):
     if "profile" not in req:
         if req.get("use_skill") is not None:
             task["skill.enabled"] = req["use_skill"]
+        if req.get("log") is not None:
+            task["logging.enabled"] = req["log"]
+            if req["log"] is False:
+                task["logging.file"] = None
+                task["logging.message_file"] = None
         for key in ExecutionOptions.__annotations__:
             if req.get(key) is not None:
                 task[f"single.execution.{key}"] = req[key]
@@ -285,6 +290,16 @@ def _resolve_child_settings(workspace, providers, entry, req, environment):
         if entry or client_launch:
             sections = tuple(section for plugin in sources.values() for section in plugin.plugin.config_sections)
             object.__setattr__(cfg, "_plugin_config_sections", sections)
+        plugin_keys = [key for plugin in sources.values() for key in plugin.plugin.runtime_config_keys]
+        if entry is not None:
+            plugin_keys.extend(entry.workflow.runtime_config_keys)
+        plugin_runtime_options = {
+            key.split(".", 1)[1] for key in plugin_keys
+            if isinstance(key, str) and key.startswith("runtime_options.") and "." not in key.split(".", 1)[1]
+        }
+        if plugin_runtime_options:
+            declared = set(cfg.__dict__.get("_runtime_option_names", {"agent_mode", "agent_model_enabled", "required_mcp_tools"}))
+            object.__setattr__(cfg, "_runtime_option_names", declared | plugin_runtime_options)
         resolved = resolve_agent_config(cfg, req["agent_role"])
         if req.get("launch_mode") in {"docker", "docker_swarm", "k8s"}:
             req["config_mounts"] = sorted(map(str, external_configs))
