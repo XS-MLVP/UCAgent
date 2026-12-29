@@ -459,7 +459,7 @@ def test_agent_dispatches_bash_through_supplied_executor(tmp_path):
     from ucagent.interfaces.cli.options import parse_launch_options
     from ucagent.launcher.preparation import prepare_launch
 
-    args = blank_launch_args(tmp_path, "--override", "tools.ignore_tools=[]")
+    args = manual_launch_args(tmp_path, "--override", "tools.ignore_tools=[]")
     _, _, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
     backend = mock.Mock()
     backend.run.return_value = ExecutionResult(0, "injected", "")
