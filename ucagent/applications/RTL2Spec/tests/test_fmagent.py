@@ -9,7 +9,7 @@ import sys
 import tomllib
 import pytest
 
-from rtl2spec import fmagent, fmagent_config
+from rtl2spec import fmagent, fmagent_config, fmagent_workflow
 from rtl2spec.fmagent_config import FMAgentPaths, resolve_paths
 from rtl2spec.launch import main as launch
 
@@ -19,8 +19,7 @@ def paths(tmp_path, monkeypatch):
     """Resolve into temporary source and plugin directories, never real installations."""
     plugin = tmp_path / "plugin"
     plugin.mkdir()
-    monkeypatch.setattr(fmagent_config, "plugin_source_root", lambda: plugin)
-    monkeypatch.setattr(fmagent, "plugin_source_root", lambda: plugin)
+    monkeypatch.setattr(fmagent_config, "management_root", lambda: plugin)
     monkeypatch.delenv("RTL2SPEC_FMAGENT_ROOT", raising=False)
     monkeypatch.delenv("RTL2SPEC_FMAGENT_PYTHON", raising=False)
     return resolve_paths(str(tmp_path / "FM Agent"))
@@ -31,6 +30,25 @@ def source(root):
     root.mkdir(parents=True, exist_ok=True)
     for name in fmagent.SOURCE_FILES:
         (root / name).write_text("# fixture\n")
+
+
+@pytest.mark.parametrize("listing,expected", [("chip V0.1", False), ("chip V0.2", True),
+                                              ("chip V1.0", True), ("other V1.0", False)])
+def test_analysis_version_probe(paths, monkeypatch, listing, expected):
+    """Run the bound interpreter with isolated environment and inspect the real CLI output."""
+    source(paths.root)
+    monkeypatch.setenv("RTL2SPEC_FMAGENT_HANDOFF", "/inherited")
+    (paths.root / "main.py").write_text(f'''import os, sys
+assert sys.argv[1:] == ['--list-plugin']
+assert 'RTL2SPEC_FMAGENT_HANDOFF' not in os.environ
+print({listing!r})
+''')
+    monkeypatch.setattr(fmagent_config, "resolve_paths", lambda: resolve_paths(str(paths.root), sys.executable))
+    # Keep the actual resolver separate from its zero-argument lookup in the probe.
+    result = fmagent_workflow.probe_analysis_version()
+    assert (result is None) is expected
+    if result is not None:
+        assert result["error_code"] == "FMAGENT_CHIP_VERSION_UNAVAILABLE"
 
 
 def git(root, *arguments):
@@ -106,14 +124,12 @@ def test_failed_pinned_checkout_stops_before_binding(paths, tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("default,explicit,warning", [(False, False, False), (False, True, True), (True, False, True)])
-def test_checkout_difference_warning_is_local_nonblocking(paths, monkeypatch, capsys, default, explicit, warning):
+def test_checkout_difference_warning_is_local_nonblocking(paths, capsys, default, explicit, warning):
     """Default directories warn by default; custom directories compare only explicit choices."""
     checkout(paths.root)
     git(paths.root, "checkout", "--detach", "-q")
     if default:
-        source_base = paths.root.parent
-        monkeypatch.setattr(fmagent, "plugin_source_root", lambda: source_base)
-        root = paths.root.parent / "third_party/FM-Agent"
+        root = paths.local_config.parent / "third_party/FM-Agent"
         root.parent.mkdir()
         paths.root.rename(root)
         paths = FMAgentPaths(root, root / ".venv/bin/python", "default", "root default", paths.local_config)

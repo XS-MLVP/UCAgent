@@ -51,13 +51,15 @@ def test_startup_rejects_old_output_before_workspace_initialization(tmp_path, re
 
 def test_empty_run_directory_and_other_runs_are_allowed(tmp_path):
     """A fresh selected run does not inspect or alter a previous run directory."""
+    from ucagent.util.config import Config
+
     (tmp_path / "selected-output").mkdir()
     other = tmp_path / "outputs/previous-run/old.md"
     other.parent.mkdir(parents=True)
     other.write_text("Other module\n")
     workflow = get_plugin().workflows[0]
     assert workflow.template_context_factory(
-        None, {"WORKSPACE": str(tmp_path), "DUT": "Sbuffer", "OUT": "selected-output"}
+        Config({"fmagent": {"enabled": False}}), {"WORKSPACE": str(tmp_path), "DUT": "Sbuffer", "OUT": "selected-output"}
     ) == {}
     assert other.read_text() == "Other module\n"
 
@@ -151,6 +153,70 @@ def test_invalid_output_directory_is_rejected(command, workspace, output_dir):
     result = command._run("evidence", "Sbuffer")
     assert result["error_code"] == "PATH_OUTSIDE_WORKSPACE"
     assert not (workspace / ".cache/compiler-calls").exists()
+
+
+def test_scaffold_refuses_missing_or_stale_evidence(command, workspace):
+    folder = workspace / "outputs"
+    folder.mkdir()
+    assert not command._run("scaffold", "Sbuffer")["ok"]
+    assert not list(folder.iterdir())
+    assert command._run("evidence", "Sbuffer")["ok"]
+    (folder / "evidence/ports.csv").write_text("changed")
+    assert not command._run("scaffold", "Sbuffer")["ok"]
+    assert not list(folder.glob("*.md"))
+
+
+def test_scaffold_preserves_drafts_and_only_fills_missing_files(command, workspace):
+    from rtl2spec.documents import artifact_paths
+
+    assert command._run("evidence", "Sbuffer")["ok"]
+    assert command._run("scaffold", "Sbuffer")["ok"]
+    design, plan, report = artifact_paths(workspace, "Sbuffer")
+    assert f"]({plan.name})" in design.read_text()
+    assert not plan.exists()
+    assert "完整参考例" not in report.read_text()
+    plan_bytes = b"generated plan"
+    design.write_bytes(b"author's revision\r\n")
+    plan.write_bytes(plan_bytes)
+    report.write_bytes(b"")
+    assert command._run("scaffold", "Sbuffer")["ok"]
+    assert plan.read_bytes() == plan_bytes
+    assert design.read_bytes() == b"author's revision\r\n" and report.read_bytes() == b""
+
+
+def test_analysis_scaffold_leaves_plan_to_model_render(hierarchy_workspace, capture_evidence):
+    """Do not create a handwritten plan or replace the authored documents."""
+    from rtl2spec.documents import artifact_paths, scaffold_documents
+    from rtl2spec.fmagent_workflow import FMAgentAnalysisSettings
+
+    root = hierarchy_workspace
+    capture_evidence(settings=FMAgentAnalysisSettings())
+    assert scaffold_documents(root, 'Sbuffer', 'DefaultConfig')['ok']
+    design, plan, report = artifact_paths(root, 'Sbuffer')
+    design.write_bytes(design.read_bytes() + b'\r\nExisting edit.\r\n')
+    authored = (design.read_bytes(), report.read_bytes())
+    assert not plan.exists()
+    result = scaffold_documents(root, 'Sbuffer', 'DefaultConfig')
+    assert result['created'] == []
+    assert authored == (design.read_bytes(), report.read_bytes())
+    assert not plan.exists()
+
+
+@pytest.mark.parametrize("conflict", ["symlink", "directory", "protected"])
+def test_scaffold_preflights_all_three_destinations(command, workspace, conflict):
+    from rtl2spec.documents import artifact_paths
+
+    assert command._run("evidence", "Sbuffer")["ok"]
+    design, plan, report = artifact_paths(workspace, "Sbuffer")
+    if conflict == "symlink":
+        report.symlink_to(workspace / "outputs/missing-target")
+    elif conflict == "directory":
+        report.mkdir()
+    else:
+        command.un_write_dirs.append(str(report.relative_to(workspace)))
+    assert not command._run("scaffold", "Sbuffer")["ok"]
+    assert not design.exists() and not plan.exists()
+    assert not (workspace / "outputs/missing-target").exists()
 
 
 def test_custom_output_rejects_external_symlink(command, workspace, tmp_path):

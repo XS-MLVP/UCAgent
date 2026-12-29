@@ -10,24 +10,31 @@ from urllib.parse import unquote, urlsplit
 
 from .evidence import local_path, validate_evidence
 from .generic_evidence import validate_generic_evidence
+from .expert_review import bundle_name, validate_bundle
+from .figures import design_figures, check_plan, inline_diagrams
+from .delivery import ModelViewError
+from ._standard import authored_body, load_package, plan_audit
+from .sketches import reference_sketches
 from .contracts import contract_rows, validate_contract, ID_RE
 from .review import ACCEPTANCE_START, ACCEPTANCE_END, validate_review, validate_acceptance
 from .sv_frontend import port_shape
+from .interface_definitions import DefinitionError
+from . import specifications
 from .documents import (
-    ARTIFACT_TEXT,
+    QUALITY_TEMPLATE,
     FIELDS,
     METADATA_RE,
     RELATED_SOURCES_END,
     RELATED_SOURCES_START,
     artifact_paths,
     template_version,
-    mermaid_sources,
     prose_text,
     validate_structure,
-    appendix_rows,
+    signal_port_rows,
     markdown_rows,
     document_sections,
     markdown_tokens,
+    model_navigation,
 )
 
 
@@ -35,11 +42,11 @@ def validate_quality_report(text: str) -> list[dict]:
     """Require the review report's independent audit sections before review/final."""
     errors = []
     headings = document_sections(text)
-    title = ARTIFACT_TEXT["quality_report"]["title"]
+    report_title, *required = document_sections(QUALITY_TEMPLATE.read_text(encoding="utf-8"))
+    title = report_title["title"]
     top_level = [section for section in headings if section["level"] == 1]
     if len(top_level) != 1 or top_level[0]["title"] != title or headings[0] != top_level[0]:
-        errors.append({"rule": "QUALITY_REPORT_TITLE", "error": "quality report must start with its single canonical level-one title; follow guide_doc/document_quality_review_template.md"})
-    required = ARTIFACT_TEXT["quality_report"]["sections"]
+        errors.append({"rule": "QUALITY_REPORT_TITLE", "error": "quality report must start with its single canonical level-one title; follow guide_doc/quality_review_guide.md"})
     lines = text.splitlines()
     previous_line = -1
     for expected in required:
@@ -75,36 +82,29 @@ def validate_quality_report(text: str) -> list[dict]:
 
 
 def validate_ports(text: str, ports: list[dict]) -> list[dict]:
-    """Require exactly one correctly sized/directed Appendix A row per actual port."""
+    """Require exactly one correctly sized/directed 端口明细 row per actual port."""
     expected = {p["name"]: p for p in ports}
     seen = set()
-    ids = set()
     errors = []
-    for row in appendix_rows(text):
-        cells = [c.strip("` ") for c in row["cells"]]
+    for row in signal_port_rows(text):
+        name, _, _, _, direction, width, _ = [cell.strip("` ") for cell in row["cells"]]
         issue = None
-        if len(cells) != 9:
-            issue = "interface row must have all 9 Appendix A columns"
-        elif cells[0] in ids:
-            issue = f"duplicate interface ID: {cells[0]}"
-        elif cells[6] not in expected:
-            issue = f"RTL port not present: {cells[6]}"
-        elif cells[6] in seen:
-            issue = f"duplicate RTL port mapping: {cells[6]}"
+        if name not in expected:
+            issue = f"RTL port not present: {name}"
+        elif name in seen:
+            issue = f"duplicate RTL port mapping: {name}"
         else:
-            port = expected[cells[6]]
-            shape = port_shape(port)
-            if cells[4] != shape:
-                issue = f"RTL direction/width contradicts ports.csv for {cells[6]}; expected {shape}"
-            seen.add(cells[6])
-        ids.add(cells[0])
+            shape = port_shape(expected[name])
+            if f'{direction}/{width}' != shape:
+                issue = f"RTL direction/width contradicts ports.csv for {name}; expected {shape}"
+            seen.add(name)
         if issue:
             errors.append({"error": issue, "line": row["line"] + 1})
     missing = sorted(expected.keys() - seen)
     if missing:
         errors.append({"error": "unmapped RTL ports", "count": len(missing), "ports": missing[:12]})
     for error in errors:
-        error["next_action"] = "Reconcile Appendix A with evidence/ports.csv; use the ports action to regenerate its scaffold."
+        error["next_action"] = "Reconcile 端口明细 with evidence/ports.csv; use the ports action to regenerate its scaffold."
     return errors
 
 
@@ -117,33 +117,96 @@ def validate(
     generic: bool = False,
     output_dir: str = "outputs",
     check_acceptance_record: bool = True,
+    export_figures: bool = False,
+    analysis: bool = False,
 ) -> dict:
     """Validate current phase artifacts; the publisher may check final content before issuing a receipt."""
     errors: list[dict] = []
     warnings: list[str] = []
+    details = {}
     artifact = f"{output_dir}/evidence/manifest.json"
     metadata_action = "generic_metadata" if generic else "metadata"
     try:
-        evidence_validator = validate_generic_evidence if generic else validate_evidence
         source_field = "source_baseline" if generic else "xiangshan_commit"
-        manifest, ports = evidence_validator(root, module, config, output_dir)
+        if generic:
+            manifest, ports = validate_generic_evidence(root, module, config, output_dir)
+        else:
+            from .evidence import XIANGSHAN_SCHEMA_VERSION
+
+            manifest, ports = validate_evidence(root, module, config, output_dir,
+                                               expected_schema=XIANGSHAN_SCHEMA_VERSION if analysis else 2)
+        if 'initial_specifications' in manifest:
+            entries = specifications.records(root, manifest['initial_specifications']['index_sha256'])
+            skipped = [item['input'] for item in entries if item['status'] != 'text']
+            if skipped:
+                warnings.append(f'初始资料中 {len(skipped)} 份为空或无法读取，未用于判定：{skipped[:5]}。可另供文字版。')
         if manifest["generation_status"] == "partial":
             warnings.append(
                 "RTL generation was partial; document the downstream failure and limit conclusions to the available module RTL."
             )
         if phase != "evidence":
+            from .model_workflow import candidate_notice, output_families, verified_model
+
+            artifact = f"{output_dir}/{module}_model.yaml"
+            model, _, extraction = verified_model(root, output_dir, manifest, ports)
+            planning = plan_audit(model)
+            details.update(extraction=extraction, planning=planning, unchecked_families=output_families(ports, model))
+            if extraction['status'] != 'matched':
+                warnings.append(candidate_notice(extraction))
+            if unresolved := extraction.get('instance_outputs', {}).get('unresolved', {}).get('count'):
+                warnings.append(f"{unresolved} 条实例连接路径尚未追到局部赋值，核对 extraction.instance_outputs.unresolved 的断点及实际方向。")
+            if planning['implementation_only']['count']:
+                warnings.append(f"{planning['implementation_only']['count']} 个行为没有独立规格或适用标准依据，不能证明规格符合性。")
+            if planning['unchecked_outputs']:
+                warnings.append(f"{planning['unchecked_outputs']} 个范围内输出或双向端口未声明比较判据，核对 planning.unchecked_by_group 和 unchecked_families。")
+            if planning['unchecked_by_behavior']['count']:
+                warnings.append(f"{planning['unchecked_by_behavior']['count']} 个行为有关联但未直接比较的输出。核对 planning.unchecked_by_behavior，区分观察条件和判错对象。")
+            if planning['unspecified_prerequisites']['count']:
+                warnings.append(f"{planning['unspecified_prerequisites']['count']} 个目标的实施前提待确认，核对 prerequisites。")
+            if planning['issues']['count']:
+                warnings.append(f"模型有 {planning['issues']['count']} 个未决问题，{planning['issue_only_ports']['count']} 个端口仅关联 OPEN。")
             paths = artifact_paths(root, module, output_dir)
+            for path in paths:
+                if not path.is_file():
+                    artifact = str(path.relative_to(root))
+                    scaffold = "generic_scaffold" if generic else "scaffold"
+                    raise ValueError(f"Missing required document: {artifact}; run {scaffold} to create missing drafts, complete them, then run {metadata_action}")
             current_template = template_version()
-            texts = []
+            texts = [path.read_text(encoding='utf-8') for path in paths]
+            from .review import behavior_ids
+
+            artifact = str(paths[0].relative_to(root))
+            identifiers = set(behavior_ids(texts[0]))
+            if identifiers != model.behaviors.keys():
+                errors.append({'artifact': artifact, 'rule': 'MODEL_BEHAVIOR', 'error': f'设计与模型的行为不一致，逐项核对四级标题：{sorted(identifiers ^ model.behaviors.keys())[:10]}', 'next_action': '按 guide_doc/design_document_guide.md 修正行为标题并重新执行 metadata。'})
+            if model_navigation(texts[0], model) != texts[0]:
+                errors.append({'artifact': artifact, 'rule': 'MODEL_LINK', 'error': '设计文档的模型链接已过期', 'next_action': f'按 guide_doc/design_document_guide.md 核对标题，运行 {metadata_action}。'})
+            for row in signal_port_rows(texts[0]):
+                name, group, _, _, _, _, domain = [cell.strip('` ') for cell in row['cells']]
+                port = model.ports.get(name)
+                if port and (port.group, port.domain) != (group, domain):
+                    errors.append({'artifact': artifact, 'rule': 'MODEL_PORT',
+                                   'error': f'{name}: 按模型 ports 核对逻辑接口 {port.group} 和时钟域 {port.domain}'})
+            figures = []
             for index, path in enumerate(paths):
                 artifact = str(path.relative_to(root))
-                text = path.read_text(encoding="utf-8")
-                texts.append(text)
-                mermaid_sources(text)
+                text = texts[index]
+                tokens = markdown_tokens(text)
+                try:
+                    if index == 0:
+                        figures = design_figures(text, tokens, root=root, manifest=manifest)
+                        sketches = reference_sketches(text, tokens)
+                        inline_diagrams(path.parent, text, tokens, figures, sketches, check=True)
+                    elif index == 1:
+                        check_plan(tokens, figures)
+                        continue
+                except ValueError as exc:
+                    errors.append({'artifact': artifact, 'rule': 'FIGURE_CONTRACT', 'error': str(exc),
+                                   'next_action': '按 guide_doc/design_document_guide.md 核对图源、短图注和附录“图示依据”，修正后重新 Check。'})
                 # Template comments are authoring constraints and must not leak
                 # into a formal artifact. Keep only the tool-owned metadata and
                 # related-source markers that are required for auditability.
-                comments = METADATA_RE.sub("", text)
+                comments = METADATA_RE.sub("", authored_body(text) if index == 0 else text)
                 comments = comments.replace(RELATED_SOURCES_START, "")
                 comments = comments.replace(RELATED_SOURCES_END, "")
                 comments = comments.replace(ACCEPTANCE_START, "").replace(ACCEPTANCE_END, "")
@@ -152,10 +215,10 @@ def validate(
                         {
                             "artifact": artifact,
                             "error": "formal artifact contains HTML comments; remove template/generation comments",
-                            "next_action": "Delete HTML comments from the design document and quality report, preserving only the rtl2spec metadata, related-source and acceptance markers added by the tool.",
+                            "next_action": "Delete authoring comments from this artifact, preserving the audit markers added by the tool.",
                         }
                     )
-                if index == 0:
+                if index < 2:
                     errors.extend(
                         {"artifact": artifact, **issue}
                         for issue in validate_structure(text, module)
@@ -165,7 +228,7 @@ def validate(
                         {
                             "artifact": artifact,
                             **issue,
-                            "next_action": "Complete the canonical quality report sections using guide_doc/document_quality_review_template.md, then rerun Check.",
+                            "next_action": "Complete the canonical quality report sections using guide_doc/quality_review_guide.md, then rerun Check.",
                         }
                         for issue in validate_quality_report(text)
                     )
@@ -280,11 +343,18 @@ def validate(
                                 }
                             )
             artifact = str(paths[0].relative_to(root))
-            prose = prose_text(texts[0])
+            prose = prose_text(texts[0] + "\n\n" + texts[1])
             related_sources = manifest["related_sources"]
             related_ids = {source["evidence_id"] for source in related_sources}
-            errors.extend(validate_contract(root, module, manifest, ports, texts[0], texts[1], output_dir))
-            definitions = {row["cells"][0] for row in contract_rows(texts[0])["evidence"]}
+            errors.extend(validate_contract(root, module, manifest, ports, texts[0], texts[2], output_dir, figures=figures))
+            design_rows = contract_rows(texts[0])
+            counts = [row for row in design_rows['control'] if row['cells'][0] == '设计图数']
+            if [row['cells'][1] for row in counts] != [str(len(figures))]:
+                errors.append({'artifact': artifact, 'rule': 'FIGURE_COUNT', 'line': counts[0]['line'] if counts else 1,
+                               'error': f'范围与文档控制 must have one 设计图数 row counting only the {len(figures)} evidence-linked figures',
+                               'next_action': 'Reconcile the figure sources and captions, exclude 待专家补图 and references, then update 设计图数 and rerun Check.'})
+            cited_rows = design_rows['evidence']
+            definitions = {row['cells'][0] for row in cited_rows}
             unknown_related = sorted(
                 tag
                 for tag in set(ID_RE.findall(prose))
@@ -298,12 +368,11 @@ def validate(
                         "next_action": "Record each cited related module with related_sources, or remove the unsupported E-REL citation.",
                     }
                 )
-            cited_rows = contract_rows(texts[0])["evidence"]
-            citation_lines = prose.splitlines()
+            citation_lines = prose_text(texts[0]).splitlines()
             for row in cited_rows:
                 citation_lines[row["line"] - 1] = ""
             citation_text = "\n".join(citation_lines)
-            report_text = texts[1]
+            report_text = texts[2]
             for source in related_sources:
                 evidence_id = source["evidence_id"]
                 cited_by_body = bool(
@@ -312,22 +381,22 @@ def validate(
                 # A related source may have been read for context and retained
                 # in the run report without supporting a final document claim.
                 # Only a source cited by the document body must be defined in
-                # Appendix C; the report remains the complete read-source audit.
+                # the design evidence index; the report remains the complete read-source audit.
                 if cited_by_body and evidence_id not in definitions:
                     errors.append(
                         {
                             "artifact": artifact,
-                            "error": f"cited related source evidence {evidence_id} is missing from Appendix C",
-                            "next_action": "Add an Appendix C evidence row for the cited related source, including its source path and hash.",
+                            "error": f"cited related source evidence {evidence_id} is missing from the design evidence index",
+                            "next_action": "Add the cited source path and hash to the evidence table in the design evidence index.",
                         }
                     )
-                if cited_by_body:
-                    rows = [row["cells"] for row in markdown_rows(texts[0])
+                elif cited_by_body:
+                    rows = [row["cells"] for row in cited_rows
                             if row["cells"][0].strip("` ") == evidence_id]
                     if not any(source["path"] in " ".join(row) and source["sha256"] in " ".join(row) for row in rows):
                         errors.append({"artifact": artifact,
                                        "error": f"{evidence_id}: evidence row must identify its own registered path and source hash",
-                                       "next_action": f"Correct its Appendix C row, then run {metadata_action}."})
+                                       "next_action": f"Correct the evidence row in the design evidence index, then run {metadata_action}."})
                 if not (
                     RELATED_SOURCES_START in report_text
                     and RELATED_SOURCES_END in report_text
@@ -338,14 +407,31 @@ def validate(
                 ):
                     errors.append(
                         {
-                            "artifact": str(paths[1].relative_to(root)),
+                            "artifact": str(paths[2].relative_to(root)),
                             "error": f"quality report does not list related source {evidence_id}",
                             "next_action": f'Run RTL2SpecCommand(action="{metadata_action}") after recording related sources to refresh the report section.',
                         }
                     )
             errors.extend({"artifact": artifact, **issue} for issue in validate_ports(texts[0], ports))
+            if 'initial_specifications' in manifest:
+                active = {row['cells'][0] for row in design_rows['open'] if row['cells'][4] in {'Open', 'Deferred'}}
+                initial = {key: source for key, source in model.sources.items() if source.path.startswith('initial-spec/')}
+                issues = {key: item.kind for key, item in model.issues.items()
+                          if item.kind in {'conflict', 'unspecified'} or initial.keys() & set(item.sources)}
+                details['specification_review'] = {
+                    'files': {status: sum(item['status'] == status for item in entries)
+                              for status in ('text', 'empty', 'unreadable')},
+                    'sources': {kind: sum(source.kind == kind for source in initial.values())
+                                for kind in ('spec', 'standard', 'reference')},
+                    'issues': {kind: sum(value == kind for value in issues.values())
+                               for kind in ('question', 'conflict', 'unspecified')},
+                }
+                for name in sorted(issues.keys() - active):
+                    errors.append({'artifact': str(paths[0].relative_to(root)), 'rule': 'INITIAL_SPEC_ISSUE',
+                                   'error': f'{name} 在模型中未解决，设计附录没有对应的活动问题',
+                                   'next_action': f'在附录中用同一编号说明差异及影响，状态填 Open 或 Deferred，再运行 {metadata_action}。'})
             if phase == "final" and manifest.get("generation_status") == "partial":
-                open_rows = contract_rows(texts[0])["open"]
+                open_rows = design_rows["open"]
                 partial_open = next(
                     (row for row in open_rows if row["cells"][0] == "OPEN-GENERATION-PARTIAL"),
                     None,
@@ -359,10 +445,24 @@ def validate(
                     })
             if phase in {"review", "final"}:
                 artifact = f"{output_dir}/semantic_review.json"
-                validate_review(root, module, manifest, output_dir)
+                review = validate_review(root, module, manifest, output_dir, ports=ports, model=model)
+                details['source_review'] = review
+                if review['no_deterministic_fact'] or review['open_count']:
+                    warnings.append(f"{review['no_deterministic_fact']} 个行为没有确定性赋值事实，复核中仍开放 {review['open_count']} 项。")
+            if not errors:
+                artifact = str(paths[0].relative_to(root))
+                try:
+                    load_package(paths[0].parent, module, config)
+                except ValueError as exc:
+                    errors.append({'artifact': artifact, 'rule': 'MODEL_PACKAGE', 'error': str(exc),
+                                   'next_action': f'Reconcile the design with the YAML, run {metadata_action} and review again.'})
             if phase == "final" and check_acceptance_record:
                 artifact = f"{output_dir}/validation.json"
-                validate_acceptance(root, module, config, output_dir)
+                validate_acceptance(root, module, config, output_dir, expected_checks={
+                    'ok': True, 'phase': phase, 'warnings': warnings[:10], **details,
+                })
+                artifact = f"{output_dir}/{bundle_name(module)}"
+                validate_bundle(root, module, output_dir, export_figures=export_figures)
 
     except (
         OSError,
@@ -373,18 +473,26 @@ def validate(
     ) as exc:
         issue = {"artifact": artifact, "error": str(exc)}
         action_prefix = "generic_" if generic else ""
-        if artifact == f"{output_dir}/semantic_review.json":
+        if isinstance(exc, DefinitionError):
+            issue.update(artifact=exc.artifact, next_action='Ask the user to confirm the indicated input and configuration. Restore the captured definition or start with a corrected definition and an empty output directory.')
+        elif isinstance(exc, ModelViewError):
+            issue.update(artifact=f'{output_dir}/{exc.filename}', next_action=f'保留手改内容并移回模型，运行 {action_prefix}model_render 后重新检查。')
+        elif artifact == f"{output_dir}/{module}_model.yaml":
+            issue['next_action'] = f'对照 guide_doc/verification_model.md 修订 YAML，运行 {action_prefix}model_render 后重新检查。'
+        elif artifact == f"{output_dir}/semantic_review.json":
             issue["next_action"] = (
                 f"Run RTL2SpecCommand(action='{action_prefix}review', module='{module}', config='{config}') "
-                "to prepare the current baseline; repair the listed P-*/check using guide_doc/source_review_guide.md and the actual source, then rerun Check."
+                "to prepare the current baseline; repair the listed BEH-*/check using guide_doc/source_review_guide.md and the actual source, then rerun Check."
             )
-        elif artifact == f"{output_dir}/validation.json":
+            if analysis:
+                issue['next_action'] += ' See guide_doc/fmagent_analysis_guide.md for public state and reset records.'
+        elif artifact in {f"{output_dir}/validation.json", f"{output_dir}/{bundle_name(module)}"}:
             issue["next_action"] = (
                 f"Run RTL2SpecCommand(action='{action_prefix}finalize', module='{module}', config='{config}') "
                 "to validate and publish current acceptance; resolve any reported review failures, then rerun Complete."
             )
         errors.append(issue)
-    result = {"ok": not errors, "phase": phase, "warnings": warnings[:10]}
+    result = {"ok": not errors, "phase": phase, "warnings": warnings[:10], **details}
     if errors:
         result.update(
             error_code="SPEC_ARTIFACT_INVALID",

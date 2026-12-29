@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import pytest
-import yaml
 
 from rtl2spec.fmagent_checker import RTL2SpecFMAgentExportChecker, RTL2SpecFMAgentPrepareChecker
 from rtl2spec.plugin import get_plugin
@@ -61,32 +60,38 @@ def test_composed_workflow_preserves_original_definitions(tmp_path, kind, enable
     cfg = get_config(None, [{"fmagent": {"enabled": enabled}}], str(tmp_path), workflow_config_file=str(selected.config_file))
     stages = [stage.as_dict() for stage in cfg.stage]
     baseline = [stage.as_dict() for stage in base.stage]
-    assert len(stages) == (5 if enabled else 4)
+    assert len(stages) == (6 if enabled else 5)
+    assert {'{OUT}/{DUT}_ExpertReview.zip', '{OUT}/expert_review.json'} <= set(stages[-1]['output_files'])
     if enabled:
         assert stages.pop(0)["name"] == "prepare_fmagent"
         assert stages[1]["checker"].pop(0)["clss"] == "RTL2SpecFMAgentExportChecker"
         for stage in stages:
             stage["task"].pop(0)
     assert stages == baseline
+    assert {
+        "guide_doc/design_document_guide.md",
+        "guide_doc/verification_model.md",
+        "guide_doc/quality_review_guide.md",
+    } <= set(stages[2]["reference_files"])
     for key in ("mission", "write_dirs", "un_write_dirs", "guide_doc", "skill", "tools"):
         assert cfg.get_value(key).as_dict() == base.get_value(key).as_dict() if hasattr(cfg.get_value(key), "as_dict") else cfg.get_value(key) == base.get_value(key)
 
 
 @pytest.mark.parametrize("kind", ["generic", "xiangshan"])
 def test_disabled_has_no_environment_or_runtime_access(tmp_path, monkeypatch, kind):
-    """The original four-stage path neither inspects native folders nor exports specs."""
+    """The five-stage path neither inspects native folders nor exports specs."""
     monkeypatch.setattr(fmagent_workflow.fmagent_config, "resolve_paths", lambda *args: pytest.fail("disabled bindings"))
     monkeypatch.setattr(fmagent_workflow.fmagent, "local_status", lambda *args: pytest.fail("disabled probe"))
     monkeypatch.setattr(fmagent_workflow, "validate_runtime_dirs", lambda *args: pytest.fail("disabled runtime access"))
     agent = make_agent(tmp_path / "work", kind, enabled=False)
-    assert len(agent.stage_manager.stages) == 4
+    assert len(agent.stage_manager.stages) == 5
     assert not (tmp_path / "work/outputs/specs").exists()
     assert not (tmp_path / "work/outputs-fmagent").exists()
 
 
 @pytest.mark.parametrize("kind", ["generic", "xiangshan"])
-def test_automatic_preparation_and_native_four_stage_gate(tmp_path, kind):
-    """Register once in four real stages and require their independent ReadTextFile evidence."""
+def test_automatic_preparation_and_native_five_stage_gate(tmp_path, kind):
+    """Register once in five real stages and require their independent ReadTextFile evidence."""
     root = tmp_path / "work"
     project = input_project(root, kind)
     agent = make_agent(root, kind)
@@ -110,7 +115,7 @@ def test_automatic_preparation_and_native_four_stage_gate(tmp_path, kind):
         checker.on_init()
         assert all(stage.reference_files[name] for name in references)
         assert checker.do_check()[0]
-        if index < 4:
+        if index < 5:
             assert not all(manager.stages[index + 1].reference_files.get(name, False) for name in references)
     assert not (root / "outputs/specs").exists()
     draft = manager.stages[2]
@@ -189,7 +194,6 @@ def test_real_evidence_then_draft_auto_export(tmp_path):
 @pytest.mark.parametrize("mode", ["run", "reuse"])
 def test_blank_lifecycle_restores_only_operation_permissions(tmp_path, monkeypatch, outcome, mode):
     """Preserve protected source and old runtime modes through success, errors and cancellation."""
-    import os
     import stat
     import sys
     from rtl2spec import fmagent_checker
@@ -298,13 +302,16 @@ archive.mkdir(parents=True)
     assert snapshots
 
 
-def test_cached_prepare_failure_does_not_restart(tmp_path, monkeypatch):
+@pytest.mark.parametrize("analysis", [False, True])
+def test_cached_prepare_failure_does_not_restart(tmp_path, monkeypatch, analysis):
     """A failed first initialization remains failed on reentry or Check."""
     from types import SimpleNamespace
     from ucagent.util.config import Config
     from rtl2spec import fmagent_checker
 
-    checker = RTL2SpecFMAgentPrepareChecker("Top", "generic", cfg=Config({"fmagent": {"enabled": True}}))
+    cfg = Config({"fmagent": {"enabled": True}})
+    checker = (fmagent_checker.RTL2SpecFMAgentAnalysisChecker("Top", cfg=cfg) if analysis
+               else RTL2SpecFMAgentPrepareChecker("Top", "generic", cfg=cfg))
     checker.set_workspace(str(tmp_path))
     checker.stage_manager = SimpleNamespace(stages=[])
     calls = []
@@ -314,13 +321,13 @@ def test_cached_prepare_failure_does_not_restart(tmp_path, monkeypatch):
         calls.append(1)
         raise OSError("fixture blocked")
 
-    monkeypatch.setattr(fmagent_checker, "prepare", fail)
+    monkeypatch.setattr(fmagent_checker, "run_analysis" if analysis else "prepare", fail)
     with pytest.raises(OSError, match="fixture blocked"):
         checker.on_init()
     with pytest.raises(RuntimeError, match="no automatic retry"):
         checker.on_init()
     assert not checker.do_check()[0]
-    assert checker.do_check()[1]["error_code"] == "FMAGENT_PREPARATION_FAILED"
+    assert checker.do_check()[1]["error_code"] == ("FMAGENT_ANALYSIS_FAILED" if analysis else "FMAGENT_PREPARATION_FAILED")
     assert len(calls) == 1
 
 
@@ -334,7 +341,7 @@ def test_saved_stage_bypass_rejected_before_writes(tmp_path, saved):
     agent = make_agent(root, "generic", enabled=False)
     plugin = get_plugin()
     selected = next(item for item in plugin.workflows if item.name == "generic-design-document-fmagent")
-    cfg = get_config(None, [{"fmagent": {"enabled": True, "mode": "reuse"}}], str(root),
+    cfg = get_config(None, [{"skill.use_skill": agent.cfg.skill.use_skill}, {"fmagent": {"enabled": True, "mode": "reuse"}}], str(root),
                      workflow_config_file=str(selected.config_file))
     cfg.un_freeze()
     cfg.set_value("_temp_cfg", {"DUT": "Top", "OUT": "outputs", "WORKSPACE": str(root)})

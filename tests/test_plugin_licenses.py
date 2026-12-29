@@ -26,6 +26,8 @@ def plugin_project(tmp_path, request):
         shutil.copyfile(REPOSITORY / name, repository / name)
     source = REPOSITORY / "ucagent" / "applications" / request.param
     project = repository / "ucagent" / "applications" / request.param
+    if request.param == "RTL2Spec":
+        shutil.copytree(source.parent / "DVSpec", project.parent / "DVSpec", ignore=shutil.ignore_patterns("__pycache__"))
     project.mkdir(parents=True)
     for name in (
         "pyproject.toml", "setup.py", "MANIFEST.in", "README.md", "Makefile",
@@ -89,9 +91,16 @@ def test_plugin_license_builds_and_standalone_sdist(plugin_project, tmp_path):
                 repository / name
             ).read_bytes()
         assert f"{prefix}/setup.py" in archive.getnames()
+        if project.name == "RTL2Spec":
+            for reference in ("README.md", "docs/integration.md", "docs/api.md", "src/dvspec/spec/Model/schema.yaml"):
+                member = f"{prefix}/standards/DVSpec/{reference}"
+                assert archive.extractfile(member).read() == (project.parent / "DVSpec" / reference).read_bytes()
         for document in (project / "docs").rglob("*.md"):
             relative = document.relative_to(project).as_posix()
-            assert archive.extractfile(f"{prefix}/{relative}").read() == document.read_bytes()
+            expected = document.read_bytes()
+            if project.name == "RTL2Spec":
+                expected = expected.replace(b"../DVSpec/", b"standards/DVSpec/")
+            assert archive.extractfile(f"{prefix}/{relative}").read() == expected
         archive.extractall(tmp_path / "unpacked", filter="data")
     standalone = tmp_path / "unpacked" / prefix
     # The extracted sdist cannot find the original repository at its parent paths.

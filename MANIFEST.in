@@ -1,6 +1,11 @@
-# Bundle only the ToffeeUT runtime under the applications data package.
 prune ucagent/applications
 include ucagent/applications/__init__.py
+include ucagent/applications/DVSpec/ucagent-plugin.toml
+include ucagent/applications/DVSpec/README.md
+include ucagent/applications/DVSpec/docs/integration.md
+include ucagent/applications/DVSpec/docs/api.md
+graft ucagent/applications/DVSpec/src
+prune ucagent/applications/DVSpec/src/*.egg-info
 include ucagent/applications/ToffeeUT/ucagent-plugin.toml
 graft ucagent/applications/ToffeeUT/src
 prune ucagent/applications/ToffeeUT/src/*.egg-info

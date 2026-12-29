@@ -183,10 +183,9 @@ def test_generic_array_scaffold_and_frontend_version_are_checked(tmp_path, monke
     manifest, ports = validate_generic_evidence(tmp_path, "Block", "Generic")
     assert manifest["tool_versions"] == {"pyslang": sv_frontend.load_frontend().__version__}
     scaffold = generate_port_scaffold(tmp_path, "Block", "Generic", generic=True).read_text()
-    # The scaffold's canonical header is sufficient inside the template's Appendix A heading.
-    appendix = "\n## " + ARTIFACT_TEXT["appendix_title"] + "\n\n" + scaffold.split("\n\n", 2)[2]
+    appendix = "\n## " + ARTIFACT_TEXT["contract"]["sections"]["ports"] + "\n\n" + scaffold.split("\n\n", 2)[2]
     assert validate_ports(appendix, ports) == []
-    assert validate_ports(appendix.replace("I/8[0:3]", "I/8"), ports)
+    assert validate_ports(appendix.replace("8[0:3]", "8"), ports)
     monkeypatch.setattr(sv_frontend.load_frontend(), "__version__", "different")
     with pytest.raises(ValueError, match="frontend version changed"):
         validate_generic_evidence(tmp_path, "Block", "Generic")
@@ -214,8 +213,8 @@ endmodule
     path.write_text(source)
     candidate = sv_frontend.assignment_facts(source, "Block")[1]
     fact = {k: v for k, v in candidate.items() if k not in {"start_line", "end_line"}}
-    fact.update(kind="assignment", evidence=[{"path": "Block.sv", "start_line": 4, "end_line": 5}])
-    behavior = {"id": "P-STATE", "fact_status": "asserted", "facts": [fact]}
+    fact.update(kind="assignment", supports=["data", "timing"], evidence=[{"path": "Block.sv", "start_line": 4, "end_line": 5}])
+    behavior = {"id": "BEH-STATE", "fact_status": "asserted", "facts": [fact]}
     return tmp_path, behavior, {"module": "Block", "sources": {"Block.sv": digest(path)}}
 
 
@@ -269,6 +268,9 @@ def test_contradictory_facts_are_rejected(guarded_fact, defect):
     "function f; f=d; endfunction",
     "always @(posedge clk) begin @(posedge other) q<=d; end",
     "always @(posedge clk or negedge rst) q<=d;",
+    "always @(posedge clk or negedge rst) if (rst) q<=d;",
+    "always @(posedge clk or posedge other) if (rst) q<=d;",
+    "always @(posedge clk iff ready or negedge rst) if (!rst) q<=d;",
     "always q=d;",
     "always_ff q<=d;",
     "always_ff @* q<=d;",
@@ -339,3 +341,44 @@ def test_fact_expressions_cannot_inject_other_constructs(value, event):
     """A fact field must contain exactly one expression or event control."""
     with pytest.raises(ValueError):
         sv_frontend.expression_tokens(value, event=event)
+
+
+def test_guarded_asynchronous_reset_in_both_modes():
+    """Use the same guarded double-edge and wire initializer in both parser modes."""
+    from rtl2spec.sv_frontend import assignment_facts
+
+    text = '''module Example(input clock, reset, input data);
+logic q;
+always_ff @(posedge clock or posedge reset)
+  if (reset) q <= 1'b0;
+  else q <= data;
+wire from_q = q;
+wire explicit_assign;
+assign explicit_assign = q;
+endmodule
+'''
+    assert [fact['lhs'] for fact in assignment_facts(text, 'Example')] == ['q', 'q', 'explicit_assign']
+    assert [fact['lhs'] for fact in assignment_facts(text, 'Example', analysis=True)] == [
+        'q', 'q', 'from_q', 'explicit_assign']
+
+
+def test_named_child_drivers_keep_async_guards_and_stop_at_unknown_module():
+    source = '''module Child(input clk, rst_n, d, output logic q);
+always_ff @(posedge clk or negedge rst_n)
+  if (!rst_n) q <= 0;
+  else q <= d;
+endmodule
+module Block(input clk, rst_n, output r, s);
+wire w;
+Child child(.clk(clk), .rst_n(rst_n), .d(s), .q(w));
+assign r=w;
+Other other(.x(s));
+endmodule'''
+    ports = [{'direction': 'output', 'name': name} for name in ['r', 's']]
+    result = sv_frontend.instance_outputs(source, 'Block', ports, 'top.sv', lambda name: None)
+    assert result['resolved']['count'] == result['unresolved']['count'] == 1
+    site, = result['resolved']['examples']
+    assert (site['subject'], site['port'], site['line'], site['assign_line']) == ('r', 'q', 8, 9)
+    assert [item['guards'][0]['branch'] for item in site['assignments']] == ['then', 'else']
+    assert site['assignments'][0]['event'] == '@(posedge clk or negedge rst_n)'
+    assert result['unresolved']['examples'][0]['reason'] == 'missing_module'

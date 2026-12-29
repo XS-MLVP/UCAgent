@@ -1,0 +1,94 @@
+behaviors:
+  BEH-REPLY:
+    feature: FEAT-REPLY
+    when: 接受一笔请求且未被后续冲刷撤销
+    expect: 每笔请求恰好返回一次，标识与数据相符
+    timing: 对端持续就绪时，在接受后第 1～4 拍交付，允许乱序
+    flow: 接收请求时保存标识和预期结果，响应握手时按标识匹配。
+    ports:
+      - clk
+      - req_valid
+      - req_ready
+      - req_id
+      - req_data
+      - rsp_valid
+      - rsp_ready
+      - rsp_id
+      - rsp_data
+      - flush
+    sources: [SRC-REPLY]
+    transaction:
+      clock: clk
+      edge: posedge
+      accept: '!flush && req_valid && req_ready'
+      complete: '!flush && rsp_valid && rsp_ready'
+      order: out_of_order
+      match: id
+      request_keys: [req_id]
+      response_keys: [rsp_id]
+      correlation: 在途 ID 唯一。交付或撤销后才可复用；复用时换用不同数据，核对新一代的预期。
+      latency:
+        min_cycles: 1
+        max_cycles: 4
+        assumptions: 从接受到交付，rsp_ready 每拍为 1。
+      cancel:
+        when: flush=1
+        effect: 优先于同拍接收和交付，撤销全部旧请求，之后禁止返回旧结果。
+      progress_check: deadline
+    checks:
+      result:
+        sample: 每次响应交付时
+        observe: rsp_id、rsp_data 及按 ID 保存的在途记录
+        compare: 必须有对应请求，响应数据等于接受时的 req_data；移除该笔，拒绝重复或已撤销的响应
+      deadline:
+        sample: 从接受沿起每个上升沿，包括没有响应的拍
+        observe: 每笔请求的接受时刻、对端就绪情况、交付和冲刷事件
+        compare: 冲刷优先；前提成立时拒绝当拍交付，第 4 拍交付仍合法，处理后仍欠响应则报错
+coverpoints:
+  CP-LATENCY:
+    behaviors: [BEH-REPLY]
+    rationale: 区分最早交付、最后一拍交付和中间交付，避免只测到常见延迟而漏掉两个边界。
+    sample: 每次交付并能找到对应请求时
+    iff: 对端从接受到交付持续就绪
+    expression: 交付拍号减去对应请求的接受拍号
+    bins:
+      early:
+        label: 首拍
+        match:
+          kind: value
+          value: 1
+        at_least: 1
+      middle:
+        label: 中间两拍
+        match:
+          kind: range
+          low: 2
+          high: 3
+        at_least: 1
+      last:
+        label: 末拍
+        match:
+          kind: value
+          value: 4
+        at_least: 1
+testpoints:
+  TP-REPLY:
+    goal: 每笔请求按约定完成
+    priority: P0
+    method: simulation
+    bindings:
+      - scenario: SCN-REPLY
+        check: BEH-REPLY.result
+      - scenario: SCN-REPLY
+        check: BEH-REPLY.deadline
+        bins: [CP-LATENCY.early, CP-LATENCY.middle, CP-LATENCY.last]
+        coverage_issues: [OPEN-ID, OPEN-DEPTH]
+issues:
+  OPEN-ID:
+    question: 是否按请求 ID 分别统计延迟？
+    impact: 尚不能确定是否需要 ID 与延迟的交叉档
+    resolve: 由验证负责人确认哪些 ID 需要独立统计
+  OPEN-DEPTH:
+    question: 如何划分在途请求数量的区间？
+    impact: 尚不能按负载区分延迟分布
+    resolve: 确认采样时刻和各区间的边界

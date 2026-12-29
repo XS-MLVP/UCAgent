@@ -10,9 +10,78 @@ from rtl2spec.sv_frontend import assignment_facts
 from rtl2spec.validation import validate
 
 
+def test_planning_gaps_are_visible_and_recomputed(artifacts):
+    path = artifacts / 'outputs/validation.json'
+    record = json.loads(path.read_text())
+    checks = record['checks']
+    assert checks['ok'] and checks['warnings'] and record['coverage'] == 'Unrun'
+    assert checks['source_review']['asserted'] == 1
+    assert checks['source_review']['local_assignments'] == checks['source_review']['supports']['data'] == 1
+    assert record['model_version'] == 10 and set(record['tool_sha256']) == {'dvspec', 'rtl2spec'}
+    assert checks['extraction']['status'] == 'no_match'
+    assert checks['planning']['unchecked_outputs'] == 1
+    assert checks['planning']['unspecified_prerequisites']['examples'] == ['TP-DATA']
+    assert validate(artifacts, 'Sbuffer', 'DefaultConfig', 'final')['ok']
+    checks['planning']['unchecked_outputs'] = 0
+    path.write_text(json.dumps(record))
+    result = validate(artifacts, 'Sbuffer', 'DefaultConfig', 'final')
+    assert not result['ok'] and 'differs from live evidence' in result['error']
+
+
+@pytest.mark.parametrize('roles', [[], ['proof'], ['timing'], ['data', 'data']])
+def test_review_rejects_wrong_fact_scope(artifacts, roles):
+    target = artifacts / 'outputs/semantic_review.json'
+    value = json.loads(target.read_text())
+    value['behaviors'][0]['facts'][0]['supports'] = roles
+    target.write_text(json.dumps(value))
+    result = validate(artifacts, 'Sbuffer', 'DefaultConfig', 'review')
+    assert not result['ok'] and ('supports' in result['error'] or 'timing' in result['error'])
+
+
+def test_raw_assignment_citation_uses_synthesis_branch(workspace, command, monkeypatch):
+    from conftest import RTL, complete_review, draft
+
+    rtl = RTL.replace('endmodule', '`else\nassign io_result = ~io_data;\n`endif\nendmodule')
+    rtl = rtl.replace(');\nassign', ');\n`ifdef SYNTHESIS\nassign')
+    monkeypatch.setenv('RTL2SPEC_TEST_STATE_RTL', rtl)
+    assert command._run('evidence', 'Sbuffer')['ok']
+    draft(workspace)
+    design = artifact_paths(workspace, 'Sbuffer')[0]
+    design.write_text(design.read_text().replace('Sbuffer.sv:1-8', 'Sbuffer.sv:1-11'))
+    assert command._run('metadata', 'Sbuffer')['ok']
+    complete_review(workspace)
+    result = validate(workspace, 'Sbuffer', 'DefaultConfig', 'review')
+    assert result['ok'], result
+    path = workspace / 'outputs/semantic_review.json'
+    record = json.loads(path.read_text())
+    fact = record['behaviors'][0]['facts'][0]
+    fact['rhs'] = '~io_data'
+    fact['evidence'][0].update(start_line=11, end_line=11)
+    path.write_text(json.dumps(record))
+    result = validate(workspace, 'Sbuffer', 'DefaultConfig', 'review')
+    assert not result['ok'] and 'contradicts' in result['error']
+
+
+def test_plan_is_required_and_independently_reviewed(artifacts):
+    """Both files must exist; changing only a plan invalidates the review baseline."""
+    design, plan, _ = artifact_paths(artifacts, "Sbuffer")
+    original = plan.read_bytes()
+    plan.unlink()
+    missing = validate(artifacts, "Sbuffer", "DefaultConfig", "draft")
+    assert not missing["ok"] and plan.name in missing["error"]
+    assert missing['artifact'] == f'outputs/{plan.name}'
+    plan.write_bytes(original + b"changed")
+    stale = validate(artifacts, "Sbuffer", "DefaultConfig", "review")
+    assert not stale["ok"] and "不一致" in stale["error"]
+    with pytest.raises(ValueError, match="拒绝覆盖"):
+        prepare_review(artifacts, "Sbuffer", "DefaultConfig")
+    assert "### Testplan" not in design.read_text()
+
+
 @pytest.mark.parametrize("defect", ["pending", "missing_behavior", "duplicate_behavior", "missing_check",
-                                    "empty_conclusion", "unknown_source", "line_range", "missing_open", "unknown_ck",
-                                    "wrong_fact", "missing_fact", "checks_list", "checks_null", "checks_string"])
+                                    "empty_conclusion", "unknown_source", "line_range", "missing_open", "unknown_binding",
+                                    "wrong_fact", "missing_fact", "checks_list", "checks_null", "checks_string",
+                                    "unknown_field", "unknown_role", "unknown_citation", "forged_comparison"])
 def test_review_gate_checks_actual_records(artifacts, defect):
     """A marker alone cannot satisfy current behavior coverage and real source references."""
     path = artifacts / "outputs/semantic_review.json"
@@ -35,8 +104,16 @@ def test_review_gate_checks_actual_records(artifacts, defect):
         check["evidence"][0]["end_line"] = 999
     elif defect == "missing_open":
         check.update(status="open", open_id="OPEN-NOT-DEFINED")
-    elif defect == "unknown_ck":
-        behavior["checks"]["verification_plan"]["ck_ids"] = ["CK-UNKNOWN"]
+    elif defect == "unknown_binding":
+        behavior["checks"]["verification_plan"]["bindings"][0]["target"] = "TP-UNKNOWN"
+    elif defect == 'unknown_field':
+        check['verified'] = True
+    elif defect == 'unknown_role':
+        del behavior['facts'][0]['supports']
+    elif defect == 'unknown_citation':
+        behavior['facts'][0]['evidence'][0]['extra'] = 'unspecified'
+    elif defect == 'forged_comparison':
+        behavior['checks']['verification_plan']['bindings'][0]['checked_ports'] = ['io_result']
     elif defect == "wrong_fact":
         behavior["facts"][0]["rhs"] = "io_missing"
     elif defect.startswith("checks_"):
@@ -52,7 +129,7 @@ def test_review_gate_checks_actual_records(artifacts, defect):
 
 def test_formatting_change_preserves_reviewed_behavior(artifacts):
     """Changing blank-line formatting keeps the behavior's reviewed answers."""
-    design, _ = artifact_paths(artifacts, "Sbuffer")
+    design, _, _ = artifact_paths(artifacts, "Sbuffer")
     design.write_text(design.read_text() + "\n\n")
     result = validate(artifacts, "Sbuffer", "DefaultConfig", "review")
     assert not result["ok"] and "stale review" in result["error"]
@@ -62,11 +139,19 @@ def test_formatting_change_preserves_reviewed_behavior(artifacts):
     assert all(check["status"] != "pending" for b in value["behaviors"] for check in b["checks"].values())
 
 
+@pytest.mark.parametrize('replacement', ['### BEH-FORWARD', '#### BEH-FORWARD：重复\n\n#### BEH-FORWARD'])
+def test_review_requires_unique_flows_under_components(artifacts, replacement):
+    design, _, _ = artifact_paths(artifacts, 'Sbuffer')
+    design.write_text(design.read_text().replace('#### BEH-FORWARD', replacement))
+    with pytest.raises(ValueError, match='Sbuffer_design_document_zh.md.*接口和数据流.*四级标题'):
+        prepare_review(artifacts, 'Sbuffer', 'DefaultConfig')
+
+
 def test_changed_behavior_is_reset(artifacts):
     """Changing a behavior's section resets its completed review answers."""
-    design, _ = artifact_paths(artifacts, "Sbuffer")
+    design, _, _ = artifact_paths(artifacts, "Sbuffer")
     original = design.read_text()
-    heading = next(line for line in original.splitlines() if line.startswith("### P-FORWARD"))
+    heading = next(line for line in original.splitlines() if line.startswith("#### BEH-FORWARD"))
     design.write_text(original.replace(heading, heading + " (revised)"))
     prepared = prepare_review(artifacts, "Sbuffer", "DefaultConfig")
     value = json.loads((artifacts / "outputs/semantic_review.json").read_text())
@@ -74,25 +159,17 @@ def test_changed_behavior_is_reset(artifacts):
     assert value["behaviors"][0]["checks"]["acceptance"]["status"] == "pending"
 
 
-def test_new_behavior_gets_fresh_record_while_existing_behavior_is_preserved(artifacts):
-    """Adding one P-* creates only its pending record and keeps the existing review."""
-    design, _ = artifact_paths(artifacts, "Sbuffer")
+def test_unmodeled_behavior_cannot_get_reviewed(artifacts):
+    """An authored addition needs the matching model update."""
+    design, _, _ = artifact_paths(artifacts, "Sbuffer")
     text = design.read_text()
     sections = document_sections(text)
-    index = next(i for i, s in enumerate(sections) if s["title"].startswith("P-FORWARD"))
-    heading = "## " + sections[index + 1]["title"]
-    text = text.replace(heading, "### P-SECOND: Additional behavior\n\nNew behavior.\n\n" + heading)
+    index = next(i for i, s in enumerate(sections) if s["title"].startswith("BEH-FORWARD"))
+    heading = "# " + sections[index + 1]["title"]
+    text = text.replace(heading, "#### BEH-SECOND：第二条流程\n\nNew behavior.\n\n" + heading)
     design.write_text(text)
-    before = json.loads((artifacts / "outputs/semantic_review.json").read_text())
-    prepared = prepare_review(artifacts, "Sbuffer", "DefaultConfig")
-    value = json.loads((artifacts / "outputs/semantic_review.json").read_text())
-    assert prepared["preserved_behaviors"] == 1, (
-        before["baseline"]["behavior_fingerprints"],
-        value["baseline"]["behavior_fingerprints"],
-    )
-    records = {item["id"]: item for item in value["behaviors"]}
-    assert records["P-FORWARD"]["checks"]["acceptance"]["status"] != "pending"
-    assert records["P-SECOND"]["checks"]["acceptance"]["status"] == "pending"
+    with pytest.raises(ValueError, match="模型"):
+        prepare_review(artifacts, "Sbuffer", "DefaultConfig")
 
 
 def test_same_baseline_preserves_review_answers(artifacts):
@@ -121,18 +198,18 @@ def test_each_review_aspect_requires_matching_behavior_evidence(tmp_path, status
     """Deferring machine facts must preserve every aspect's source-citation boundary."""
     source = "block.sv"
     (tmp_path / source).write_text("module Block(input a, output b);\nassign b = a;\nendmodule\n")
-    behavior = {"id": "P-FORWARD", "fact_status": status, "facts": [],
+    behavior = {"id": "BEH-FORWARD", "fact_status": status, "facts": [],
                 "fact_reason": "Multi-cycle invariant remains open under OPEN-FORMAL-01."}
     if status == "asserted":
-        behavior["facts"] = [{"kind": "assignment", "lhs": "b", "rhs": "a", "operator": "=",
+        behavior["facts"] = [{"kind": "assignment", "supports": ["data"], "lhs": "b", "rhs": "a", "operator": "=",
                               "process": "continuous", "event": None, "guards": [],
                               "evidence": [{"path": source, "start_line": 2, "end_line": 2}]}]
     arguments = (tmp_path, [behavior], {"module": "Block", "sources": {source: "captured"}}, tmp_path / "semantic_review.json",
-                 {"OPEN-FORMAL-01": "Open"}, {"P-FORWARD": [(source, 2, 2)]})
+                 {"OPEN-FORMAL-01": "Open"}, {"BEH-FORWARD": [(source, 2, 2)]})
     # A single shared line is enough; review context may extend beyond an E-*.
-    validate_behavior_facts(*arguments, {"P-FORWARD": {aspect: [(source, 1, 2)]}})
-    with pytest.raises(ValueError, match=rf"P-FORWARD/{aspect}: review evidence must overlap"):
-        validate_behavior_facts(*arguments, {"P-FORWARD": {aspect: [(source, 3, 3)]}})
+    validate_behavior_facts(*arguments, {"BEH-FORWARD": {aspect: [(source, 1, 2)]}})
+    with pytest.raises(ValueError, match=rf"BEH-FORWARD/{aspect}: review evidence must overlap"):
+        validate_behavior_facts(*arguments, {"BEH-FORWARD": {aspect: [(source, 3, 3)]}})
 
 
 def test_deferred_fact_cannot_bypass_review_citation_gate(artifacts):
@@ -168,12 +245,18 @@ endmodule
     assert facts[1]["rhs"] == "data & mask" and facts[1]["process"] == "continuous"
 
 
-@pytest.mark.parametrize("artifact", ["report", "review", "receipt", "checks", "scope", "missing"])
+@pytest.mark.parametrize("artifact", ["design", "plan", "report", "review", "receipt", "checks", "scope", "missing"])
 def test_final_gate_rejects_inconsistent_acceptance(artifacts, artifact):
     """Final completion checks the acceptance result, scope and published artifacts."""
     path = artifacts / "outputs/validation.json"
+    if artifact in {'design', 'plan'}:
+        path = artifact_paths(artifacts, 'Sbuffer')[int(artifact == 'plan')]
+        path.write_bytes(path.read_bytes() + b'\n')
+        result = finalize(artifacts, 'Sbuffer', 'DefaultConfig')
+        assert not result['ok'] and ('stale review' if artifact == 'design' else '不一致') in result['error']
+        return
     if artifact == "report":
-        path = artifact_paths(artifacts, "Sbuffer")[1]
+        path = artifact_paths(artifacts, "Sbuffer")[2]
         path.write_text(path.read_text() + "\nChanged after acceptance.\n")
     elif artifact == "review":
         path = artifacts / "outputs/semantic_review.json"
@@ -196,12 +279,22 @@ def test_final_gate_rejects_inconsistent_acceptance(artifacts, artifact):
     assert "action='finalize'" in result["next_action"]
 
 
+def test_quality_signoff_edits_do_not_invalidate_semantic_review(artifacts):
+    """A revised report needs final acceptance, while reviewed document records stay current."""
+    _, _, report = artifact_paths(artifacts, 'Sbuffer')
+    report.write_text(report.read_text().replace('仅覆盖文档', '本记录仅覆盖文档'))
+    assert validate(artifacts, 'Sbuffer', 'DefaultConfig', 'review')['ok']
+    result = validate(artifacts, 'Sbuffer', 'DefaultConfig', 'final')
+    assert not result['ok'] and 'stale acceptance' in result['error']
+    assert finalize(artifacts, 'Sbuffer', 'DefaultConfig')['ok']
+
+
 def test_finalization_publishes_report_and_receipt_once(artifacts, command):
     """A repeated finalization replaces its owned block and preserves semantic answers."""
     review = (artifacts / "outputs/semantic_review.json").read_bytes()
     result = command._run("finalize", "Sbuffer")
     assert result["ok"], result
-    design, report = artifact_paths(artifacts, "Sbuffer")
+    design, _, report = artifact_paths(artifacts, "Sbuffer")
     assert report.read_text().count("<!-- rtl2spec-acceptance:start -->") == 1
     assert (artifacts / "outputs/semantic_review.json").read_bytes() == review
     assert validate(artifacts, "Sbuffer", "DefaultConfig", "final")["ok"]
@@ -221,7 +314,7 @@ def test_concurrent_change_blocks_acceptance(artifacts, monkeypatch):
     def edit_during_validation(*args, **kwargs):
         """Simulate an external writer after the content has been checked."""
         result = original(*args, **kwargs)
-        design, _ = artifact_paths(artifacts, "Sbuffer")
+        design, _, _ = artifact_paths(artifacts, "Sbuffer")
         design.write_text(design.read_text() + "\nConcurrent edit.\n")
         return result
 
@@ -235,7 +328,7 @@ def test_report_change_after_validation_blocks_acceptance(artifacts, monkeypatch
     """A concurrent report edit cannot become the new acceptance baseline."""
     import rtl2spec.review as review
 
-    _, report = artifact_paths(artifacts, "Sbuffer")
+    _, _, report = artifact_paths(artifacts, "Sbuffer")
     target = artifacts / "outputs/validation.json"
     before = target.read_bytes()
     external = b"\n# Invalid report written by another editor\n"
@@ -262,7 +355,7 @@ def test_report_edit_during_assembly_is_preserved(artifacts, monkeypatch):
     """An edit arriving while the acceptance block is assembled must survive publication."""
     import rtl2spec.review as review
 
-    _, report = artifact_paths(artifacts, "Sbuffer")
+    _, _, report = artifact_paths(artifacts, "Sbuffer")
     target = artifacts / "outputs/validation.json"
     before = target.read_bytes()
     external = report.read_bytes() + b"\nExternal report correction.\n"
@@ -287,18 +380,19 @@ def test_report_edit_during_assembly_is_preserved(artifacts, monkeypatch):
 
 
 @pytest.mark.parametrize("timing", ["staging", "serialization"])
-@pytest.mark.parametrize("artifact", ["design", "report", "review", "evidence", "receipt", "new_receipt", "new_evidence"])
+@pytest.mark.parametrize("artifact", ["design", "plan", "report", "review", "evidence", "receipt", "new_receipt", "new_evidence"])
 def test_finalize_rechecks_inputs_before_receipt_publication(artifacts, monkeypatch, timing, artifact):
     """Late input edits or competing receipts block publication and preserve external content."""
     import rtl2spec.review as review
 
-    design, report = artifact_paths(artifacts, "Sbuffer")
+    design, _, report = artifact_paths(artifacts, "Sbuffer")
     target = artifacts / "outputs/validation.json"
     if artifact == "new_receipt":
         target.unlink()
     before = target.read_bytes() if target.exists() else None
     paths = {
         "design": design,
+        "plan": artifact_paths(artifacts, "Sbuffer")[1],
         "report": report,
         "review": artifacts / "outputs/semantic_review.json",
         "evidence": artifacts / "outputs/evidence/Sbuffer.sv",

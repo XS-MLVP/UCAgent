@@ -51,7 +51,10 @@ else
 fi
 
 if [[ -n "$MODULE" ]]; then
-  if grep -R -q --include='*.scala' "class $MODULE" "$XS_ROOT/src/main/scala"; then
+  if [[ -n "${RTL2SPEC_PREFLIGHT_SCALA_CLASS:-}" ]]; then
+    # The Python runtime checks explicit declarations in the mapped source file.
+    ok "Chisel declaration found: $RTL2SPEC_PREFLIGHT_SCALA_CLASS (mapped to $MODULE)"
+  elif grep -R -q --include='*.scala' "class $MODULE" "$XS_ROOT/src/main/scala"; then
     ok "Chisel class found: $MODULE"
   else
     fail "Chisel class not found under src/main/scala: $MODULE"

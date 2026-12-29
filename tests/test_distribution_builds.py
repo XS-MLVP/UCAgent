@@ -45,7 +45,7 @@ def runtime_probe(import_root, workspace):
 
 
 def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout(tmp_path):
-    """Both build routes ship and resolve only the bundled ToffeeUT workflow."""
+    """Both build routes ship and resolve ToffeeUT, DVSpec and Lemmas."""
     source = tmp_path / "source"
     source.mkdir()
     for name in ("pyproject.toml", "MANIFEST.in", "LICENSE", "NOTICE.md", "README.en.md"):
@@ -93,7 +93,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             runtime_roots = [source / "ucagent" / path for path in (
                 "core/backends/assets", "core/locales", "launcher/presets", "scripts",
                 "interfaces/server/static", "interfaces/server/templates", "interfaces/terminal/tui/styles",
-                "applications/ToffeeUT/src", "plugins/Lemmas/src")]
+                "applications/ToffeeUT/src", "applications/DVSpec/src", "plugins/Lemmas/src")]
             for directory in runtime_roots:
                 for file in directory.rglob("*"):
                     if (not file.is_file() or metadata_dir in file.parents or "__pycache__" in file.parts
@@ -105,6 +105,10 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             assert not any(name.startswith("ucagent/applications/" + plugin + "/") for name in names
                            for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4"))
             assert not any(name.startswith("ucagent/applications/ToffeeUT/tests/") for name in names)
+            assert not any(name.startswith("ucagent/applications/DVSpec/tests/") for name in names)
+            for document in ("ucagent-plugin.toml", "README.md", "docs/integration.md", "docs/api.md"):
+                member = f"ucagent/applications/DVSpec/{document}"
+                assert archive.read(member) == (source / member).read_bytes()
             assert not any('/ToffeeUT/src/ucagent_toffee_ut.egg-info/' in name for name in names)
             assert not any("/__pycache__/" in name for name in names)
             archive.extractall(installed)
@@ -140,7 +144,14 @@ workspace = Path.cwd() / 'workspace'
 workspace.mkdir()
 task = resolve_task_configuration(workspace, 'DUT')
 assert task.workflow_ref == 'toffee-ut:ut' and task.output == 'ut_project'
-assert [item.plugin.name for item in task.plugins] == ['toffee-ut']
+assert [item.plugin.name for item in task.plugins] == ['dvspec', 'toffee-ut']
+reference = load_plugin('dvspec').plugin
+assert reference.root == root / 'applications/DVSpec'
+from dvspec import SPEC, DESIGN_TEMPLATE, PLAN_TEMPLATE
+from dvspec.reader import ReadDVSpec
+assert (SPEC / 'Model/schema.yaml').is_file()
+assert DESIGN_TEMPLATE.is_file() and PLAN_TEMPLATE.is_file()
+assert ReadDVSpec().invoke({})['path'] == 'README.md'
 from ucagent.interfaces.cli.arguments import get_args
 assert get_args(['toffee-ut', 'workspace', 'DUT']).applications == ['toffee-ut']
 """
@@ -163,6 +174,9 @@ def copy_plugin_project(tmp_path, name):
     project = repository / collection / name
     shutil.copytree(ROOT / collection / name, project,
                     ignore=shutil.ignore_patterns("__pycache__", ".venv", "build", "*.egg-info"))
+    if name == "RTL2Spec":
+        shutil.copytree(ROOT / "ucagent/applications/DVSpec", project.parent / "DVSpec",
+                        ignore=shutil.ignore_patterns("__pycache__"))
     (repository / "ucagent/__init__.py").touch()
     for policy in ("LICENSE", "NOTICE.md"):
         shutil.copy2(ROOT / policy, repository / policy)
@@ -177,6 +191,10 @@ def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
     installed = tmp_path / "installed"
     with zipfile.ZipFile(wheel) as archive:
         archive.extractall(installed)
+    if name == "RTL2Spec":
+        for resource in ("assets/artifact_templates.json", "templates/document_quality_review.md",
+                         "skills/evidence-figures/SKILL.md"):
+            assert (installed / "rtl2spec" / resource).read_bytes() == (project / "src/rtl2spec" / resource).read_bytes()
     script = """
 from importlib.metadata import distributions
 from pathlib import Path

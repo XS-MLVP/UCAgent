@@ -21,7 +21,7 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
     schema = ARTIFACT_TEXT['contract']['register_map']
     scopes = [row for row in scope_rows if row['cells'][0] == schema['scope']]
     if len(scopes) != 1:
-        fail('REGISTER_SCOPE', f"Declare one {schema['scope']} row with Present or None and its E-* basis in Appendix C")
+        fail('REGISTER_SCOPE', f"Declare one {schema['scope']} row with Present or None and its E-* basis in 适用性")
         return
     _, status, basis = scopes[0]['cells']
     explanation = ID_RE.sub('', basis)
@@ -34,10 +34,10 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
     for key in ('addresses', 'fields'):
         header = schema[key]
         matches = [table for table in tables if table['header'] == header]
-        if len(matches) != int(present) or (present and not matches[0]['rows']):
-            fail('REGISTER_TABLE', f"{status}: expected {int(present)} populated Appendix B table with header: {' | '.join(header)}", scopes[0]['line'])
+        if bool(matches) != present or (key == 'addresses' and len(matches) > 1) or any(not table['rows'] for table in matches):
+            fail('REGISTER_TABLE', f"{status}: when present, use one address map and one or more populated field tables in 附录 → 寄存器明细. Check: {' | '.join(header)}", scopes[0]['line'])
             return
-        selected[key] = matches[0]['rows'] if present else []
+        selected[key] = [row for table in matches for row in table['rows']]
     if not present:
         return
     for key, entries in selected.items():
@@ -46,8 +46,10 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
                 fail('REGISTER_TABLE', f"Fill all cells of the {key} row; use '-' only for a register without an alias target", row['line'])
                 return
 
-    suffix = 'preprocessed.sv' if 'source_baseline' in manifest else 'sv'
-    rtl = f'{output_dir}/evidence/{module}.{suffix}'
+    rtl = f'{output_dir}/evidence/{module}.preprocessed.sv'
+    origins = {rtl}
+    if 'source_baseline' not in manifest:
+        origins.add(f'{output_dir}/evidence/{module}.sv')
     content = local_path(root, rtl).read_text(encoding='utf-8')
     try:
         decodes = constant_decodes(content, module, manifest.get('compilation', {}).get('parameters'))
@@ -67,7 +69,7 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
         address = unsigned(offset)
         registers[name] = (port, address, access, width, alias, line)
         refs = evidence.get(source, [])
-        if len(refs) != 1 or refs[0][0] != rtl or not 1 <= refs[0][1] <= refs[0][2] <= refs[0][1] + 99:
+        if len(refs) != 1 or refs[0][0] not in origins or not 1 <= refs[0][1] <= refs[0][2] <= refs[0][1] + 99:
             fail('REGISTER_EVIDENCE', f'{name}: cite one E-* covering the decode in {rtl} (1–100 lines)', line)
             continue
         _, start, end = refs[0]
@@ -101,7 +103,7 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
 
     slots = {}
     for row in selected['fields']:
-        name, bits, field, access, reset, _, _, references = row['cells']
+        name, bits, field, field_width, access, reset, _, _, references = row['cells']
         line = row['line']
         if name not in registers:
             fail('REGISTER_FIELD', f'{name}.{field}: define its address view before listing fields', line)
@@ -112,6 +114,8 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
         if not 0 <= low <= high < width:
             fail('REGISTER_BITS', f'{name}.{field}: {bits} is outside {width} bits or not in msb:lsb order', line)
             continue
+        if unsigned(field_width) != high - low + 1:
+            fail('REGISTER_WIDTH', f'{name}.{field}: {bits} requires a field width of {high - low + 1} bits', line)
         previous = slots.setdefault(name, [])
         if any(low <= other_high and other_low <= high for other_low, other_high in previous):
             fail('REGISTER_BITS', f'{name}.{field}: bit range {bits} overlaps an already defined field', line)
@@ -124,7 +128,7 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
         elif number is None and reset not in schema['non_numeric_reset'] and open_states.get(reset) not in {'Open', 'Deferred'}:
             fail('REGISTER_RESET', f'{name}.{field}: use an unsigned reset value, {schema["non_numeric_reset"]}, or an active OPEN-*', line)
         tokens = set(ID_RE.findall(references))
-        if not any(token.startswith('P-') for token in tokens) or not tokens.intersection(evidence):
-            fail('REGISTER_FIELD', f'{name}.{field}: cite the defining P-* and E-*', line)
+        if not any(token.startswith('BEH-') for token in tokens) or not tokens.intersection(evidence):
+            fail('REGISTER_FIELD', f'{name}.{field}: cite the defining BEH-* and E-*', line)
     for name in registers.keys() - slots.keys():
         fail('REGISTER_FIELD', f'{name}: add its software-visible fields', registers[name][5])

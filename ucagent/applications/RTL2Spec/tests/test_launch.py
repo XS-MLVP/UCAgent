@@ -43,12 +43,13 @@ def test_bundled_config_resolves_with_the_real_cli(tmp_path, monkeypatch, profil
     args = get_args(command[4:])
     assert args.workspace == str(tmp_path / f"{profile}-spec-workspace")
     assert args.dut == ("GenericBlock" if profile == "generic" else "Sbuffer")
-    assert args.applications == [f"rtl2spec:{profile}-design-document"]
-    assert not args.plugin
+    assert args.applications == [f"rtl2spec:{profile}-design-document-fmagent"] and not args.plugin
     assert args.config == str(config_file)
     assert args.output == "outputs"
     assert args.no_history and args.mcp_server and not args.mcp_server_no_file_tools
     assert not Path(args.workspace).exists()
+    project = "inputs/GenericBlock" if profile == "generic" else "third_party/XiangShan"
+    (Path(args.workspace) / project).mkdir(parents=True)
     from ucagent.core.agent.configuration import resolve_task_configuration
     cfg = resolve_task_configuration(args.workspace, args.dut, config_file=args.config,
         cfg_override=args.override, applications=args.applications).cfg
@@ -56,7 +57,19 @@ def test_bundled_config_resolves_with_the_real_cli(tmp_path, monkeypatch, profil
     assert cfg.get_value(f"template_overwrite.{field}") == ("Generic" if profile == "generic" else "DefaultConfig")
     from ucagent import resolve_agent_config
     assert resolve_agent_config(cfg).agent.backend.key_name == "codex"
-    assert len(cfg.stage) == 4
+    assert len(cfg.stage) == 6
+    assert cfg.get_value("fmagent.enabled") is True
+
+
+@pytest.mark.parametrize("selector,enabled", [("rtl2spec", True), ("rtl2spec:xiangshan-design-document", False)])
+def test_direct_xiangshan_workflow_defaults(tmp_path, selector, enabled):
+    """Bare selection prepares specifications; explicit plain selection remains RTL-only."""
+    from ucagent.core.agent.configuration import resolve_task_configuration
+
+    (tmp_path / "third_party/XiangShan").mkdir(parents=True)
+    cfg = resolve_task_configuration(str(tmp_path), "CtrlBlock", applications=[selector]).cfg
+    assert cfg.get_value("fmagent.enabled") is enabled
+    assert len(cfg.stage) == (6 if enabled else 5)
 
 
 def test_config_preserves_agent_options_and_space_containing_paths(tmp_path, monkeypatch):
@@ -67,7 +80,7 @@ def test_config_preserves_agent_options_and_space_containing_paths(tmp_path, mon
     config_file.write_text(yaml.safe_dump({'rtl2spec': {'workspace': '../workspace with spaces', 'module': 'Top', 'workflow': 'generic-design-document', 'output': 'runs/second run'}, 'common': {'agent': {'backend': {'key_name': 'blank'}, 'langfuse': {'enable': False}}}}))
     monkeypatch.chdir(tmp_path.parent)
     command = build_command(config_file)
-    assert command[4:8] == [str(tmp_path / "workspace with spaces"), "Top", "--application", "rtl2spec:generic-design-document"]
+    assert command[4:8] == [str(tmp_path / "workspace with spaces"), "Top", "--application", "rtl2spec:generic-design-document-fmagent"]
     assert command[command.index("--config") + 1] == str(config_file)
     assert command[command.index("--output") + 1] == "runs/second run"
     assert "--backend" not in command
@@ -207,6 +220,7 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
     main(["--init", profile, "--config", str(config_file)])
     data = yaml.safe_load(config_file.read_text())
     data["rtl2spec"].update(workspace=str(workspace), module="Sbuffer", output="runs/from-config")
+    data["fmagent"]["enabled"] = False
     data["common"]["agent"]["backend"]["key_name"] = "blank"
     data["common"]["agent"]["langfuse"] = {"enable": False}
     data["skill"] = {"use_skill": False}
@@ -228,7 +242,7 @@ def test_yaml_launch_initializes_a_real_agent(workspace, tmp_path, monkeypatch, 
     try:
         assert agent.cfg.agent.backend.key_name == "blank"
         assert not (workspace / ".ucagent/skills").exists()
-        assert len(agent.stage_manager.stages) == 4
+        assert len(agent.stage_manager.stages) == 5
         assert "WrongConfig" not in agent.get_default_system_prompt()
         assert "TestConfig" in agent.get_default_system_prompt()
         tools = {t.name: t for t in _collect_mcp_tools(agent, no_file_ops=args.mcp_server_no_file_tools)}
@@ -335,6 +349,7 @@ def test_numbered_generic_resume_preserves_verified_evidence(tmp_path, monkeypat
     cfg = tmp_path / "run.yaml"
     main(["--init", "generic", "--config", str(cfg)])
     data = yaml.safe_load(cfg.read_text())
+    data["fmagent"]["enabled"] = False
     data["common"]["agent"]["backend"]["key_name"] = "blank"
     cfg.write_text(yaml.safe_dump(data))
     root = tmp_path / "generic-spec-workspace"

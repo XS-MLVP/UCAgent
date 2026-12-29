@@ -1,10 +1,12 @@
 """Verify explicit compilation inputs, source mapping and fail-closed HDL parsing."""
 
 import json
+import os
 
 import pytest
 
 from rtl2spec.generic_evidence import generate_generic, generic_input_preflight, parse_generic_ports, validate_generic_evidence
+from rtl2spec.runtime import split_files
 
 
 @pytest.fixture
@@ -31,6 +33,23 @@ endmodule
     return tmp_path, source, config
 
 
+def test_split_cache_rejects_external_and_redirected_paths(tmp_path):
+    """Compile cache lookup cannot follow a redirected split directory."""
+    root = tmp_path / "workspace"
+    root.mkdir()
+    outside = tmp_path / "external/split"
+    outside.mkdir(parents=True)
+    (outside / "Top.sv").touch()
+    with pytest.raises(ValueError, match="escapes workspace"):
+        split_files(root, outside / "Top.sv", "Top")
+    actual = root / "ordinary"
+    actual.mkdir()
+    (actual / "Top.sv").touch()
+    (root / "split").symlink_to(actual, target_is_directory=True)
+    with pytest.raises(ValueError, match="expected an ordinary module"):
+        split_files(root, root / "split/Top.sv", "Top")
+
+
 def test_compilation_configuration_controls_ports_and_source_map(configured_input):
     """Resolve the actual selected ports, derived widths and original declaration lines."""
     root, source, config = configured_input
@@ -44,6 +63,25 @@ def test_compilation_configuration_controls_ports_and_source_map(configured_inpu
     manifest, ports = validate_generic_evidence(root, "Block", "Configured")
     assert manifest["compilation"] == config and ports == facts["ports"]
     assert (root / "outputs/evidence/Block.sv").read_bytes() == (source / "top.sv").read_bytes()
+
+
+def test_split_cache_reports_scan_failure(tmp_path, monkeypatch):
+    """An unreadable directory must not pass as an empty part of the split tree."""
+    split = tmp_path / 'split'
+    split.mkdir()
+    rtl = split / 'Top.sv'
+    rtl.touch()
+    (split / 'unreadable').mkdir()
+    scandir = os.scandir
+
+    def fail_subdirectory(path):
+        if str(path) == str(split / 'unreadable'):
+            raise PermissionError(13, 'Permission denied', path)
+        return scandir(path)
+
+    monkeypatch.setattr(os, 'scandir', fail_subdirectory)
+    with pytest.raises(PermissionError, match='unreadable'):
+        split_files(tmp_path, rtl, 'Top')
 
 
 def test_explicit_file_order_and_top_selection(configured_input):

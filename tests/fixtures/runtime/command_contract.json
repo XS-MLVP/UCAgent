@@ -3983,6 +3983,42 @@
       "review_note": "Lazy public exports include the template renderer, not a debugger command."
     },
     {
+      "path": "ucagent/applications/DVSpec/docs/api.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage",
+      "review_note": "changed_files describes the revision impact API and checker results."
+    },
+    {
+      "path": "ucagent/applications/DVSpec/src/dvspec/checkers.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage",
+      "review_note": "The revision checker reports changed_files from the package comparison."
+    },
+    {
+      "path": "ucagent/applications/DVSpec/src/dvspec/revision.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "source_or_configuration",
+      "review_scope": "inspect_command_usage",
+      "review_note": "changed_files is a RevisionImpact data field, not a runtime command."
+    },
+    {
+      "path": "ucagent/applications/DVSpec/src/dvspec/spec/Traceability/README.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage",
+      "review_note": "The traceability standard defines changed_files for document package revisions."
+    },
+    {
       "path": "ucagent/applications/DesignWithPPA/Makefile",
       "markers": [
         "business_command"
@@ -4044,6 +4080,15 @@
       "review_note": "Tests validate the changed_files optimization log data field."
     },
     {
+      "path": "ucagent/applications/RTL2Spec/docs/integration.md",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "documentation",
+      "review_scope": "inspect_command_usage",
+      "review_note": "The integration example reads changed_files from a revision receipt."
+    },
+    {
       "path": "ucagent/applications/RTL2Spec/docs/reference.md",
       "markers": [
         "business_command"
@@ -4051,6 +4096,15 @@
       "kind": "documentation",
       "review_scope": "inspect_command_usage",
       "review_note": "cmd_timeout is a shared downstream configuration key, not debugger control."
+    },
+    {
+      "path": "ucagent/applications/RTL2Spec/tests/test_revisions.py",
+      "markers": [
+        "business_command"
+      ],
+      "kind": "test",
+      "review_scope": "inspect_command_usage",
+      "review_note": "Tests check changed_files in revision receipts and impact reports."
     },
     {
       "path": "ucagent/core/agent/execution.py",

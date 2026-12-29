@@ -39,6 +39,8 @@ plugin:
 
 `plugin.search_paths` supplies local application/plugin projects or collection directories; discovery does not activate them. Application selectors use manifest IDs, with local sources located through search paths. CLI application and plugin lists replace `applications` and `plugin.selectors`, respectively, in full. The language layer defaults `applications` to `[toffee-ut]`. Set `applications: []` in the workspace config, an explicit `--config` file, or a CLI override to disable it; an earlier `~/.ucagent/setting.yaml` value is overridden by the language default.
 
+Application tasks enable the bundled `dvspec` plugin by default. Run `ucagent --plugin-help dvspec` to locate the design and verification specification, or use `ReadDVSpec` during a task. The example's `plugin.selectors: []` disables the default plugin. To use it alongside other plugins, include `dvspec` in the list. Tasks without an application do not enable it automatically.
+
 Additional applications contribute application-level capabilities such as Tools, Checkers, shared guide_docs, Skills, commands, and hooks. Their workflow YAML, stages, templates, workflow-specific resources, and dependencies are not activated. Shared capabilities must satisfy their own configuration and dependency requirements. Task tool filters still apply. Choose names distinct from built-ins and other active extensions.
 
 The internal `workflow_ref` is the resolved identity such as `toffee-ut:ut`, used for recovery checks and Global task-result validation. It is not an additional user option. `workflow_config_file` is a separate file-baseline interface and cannot select a different workflow alongside application selection. Global's `multi.global.policy.application_selectors` supplies catalog sources, not execution selections; the unique-workflow rule applies to individual tasks.
@@ -84,12 +86,14 @@ class paths remain valid.
 | `ucagent.util.config` | `get_config` |
 | `ucagent.util.persistence` | `atomic_json`, `DirectoryLease` |
 | `ucagent.util.diff_ops` | `append_ignore_file`, `get_current_branch`, `get_dirty_files`, `get_untracked_files`, `git_add_and_commit`, `has_untracked_files`, `init_git_repo`, `is_dirty`, `new_branch` |
-| `ucagent.util.file_policy` | `deepest_matching_write_entry`, `is_file_writeable`, `wildcard_entry_overlaps`, `write_entry_has_wildcards` |
+| `ucagent.util.file_policy` | `deepest_matching_write_entry`, `is_file_writeable`, `normalize_relative_path`, `resolve_workspace_path`, `wildcard_entry_overlaps`, `write_entry_has_wildcards` |
 | `ucagent.util.functions` | `dump_as_json`, `find_files_by_glob`, `find_files_by_pattern`, `fmt_time_stamp`, `import_class_from_str`, `load_json_file`, `load_ucagent_info`, `make_llm_tool_ret`, `match_pattern_list`, `rm_workspace_prefix`, `save_json_file` |
 | `ucagent.util.log` | `debug`, `echo`, `echo_g`, `echo_r`, `echo_y`, `error`, `info`, `log_msg`, `str_error`, `str_info`, `warning` |
 | `ucagent.util.markdown` | `ensure_markdown_file_heading_spacing`, `ensure_markdown_heading_spacing` |
 | `ucagent.util.test_tools` | `ucagent_lib_path` |
 | `ucagent.util.waveform_viewer` | `WAVEFORM_METADATA_LOCK`, `WAVEFORM_VIEWER_MARKER`, `WaveformViewerProtocolError`, `build_waveform_metadata`, `build_waveform_viewer_markdown_link`, `build_waveform_viewer_url`, `load_waveform_metadata`, `normalize_waveform_viewer_payload`, `parse_waveform_viewer_markdown_link`, `resolve_workspace_path`, `serialize_waveform_metadata`, `validate_waveform_metadata`, `waveform_viewer_semantics`, `write_waveform_metadata` |
+
+For plugins that require relative paths, use `ucagent.util.file_policy.normalize_relative_path` to reject absolute paths and traversal outside the workspace, then `resolve_workspace_path` from the same module to check for symlink escapes. Used alone, the latter treats a leading `/` as the workspace root. These checks do not replace read/write authorization.
 
 For example, inspect the descriptor of the bundled application:
 
@@ -119,7 +123,7 @@ error propagation, and cold imports.
 
 ## Co-located Bundled and Optional Plugins
 
-The loader in `ucagent/core/plugins.py` discovers applications under `ucagent/applications/` and workflow-free capability plugins under `ucagent/plugins/`. The framework wheel bundles ToffeeUT and Lemmas as package data. Their standalone distributions require `UCAgent>=2.8.0,<4.0.0`. Each plugin manages its own dependencies, entry points, configuration, resources, tests, and maintenance commands; it does not add plugin-specific entries to core dependencies, defaults, or Tool and Checker exports.
+The loader in `ucagent/core/plugins.py` discovers applications and the workflow-free DVSpec plugin under `ucagent/applications/`, and capability plugins such as Lemmas under `ucagent/plugins/`. The framework wheel bundles ToffeeUT, DVSpec, and Lemmas. The standalone distributions of ToffeeUT and Lemmas require `UCAgent>=2.8.0,<4.0.0`. Each plugin manages its own dependencies, entry points, configuration, resources, tests, and maintenance commands; it does not add plugin-specific entries to core dependencies, defaults, or Tool and Checker exports.
 
 | Content | Maintenance Location |
 | :--- | :--- |
@@ -138,10 +142,10 @@ The table lists the current co-located applications. See each README for runtime
 | [ToffeeUT](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/README.md) | `toffee-ut:ut` / `toffee-ut:adopt` / `toffee-ut:review` / `toffee-ut:fix` / `toffee-ut:bug_review` | DUT unit testing, project adoption, per-case review and candidate fixes, and standalone debugging |
 | [Formal](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/README.md) | `formal:formal` | SystemVerilog assertion-based formal verification |
 | [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` / `design-with-ppa:repo-module-tdd` | Test-driven RTL design and PPA optimization |
-| [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` and their `-fmagent` variants | Generate design and functional checkpoint documents from evidence for XiangShan or a generic RTL project |
+| [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` and their `-fmagent` variants / `rtl2spec:xiangshan-fmagent-analysis` | Produce a Chinese design specification and a separate verification plan from supplied RTL or XiangShan source |
 | [ACT4](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md) | `act4:privileged-suite-generation` / `act4:unprivileged-suite-generation` / `act4:xiangshan-v3-handoff` | Generate, validate, and hand off RISC-V ACT4 test assets |
 
-The framework wheel bundles the ToffeeUT workflows. The `toffee-ut prepare-review` command for preparing a separate `toffee-ut:bug_review` workspace comes from the standalone `ucagent-toffee-ut` package. For the remaining plugins, first install the core, then install the plugin from the repository root, for example:
+The `toffee-ut prepare-review` command for preparing a separate `toffee-ut:bug_review` workspace comes from the standalone `ucagent-toffee-ut` package. For applications or plugins not bundled with the framework, first install the core, then install the extension from the repository root, for example:
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec

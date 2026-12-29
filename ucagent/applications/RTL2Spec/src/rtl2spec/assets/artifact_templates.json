@@ -1,0 +1,156 @@
+{
+  "metadata_title": "事实元数据",
+  "metadata_fields": {
+    "template_version": [
+      "使用模板版本",
+      "使用模板"
+    ],
+    "source_baseline": [
+      "RTL/source 基线"
+    ],
+    "config": [
+      "适用配置"
+    ],
+    "generation_status": [
+      "RTL 生成状态"
+    ],
+    "date": [
+      "生成日期",
+      "日期"
+    ]
+  },
+  "rtl_hash_labels": [
+    "RTL SHA-256"
+  ],
+  "rtl_evidence_label": "RTL 证据",
+  "interface_contract_header": ["用户定义接口", "类型", "协议及版本", "对端", "采样域 / 边沿", "复位约定", "用户要求", "RTL 核对依据或开放项"],
+  "signal_attribute_header": ["逻辑接口", "精确 RTL I/O", "信号属性", "属性值", "来源", "核对依据或开放项"],
+  "port_header": ["精确 RTL I/O", "逻辑接口", "说明", "定义位置", "方向", "位宽", "时钟域"],
+  "ports_title": "端口表骨架",
+  "purpose_instruction": "将以下用户用途原样填入“接口分组”的同名接口行。",
+  "ports_instruction": "在附录“接口分组”说明各组用途、对端和接入约束。多通道给出共享关系、一次接受的判据和例外。再按组连续排列附录“端口明细”，大组按通道分批折叠，核对说明和时钟域。用户要求和信号属性按 guide_doc/interface_definition.md 核对。",
+  "acceptance_title": "自动验收结果",
+  "acceptance_header": [
+    "检查项",
+    "结果",
+    "说明"
+  ],
+  "acceptance_scope": "以下结果仅证明文档结构、证据和复核记录完整性；不代表行为已通过仿真或形式化证明。",
+  "acceptance_rows": [
+    [
+      "结构与精确端口",
+      "Pass",
+      "端口明细中的端口与当前 RTL 证据逐项一致"
+    ],
+    [
+      "验证模型与双向索引",
+      "Pass",
+      "模型与采证一致，验证计划和双向索引可从当前模型逐字重建"
+    ],
+    [
+      "源码复核记录",
+      "Pass",
+      "每个 BEH-* 的结构化事实或不适用理由、复核项、引用与当前文档/源码摘要一致"
+    ],
+    [
+      "动态验证与形式化",
+      "Unrun",
+      "本工作流未运行综合、仿真、回归、SVA 或 formal"
+    ]
+  ],
+  "contract": {
+    "figure_gap_header": ["待专家补图", "关联开放项", "无法可靠绘制的原因", "缺少的输入", "专家补齐动作与验收条件"],
+    "register_map": {
+      "scope": "软件寄存器映射",
+      "addresses": ["字节偏移", "寄存器", "位宽", "方向", "地址端口", "同址别名目标", "存在条件", "译码证据"],
+      "fields": ["寄存器", "位段", "字段", "字段位宽", "访问", "默认值（复位值）", "读返回 / 副作用", "写生效条件 / 效果", "行为及证据"],
+      "non_numeric_reset": ["无存储", "无复位"]
+    },
+    "sections": {
+      "glossary": "术语与缩写",
+      "basis": "行为依据",
+      "figures": "图示依据",
+      "interfaces": "接口分组",
+      "open": "开放项",
+      "ports": "端口明细",
+      "scope": "适用性",
+      "states": "编码、状态与复位",
+      "control": "范围与文档控制",
+      "evidence": "证据索引"
+    },
+    "bare_empty": [
+      "N/A",
+      "NA",
+      "none",
+      "not applicable",
+      "无",
+      "不适用",
+      "暂无",
+      "待定",
+      "-",
+      "—"
+    ],
+    "execution_labels": [
+      "Formal / assertion",
+      "Regression / coverage",
+      "动态验证与形式化",
+      "仿真",
+      "综合",
+      "回归",
+      "形式化",
+      "覆盖率",
+      "SVA",
+      "formal",
+      "simulation",
+      "synthesis",
+      "regression",
+      "coverage"
+    ],
+    "status_headers": [
+      "状态",
+      "结果",
+      "属性状态",
+      "签核状态",
+      "Status",
+      "Result"
+    ],
+    "summary_headers": {
+      "功能和特性描述": ["触发条件", "模块动作", "对端应对"],
+      "时钟与初始化": ["阶段", "进入条件", "可执行操作"]
+    },
+    "required_prose_sections": [
+      {"title": "概览", "description": "从新手能理解的场景引出问题，解释模块如何解决它、在系统中负责什么。"},
+      {"title": "系统位置", "description": "沿一笔操作说明子系统、上下游与模块分工；香山模块结合定位图解释标记与实际边界。"},
+      {"title": "微架构与分工", "description": "串起主要数据路径与控制反馈。"},
+      {"title": "接口概述", "description": "概括主要接口的职责和对端关系。"},
+      {"title": "功能说明", "description": "先串起一笔典型操作，再分条概括主要组件和分工。"},
+      {"title": "功能和特性描述", "description": "说明该组件的职责、关键特性和适用边界。"},
+      {"title": "接口和数据流", "description": "在首条数据流之前说明该组件的接口、对端和传递条件。"},
+      {"title": "接口描述、时钟与复位", "description": "说明接入、采样、复位及首次合法操作。"},
+      {"title": "协议与序控制", "description": "说明接受、并发、返回顺序和取消责任。"},
+      {"title": "时钟与初始化", "description": "说明复位、就绪条件和首次有效结果。"},
+      {"title": "接线示例", "description": "用一组实际信号说明如何接线。"},
+      {"title": "参考资料", "description": "注明资料版本、来源及适用边界。"},
+      {"title": "内置寄存器", "description": "说明地址基准和访问方式。"},
+      {"title": "软件配置", "description": "说明软件操作步骤、配置生效点与确认方法。"},
+      {"title": "Corner Case", "description": "说明边界触发、结果与恢复。"},
+      {"title": "性能指标要求", "description": "给出适用条件、指标和依据。"},
+      {
+        "title": "验证策略",
+        "description": "说明验证目标、采样事件、边界和当前未覆盖范围。"
+      },
+      {
+        "title": "Assume",
+        "description": "说明输入环境假设或明确没有额外 Assume 的原因。"
+      },
+      {
+        "title": "Assert",
+        "description": "说明断言检查的触发、结果和顺序，或明确当前未实现及原因。"
+      },
+      {
+        "title": "Cover",
+        "description": "说明覆盖目标和有效采样事件，或明确当前未实现及原因。"
+      }
+    ]
+  }
+}

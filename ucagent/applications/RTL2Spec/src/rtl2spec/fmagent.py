@@ -9,7 +9,7 @@ import shlex
 import subprocess
 import sys
 
-from .fmagent_config import DEFAULT_BRANCH, DEFAULT_COMMIT, DEFAULT_REPO, FMAgentPaths, bind_paths, plugin_source_root, resolve_paths
+from .fmagent_config import DEFAULT_BRANCH, DEFAULT_COMMIT, DEFAULT_REPO, FMAgentPaths, bind_paths, resolve_paths
 
 
 SOURCE_FILES = ("main.py", "config.py", "install.sh", "pyproject.toml")
@@ -27,8 +27,9 @@ except (Exception, SystemExit):
 
 
 def isolated_environment() -> dict[str, str]:
-    """Drop parent interpreter/Git/uv selection but retain native model configuration."""
+    """Drop inherited tool selection and task handoff while retaining model configuration."""
     environment = dict(os.environ)
+    environment.pop("RTL2SPEC_FMAGENT_HANDOFF", None)
     excluded_bins = {str(Path(value) / "bin") for key in ("VIRTUAL_ENV", "CONDA_PREFIX")
                      if (value := environment.get(key))}
     if sys.prefix != sys.base_prefix:
@@ -60,7 +61,7 @@ def fetch(paths: FMAgentPaths, repo: str | None = None, branch: str | None = Non
                                 env=environment, capture_output=True, text=True, timeout=10)
         if result.returncode or Path(result.stdout.strip()).resolve() != root:
             raise ValueError(f"Invalid FM-Agent Git checkout: {root}; existing contents were preserved")
-        is_default = root == (plugin_source_root() / "third_party/FM-Agent").resolve()
+        is_default = root == (paths.local_config.parent / "third_party/FM-Agent").resolve()
         for requested, arguments, label in (
             (repo or (DEFAULT_REPO if is_default else None), ["remote", "get-url", "origin"], "origin"),
             ((pinned_commit if is_default else None), ["rev-parse", "HEAD"], "commit"),

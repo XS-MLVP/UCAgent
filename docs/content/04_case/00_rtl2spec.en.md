@@ -1,42 +1,47 @@
 
 # RTL2Spec Documentation Generation
 
-RTL2Spec is a separately installable UCAgent application in `ucagent/applications/RTL2Spec/`. It generates a Chinese design document, functional checkpoints, a test plan, and a quality report from either of two inputs: XiangShan Chisel/Scala source paired with RTL built at the same commit and configuration, or user-supplied Verilog/SystemVerilog.
+RTL2Spec is an optional UCAgent application. It accepts existing Verilog/SystemVerilog or generates RTL from XiangShan Chisel/Scala sources at a specified commit and configuration. It produces two Chinese documents: a design specification explaining how the module behaves, and a verification plan that refers to those behaviors by ID. They share the same evidence and quality report.
 
-## Choose a source
+Document generation has five main stages:
 
-| Source | Workflow | Create configuration |
-| --- | --- | --- |
-| Generic RTL | `rtl2spec:generic-design-document` | `rtl2spec --init generic` |
-| XiangShan source and matching RTL | `rtl2spec:xiangshan-design-document` | `rtl2spec --init xiangshan` |
+1. **Capture evidence**: Capture the supplied RTL or generate the target XiangShan RTL. Record the source baseline and exact ports.
+2. **Build the model**: Describe features, behaviors, verification targets, and coverage goals in DVSpec. Generate the verification plan and trace index from the model.
+3. **Write the design specification**: Explain functionality, interfaces, and timing using the evidence. Fill in the quality report and record unresolved claims as `OPEN-*`.
+4. **Review against source**: Check each documented behavior against the implementation and the corresponding checks in the verification plan.
+5. **Validate and package**: Check the model, documents, evidence, and references together and publish the expert review archive.
 
-Both documentation paths have four stages:
+The `generic` and `xiangshan` templates use FM-Agent to prepare module specifications before evidence capture by default. Set `fmagent.enabled: false` to run without FM-Agent. The separate `xiangshan-fmagent-analysis` workflow analyzes module hierarchy and ports after evidence capture. Optional Skills help identify interface transactions and derive checks; the same acceptance criteria apply without them.
 
-1. **Collect evidence**: Check inputs, generate or collect the RTL, and record the port list and input baseline.
-2. **Write the document**: Use the template to describe module behavior, interfaces, and verification plans, marking unresolved questions as `OPEN-*`.
-3. **Review against source**: Verify each behavior, source reference, and test plan entry against the source code, noting any discrepancies or evidence gaps.
-4. **Finalize**: Check that document structure, evidence, and source references agree, and summarize the current deliverables (Mermaid diagrams stay inline in Markdown).
+## Installation and launch
 
-## Generate and check the documents
+Use Python 3.11+ and Git. Activate a [virtual environment](../01_start/00_installation.md) and choose one method. The core package does not bundle RTL2Spec.
 
-RTL2Spec requires Python 3.11+ and UCAgent `>=2.6.0,<4.0.0`. Start with the [pip release](../01_start/00_installation.md), then install the application from the repository root in the same virtual environment (FM-Agent is optional if you only generate docs):
+**pip**: No local checkout is required. Replace both instances of `REF` with the same branch or commit containing DVSpec to install matching core and application versions:
 
 ```bash
-python -m pip install ./ucagent/applications/RTL2Spec
-ucagent --validate-plugin rtl2spec
+python -m pip install 'UCAgent @ git+https://github.com/XS-MLVP/UCAgent.git@REF' 'ucagent-rtl2spec @ git+https://github.com/XS-MLVP/UCAgent.git@REF#subdirectory=ucagent/applications/RTL2Spec'
 ```
 
-1. In a new task directory, run one of the initialization commands above to create `rtl2spec.yaml` (existing files are not overwritten).
-2. Prepare the inputs for that template and verify `rtl2spec.workspace`, `module`, `output`, and the model backend. Relative workspace paths resolve from the YAML directory. Because the generic template reads `generic-spec-workspace/inputs/GenericBlock/` and uses Codex by default, install and authorize Codex—or switch to a configured backend—before starting.
-3. Run `rtl2spec --config rtl2spec.yaml`. Each new task gets a `task-N@<DUT>@rtl2spec@<workflow>/` directory under the input root. Look for results in its `outputs/` subdirectory. To resume an unfinished task without FM-Agent, set `rtl2spec.workspace` in the original YAML to the numbered directory and repeat the command. Keep the module, workflow and output unchanged. Any existing evidence must match the current inputs.
-4. In the output directory, compare `evidence/ports.md` against the RTL ports. For the generic example, review `GenericBlock_design_document_zh.md` and `GenericBlock_document_quality_review.md`. Inspect the status and impact of every `OPEN-*` item, then check `validation.json` for the final validation result.
+**Source**: Install both projects in editable mode from the UCAgent repository root.
 
-By default, the workflow also exports the design document and specifications to `<module>_Doc/` in the workspace. If a later run tries to write changed content to an existing filename there, it triggers `Document target conflict`. Keep the old directory and prepare inputs in a fresh workspace, or set `rtl2spec.export_docs: false` when you only want the new run's outputs.
+```bash
+python -m pip install -e . -e ./ucagent/applications/RTL2Spec
+```
 
-In Web Master Launch, choose `rtl2spec:generic-design-document` and select the module's RTL, dependencies and `rtl2spec.json` if present. You can also keep the `inputs/<DUT>/` layout. If you tag a **Main RTL** file, it must declare the selected top module. For the `-fmagent` workflow, set `fmagent.enabled: true` in the configuration selected under **Config Path**. Use the dedicated CLI for XiangShan to preserve the Git checkout and its submodules.
+For either method, check the application and create a configuration in a separate task directory without starting a model:
 
-See the [RTL2Spec README](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) for input preparation, the GenericBlock and Sbuffer examples, optional FM-Agent setup, and output paths. Document acceptance confirms only that the text aligns with source evidence; you still need human review of design intent, plus separate simulation, SVA compilation, or formal verification to validate hardware behavior.
+```bash
+ucagent --validate-plugin rtl2spec
+rtl2spec --init generic
+```
 
-For an optional unit testing handoff, [install and check](../01_start/00_installation.md) the ToffeeUT dependencies first and confirm that `picker` and your simulator (`verilator` by default) are on `PATH`. Set `toffee_ut.enabled: true` in the launch YAML and point `toffee_ut.workspace` to a fresh directory (default `verification/`) separate from inputs and outputs. Once documentation completes, RTL2Spec prepares and launches an independent [ToffeeUT workflow](toffee_ut/ut.md). By default, check the results under `verification/task-N@<DUT>@toffee-ut@ut/`. Choose [Formal](formal.md) separately for formal verification.
+Put generic RTL in `generic-spec-workspace/inputs/<module>/` and set `rtl2spec.module` and the backend in `rtl2spec.yaml`. For XiangShan, use `rtl2spec --init xiangshan` instead and prepare the project. Once FM-Agent is ready or explicitly disabled, run `rtl2spec --config rtl2spec.yaml`.
+
+See the [RTL2Spec README](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) for input preparation, the GenericBlock and Sbuffer examples, optional FM-Agent setup, and output paths. Document acceptance still calls for human review of design intent; it does not establish successful simulation, SVA compilation, or formal proof.
+
+## First step in verification
+
+A verification application can call `rtl2spec.launch.generate_documents("rtl2spec.yaml")` first. On success, it reads the design specification, verification plan, DVSpec model, and trace index from the returned directory, which defaults to `<workspace>/<DUT>_Doc/`. RTL2Spec stops after delivery. The caller checks the DUT and configuration, then generates and runs tests.
 
 For extending the application, see [Plugin Development and Release](../03_develop/09_plugins.md).
