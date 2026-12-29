@@ -1,6 +1,5 @@
 """Read-only workspace browsing shared by the CMD and Master APIs."""
 
-from hashlib import sha256
 import mimetypes
 import os
 from pathlib import Path
@@ -11,6 +10,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from jinja2 import Template
 
 from ucagent.core.workspace.files import WorkspaceAccessError, WorkspaceFiles, is_text_file
+from ucagent.interfaces.server.assets import static_asset_url
 
 
 _MARKDOWN_EXTS = {".md", ".markdown"}
@@ -26,14 +26,8 @@ def register_workspace_view_routes(app, request_workspace, *, dependencies=(), r
     templates = Path(__file__).resolve().with_name("templates")
     file_template = Template((templates / "file_preview.html").read_text(encoding="utf-8"), autoescape=True)
     directory_template = Template((templates / "directory_view.html").read_text(encoding="utf-8"), autoescape=True)
-    static = templates.with_name("static")
-    # Keep the preview templates paired with the matching scripts and styles in browser caches.
-    asset_urls = {
-        path: f"/static/{path}?v={sha256((static / path).read_bytes()).hexdigest()[:16]}"
-        for path in (_THEME_SCRIPT, *_VIEW_STYLES)
-    }
-    view_assets = {"theme_script": asset_urls[_THEME_SCRIPT],
-                   "stylesheets": [asset_urls[path] for path in _VIEW_STYLES]}
+    view_assets = {"theme_script": static_asset_url(_THEME_SCRIPT),
+                   "stylesheets": [static_asset_url(path) for path in _VIEW_STYLES]}
     private_root = Path(private_directory).resolve() if private_directory is not None else None
 
     def is_private(path):

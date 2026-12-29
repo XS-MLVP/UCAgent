@@ -361,9 +361,14 @@ def test_launch_draft_and_exact_receipt(tmp_path):
                 page = browser.new_page(viewport={"width": 1440, "height": 900})
                 page.set_default_timeout(6000)
                 page.on("pageerror", lambda error: errors.append(str(error)))
+                # Model a cached script at the unversioned URL. A fresh tab alone hides upgrade bugs.
+                page.route("**/static/share/launch.js", lambda route: route.fulfill(
+                    content_type="text/javascript", body="window.staleLaunchScript = true;"
+                ))
                 page.route("**/api/launch/**", launch)
                 page.route("**/api/task/task-42?*", lambda route: route.fulfill(json={"task": task}))
                 page.goto(master.url().rstrip("/") + "/launch/")
+                assert not page.evaluate("window.staleLaunchScript")
                 expect(page.locator("#directory")).to_be_hidden()
                 expect(page.locator("#dynamic-launch-settings details[open]")).to_have_count(0)
                 page.locator(".dir-row", has_text="Adder").click()
@@ -381,6 +386,7 @@ def test_launch_draft_and_exact_receipt(tmp_path):
                 expect(page.locator("#launch")).to_be_enabled()
                 assert previews[-1]["backend"] == previews[-1]["config"] == previews[-1]["output"] == ""
                 assert previews[-1]["launch_options"] == previews[-1]["env"] == "{}"
+                expect(page.locator("#dynamic-launch-settings details")).to_have_count(5)
                 expect(page.locator("#backend option:checked")).to_have_text("local")
                 expect(page.locator("#config")).to_have_value("config.yaml")
                 expect(page.locator("#config")).to_have_attribute("title", str(tmp_path / "config.yaml"))

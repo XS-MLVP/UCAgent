@@ -1,6 +1,8 @@
 """Manual Web and CLI launches share task identity, preparation and queue semantics."""
+from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -1778,6 +1780,25 @@ def test_web_restart_log_switch_round_trip(manual, monkeypatch, mode):
         task.update(process_status="stopped", task_outcome="cancelled", evidence_status="missing", resume_ready=True)
         server.management.close_task_runtime(key)
         server._save_db()
+
+
+def test_launch_assets_match_the_served_content(manual):
+    """Both Launch tabs must request the matching styles and scripts after an upgrade."""
+    _, client, *_ = manual
+    initial = client.get("/launch/")
+    resume = client.get("/launch/?action=existing")
+    assert initial.status_code == resume.status_code == 200
+    assert initial.text == resume.text
+    urls = re.findall(r'(?:src|href)="(/static/[^"]+)"', initial.text)
+    assert {url.partition("?")[0] for url in urls} >= {
+        "/static/share/launch.js", "/static/share/launch.css", "/static/share/launch-existing.js",
+        "/static/share/launch-progress.js", "/static/share/launch-files.js", "/static/share/launch-receipt.js",
+    }
+    for url in urls:
+        asset = client.get(url)
+        assert asset.status_code == 200
+        assert url.partition("?")[2] == "v=" + sha256(asset.content).hexdigest()[:16], url
+    assert initial.headers["cache-control"] == resume.headers["cache-control"] == "no-cache"
 
 
 @pytest.mark.parametrize("mode", ["single", "multi"])

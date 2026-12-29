@@ -24,12 +24,14 @@ import tempfile
 from typing import Any, Dict, Literal, Optional
 from urllib.parse import quote, urlencode
 from fastapi import WebSocketException
+from jinja2 import Template
 from pydantic import Field, FiniteFloat, ValidationError
 from ucagent.util.log import warning
 from ucagent.util.timing import slow
 from ucagent.util.workspace_archive import WorkspaceArchiveError
 from ucagent.util.workspace_identity import IDENTITY_VERSION, is_numbered_task_id
 
+from ucagent.interfaces.server.assets import static_asset_url
 from ucagent.interfaces.server.api_master.common import (
     validate_task_arguments,
     BaseModel,
@@ -356,9 +358,10 @@ class RoutesMixin:
 
         @app.get("/launch/", summary="Launch page", response_class=HTMLResponse, dependencies=launch_dependencies)
         def launch_page():
-            path = os.path.join(self._TEMPLATE_DIR, "launch.html")
-            with open(path, "r", encoding="utf-8") as fh:
-                return HTMLResponse(content=fh.read())
+            # Revalidate the HTML so a new template always selects its matching JS and CSS.
+            path = pathlib.Path(self._TEMPLATE_DIR) / "launch.html"
+            template = Template(path.read_text(encoding="utf-8"), autoescape=True)
+            return HTMLResponse(template.render(asset_url=static_asset_url), headers={"Cache-Control": "no-cache"})
 
         @app.get("/task/", summary="Task page", response_class=HTMLResponse, dependencies=[Depends(_check_password)])
         def task_page():

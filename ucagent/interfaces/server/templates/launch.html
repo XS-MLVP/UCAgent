@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Launch Task · UCAgent</title>
-<link rel="icon" type="image/svg+xml" href="/static/share/ucagent-favicon.svg">
-<link rel="stylesheet" href="/static/share/ucagent-shell.css">
-<link rel="stylesheet" href="/static/share/launch.css">
+<link rel="icon" type="image/svg+xml" href="{{ asset_url('share/ucagent-favicon.svg') }}">
+<link rel="stylesheet" href="{{ asset_url('share/ucagent-shell.css') }}">
+<link rel="stylesheet" href="{{ asset_url('share/launch.css') }}">
 </head>
 <body>
 <svg hidden aria-hidden="true">
@@ -285,12 +285,12 @@
   </div>
 </main>
 <footer id="uc-shell-footer" class="uc-shell-footer"></footer>
-<script src="/static/share/launch-progress.js"></script>
-<script src="/static/share/launch-files.js"></script>
-<script src="/static/share/launch-receipt.js"></script>
-<script src="/static/share/launch.js"></script>
-<script src="/static/share/launch-existing.js"></script>
-<script src="/static/share/ucagent-shell.js"></script>
+<script src="{{ asset_url('share/launch-progress.js') }}"></script>
+<script src="{{ asset_url('share/launch-files.js') }}"></script>
+<script src="{{ asset_url('share/launch-receipt.js') }}"></script>
+<script src="{{ asset_url('share/launch.js') }}"></script>
+<script src="{{ asset_url('share/launch-existing.js') }}"></script>
+<script src="{{ asset_url('share/ucagent-shell.js') }}"></script>
 <script>window.UCAgentShell.init({actionsSelector:'#uc-shell-header-actions',metaUrl:'/api/ui-meta'});</script>
 </body>
 </html>
