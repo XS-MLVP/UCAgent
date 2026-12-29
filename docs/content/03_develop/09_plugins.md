@@ -39,6 +39,8 @@ plugin:
 
 `plugin.search_paths` 提供本地应用与插件项目或集合目录；发现不等于激活。应用选择器使用清单中的 ID，本地源码通过搜索路径定位。CLI 提供的 application 列表整体替换配置中的 `applications`；CLI 插件列表同样替换 `plugin.selectors`。语言层默认列表为 `[toffee-ut]`。在工作区配置、显式 `--config` 或 CLI 覆盖中设置 `applications: []` 才会清空它；更早加载的 `~/.ucagent/setting.yaml` 会被语言层默认值覆盖。
 
+应用任务默认启用内置插件 `dvspec`。运行 `ucagent --plugin-help dvspec` 可查看设计和验证规范的位置，任务中可用 `ReadDVSpec` 查阅规范。上例的 `plugin.selectors: []` 会禁用默认插件；若要与其他插件一起使用，请在列表里保留 `dvspec`。未选择应用时不会自动启用它。
+
 附加应用只贡献应用级能力，如 Tool、Checker、公共 guide_doc、Skill、命令和 hook；它的工作流 YAML、阶段、模板、专属资源及依赖不跟随激活。公共能力必须满足自己的配置和依赖要求；工具仍受当前任务的工具筛选规则约束。贡献的名称须与内置能力和其他已启用扩展区分。
 
 内部 `workflow_ref` 是解析后的完整身份（例如 `toffee-ut:ut`），用于恢复校验和 Global 任务结果校验，不是额外的用户配置。`workflow_config_file` 是独立文件基线接口，不能与不同的应用工作流同时选择。Global 的 `multi.global.policy.application_selectors` 用于目录来源，不是应用执行列表；只有具体任务选择才适用唯一工作流规则。
@@ -75,12 +77,14 @@ from ucagent.util.log import info, warning
 | `ucagent.util.config` | `get_config` |
 | `ucagent.util.persistence` | `atomic_json`, `DirectoryLease` |
 | `ucagent.util.diff_ops` | `append_ignore_file`, `get_current_branch`, `get_dirty_files`, `get_untracked_files`, `git_add_and_commit`, `has_untracked_files`, `init_git_repo`, `is_dirty`, `new_branch` |
-| `ucagent.util.file_policy` | `deepest_matching_write_entry`, `is_file_writeable`, `wildcard_entry_overlaps`, `write_entry_has_wildcards` |
+| `ucagent.util.file_policy` | `deepest_matching_write_entry`, `is_file_writeable`, `normalize_relative_path`, `resolve_workspace_path`, `wildcard_entry_overlaps`, `write_entry_has_wildcards` |
 | `ucagent.util.functions` | `dump_as_json`, `find_files_by_glob`, `find_files_by_pattern`, `fmt_time_stamp`, `import_class_from_str`, `load_json_file`, `load_ucagent_info`, `make_llm_tool_ret`, `match_pattern_list`, `rm_workspace_prefix`, `save_json_file` |
 | `ucagent.util.log` | `debug`, `echo`, `echo_g`, `echo_r`, `echo_y`, `error`, `info`, `log_msg`, `str_error`, `str_info`, `warning` |
 | `ucagent.util.markdown` | `ensure_markdown_file_heading_spacing`, `ensure_markdown_heading_spacing` |
 | `ucagent.util.test_tools` | `ucagent_lib_path` |
 | `ucagent.util.waveform_viewer` | `WAVEFORM_METADATA_LOCK`, `WAVEFORM_VIEWER_MARKER`, `WaveformViewerProtocolError`, `build_waveform_metadata`, `build_waveform_viewer_markdown_link`, `build_waveform_viewer_url`, `load_waveform_metadata`, `normalize_waveform_viewer_payload`, `parse_waveform_viewer_markdown_link`, `resolve_workspace_path`, `serialize_waveform_metadata`, `validate_waveform_metadata`, `waveform_viewer_semantics`, `write_waveform_metadata` |
+
+对于只接受相对路径的插件，先用 `ucagent.util.file_policy.normalize_relative_path` 拒绝绝对路径和越界路径，再用同模块的 `resolve_workspace_path` 检查符号链接是否指向工作区外。后者单独使用时将开头的 `/` 视为工作区根目录。路径检查不替代读写权限检查。
 
 例如，读取内置应用的描述符：
 
@@ -102,7 +106,7 @@ print(loaded.plugin.name, [flow.name for flow in loaded.plugin.workflows])
 
 ## 同仓维护的内置与可选插件
 
-同仓插件维护在 `ucagent/applications/` 下（由 `ucagent/core/plugins.py` 加载）。框架 wheel 将 ToffeeUT 作为 package data 随框架发布（范围由 `pyproject.toml` 的 `ucagent.applications` package-data 键、`packages.find` 的 exclude 与 `MANIFEST.in` 的 prune 共同限定），其余插件则按需作为独立发行包发布。无论采用哪种发布形式，插件的日常开发都应限定在各自目录内：依赖、入口、配置、资源、测试和维护命令均由插件自行管理，不要向核心的依赖清单、默认配置或 Tool/Checker 导出表里写入插件专有内容。
+同仓插件维护在 `ucagent/applications/` 下（由 `ucagent/core/plugins.py` 加载）。框架 wheel 将 ToffeeUT 和 DVSpec 作为 package data 随框架发布（范围由 `pyproject.toml` 的 `ucagent.applications` package-data 键、`packages.find` 的 exclude 与 `MANIFEST.in` 的 prune 共同限定），其余插件则按需作为独立发行包发布。无论采用哪种发布形式，插件的日常开发都应限定在各自目录内：依赖、入口、配置、资源、测试和维护命令均由插件自行管理，不要向核心的依赖清单、默认配置或 Tool/Checker 导出表里写入插件专有内容。
 
 | 内容 | 维护位置 |
 | :--- | :--- |
@@ -121,10 +125,10 @@ print(loaded.plugin.name, [flow.name for flow in loaded.plugin.workflows])
 | [ToffeeUT](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/README.md) | `toffee-ut:ut` / `toffee-ut:adopt` / `toffee-ut:review` / `toffee-ut:fix` / `toffee-ut:bug_review` | DUT 单元测试、接手现有工程、逐例复核和试修、独立调试 |
 | [Formal](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/README.md) | `formal:formal` | 基于 SystemVerilog Assertions 的形式化验证 |
 | [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` / `design-with-ppa:repo-module-tdd` | 测试驱动 RTL 设计与 PPA 优化 |
-| [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` 及各自的 `-fmagent` 变体 | 根据 XiangShan 或通用 RTL 工程的证据生成设计与功能检查点文档 |
+| [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` 及各自的 `-fmagent` 变体 / `rtl2spec:xiangshan-fmagent-analysis` | 根据通用 RTL 或香山源码生成中文设计文档和独立的验证计划 |
 | [ACT4](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md) | `act4:privileged-suite-generation` / `act4:unprivileged-suite-generation` / `act4:xiangshan-v3-handoff` | RISC-V ACT4 测试资产生成、验收与交接 |
 
-框架 wheel 内置 ToffeeUT 工作流。为 `toffee-ut:bug_review` 准备独立工作区的 `toffee-ut prepare-review` 命令由独立包 `ucagent-toffee-ut` 提供。其余插件先安装核心，再从 UCAgent 仓库根目录按需安装，例如：
+框架 wheel 内置 ToffeeUT 工作流和 DVSpec 插件。为 `toffee-ut:bug_review` 准备独立工作区的 `toffee-ut prepare-review` 命令由独立包 `ucagent-toffee-ut` 提供。其余插件先安装核心，再从 UCAgent 仓库根目录按需安装，例如：
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec

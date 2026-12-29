@@ -7,7 +7,7 @@ import threading
 from fastapi.testclient import TestClient
 import pytest
 
-from test_console_runtime import console, start_foreground_sleep
+from test_console_runtime import console
 from test_runtime_host import make_host
 from test_runtime_services import wait_until
 from test_tui_parity import observe
@@ -86,11 +86,11 @@ def test_sessions_do_not_replace_global_executors_or_interrupt_targets(console):
     """Constructing a new session/view cannot steal commands or Ctrl-C from an active one."""
     host = console.host
     executors = dict(host.registry.executors)
-    first = start_foreground_sleep(console, 30)
+    first = console.execute_line("sleep 30").data
     host.attach_control("active-first", interrupt=console.cancel_foreground)
     other = RuntimeSession(host, result_formatter=format_result, operation_formatter=format_operation)
     Console(host, session=other, output_stream=io.StringIO())
-    second = start_foreground_sleep(other, 30)
+    second = other.execute_line("sleep 30").data
     assert host.registry.executors == executors
     wait_until(
         lambda: all(host.operations.get(op["id"])["state"] == "running" for op in (first, second)),

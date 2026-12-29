@@ -24,6 +24,7 @@ MODULE_API = {
         "git_add_and_commit", "has_untracked_files", "init_git_repo", "is_dirty", "new_branch",
     },
     "ucagent.util.file_policy": {
+        "normalize_relative_path", "resolve_workspace_path",
         "deepest_matching_write_entry", "is_file_writeable", "wildcard_entry_overlaps", "write_entry_has_wildcards",
     },
     "ucagent.util.functions": {

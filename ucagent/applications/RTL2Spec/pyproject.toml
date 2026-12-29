@@ -35,9 +35,11 @@ namespaces = false
 
 [tool.setuptools.package-data]
 rtl2spec = [
+  "assets/*.json",
   "guide_doc/*.md",
-  "guide_doc/*.json",
   "scripts/*.sh",
+  "skills/*/SKILL.md",
+  "templates/*.md",
   "workflows/*.yaml",
   "launch_configs/*.yaml",
 ]

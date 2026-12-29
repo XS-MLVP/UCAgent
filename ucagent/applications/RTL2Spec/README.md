@@ -11,7 +11,7 @@ RTL2Spec 是芯片验证流程的文档生成环节。它从通用 Verilog/Syste
 
 ### 从 pip 安装与使用
 
-此方式要求核心发行包已提供 `dvspec` 插件，或环境中已安装可按该名称发现的兼容插件。**本仓库当前的核心 wheel 未内置 DVSpec，应用 wheel 也不包含它。** 如果手上只有这两个包，请使用[源码安装](#从源码安装与使用)。具备上述条件时，将配套的[核心和应用 wheel](docs/development.md#打包验证) 放在当前目录，各保留一份：
+本仓库的核心 wheel 内置 `dvspec` 插件，RTL2Spec 应用 wheel 不重复打包它。将同一提交构建的[核心和应用 wheel](docs/development.md#打包验证) 放在当前目录，各保留一份：
 
 ```bash
 python3 -m venv ~/.venvs/rtl2spec

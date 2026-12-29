@@ -126,7 +126,7 @@ python -I -m pytest -q --import-mode=append -o pythonpath=''
 
 默认构建先生成 sdist，再从 sdist 构建 wheel。wheel 包含代码、脚本、工作流、启动配置模板及 guide_doc，并注册 `rtl2spec` 命令；sdist 还包含清单、`docs/`、示例和测试。构建 sdist 时从同仓 DVSpec 插件复制标准到 `standards/DVSpec/`，便于离线查阅和测试。只在 DVSpec 插件中维护规范原文。恢复源码开发时重新执行可编辑安装。
 
-应用 wheel 和当前仓库的核心 wheel 都不包含 DVSpec 实现。构建测试可使用可编辑安装的源码核心；验证独立安装则必须另有能提供 `dvspec` 的发行环境。在仓库外清除 `PYTHONPATH`，先运行 `ucagent --validate-plugin dvspec`，再运行 `ucagent --validate-plugin rtl2spec`、`rtl2spec --init generic` 和 `rtl2spec fmagent status`。未安装 FM-Agent 时，`status` 返回 1 是预期结果。
+DVSpec 由核心 wheel 提供，应用 wheel 不重复打包。验证独立安装时，请安装同一提交构建的两个 wheel。在仓库外清除 `PYTHONPATH`，先运行 `ucagent --validate-plugin dvspec`，再运行 `ucagent --validate-plugin rtl2spec`、`rtl2spec --init generic` 和 `rtl2spec fmagent status`。未安装 FM-Agent 时，`status` 返回 1 是预期结果。
 
 检查应用 wheel 中的 `sv_frontend.py`、`assets/artifact_templates.json`、质量报告模板、Skill、运行指南和工作流均可加载。普通本地目录安装通过 `direct_url.json` 定位源码；独立安装的配置位置见 [FM-Agent 管理](reference.md#fm-agent-管理)。
 
