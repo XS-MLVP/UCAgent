@@ -2,7 +2,9 @@
 
 from pathlib import Path
 
-from ...workspace.specifications import coverage_targets, matrix_cells
+from ...workspace.specifications import (
+    active_hazard_ids, coverage_targets, hazard_coverage_targets, matrix_cells, resolve_checkpoints, unmapped_hazards,
+)
 from ...workspace.testbench_analysis import collect_test_files, collected_scenarios, coverage_implementation
 from ..results import failure
 
@@ -19,16 +21,23 @@ def _model_artifact(ctx):
 
 
 def coverage_batch_items(ctx, *, model=None):
-    """Reconcile the design checkpoint IDs with declarations, without reading sampling code."""
-    cells = matrix_cells(ctx.root, ctx.dut, ctx.scenarios, ctx.design)
+    """Reconcile the design checkpoint IDs (and optional hazards) with declarations."""
+    cells = matrix_cells(ctx.root, ctx.dut, ctx.scenarios, ctx.design, plan=ctx.verification_optional)
     source = {row['checkpoint'] for row in cells.values()}
     required = coverage_targets(cells, ctx.requirements)
     if model is None:
         model = coverage_implementation(ctx.layout, check_sampling=False)
     # An explicit scope disposition completes the definition review, never a runtime hit.
     missing = required - model['checkpoints']
+    hazard_ids = active_hazard_ids(ctx.design)
+    ck_rows, _ = resolve_checkpoints(ctx.design, ctx.verification_optional)
+    ck_by_id = {row["id"]: row for row in ck_rows if isinstance(row, dict) and isinstance(row.get("id"), str)}
+    required_hazards = hazard_coverage_targets(cells, ctx.requirements, ctx.scenarios, ck_by_id, hazard_ids)
+    unmapped = unmapped_hazards(cells, ctx.scenarios, ck_by_id, hazard_ids)
     return {"source": sorted(source), "generated": sorted(source - missing),
-            "missing": sorted(missing), "unknown": sorted(model['checkpoints'] - source),
+            "missing": sorted(missing), "unknown": sorted(model['checkpoints'] - source - hazard_ids),
+            "required_hazards": sorted(required_hazards),
+            "missing_hazards": sorted(unmapped | (required_hazards - model['checkpoints'])),
             "artifact": _model_artifact(ctx)}
 
 
@@ -66,15 +75,24 @@ def coverage_points(ctx, *, model=None):
                            f"然后重新 Check。需要格式说明时阅读 {_MODEL_GUIDE}。",
                            artifact=items["artifact"], observed={"missing": missing},
                            expected={"points": "一个实际构造的 CoverPointDef 或声明式覆盖点类"})
+    hazards = items['missing_hazards']
     if items["missing"] or items['unknown']:
         return ctx.failure("UT_COVERAGE_CHECKPOINTS_MISSING",
-                           f"缺少覆盖关联的 CK：{items['missing'][:12]}；未声明的 CK：{items['unknown'][:12]}。",
-                           f"按 {_MODEL_GUIDE} 在对应点或交叉的 description 开头用 [CK-A, CK-B] 声明实际 ID，再 Check。",
+                           f"缺少覆盖关联的 CK：{items['missing'][:12]}；未声明的 CK：{items['unknown'][:12]}；缺少关联的 Hazard：{hazards[:12]}。",
+                           f"按 {_MODEL_GUIDE} 在对应点或交叉的 description 开头用 [CK-A, CK-B] 或 [CK-A, HZ-B] 声明实际 ID，再 Check。",
                            artifact=items["artifact"],
                            observed={"missing_checkpoints": items["missing"][:12], "missing_total": len(items["missing"]),
-                                     "unknown_checkpoints": items['unknown'][:12], "declared_checkpoints": len(items["source"])},
+                                     "unknown_checkpoints": items['unknown'][:12], "declared_checkpoints": len(items["source"]),
+                                     "missing_hazards": hazards[:12], "missing_hazards_total": len(hazards)},
                            expected={"checkpoint_links": "已确认且有 planned 单元的 CK 需显式关联正式覆盖点或交叉"})
-    return ctx.success(checkpoints=len(items["source"]), model=items["artifact"])
+    if hazards:
+        return ctx.failure("UT_COVERAGE_HAZARDS_MISSING",
+                           f"以下并发/例外项（hazards）缺少矩阵处置或关联覆盖定义：{hazards[:12]}。",
+                           f"核对 planned/gap 矩阵行，再按 {_MODEL_GUIDE} 在必测点或交叉的 description 开头显式声明 [HZ-...]，再 Check。",
+                           artifact=items["artifact"],
+                           observed={"missing_hazards": hazards[:12], "missing_hazards_total": len(hazards)})
+    extras = {"hazards": len(items["required_hazards"])} if items["required_hazards"] else {}
+    return ctx.success(checkpoints=len(items["source"]), model=items["artifact"], **extras)
 
 
 def coverage_checks(ctx):
@@ -116,7 +134,8 @@ def refine_tests(ctx):
         return {**base, "phase": ctx.phase}
     tests = collect_test_files(ctx.root, ctx.layout["tests"])
     names = {name for path in tests for name in collected_scenarios(path, project=ctx.root)}
-    data = delivery_data(ctx.workspace, ctx.dut, ctx.project, seed=ctx.seed)
+    data = delivery_data(ctx.workspace, ctx.dut, ctx.project, seed=ctx.seed,
+                         documents=ctx.documents, rtl_dirs=ctx.rtl_dirs, document_mode=ctx.document_mode)
     # A collection hook may assign scenario membership at runtime; the recorded functional
     # nodeids are the authority, while the literal scan keeps the no-run check usable.
     executed = {name for name, row in data["scenarios"].items() if row["nodeids"]}
@@ -200,6 +219,7 @@ def functional_coverage_blocker(data, project, phase):
     unmet = [group for group in groups if not group["covered"]]
     state = coverage.get("state")
     missing = coverage.get("missing_checkpoints", [])
+    hazards = coverage.get('missing_hazards', [])
     unknown = coverage.get('unknown_checkpoints', [])
     if state == "missing_report":
         error = "本次全量的 manifest.json 没有登记功能覆盖报告。"
@@ -214,9 +234,15 @@ def functional_coverage_blocker(data, project, phase):
         unmet = [group for group in groups if not group['collection_complete'] or group['has_illegal']]
         error = "本次全量的功能覆盖采集不完整或有非法命中，覆盖率百分比不能证明达标。"
         repair = "检查下列组的 collection_complete 和 has_illegal，定位采集中断或非法命中的条件并核对原始记录。"
+    elif state == 'unattributed_hits':
+        unmet = [group for group in groups if not group['case_goals_met']]
+        error = '累计命中已达标，但可归属到本轮功能用例的命中不足。'
+        repair = ('用 CoverageInfo(metric="functional", view="bins") 核对 case_count，'
+                  '在功能用例的实际事务中采样，移除模块导入时的采样。')
     elif state == "missing_checkpoints":
-        error = f"本轮无有效命中的必测 CK：{missing[:12]}；覆盖项引用了未声明的 CK：{unknown[:12]}。"
-        repair = ("核对正式点或交叉的 description 开头的 [CK-A]、采样来源和有效条件。普通 bin 需达到 at_least；"
+        error = (f"本轮无有效命中的必测 CK：{missing[:12]}；缺少矩阵处置或有效命中的 Hazard：{hazards[:12]}；"
+                 f"覆盖项引用了未声明的 CK：{unknown[:12]}。")
+        repair = ("核对 active Hazard 的 planned/gap 矩阵行和正式点或交叉的 [CK-A, HZ-B]。功能用例中普通 bin 命中需达到 at_least；"
                   "指定 bin 时只认该项，weight=0 的诊断项不计。若真实缺陷阻断命中，保留原始失败和缺口。")
     else:
         error = "本次全量运行尚未达到功能覆盖率目标，未覆盖的分组不能作为通过依据。"
@@ -228,6 +254,7 @@ def functional_coverage_blocker(data, project, phase):
                    observed={"run": data["run"], "coverage": coverage.get("coverage"),
                               "state": state, "missing_checkpoints": missing[:12], "missing_total": len(missing),
                               "unknown_checkpoints": unknown[:12],
-                             "unmet_total": len(unmet),
-                             "unmet_groups": [{**group, "instance": group["instance"][:160]}
-                                              for group in unmet[:12]]})
+                              "missing_hazards": hazards[:12], "missing_hazards_total": len(hazards),
+                               "unmet_total": len(unmet),
+                               "unmet_groups": [{**group, "instance": group["instance"][:160]}
+                                                for group in unmet[:12]]})

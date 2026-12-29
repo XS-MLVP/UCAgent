@@ -9,6 +9,7 @@ from ucagent import UCTool
 
 from ..verification_report.summary import summarize
 from ..failure_review.report_documents import export_case
+from ..simulation.functional_coverage import functional_gaps
 from ..simulation.native_coverage import configured_thresholds
 from ..simulation.dut_build import BuildInputError, check_build_inventory
 from .build_toffee_dut import registered_build_options
@@ -161,11 +162,21 @@ class UTProject(UCTool):
                 return {"ok": True, **data}
             with reader_scope(configured_readers(self.cfg)):
                 data = summarize(self.workspace, self.dut, self.project,
+                                 documents=self.cfg.get_value('runtime_options.ut_documents', None),
+                                 rtl_dirs=self.cfg.get_value('runtime_options.ut_rtl_dirs', None),
+                                 document_mode=self.cfg.get_value('runtime_options.ut_document_mode', None),
                                  line_coverage_required=self.cfg.get_value("runtime_options.ut_line_coverage", None),
                                  thresholds=configured_thresholds(self.cfg), seed=configured_seed(self.cfg))
+            coverage = data['functional_coverage']
             return {"ok": True, "status": data["status"], "run": data["run"], "tests": data["tests"],
                     "report": f"{self.project}/docs/Report.md", "machine_report": f"{self.project}/{SUMMARY_JSON}",
                     "problems": data["problems"],
+                    "specification_issues": data["specification_issues"][:12],
+                    "tier_summary": data['tier_summary'],
+                    "weak_assertions": {node: hits[:2] for node, hits in list(data['weak_assertions'].items())[:12]},
+                    "weak_assertions_total": len(data['weak_assertions']),
+                    "functional_coverage_state": coverage['state'],
+                    **functional_gaps(coverage),
                     "issue_problems": data["issue_problems"][:12],
                     "case_counts": data['case_counts'], "progress": data['progress'], "rca_warnings": data['rca_warnings'][:12],
                     "checkpoints_for_review": data['checkpoints_for_review'][:12],

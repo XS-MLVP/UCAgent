@@ -480,10 +480,10 @@ def test_case_batch_and_project_tool_use_the_same_configured_seed(
     ("illegal_hit", False), ("incomplete_collection", False),
 ])
 def test_functional_coverage_goals_gate_refinement_and_delivery(
-    project, checked_evidence, contract_writer, coverage, accepted,
+    project, checked_evidence, contract_writer, coverage, accepted, functional_report,
 ):
     """Real Toffee goal decisions, not case PASS totals or review prose, govern advancement."""
-    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+    from toffee import Bin, CoverGroupDef, CoverPointDef
 
     prepare_design(project, contract_writer)
     artifacts = checked_evidence["manifest"]["artifacts"]
@@ -513,7 +513,7 @@ def test_functional_coverage_goals_gate_refinement_and_delivery(
         if coverage == "missing_count":
             del checked_evidence["manifest"]["functional_groups"]
         path = Path(artifact["path"])
-        CoverageDatabase(groups).write_json(path)
+        write_json(path, functional_report(groups))
         artifact["sha256"] = digest(path)
 
     run = checked_evidence["record"]["run"]
@@ -557,9 +557,10 @@ def test_functional_coverage_goals_gate_refinement_and_delivery(
 @pytest.mark.parametrize('samples', [[], [1], [2], [0], [0, 0]],
                          ids=['empty', 'ignored', 'unmatched', 'below-at-least', 'hit'])
 @pytest.mark.parametrize('scope', ['point', 'bin'])
-def test_checkpoint_credit_needs_an_eligible_bin_hit(project, checked_evidence, contract_writer, samples, scope):
+def test_checkpoint_credit_needs_an_eligible_bin_hit(project, checked_evidence, contract_writer, samples, scope,
+                                                    functional_report):
     """Neither a zero goal nor a sibling point's activity proves the tagged point was reached."""
-    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+    from toffee import Bin, CoverGroupDef, CoverPointDef
 
     prepare_design(project, contract_writer)
     point = CoverPointDef('value', {'zero': Bin.values(0, at_least=2), 'skip': Bin.ignore(Bin.values(1))},
@@ -572,7 +573,7 @@ def test_checkpoint_credit_needs_an_eligible_bin_hit(project, checked_evidence, 
     assert group.covered
     artifact, = (row for row in checked_evidence["manifest"]["artifacts"] if row["kind"] == "functional")
     path = Path(artifact["path"])
-    CoverageDatabase([group]).write_json(path)
+    write_json(path, functional_report([group]))
     artifact["sha256"] = digest(path)
     data = summarize(project, "Block", "ut_project")
     if samples == [0, 0]:
@@ -587,9 +588,10 @@ def test_checkpoint_credit_needs_an_eligible_bin_hit(project, checked_evidence, 
 
 
 @pytest.mark.parametrize('link,missing', [('shared', False), ('cross', False), ('bin', True), ('diagnostic', True)])
-def test_coverage_links_preserve_item_scope_and_independent_progress(project, checked_evidence, contract_writer, link, missing):
+def test_coverage_links_preserve_item_scope_and_independent_progress(project, checked_evidence, contract_writer, link,
+                                                                   missing, functional_report):
     """Share measurements across CKs, but never substitute sibling bins or diagnostic telemetry."""
-    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase, CrossDef
+    from toffee import Bin, CoverGroupDef, CoverPointDef, CrossDef
 
     root = prepare_design(project, contract_writer)
     design_path = root / 'docs/spec/design/Block.md'
@@ -612,7 +614,7 @@ def test_coverage_links_preserve_item_scope_and_independent_progress(project, ch
     group.sample({'x': 0, 'y': 1})
     assert group.covered
     artifact, = (row for row in checked_evidence['manifest']['artifacts'] if row['kind'] == 'functional')
-    CoverageDatabase([group]).write_json(artifact['path'])
+    write_json(artifact['path'], functional_report([group]))
     artifact['sha256'] = digest(artifact['path'])
     data = summarize(project, 'Block', 'ut_project')
     assert data['functional_coverage']['missing_checkpoints'] == (['C2'] if missing else [])

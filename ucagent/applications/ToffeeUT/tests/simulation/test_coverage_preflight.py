@@ -401,6 +401,69 @@ def test_full_transition_preserves_gaps_until_actual_final_acceptance(project, l
     assert checker.do_check()[0] and checker.do_check(is_complete=True)[0]
 
 
+def test_full_rechecks_weak_pass_before_reusing_evidence(project, launch_gate, native_execution):
+    """An applicable receipt can still predate the assertion checks; rerun it instead of returning PASS."""
+    tool, calls, _, source, _ = launch_gate
+    source.write_text('def test_value(ut_check):\n    observed = int("42")\n    reference = observed\n'
+                      '    ut_check("M1", expected=reference, actual=observed)\n')
+    publish_run(project, OLD, {'known': 2}, full=True, line_counts={10: 1})
+    archive = project / 'ut_project' / OLD / 'cases.json'
+    original = archive.read_bytes()
+    result = tool.invoke({'waveforms': False})
+    assert result['ok'] and result['run'] != OLD and result['tests'] == {'FAIL': 1}, result
+    assert 'UT_TEST_WEAK_ASSERTION' in result['failures'][0]['phases']['call']['failure']
+    assert archive.read_bytes() == original
+    reused = tool.invoke({'waveforms': False})
+    assert reused['reused'] and reused['tests'] == {'FAIL': 1} and len(calls) == 1
+
+
+def test_full_reuses_only_the_checks_reached_by_each_parameter(project, launch_gate, native_execution):
+    """Re-audit actual environment call sites and keep a good sibling reusable."""
+    from toffee_ut.simulation.pytest_runner import current_run
+    from toffee_ut.workspace.testbench_analysis import weak_assertion_cases
+
+    tool, calls, _, source, _ = launch_gate
+    (source.parents[1] / 'env.py').write_text('''class Env:
+    def __init__(self, compare, check):
+        self.ut_check = compare
+        self.ut_contract_check = check
+
+    def verify(self, mode, obs):
+        if mode == 'matrix':
+            self.ut_check('M1', expected=obs, actual=obs)
+        elif mode == 'contract':
+            self.ut_contract_check('ST-1', condition=obs == obs)
+        else:
+            self.ut_check('M1', expected=42, actual=obs)
+''')
+    source.write_text('''import pytest
+from testbenches.block.env import Env
+
+@pytest.mark.parametrize('mode', ['valid', 'matrix', 'contract', 'local'])
+def test_value(mode, ut_check, ut_contract_check):
+    obs = int('42')
+    if mode == 'local':
+        assert obs == obs
+    else:
+        Env(ut_check, ut_contract_check).verify(mode, obs)
+''')
+    run = tool.invoke({'waveforms': False})
+    assert run['ok'] and run['tests'] == {'PASS': 1, 'FAIL': 3}, run
+    cases = current_run(project, 'ut_project')['cases']['cases']
+    weak = weak_assertion_cases(project, 'ut_project', cases)
+    for node, case in cases.items():
+        call = case['phases']['call']
+        if node.endswith('[valid]'):
+            assert node not in weak and call['comparisons'] == {'M1': 'PASS'}
+        else:
+            assert not call.get('comparisons') and not call.get('contract_checks')
+            assert 'UT_TEST_WEAK_ASSERTION' in call['failure'] and weak[node][0]['source'] in call['failure']
+            if not node.endswith('[local]'):
+                assert '/env.py:' in weak[node][0]['source'] and weak[node][0]['helper'] == 'Env::verify'
+    reused = tool.invoke({'waveforms': False})
+    assert reused['reused'] and reused['run'] == run['run'] and len(calls) == 1
+
+
 def test_full_retains_real_fail_outcomes_and_reuses_them(project, launch_gate, native_execution):
     """A complete failed pytest test remains FAIL in both fresh and reused full reports."""
     tool, calls, _, source, _ = launch_gate

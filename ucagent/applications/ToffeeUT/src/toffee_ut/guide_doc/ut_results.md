@@ -17,7 +17,13 @@ teardown，manifest.json 列真实覆盖产物。总日志、JUnit 和覆盖网�
 `RunToffee` 在 `coverage_reports` 中返回实际生成的覆盖报告路径，例如 `functional`、`html`、`vendor_html` 或 `native_viewers`。完成写入并归属本节点的波形才记入 `cases.json`，按 `guide_doc/ut_waveform.md` 查询。
 `uncertain` 最多列出 12 个证据不足的节点及原因。`uncertain_total` 给出总数，完整明细见同轮 `cases.json`。
 
-分批运行时，`Check` 列出当前场景，`missing_cells` 指出其中尚未比较的必验项。按 `guide_doc/ut_contracts.md` 核对 `ut_check` 的矩阵 id，在 `cases.json` 对应节点的 `phases.call.comparisons` 查看结果。同一场景可由多个节点共同完成；已比较的 FAIL 保留，首错挡住的其他必验项可另用节点补测。
+分批运行时，`Check` 列出当前场景，`missing_cells` 指出其中尚未比较的必验项。按 `guide_doc/ut_contracts.md` 核对 `ut_check` 的矩阵 id，在 `cases.json` 对应节点的 `phases.call.comparisons` 查看结果。同一场景可由多个节点共同完成；已比较的 FAIL 保留，首错挡住的其他必验项可另用节点补测。涉及多类边界、子操作或不同失效模式的向量集，应按子类别拆分用例函数或参数化节点，不要在单一循环里捕获全部异常后仅抛出 `first_error`——否则后续溢出、舍入、特殊值或状态残留等独立缺陷会被首个失败遮盖，即使覆盖率很高也会漏报故障类别。
+
+按 `guide_doc/ut_environment.md` 用独立预期或事件前基准值 `pre` 检查。`expected = obs` 仍是同一观察，`ok = obs == obs` 再传 `condition=ok` 仍是自比。遇到 `UT_TEST_WEAK_ASSERTION`、`*_VACUOUS` 或摘要 `weak_assertions`，按文件和行号修复断言；被拦截节点的 PASS 不计入矩阵或契约。`UT_TEST_SWALLOWED_FAILURE` 表示用例捕获了失败的 `ut_check` 或 `ut_contract_check` 却正常返回，应保留并抛出原始失败。修复测试后复跑，不能把断言写法问题归为 RTL 缺陷。
+
+参数化用例按精确 nodeid 核对实际执行的分支；源码检查仍要求修复其他分支中的弱断言。`phases.call.invalid_checks` 表示参数无效，例如比较同一个可变对象或用计数代替布尔条件。此类调用不计入已比较进度，也不算契约失配；真实比较失败仍保留 FAIL。
+
+`all([])` 恒真；样本个数由运行时决定时，先检查非空或预期长度。对 `assertion_warnings` 提示的未守卫 `all(...)`、`len(set(...)) == 1` 和 `first_error` 逐项复核。`RunToffee()` 复用全量前会复核功能用例的 PASS，发现阻断性弱断言时重新执行。
 
 在 `cases.json` 的出错阶段查 `captured_diagnostics`，可看到该阶段捕获的 stdout、stderr 和日志。`original_chars`、`retained_chars`、`truncated` 表明该段是否截断，`omitted_sections`、`omitted_chars` 表明另有多少段和字符被省略。引用首错时写明看到的内容及缺口；日志中的预期值、完成提示或种子声明不能替代独立比较和观察。成功用例也可能有日志，没有输出不能推出没有行为。
 
@@ -56,7 +62,13 @@ Markdown 正文就应能了解复现条件、指出首错、决定谁做什么�
 
 **一例一档。** 当前运行记录中的 `FAIL`、`ERROR` 或 `XPASS` 节点（含参数化及设施自检）逐例核对；交付时保留每个失败节点的 `docs/bugs/open/BUG-001-CASE-001-具体症状/report.md`。`nodeids` 只列该节点，一个节点挂多个场景仍只有一档。目录名中 BUG、CASE 编号各用至少两位十进制数字，描述非空、不带空白。编号按 DUT 工程管理，分配前查 open/closed。同一 CASE 的复现和试修留在原目录；不能改绑原 run，也不能用前一轮波形分析当前失败。设施错误须修复复验，建立 CASE 不替代修复。
 
-疑似同源只共享 BUG 号。例如短背压和长背压分别用 `BUG-001-CASE-001-短背压后第二条重复/`、`BUG-001-CASE-002-长背压后第二条重复/`。本例的合法输入、首错、独立判据、波形或缺口和复验结果各写各的。分组不是根因裁定；根因尚不清楚时允许暂用独立 BUG 号。静态候选另在 `docs/reviews/<DUT>-static-review.md` 维护。
+**`BUG` 编号拆分与归并原则（避免过度粗归并）：**
+
+- **应独立分配 `BUG-xxx`**：不同独立子模块 / RTL 责任位置（即使症状文字相似）、不同核心业务操作 / 通道 / 状态机制，或不同失效模式（如零值编码错、溢出标志丢失、舍入偏差、陈旧状态复用、复位沿错误）必须各自编号；不要用笼统的“某族边界/异常缺失”把多处独立缺陷压进同一个 `BUG-001`。
+- **可共用同一 `BUG-xxx`**：仅同一责任位置与同一失效机制在不同参数、长度、重复触发或复测阶段下的复现共享 `BUG` 号，例如短背压和长背压触发同一顺序交付错误，分别用 `BUG-001-CASE-001-短背压后第二条重复/`、`BUG-001-CASE-002-长背压后第二条重复/`。
+- **未确认时宁拆勿并**：`unconfirmed` 阶段尚未证实同源时，按“子模块/操作 × 失效模式”独立编号；若后续波形或源码证实同源，可在可选 RCA（`docs/bugs/<DUT>-root-causes.md`）中关联，不要提前合并 `BUG` 号丢失缺陷维度。
+
+每份 CASE 的合法输入、首错、独立判据、波形或缺口和复验结果各写各的；分组不是根因裁定，`classification` 仍只表达证据确信度（`rtl`、`verification`、`unconfirmed`、`out-of-domain`、`ruled-out`）。静态候选另在 `docs/reviews/<DUT>-static-review.md` 维护。
 
 **有根据才给修复建议。** 说明被打破的不变量、候选责任位置、为什么这一改动会改变本例首错，以及哪项观察足以推翻建议。另给一个必须保持正确的相邻输入，防止粗粒度屏蔽把用例变绿。接口合同待定或尚未区分 DUT/monitor 时，明确请谁提供哪个版本的字段定义、或做哪个最小对照；不要求猜改法。把“修前已观察 / 修后应见 / 修后实测（或未复验）”分开写。
 
@@ -209,6 +221,8 @@ hypotheses:
 `docs/Report.md` 是交付入口，`docs/delivery-summary.json` 保存机器摘要。首次由 `UTProject(action="scaffold")` 从模板创建报告骨架，调用 `UTProject(action="summary")` 根据当前有效全量生成完整章节和链接。不要手写或改写报告里的统计、状态和结构化结论；补充必要事实时维护对应规格、审阅或逐例问题记录，再重新汇总。从报告出发，`bugs/open/` 指向逐例分析，`../results/` 指向同轮证据。
 
 FG / FC / CK 主表每个 CK 一行，展开看场景、必验项及实际比较节点。`progress` 按本轮有原生比较的唯一矩阵 id 数除以 `planned` 总数；同一项重复执行只计一次，有 FAIL 就保留 FAIL。缺比较记为 `MISSING`；没有计划项时进度显示 `—`。Toffee 列链接同轮覆盖报告，`unhit` 表示该关联没有有效命中。
+
+每层的计划单元数等于 `PASS + FAIL + UNCERTAIN + MISSING`。同一单元有多个结果时，`FAIL` 优先于 `UNCERTAIN`，后者优先于 `PASS`。`UNCERTAIN` 计入已比较进度，不计为通过。若 `specification_issues` 列出依据升格或映射缺口，按 `guide_doc/ut_contracts.md` 复核；已有失败仍保留。
 
 只有 `na` 或 `out-of-domain` 的 CK 显示 `EXCLUDED`。其余 CK 中，实际比较失败优先；依据或比较未确认记 `UNCERTAIN`，缺比较、缺必需覆盖或仍有 `gap` 记 `INCOMPLETE`。若同一场景的原生功能用例在正文失败，却没有失败的矩阵单元，相关 CK 不能仅凭其他比较通过就判 PASS。按 `checkpoints_for_review` 查看表中链接和 `unmapped_failures`，核对逐笔判据及复现条件。场景关联只提示复核，不把该失败归给任一单元。
 

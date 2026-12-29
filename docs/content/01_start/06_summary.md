@@ -20,6 +20,8 @@
 
 例如，计划分别检查加法结果和进位。即使比较了十次加法结果，只要没检查进位，进度仍是 **1 / 2**。两项都比较过，进度就是 **2 / 2**，还要看 **结果** 才知道是否通过。
 
+按层级查看 `tier_summary` 时，每层的计划项数应等于 `PASS + FAIL + UNCERTAIN + MISSING`。`UNCERTAIN` 表示已经比较但结论待确认，不能计为通过。
+
 若用例在执行阶段失败，却没有对应的失败比较项，先看 `delivery-summary.json` 的 `checkpoints_for_review`。例如，列表中有 `C1`，就从 `checkpoints.C1.unmapped_failures` 取出完整节点 ID，到同轮 `cases.json` 中核对 `phases.call.comparisons` 和失败日志。列入复核只说明用例和检查点涉及同一场景，不能据此判定 `C1` 比较失败。
 
 ## 3. 读懂交付状态 {#读懂交付状态}
@@ -36,6 +38,8 @@
 
 ## 4. 核对覆盖目标和交付范围 {#验证质量与交付}
 
-- **功能覆盖**：查看 `delivery-summary.json` 的 `functional_coverage.groups`，逐组比较实测 `coverage`、目标 `goal` 和达标标记 `covered`。要查具体覆盖项，打开全量 `RunToffee()` 返回的 `coverage_reports.functional` 所指的 JSON 文件，路径相对工程根目录。
+- **规格来源**：即使只生成摘要或执行交付，也要核对 `specification_issues`。若原文标为待确认，不能把它当作已确认要求。按提示检查来源、行号和对应的需求或检查点。
+- **断言有效性**：`weak_assertions` 按用例列出无法作为通过证据的断言和源码位置。自比较不能证明矩阵项或契约通过。参数无效的调用会使功能用例失败，但不算已比较，也不能据此认定 DUT 失配。先修复测试，再复跑。
+- **功能覆盖**：看 `delivery-summary.json` 的 `functional_coverage.covered` 或 `CoverageInfo(metric="functional")` 的顶层 `covered`。即使每组都达到了 `goal`，还要核对 `missing_checkpoints`、`missing_hazards` 和 `unknown_checkpoints`。例如目标为 50%，两个 bin 命中了一个，但必测的是另一个，功能覆盖仍未达标。用 `view="bins"` 对比累计值 `count` 和功能用例贡献的 `case_count`；模块导入时的采样不计入验收。完整数据见全量 `RunToffee()` 返回的 `coverage_reports.functional`（相对工程根目录）。
 - **原生代码覆盖**：启用行覆盖审阅时，查看 `CoverageInfo()` 的 `targets`，按[配置的阈值](../04_case/toffee_ut/options.md)复核缺口及排除项。
 - **交给下一位负责人**：写明规格版本、已验证和未验证范围、复跑命令、报告位置和已知缺陷。需要复跑时，一并提供对应的工程和运行记录。

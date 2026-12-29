@@ -10,6 +10,7 @@ from ...workspace.testbench_analysis import (
     collected_scenarios,
     non_verifying_cases,
     non_verifying_tests,
+    weak_assertion_cases,
 )
 from ...simulation.pytest_runner import current_case_runs
 from ..results import CONTRACT_ERRORS
@@ -78,6 +79,20 @@ def _selftest_gate(ctx, *, role, subject, guide, matched=None):
             observed={"vacuous_nodes": vacuous[:12], "vacuous_total": len(vacuous)},
             expected={"body": "已执行的 fixture 或真实比较，而不是占位或常量断言"},
         )
+    weak = weak_assertion_cases(ctx.workspace, ctx.project,
+                                [node for _, node, _ in matched],
+                                blocking_only=True, include_selftest=True)
+    if weak:
+        first_node, first_hits = next(iter(weak.items()))
+        return ctx.failure(
+            f"UT_{role.upper()}_SELFTEST_VACUOUS",
+            f"自检存在永真、自比较或静默吞错断言：{first_node}（{first_hits[0]['kind']}，{first_hits[0]['source']}）："
+            f"{first_hits[0]['message']}",
+            f"修复列出的弱断言并用 RunToffee(targets=[...]) 重跑；阅读 {guide}。",
+            observed={"weak_assertions": {k: v[:4] for k, v in list(weak.items())[:12]},
+                      "weak_total": len(weak)},
+            expected={"body": "独立、可证伪、非空洞且不吞错的真实断言"},
+        )
     return ctx.success(role=role, cases=len(matched))
 
 
@@ -109,6 +124,9 @@ def _case_state(ctx):
         if (filename, identity.split("[", 1)[0]) in empty:
             continue
         cases[node] = (checked, case)
+    if cases:
+        for node in weak_assertion_cases(ctx.workspace, ctx.project, {k: case for k, (_, case) in cases.items()}):
+            cases.pop(node, None)
     return names, cases
 
 
@@ -253,6 +271,37 @@ def templates(ctx):
     return ctx.success(scenarios=len(active), templates=len(tests))
 
 
+def _missing_contract_check_hint(ctx, cases):
+    """Surface missing required ST-*/CH-*:guarantee checks early without blocking partial stages."""
+    from ...workspace.specifications import contract_check_targets
+
+    try:
+        cells = matrix_cells(ctx.root, ctx.dut, ctx.scenarios, ctx.design, plan=ctx.verification_optional)
+        targets = contract_check_targets(ctx.design, requirements=ctx.requirements, matrix=cells)
+    except CONTRACT_ERRORS:
+        return {}
+    required = {key for key, meta in targets.items() if meta.get("required")}
+    if not required:
+        return {}
+    covered = set()
+    for _, case in cases:
+        if case.get("selftest") is not False:
+            continue
+        results = case.get("phases", {}).get("call", {}).get("contract_checks", {})
+        if isinstance(results, dict):
+            covered.update(k for k, v in results.items() if k in required and v in ("PASS", "FAIL"))
+    missing = sorted(required - covered)
+    if not missing:
+        return {}
+    return {
+        "missing_contract_checks": missing[:12],
+        "recommendations": [
+            f"以下必验不变量/通道 Guarantee 尚未在非 selftest 的真实 DUT 功能用例中记录 ut_contract_check：{missing[:12]}；"
+            "注意 selftest 中的检查不计入交付验收，请在功能用例中提前补齐以免全量阶段（comprehensive）返工（非阻塞提示）。"
+        ],
+    }
+
+
 def case_batch(ctx):
     """Require every active scenario to have current functional execution with a native DUT."""
     phase = "case_batch"
@@ -312,7 +361,15 @@ def case_batch(ctx):
                       "seed": ctx.seed},
             expected={"execution": "每个 active 场景都有当前同 seed 的原生功能用例，且已比较其全部 planned 单元"},
         )
-    return ctx.success(scenarios=len(active), cases=len(cases))
+    hint = _missing_contract_check_hint(ctx, cases.values())
+    warn_map = weak_assertion_cases(ctx.workspace, ctx.project, list(cases), blocking_only=False)
+    warnings = {k: [i for i in v if not i["blocking"]] for k, v in warn_map.items()}
+    warnings = {k: v[:6] for k, v in warnings.items() if v}
+    if warnings:
+        hint = dict(hint)
+        hint["assertion_warnings"] = {k: v for k, v in list(warnings.items())[:12]}
+        hint["assertion_warnings_total"] = len(warnings)
+    return ctx.success(scenarios=len(active), cases=len(cases), **hint)
 
 
 def rtl_failure_problem(ctx, checked, cases):
@@ -420,6 +477,18 @@ def api_tests(ctx):
             observed={"vacuous_nodes": vacuous[:12], "vacuous_total": len(vacuous)},
             expected={"body": "已执行事务与独立比较"},
         )
+    weak = weak_assertion_cases(ctx.workspace, ctx.project, {node: case for _, node, case in matched})
+    if weak:
+        first_node, first_hits = next(iter(weak.items()))
+        return ctx.failure(
+            "UT_API_TESTS_VACUOUS",
+            f"API 用例存在永真、自比较、恒真契约或静默吞错断言：{first_node}（{first_hits[0]['kind']}，"
+            f"{first_hits[0]['source']}）：{first_hits[0]['message']}",
+            "修复列出的弱断言并用 RunToffee(targets=[...]) 重跑后再 Check。",
+            observed={"weak_assertions": {k: v[:4] for k, v in list(weak.items())[:12]},
+                      "weak_total": len(weak)},
+            expected={"body": "独立、有基准、可证伪、非空洞且不吞错的真实断言"},
+        )
     cases_by_run = {}
     for checked, node, case in matched:
         _, cases = cases_by_run.setdefault(checked['record']['run'], (checked, {}))
@@ -434,4 +503,13 @@ def api_tests(ctx):
                 observed=run_observation(checked, cases),
                 expected={"failure": "当前已归因的 RTL 失败，或无失败信用的 PASS"},
             )
-    return ctx.success(cases=len(matched))
+    hint = _missing_contract_check_hint(ctx, ((checked, case) for checked, _, case in _recorded_cases(ctx)))
+    warn_map = weak_assertion_cases(ctx.workspace, ctx.project,
+                                    [node for _, node, _ in matched], blocking_only=False)
+    warnings = {k: [i for i in v if not i["blocking"]] for k, v in warn_map.items()}
+    warnings = {k: v[:6] for k, v in warnings.items() if v}
+    if warnings:
+        hint = dict(hint)
+        hint["assertion_warnings"] = {k: v for k, v in list(warnings.items())[:12]}
+        hint["assertion_warnings_total"] = len(warnings)
+    return ctx.success(cases=len(matched), **hint)

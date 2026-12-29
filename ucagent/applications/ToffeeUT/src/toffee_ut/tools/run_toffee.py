@@ -19,6 +19,7 @@ from ..simulation.native_coverage import (
 from ..workspace.layout import project_layout
 from ..workspace.paths import direct_path, local_path
 from ..workspace.spec_sources import InputChanged, check_input_selection
+from ..workspace.testbench_analysis import weak_assertion_cases
 from ..simulation.run_state import read_run_state
 from ..simulation.pytest_runner import (
     MAX_RUN_SEED,
@@ -157,6 +158,14 @@ class RunToffee(ManagerTool):
                         interrupted = state["latest"] and state["latest"]["status"] != "complete"
                         if (not missing and not newer and not interrupted
                                 and state["full"]["run"] == record["run"]):
+                            # Matching source hashes alone cannot prove the recorded PASS met the
+                            # current assertion rules. Re-execute rather than relabel a sealed run.
+                            passed = {node: case for node, case in checked['cases']['cases'].items()
+                                      if not case['selftest'] and case['status'] == 'PASS'}
+                            if (weak_assertion_cases(self.workspace, self.project, passed)
+                                    or any('FAIL' in case['phases']['call'].get(field, {}).values() for case in passed.values()
+                                           for field in ('comparisons', 'contract_checks'))):
+                                raise RunNotApplicable('An invalid functional PASS requires a fresh run')
                             # Artifact reads may overlap edits; recheck current inputs before reuse.
                             checked = current_run(self.workspace, self.project, self.dut, full=True, seed=requested_seed)
                             if checked["record"]["run"] != record["run"]:

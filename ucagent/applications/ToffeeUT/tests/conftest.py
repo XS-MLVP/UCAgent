@@ -73,13 +73,33 @@ def project(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def checked_evidence(project, monkeypatch):
+def functional_report():
+    """Attach single-case hit deltas to synthetic Toffee groups sampled by that case."""
+    from toffee import CoverageDatabase
+
+    def report(groups, node='testbenches/block/tests/test_contract.py::test_value'):
+        """Model one worker's case checkpoint, including point and cross origins."""
+        data = CoverageDatabase(groups).report()
+        hits = [[origin, section, item['name'], bucket, stats['count']]
+                for group in data['groups'] for section in ('points', 'crosses') for item in group[section]
+                for bucket, origins in item['provenance'].items() for origin, stats in origins.items()]
+        data['test_cases'] = [{'nodeid': node, 'hits': hits}]
+        return data
+
+    return report
+
+
+@pytest.fixture
+def checked_evidence(project, monkeypatch, functional_report):
     """Inject typed audit input, not a runnable claim of real native execution."""
-    from toffee import Bin, CoverGroupDef, CoverPointDef, CoverageDatabase
+    from toffee import Bin, CoverGroupDef, CoverPointDef
     root = project / "ut_project"
     write_json(root / "results/input_inventory.json", inspect_inputs(
-        project, "Block", documents=[], rtl_dirs=["inputs/Block.sv"], mode="derive"))
+        project, "Block", documents=["inputs/interface.md"], rtl_dirs=["inputs/Block.sv"], mode="provided"))
     scaffold(project, "Block")
+    write_contract(root / 'docs/spec/verification/Block-line-map.md', {
+        'kind': 'line_map', 'dut': 'Block', 'sources': [{'path': 'inputs/interface.md', 'lines': [
+            {'start': 1, 'end': 4, 'checkpoint': 'R1'}]}]})
     write_contract(root / "docs/reviews/Block-static-review.md", {
         "kind": "static_review", "dut": "Block",
         "sources": [{"path": "inputs/Block.sv",
@@ -87,8 +107,10 @@ def checked_evidence(project, monkeypatch):
     from toffee_ut.workspace.layout import project_layout
     from toffee_ut.workspace.source_review import source_review
 
-    review = source_review(project, project_layout(project, "Block", "ut_project"), "Block", "static", record=True)
-    assert set(review["completed"]) == set(review["paths"]), review
+    layout = project_layout(project, 'Block', 'ut_project')
+    for phase in ('line_map', 'static'):
+        review = source_review(project, layout, 'Block', phase, record=True)
+        assert set(review['completed']) == set(review['paths']), review
     source = root / "dut/Block/__init__.py"
     source.parent.mkdir(parents=True)
     source.write_text('"""Audit input fixture, not a native simulator."""\n')
@@ -96,8 +118,8 @@ def checked_evidence(project, monkeypatch):
     group = definition.instantiate("unit-audit-only", capture=False)
     group.sample({"result": 1})
     coverage = root / "results/unit-audit-only/functional-coverage.json"
-    CoverageDatabase([group]).write_json(coverage)
     node = "testbenches/block/tests/test_contract.py::test_value"
+    write_json(coverage, functional_report([group], node))
     phases = {phase: {"outcome": "passed", "duration": 0.01, "wasxfail": None}
                for phase in ("setup", "call", "teardown")}
     phases['call']['comparisons'] = {'M1': 'PASS'}

@@ -80,7 +80,8 @@ def main(argv=None):
             from .failure_review.review_workspace import prepare_review
             result = prepare_review(args.workspace, args.project, args.dut, args.report, args.output, args.review_mode or 'reproduce')
         else:
-            result = summarize(args.workspace, args.dut, args.project)
+            result = summarize(args.workspace, args.dut, args.project, documents=args.document,
+                               rtl_dirs=args.rtl_dir, document_mode=args.mode)
     except (ValueError, KeyError, TypeError, OSError, yaml.YAMLError) as error:
         parser.exit(2, f"{error}\n")
     print(json.dumps(result, ensure_ascii=False, indent=2))
