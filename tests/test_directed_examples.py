@@ -418,3 +418,54 @@ def test_replay_is_bound_to_exact_node_and_existing_build(tmp_path, monkeypatch,
         run.main()
     assert error.value.code == 2
     assert run_tests.call_count == 2
+
+
+def test_gencov_requires_nonempty_reference_labels(tmp_path):
+    script = ROOT / "examples/Gencov/GenCov/check_tp_consistency.py"
+    hvp, cov = tmp_path / "x.hvp", tmp_path / "x.sv"
+    for plan, actual, status in [("", "", 2), ("no labels", "no labels", 2), ("CK-A", "", 1),
+                                 ("CK-A", "CK-A CK-B", 1), ("CK-A", "CK-A", 0)]:
+        hvp.write_text(plan)
+        cov.write_text(actual)
+        result = subprocess.run([sys.executable, str(script), "--hvp", str(hvp), "--cov", str(cov)],
+                                capture_output=True, text=True, timeout=15)
+        assert result.returncode == status, result.stdout + result.stderr
+
+
+def test_gencov_every_launch_checks_prepared_inputs(tmp_path, isolated_make):
+    """Missing, inconsistent or stale inputs cannot be accepted or silently replaced."""
+    source = ROOT / "examples/Gencov"
+    for folder in ("GenCov", "IFU"):
+        shutil.copytree(source / folder, tmp_path / folder, ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy(source / "Makefile", tmp_path)
+
+    def make(target="prepare_IFU"):
+        return subprocess.run(["make", target, f"PYTHON={sys.executable}", "CMD=true"], cwd=tmp_path,
+                              capture_output=True, text=True, timeout=15)
+
+    plan, = (tmp_path / "IFU/hvp").glob("*.hvp")
+    other, = (tmp_path / "IFU/spec").glob("*.hvp")
+    original = plan.read_bytes()
+    plan.rename(tmp_path / "saved")
+    other.rename(tmp_path / "other")
+    assert make().returncode and not (tmp_path / "output/IFU").exists()
+    plan.write_bytes(original)
+    other.write_text("CK-CONFLICT")
+    assert make().returncode
+    other.write_bytes(original)
+    result = make()
+    assert not result.returncode, result.stdout + result.stderr
+    prepared = tmp_path / "output/IFU"
+    copied = prepared / "spec/IFU_verification_plan.hvp"
+    plan.write_text("CK-NEW")
+    other.write_text("CK-NEW")
+    assert make().returncode and copied.read_bytes() == original
+    plan.write_bytes(original)
+    other.write_bytes(original)
+    for path in (copied, prepared / "gencov/skeletons/fcov.sv",
+                 prepared / "rtl/bosc_Ifu.sv", prepared / "gencov/check_tp_consistency.py"):
+        saved = path.rename(tmp_path / "moved")
+        for target in ("prepare_IFU", "gencov_IFU", "gencov_mcp_IFU"):
+            assert make(target).returncode and not path.exists()
+        saved.rename(path)
+    assert not make().returncode
