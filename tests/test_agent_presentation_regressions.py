@@ -15,6 +15,16 @@ from ucagent.runtime.views.tasks import TaskViews
 from ucagent.interfaces.terminal.tui.global_app import GlobalApp
 from ucagent.interfaces.terminal.tui.agent_view import SuperAgentView
 
+
+async def wait_for_initial_child_page(pilot, task):
+    """Wait for the first child page and its in-flight refresh to finish."""
+    app = pilot.app
+    async with asyncio.timeout(5):
+        while app.refreshing or task not in app.child_pages:
+            await pilot.pause(.02)
+            await app.refresh_global()
+
+
 @pytest.mark.asyncio
 async def test_terminal_transition_refreshes_children(global_session):
     """Stopping a Super refreshes the last live Sub status instead of freezing running."""
@@ -24,9 +34,8 @@ async def test_terminal_transition_refreshes_children(global_session):
     saved_output(runtime, task)
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
-        await pilot.pause(.3)
         app.global_timer.stop()
-        await app.refresh_global()
+        await wait_for_initial_child_page(pilot, task)
         assert app.child_pages[task]['children'][0]['status'] == 'running'
         row = runtime.client.rows[task]
         row.update(process_status='stopped', task_outcome='succeeded', cmd_api={'status': 'stopped'})
@@ -303,11 +312,7 @@ async def test_global_retries_late_children_until_confirmed(global_session):
     app = GlobalApp(frontend)
     async with app.run_test(size=(120, 38)) as pilot:
         app.global_timer.stop()
-        # The first asynchronous refresh may still be loading the child page.
-        async with asyncio.timeout(5):
-            while app.refreshing or task not in app.child_pages:
-                await pilot.pause(.02)
-                await app.refresh_global()
+        await wait_for_initial_child_page(pilot, task)
         assert not app.child_pages[task]['children']
         row['children'] = [{'sub_id': 'stage-001-prepare-sub-001', 'status': 'verified'}]
         app.child_pages[task]['loaded_at'] -= 6
