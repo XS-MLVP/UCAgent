@@ -49,6 +49,7 @@ class QueryLemmas(UCTool):
     """Inspect Tier 0/plugin hardware constraint lemmas and external lemma/spec package skills."""
 
     name: str = "QueryLemmas"
+    budget_category: str = Field(default="inspect", exclude=True)
     description: str = (
         "Inspect loaded orthogonal hardware constraint lemmas (index, full cards by lemma_ids) "
         "or read bundled SKILL.md guidance from installed lemma/spec extension packages."

@@ -38,6 +38,7 @@ class ReadDVSpec(UCTool):
     """Read a section of the standard without accessing task inputs or outputs."""
 
     name: str = "ReadDVSpec"
+    budget_category: str = Field(default="inspect", exclude=True)
     description: str = (
         "Read the DVSpec overview, design and verification rules, model fields, traceability, "
         "extensions, templates, schema or register example. Use next_start to continue. Examples are not DUT evidence."

@@ -976,6 +976,35 @@ def test_invalid_reference_paths_never_match():
     assert stage.reference_files["spec.md"]
 
 
+def test_upstream_readers_share_inspect_budget(tmp_path, monkeypatch):
+    """Reading DVSpec consumes the same quota as both lemma entry points."""
+    from pathlib import Path
+    from ucagent.core.tools.bash import RunBashCommand
+    from ucagent.util.config import Config
+
+    package = Path(__file__).resolve().parents[1] / "ucagent"
+    monkeypatch.syspath_prepend(str(package / "plugins/Lemmas/src"))
+    monkeypatch.syspath_prepend(str(package / "applications/DVSpec/src"))
+    from dvspec.reader import ReadDVSpec
+    from toffee_ut.tools.ut_project import UTProject
+    from ucagent_lemmas.tools import QueryLemmas
+
+    governor = ToolBudgetGovernor(enabled=True, turn_rules={"inspect": {"max_effective": 1}})
+    reader = ReadDVSpec().set_tool_governor(governor)
+    lemmas = QueryLemmas(workspace=str(tmp_path)).set_tool_governor(governor)
+    project = UTProject(workspace=str(tmp_path), project="out", dut="DUT", cfg=Config())
+    project.set_tool_governor(governor)
+    assert lemmas.budget_category == "inspect"
+    assert project.budget_category == reader.budget_category == "inspect"
+    assert reader.invoke({"count": 1})["end"] == 1
+    for tool, args in ((lemmas, {}), (project, {"action": "lemmas"})):
+        assert tool.invoke(args)["error_code"] == "TOOL_BUDGET_CONVERGE_REQUIRED"
+        assert tool.call_count == 0
+    bash = RunBashCommand(str(tmp_path))
+    assert bash.budget_category == "execution"
+    assert governor.check_admission(bash) == ("allow", None)
+
+
 def test_core_budget_has_no_app_tools_and_all_app_tools_self_declare_category():
     """Core DEFAULT_TOOL_CATEGORIES holds no application tools; each app tool declares its own."""
     from pathlib import Path
@@ -988,6 +1017,7 @@ def test_core_budget_has_no_app_tools_and_all_app_tools_self_declare_category():
         "ReviewCase", "ReviewUTCase", "UTBatchWrite", "UTProject",
         "RunDesignTests", "RunDesignConsistency", "AnalyzePPA", "RunRepoValidation",
         "InspectDesignWaveform", "ACT4Resources", "ACT4ReviewDocument", "RTL2SpecCommand",
+        "QueryLemmas", "ReadDVSpec",
     }
     assert core_names.isdisjoint(forbidden_app_tools)
     assert "waveform" not in DEFAULT_TOOL_CATEGORIES
