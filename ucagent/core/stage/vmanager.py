@@ -31,6 +31,10 @@ from ucagent.core.tools.skill import _list_skills, list_skills_in_format
 from ucagent.core.stage.work import StageWork
 
 
+_UNSET_BUDGET_OWNER = object()
+_ACTIVE_BUDGET_OWNER: ContextVar[Any] = ContextVar("ucagent_active_budget_owner", default=_UNSET_BUDGET_OWNER)
+
+
 # Fields the manager injects itself and stage_args must not override.  The
 # control fields ``timeout`` and ``full_output`` are different: an LLM may
 # grant them inside stage_args, and the manager consumes both before
@@ -40,6 +44,7 @@ _INTERNAL_STAGE_ARG_NAMES = frozenset({"is_complete"})
 
 class ManagerTool(UCTool):
     # custom vars
+    budget_category: str = Field(default="control", exclude=True)
     function: Callable = None
     args_schema: Optional[ArgsSchema] = EmptyArgs
 
@@ -223,6 +228,7 @@ class ArgStageDiff(BaseModel):
 class ToolStageDiff(ManagerTool):
     """Retrieve the differences between the current file and the file at the last `StageCommit`."""
     name: str = "StageDiff"
+    budget_category: str = Field(default="inspect", exclude=True)
     description: str = (
         "Get the differences between the current file and the file at the last `StageCommit`. \n"
         "This tool helps you to identify changes made since the last commit in the current stage. \n"
@@ -244,6 +250,7 @@ class ArgStageCommit(BaseModel):
 class ToolStageCommit(ManagerTool):
     """Commit current stage changes."""
     name: str = "StageCommit"
+    budget_category: str = Field(default="mutate", exclude=True)
     description: str = (
         "Commit current stage changes. \n"
         "This tool records your progress and changes made during the current stage. \n"
@@ -1535,6 +1542,24 @@ class StageManager(object):
         if "action" in ret_data and isinstance(ret_data["action"], str):
             ret_data["action"] = f"{ret_data['action']} {warning}"
 
+    @contextmanager
+    def budget_owner_scope(self, owner):
+        """Bind the active budget owner for nested batch transitions without changing call signatures."""
+        token = _ACTIVE_BUDGET_OWNER.set(owner)
+        try:
+            yield
+        finally:
+            _ACTIVE_BUDGET_OWNER.reset(token)
+
+    def _reset_batch_budget(self):
+        """Reset the active Sub's quota or the manager's own agent for direct calls."""
+        owner = _ACTIVE_BUDGET_OWNER.get()
+        if owner is _UNSET_BUDGET_OWNER:
+            owner = getattr(self, "agent", None)
+        governor = getattr(owner, "tool_governor", None)
+        if governor is not None:
+            governor.reset_stage()
+
     @coordinated_stage_mutation("validation", manager=True)
     def check(self, timeout, stage_args=None, *, actor=None):
         """Run the existing Check gates under the injected mutation reservation."""
@@ -1584,6 +1609,8 @@ class StageManager(object):
         self.validation_revision = getattr(self, "validation_revision", 0) + 1
         if ck_pass or batch_advanced:
             self._reset_repeat_failure_state(self.stage_index)
+        if batch_advanced:
+            self._reset_batch_budget()
         if ck_pass:
             readiness = stage.skill_usage_diagnostic() if getattr(stage, "skill_list", None) else None
             if readiness:
@@ -2018,6 +2045,8 @@ class StageManager(object):
         self.last_check_info["check_info"] = ck_info
         self._record_validation("Complete", ck_pass, self.last_check_info)
         self.validation_revision = getattr(self, "validation_revision", 0) + 1
+        if batch_advanced:
+            self._reset_batch_budget()
         if ck_pass:
             self._reset_repeat_failure_state(self.stage_index)
             message = f"Stage {self.stage_index} completed successfully. "

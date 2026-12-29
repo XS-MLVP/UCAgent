@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import Any, Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
 from ucagent.core.agent.settings import skills_enabled
 
@@ -41,6 +41,15 @@ class StageDeclaration(BaseModel):
     need_fail_llm_suggestion: bool | None = None
     pre_cmds: list[str] | None = None
     post_cmds: list[str] | None = None
+    tool_budget: dict[str, dict[str, int | None]] | None = None
+
+    @field_validator("tool_budget")
+    @classmethod
+    def validate_tool_budget(cls, value):
+        """Validate the declaration before VerifyStage applies the resolved default overrun."""
+        from ucagent.core.tools.budget import parse_stage_tool_budget
+        parse_stage_tool_budget(value)
+        return value
 
 
 _DECLARATIONS = TypeAdapter(list[StageDeclaration])
@@ -130,6 +139,9 @@ def stage_plan_digest(cfg):
     def declaration(stage):
         """Batch descriptions can change as work advances without changing the contract."""
         result = stage.model_dump(exclude={"desc", "stage"})
+        # Preserve existing plan digests for workflows without stage budgets.
+        if stage.tool_budget is None:
+            result.pop("tool_budget")
         result["stage"] = [declaration(child) for child in stage.stage]
         return result
 

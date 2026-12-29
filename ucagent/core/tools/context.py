@@ -21,6 +21,7 @@ class ArbitContextSummary(UCTool):
     """Tool to set the arbitrary context summary."""
 
     name: str = "ArbitContextSummary"
+    budget_category: str = Field(default="control", exclude=True)
     description: str = ("Set an arbitrary context summary. This tool allows you to provide a custom summary "
                         "of the context that passed to the LLM.\n"
                         "The chat message layout:\n"

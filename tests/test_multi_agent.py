@@ -695,6 +695,70 @@ def test_batch_gate_remains_in_same_stage(tmp_path):
         assert runtime.owner.close(3)["closed"]
 
 
+@pytest.mark.parametrize("operation,full_output", [
+    ("Check", False), ("CompleteSubStage", False), ("CompleteSubStage", True),
+])
+def test_batch_progress_resets_only_invoking_sub(tmp_path, operation, full_output):
+    """Advancing a batch on the shared stage renews only the caller's tool quota."""
+    from contextlib import ExitStack
+    from ucagent.core.multi_agent.super_agent.contracts import TaskSpec
+    from ucagent.core.multi_agent.super_agent.service import TaskRecord
+    from ucagent.core.multi_agent.super_agent.sub import SubSession
+
+    (tmp_path / "spec.md").write_text("evidence")
+    root = stage("parent", stage=[stage("child", output_files=["out/result.md"])])
+    rules = {"inspect": {"max_effective": 1}}
+    agent = make_agent(tmp_path, stages=[root], config_overrides={
+        "tool_budget.enable": True, "tool_budget.turn": rules, "tool_budget.stage": rules,
+    })
+    with ExitStack() as cleanup:
+        cleanup.callback(agent._startup_cleanup.close)
+        service = agent.multi_agent
+        lease = service.driver.acquire("subtree")
+        cleanup.callback(service.driver.release, lease)
+        subs = []
+        for key in ("caller", "sibling"):
+            record = TaskRecord(key, TaskSpec(instruction="Read evidence"), "plan", lease,
+                                split=False, profile=service.settings.profiles["default"])
+            sub = SubSession(service, record)
+            cleanup.callback(sub.close)
+            sub.build_tools()
+            assert sub.stage_manager is agent.stage_manager
+            assert sub.backend is None
+            assert sub.execution_session.tool_ledger is sub.tool_ledger
+            assert sub.execution_session.tool_governor is sub.tool_governor
+            subs.append(sub)
+        caller, sibling = subs
+        for owner in (agent, caller, sibling):
+            assert "evidence" in tool(owner, "ReadTextFile", path="spec.md")
+            blocked = tool(owner, "ReadTextFile", path="spec.md")
+            assert blocked["error_code"] == "TOOL_BUDGET_CONVERGE_REQUIRED"
+        # Keep another Sub's reservation open across the shared manager's batch update.
+        _, _, pending = sibling.tool_governor.acquire_admission("EditTextFile")
+        cleanup.callback(sibling.tool_governor.release_lease, pending)
+        others = [agent.tool_governor, sibling.tool_governor]
+        before = [governor.summary() for governor in others]
+        assert before[1]["stage_usage"]["mutate"]["in_flight"] == 1
+        current = agent.stage_manager.get_current_stage()
+        current.do_check = lambda **kwargs: (False, {"batch": 1})
+        current.is_batch_success = True
+        args = {"stage_args": {"full_output": full_output}}
+        if operation == "CompleteSubStage":
+            tool(caller, "SetCurrentStageJournal", journal="Processed first batch")
+            args["step_token"] = lease.token
+        result = tool(caller, operation, **args)
+        validation = result.get("validation", result)
+        assert validation["progress_summary"]["status"] == "batch_advanced"
+        governor = caller.tool_governor
+        snapshot = governor.summary()
+        assert snapshot["turn_usage"] == snapshot["stage_usage"] == {}
+        assert snapshot["stage_resets"] == 1
+        assert governor.status_line() == "enabled, turn=0, stage=0, soft=1, hard=0"
+        assert governor.summary() == snapshot
+        assert "evidence" in tool(caller, "ReadTextFile", path="spec.md")
+        assert [other.summary() for other in others] == before
+
+
 def test_new_plan_id_cannot_refresh_exhausted_logical_budget(agent):
     """Renaming a failed delegation leaves the same target's model/tool/time budget spent."""
     service = agent.multi_agent

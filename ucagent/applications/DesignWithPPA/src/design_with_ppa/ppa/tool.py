@@ -32,6 +32,7 @@ class AnalyzePPA(UCTool):
     """Analyze pre-layout area, timing, and waveform-driven power for Verilog RTL."""
 
     name: str = "AnalyzePPA"
+    budget_category: str = Field(default="execution", exclude=True)
     description: str = (
         "Synthesize one Verilog design and produce a structured pre-layout PPA report. "
         "Provide all .v RTL sources, the exact top module, a common DUT waveform scope, "

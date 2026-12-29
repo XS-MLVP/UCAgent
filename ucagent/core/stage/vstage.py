@@ -85,12 +85,20 @@ class VerifyStage(object):
                  post_cmds=None,
                  checker_registry=None,
                  group_only=None,
+                 tool_budget=None,
                  ):
         """
         Initialize the VerifyStage.
         """
         self.cfg = cfg
         self.name = name
+        from ucagent.core.tools.budget import parse_stage_tool_budget, resolve_tool_budget_config
+        default_hard_overrun = resolve_tool_budget_config(self.cfg)["default_hard_overrun"]
+        self.tool_budget = parse_stage_tool_budget(
+            tool_budget,
+            default_hard_overrun=default_hard_overrun,
+            stage_name=self.name,
+        )
         if not isinstance(force_use_skill, bool):
             raise ValueError(
                 f"Stage '{self.name}' force_use_skill must be a boolean."
@@ -746,9 +754,14 @@ class VerifyStage(object):
             return False
 
     def _mark_reference_file_read(self, file_path):
-        if file_path in self.reference_files and not self.reference_files[file_path]:
-            self.reference_files[file_path] = True
-            info(f"[{self.__class__.__name__}.{self.name}] Reference file {file_path} has been read by the LLM.")
+        """Credit only a valid workspace path matching the declared reference."""
+        from ucagent.core.tools.budget import match_unread_reference
+
+        match = match_unread_reference(self.reference_files, file_path)
+        if match is not None:
+            ref_path, _ = match
+            self.reference_files[ref_path] = True
+            info(f"[{self.__class__.__name__}.{self.name}] Reference file {ref_path} has been read by the LLM.")
     
     def on_file_read(self, success, file_path, content):
         if not self.is_curent_active():
@@ -1495,6 +1508,7 @@ def parse_vstage(
             # Ignoring every child must not promote its container to a leaf.
             group_only=is_group(stage.get_value("stage", []), checker, output_files, reference_files,
                                 stage.get_value("pre_cmds"), stage.get_value("post_cmds")),
+            tool_budget=stage.get_value('tool_budget', None),
         ))
     return ret
 

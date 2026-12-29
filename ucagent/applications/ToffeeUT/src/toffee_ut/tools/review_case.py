@@ -39,6 +39,7 @@ class ReviewCase(UCTool):
     """Operate on the immutable intake and its isolated baseline/candidate workspaces."""
 
     name: str = 'ReviewCase'
+    budget_category: str = Field(default="execution", exclude=True)
     description: str = ('Reproduce selected failures, inspect a replay with replay_wave and save its focused view with '
                         'record_reproduction, check a saved note, or compile and test candidate RTL after attribution.')
     args_schema: type[BaseModel] = ReviewArgs

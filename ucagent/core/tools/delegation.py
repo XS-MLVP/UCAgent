@@ -5,7 +5,7 @@ from typing import Any, Literal
 from pydantic import Field
 
 from ucagent.core.multi_agent.super_agent.contracts import StrictModel, TaskPlan
-from ucagent.core.tools.uctool import UCTool
+from ucagent.core.tools.uctool import DelegatingTool
 from ucagent.core.multi_agent.super_agent.recovery import InputRequest, RecoveryPlanRequired
 from ucagent.core.multi_agent.super_agent.requirements import Requirement
 
@@ -73,12 +73,11 @@ class StageIssueArgs(StrictModel):
     planning_token: str | None = None
 
 
-class SupervisorTool(UCTool):
+class SupervisorTool(DelegatingTool):
     """Keep orchestration implementation out of the transport adapter."""
 
     service: Any = Field(exclude=True)
     action: str = Field(exclude=True)
-    delegate: Any = Field(default=None, exclude=True)
 
     def display_result(self, content):
         """Use readable orchestration output while preserving read-tool bodies."""

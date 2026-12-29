@@ -24,6 +24,7 @@ class WorkDiff(UCTool):
     """Tool to check for differences in workspace files using Git."""
 
     name: str = "WorkDiff"
+    budget_category: str = Field(default="inspect", exclude=True)
     description: str = (
         "Check for differences in workspace files using Git. "
         "This tool identifies uncommitted changes, modified files, and untracked files in the specified directory. "
@@ -66,6 +67,7 @@ class WorkCommit(UCTool):
     """Tool to commit changes in workspace files using Git."""
 
     name: str = "WorkCommit"
+    budget_category: str = Field(default="mutate", exclude=True)
     description: str = (
         "Commit all changes in the workspace (only support *.md, *.py, *.v, *.sv, *.scala files) using Git. "
         "This tool stages all modified and untracked files and creates a commit with the provided message. "

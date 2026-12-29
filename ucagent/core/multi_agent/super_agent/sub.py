@@ -14,7 +14,7 @@ from uuid import uuid4
 from pydantic import Field, model_validator
 
 from ucagent.core.agent.settings import skills_enabled
-from ucagent.core.tools.uctool import UCTool, EmptyArgs
+from ucagent.core.tools.uctool import DelegatingTool, EmptyArgs
 from ucagent.util.config import Config
 from ucagent.util.functions import get_tools_from_cfg
 from .contracts import StrictModel
@@ -47,11 +47,10 @@ class SubstageArgs(StrictModel):
     stage_args: dict | str | None = Field(default=None, description="Current checker arguments")
 
 
-class BoundTool(UCTool):
+class BoundTool(DelegatingTool):
     """Expose the delegate schema while enforcing a non-forgeable task identity."""
 
     sub: Any = Field(exclude=True)
-    delegate: Any = Field(default=None, exclude=True)
     action: str = Field(default="", exclude=True)
 
     def display_result(self, content):
@@ -173,6 +172,8 @@ class SubSession:
         self.backend = None
         self.closed = False
         self.test_tools = []
+        # Even isolated attempts record telemetry under the task workspace.
+        self.ledger_workspace = service.workspace
         self.suppress_tool_result_messages = False
         from .view import SubDisplay
         self.display = SubDisplay(self)
@@ -371,6 +372,15 @@ class SubSession:
             tool.set_block_log_count(self.cfg.agent.tool_block_log_count)
             tool.set_block_log_intervals(self.cfg.agent.tool_block_log_min_interval,
                                         self.cfg.agent.tool_block_log_max_interval)
+        from ucagent.core.agent.session import attach_tool_governance
+        # Bound tools are built after AgentSession has allocated the turn counters.
+        self.tool_ledger, self.tool_governor = attach_tool_governance(
+            self.cfg,
+            self.test_tools,
+            stage_manager=self.stage_manager,
+            tool_ledger=getattr(self, "tool_ledger", None),
+            tool_governor=getattr(self, "tool_governor", None),
+        )
         r.available_tools = [tool.name for tool in self.test_tools]
         r.capabilities = {}
         for tool in self.test_tools:
@@ -421,8 +431,9 @@ class SubSession:
                 self._checked_stage = None
                 self._checked_args = None
                 stage_index = self.stage_manager.stage_index
-                result = driver.check(r.lease, arguments.get("timeout") or self.cfg.get_value("agent.call_time_out", 300),
-                                     arguments.get("stage_args"), actor=self.message_sender)
+                with self.stage_manager.budget_owner_scope(self):
+                    result = driver.check(r.lease, arguments.get("timeout") or self.cfg.get_value("agent.call_time_out", 300),
+                                         arguments.get("stage_args"), actor=self.message_sender)
                 progressed = self.service.observe_batch_progress(r, result)
                 if self.service.observe_checker_result(r, result, stage_index=stage_index, progressed=progressed):
                     raise ExecutionCircuitOpen("checker_repeat", r.key)
@@ -438,9 +449,10 @@ class SubSession:
                 self._checked_args = None
                 stage_index = self.stage_manager.stage_index
                 with self.stage_manager.progress_update():
-                    result = driver.complete_substage(r.lease, arguments["step_token"],
-                        arguments.get("timeout") or self.cfg.get_value("agent.call_time_out", 300), arguments.get("stage_args"),
-                        actor=self.message_sender)
+                    with self.stage_manager.budget_owner_scope(self):
+                        result = driver.complete_substage(r.lease, arguments["step_token"],
+                            arguments.get("timeout") or self.cfg.get_value("agent.call_time_out", 300), arguments.get("stage_args"),
+                            actor=self.message_sender)
                     next_stage_index = self.stage_manager.stage_index
                     if next_stage_index != stage_index:
                         self.display.advance_stage(stage_index, next_stage_index)
