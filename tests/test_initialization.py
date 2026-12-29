@@ -453,6 +453,31 @@ def blank_launch_args(tmp_path, *options):
     return get_args([str(tmp_path), "DUT", "--config", str(config), "--no-history", *options])
 
 
+def test_agent_dispatches_bash_through_supplied_executor(tmp_path):
+    """The configured Bash tool must use the dispatcher passed to the Agent."""
+    from ucagent import VerifyAgent
+    from ucagent.core.process import ExecutionRequest, ExecutionResult, ProcessDispatcher
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.preparation import prepare_launch
+
+    args = blank_launch_args(tmp_path, "--override", "tools.ignore_tools=[]")
+    _, _, options = prepare_launch(LaunchRequest(**parse_launch_options(args)))
+    backend = mock.Mock()
+    backend.run.return_value = ExecutionResult(0, "injected", "")
+    processes = ProcessDispatcher({"default": backend})
+    agent = VerifyAgent(**options, processes=processes)
+    try:
+        assert agent.processes is processes
+        bash = agent.get_tool_by_name("RunBashCommand")
+        result = bash.invoke({"command": "printf local"})
+        assert result == "[RETURN]\nCommand executed successfully.\nSTDOUT:\ninjected"
+        backend.run.assert_called_once_with(
+            ExecutionRequest(("/bin/bash", "-c", "printf local"), cwd=agent.workspace, timeout_s=60)
+        )
+    finally:
+        agent._startup_cleanup.close()
+
+
 @pytest.mark.parametrize("boundary", ["tools", "backend", "stage"])
 def test_component_failure_restores_prepared_permissions(tmp_path, boundary):
     """Failures after resource preparation restore input modes and close created backends."""

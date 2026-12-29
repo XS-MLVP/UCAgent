@@ -19,6 +19,7 @@ from ucagent.core.agent.settings import execution_config, resolve_agent_config, 
 from ucagent.util.config import Config
 from ucagent.core.backends import get_backend, run_backend_startup
 from ucagent.core.agent.configuration import resolve_task_configuration
+from ucagent.core.process import ProcessDispatcher
 from ucagent.core.workspace.assets import prepare_resources
 from ucagent.core.workspace.permissions import apply_file_protection
 from ucagent.core.interaction.enhanced import EnhancedInteractionLogic
@@ -87,6 +88,7 @@ def initialize_agent(agent, parameters):
     agent._startup_cleanup = ExitStack()
     try:
         history = prepare_task(agent, options)
+        agent.processes = options.processes if options.processes is not None else ProcessDispatcher()
         assemble_stage_tools(agent, options, history)
         assemble_tools(agent, options)
         initialize_execution(agent, options)
@@ -321,7 +323,7 @@ def assemble_tools(agent, options):
         WorkDiff(agent.workspace),
         WorkCommit(agent.workspace),
         # bash tool
-        RunBashCommand(agent.workspace),
+        RunBashCommand(agent.workspace, processes=agent.processes),
     ]
     agent.tool_list_task = agent.stage_manager.new_tools()
     agent.tool_list_ext = import_and_instance_tools(agent.cfg.get_value('ex_tools', []), ucagent.core.tools) + import_and_instance_tools(options.ex_tools, ucagent.core.tools) + agent.tool_skill

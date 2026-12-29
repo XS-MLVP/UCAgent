@@ -3,12 +3,13 @@
 
 from typing import Optional, Dict
 from ucagent.util.log import info, str_return, str_error
+from ucagent.core.process import ExecutionRequest, ProcessDispatcher
 from ucagent.core.tools.uctool import UCTool
 
 from langchain_core.callbacks import (
     CallbackManagerForToolRun,
 )
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 import os
 import subprocess
@@ -31,6 +32,8 @@ class RunBashCommand(UCTool):
     )
     args_schema: type[BaseModel] = RunBashCommandInput
     workspace: str = Field(default=".", description="Workspace root directory.")
+
+    _processes: ProcessDispatcher = PrivateAttr()
 
     def _run(self, 
              command: str, 
@@ -89,27 +92,17 @@ class RunBashCommand(UCTool):
         if not os.path.exists(work_dir):
             return str_error(f"Working directory '{work_dir}' does not exist.")
 
-        # Prepare environment
-        env = os.environ.copy()
-        if env_vars:
-            env.update(env_vars)
-
         info(f"Run Bash: {command} (in {work_dir})")
 
         try:
-            # Execute command
-            # shell=True allows using pipes and other shell features
-            process = subprocess.run(
-                command,
+            request = ExecutionRequest(
+                argv=("/bin/bash", "-c", command),
                 cwd=work_dir,
-                timeout=timeout,
-                capture_output=True,
-                text=True,
-                shell=True,
-                executable="/bin/bash",
-                env=env
+                env_overrides=dict(env_vars or {}),
+                timeout_s=timeout,
             )
-            
+            process = self._processes.run(request)
+
             stdout = process.stdout
             stderr = process.stderr
             return_code = process.returncode
@@ -139,6 +132,8 @@ class RunBashCommand(UCTool):
         except Exception as e:
             return str_error(f"Execution failed: {str(e)}")
     
-    def __init__(self, workspace: str):
+    def __init__(self, workspace: str, *, processes: ProcessDispatcher | None = None):
+        """Use the Agent's dispatcher or a local default for standalone calls."""
         super().__init__()
         self.workspace = os.path.abspath(workspace)
+        self._processes = processes if processes is not None else ProcessDispatcher()
