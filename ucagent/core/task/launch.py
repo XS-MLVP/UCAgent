@@ -6,6 +6,11 @@ from typing_extensions import TypedDict
 
 from ucagent.core.task.contracts import StrictContract
 
+DEFAULT_MASTER_PORT = 8800
+DEFAULT_DISPLAY_SNAPSHOT_INTERVAL = 30
+DEFAULT_CMD_PORT = 8765
+DEFAULT_MCP_PORT = 5000
+
 LaunchMode = Literal["process", "docker", "docker_swarm", "k8s"]
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Port = Annotated[int, Field(ge=-1, le=65535)]
@@ -64,6 +69,15 @@ class InterfaceOptions(TypedDict, total=False):
     msg_file: str
 
 
+def mcp_mode(options):
+    """Resolve the service switch before applying the optional file-tool restriction."""
+    if options.get("mcp_server") is False:
+        return "off"
+    if options.get("mcp_server_no_file_tools"):
+        return "restricted"
+    return "full" if options.get("mcp_server") else "off"
+
+
 class TaskLaunchOptions(SingleLaunchOptions, ExecutionOptions, InterfaceOptions, total=False):
     """Explicitly selectable task options, including the advanced launch form."""
     template_cfg_override: list[str]
@@ -112,7 +126,8 @@ class SyncWorkspace(TypedDict, total=False):
 class MasterApiSettings(StrictContract):
     """Network settings shared by management and worker startup."""
     host: NonEmpty = "127.0.0.1"
-    port: int = Field(default=8800, ge=0, le=65535)
+    port: int = Field(default=DEFAULT_MASTER_PORT, ge=0, le=65535)
+    display_snapshot_interval: int = Field(default=DEFAULT_DISPLAY_SNAPSHOT_INTERVAL, gt=0)
     sync_workspace: SyncWorkspace = Field(default_factory=dict)
 
 

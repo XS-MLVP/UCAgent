@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from pydantic import Field, model_validator
 
+from ucagent.core.agent.settings import skills_enabled
 from ucagent.core.tools.uctool import UCTool, EmptyArgs
 from ucagent.util.config import Config
 from ucagent.util.functions import get_tools_from_cfg
@@ -332,7 +333,7 @@ class SubSession:
                 for name in self.cfg.get_value("manager_tools", []):
                     if name in allowed:
                         tools.append(self.stage_manager.manager_tool_registry[name]().bind(self.stage_manager))
-            if self.cfg.get_value("skill.enabled", False):
+            if skills_enabled(self.cfg):
                 from ucagent.core.tools.skill import ListSkill, RunSkillScript
                 tools.append(ListSkill(self.workspace).bind(self))
                 if "RunSkillScript" in allowed and "RunSkillScript" in parent_names:

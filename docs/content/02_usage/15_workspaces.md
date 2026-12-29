@@ -32,11 +32,15 @@ make test_Adder WORKSPACE=workspace
 make test_multi_Adder WORKSPACE=workspace TASK_NAME=Adder
 ```
 
-仓库中有多个 Adder，上例通过 `SRC` 选择 `examples/Adder`。当源码唯一时，也可使用 `make global GLOBAL_DUT=Adder GLOBAL_TASK_WORKFLOW=toffee-ut:ut GLOBAL_TASK_NAME=Adder` 或 `ucagent run examples/Adder --multi --app toffee-ut:ut --name Adder --ui tui`。任务名允许 1–80 个英文字母、数字、下划线或连字符，不能是纯数字或带 `task-` 前缀。`--output` 只选择工作流产物目录。
+仓库中有多个 Adder，上例通过 `SRC` 选择 `examples/Adder`。Global 默认使用 `./Adder`。即使只有一个同名模块，嵌套目录也要指定路径。可使用 `make global GLOBAL_DUT=Adder GLOBAL_SOURCE=examples/Adder GLOBAL_TASK_WORKFLOW=toffee-ut:ut GLOBAL_TASK_NAME=Adder` 或 `ucagent run examples/Adder --multi --app toffee-ut:ut --name Adder --ui tui`。任务名允许 1–80 个英文字母、数字、下划线或连字符，不能是纯数字或带 `task-` 前缀。`--output` 只选择工作流产物目录。
 
 同根任务都进入 Master 队列。直接提交不创建 Global 会话，也不消耗 Global 的请求预算。
 
 续跑示例为 `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'`。按实际输出替换完整任务路径。省略模式、应用和配置文件时按任务记录解析。作为输入复制的 `config.yaml` 仍是数据。用 `--config` 显式指定的相对路径按启动目录解析。只有主动指定 `CFG` 或 `APPLICATION` 才会通过 Make 传入相应选择。Single 按需重传后端、输出选项、交互界面、循环、服务和临时覆盖。Super 继承上次有效运行设置，按需指定本次界面和可调参数。已完成的 Super 须在 `ARGS` 中指定起始阶段，例如 `--from-stage 0`。回退指令只对本次执行生效。
+
+指南目录由 `guide_doc.path` 指定，必须是任务内且位于 `.ucagent` 之外的相对目录，不能包含 `..`。启用嵌入工具时，指南检索使用同一目录。关闭 `guide_doc.enable` 后不复制或索引指南。启动前请移走缓存内的符号链接和硬链接，避免影响其他文件。
+
+刷新复制的指南和技能前，先停止任务，把 `CWD` 设为编号任务目录，再运行 `make refresh_Adder CWD="$CWD"`，将 Adder 换成实际 DUT 名。刷新会校验任务身份、独占访问和 `.ucagent/copied_assets.json` 中记录的文件摘要。已修改或未登记的文件会阻止刷新，请先将它们备份到缓存目录外。命令自动使用记录的指南目录，显式传入的 `GUIDE_DOC_CACHE` 必须与记录一致。续跑任务时会重新安装资源。
 
 新建前运行 `ucagent plan examples/Adder --app toffee-ut:ut --multi`，检查后端、输出目录、Skill 开关、来源摘要、准备参数和配额。续跑前运行 `ucagent plan --path workspace/task-1@Adder@toffee-ut@ut --dut Adder --ui tui --no-loop`，核对任务、模式和本次选项。预览不分配编号、不启动服务。`ucagent config explain` 只显示配置和来源。提交时会检查启动条件，派发前会复核输入与配置。
 

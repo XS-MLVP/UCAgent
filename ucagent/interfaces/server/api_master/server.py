@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 from ucagent.core.configuration.resolver import web_options
+from ucagent.core.task.launch import DEFAULT_CMD_PORT, DEFAULT_MASTER_PORT, LaunchConfiguration
 from ucagent.runtime.services import lifecycle_timeout, start_http_listeners, stop_http_listeners
 import uuid
 from ucagent.util.timing import slow
@@ -35,13 +36,12 @@ from ucagent.interfaces.server.api_master.common import (
     HTTPException,
     _CONTAINER_LAUNCH_MODES,
     _K8S_JOB_STATUS_JSONPATH,
-    _as_bool,
     _config_default_env_bool_literals,
     _is_pid_alive,
     _mask_secret,
     _master_log,
     _merge_launch_default_args,
-    validate_task_arguments,
+    normalize_log_arguments,
     _merge_runtime_service_info,
     _normalize_launch_mode,
     _now,
@@ -79,7 +79,7 @@ class MasterApiServer(
     def __init__(
         self,
         host: str = "0.0.0.0",
-        port: int = 8800,
+        port: int = DEFAULT_MASTER_PORT,
         sock: Optional[str] = None,
         tcp: bool = True,
         offline_timeout: float = 30.0,
@@ -285,16 +285,12 @@ class MasterApiServer(
         return f"http://{host}:{self.port}/api/workspace/{archive_ref}.tar.gz"
 
     def _sync_workspace_back_enabled(self) -> bool:
-        default_args = web_options(self.cfg)
-        if isinstance(default_args, dict) and "use_zip_workspace" in default_args:
-            return _as_bool(default_args.get("use_zip_workspace"), True)
-        return _as_bool(self.cfg.get_value("deployment.use_zip_workspace", True), True)
+        return self.cfg.get_value("deployment.use_zip_workspace", LaunchConfiguration.model_fields["use_zip_workspace"].default)
 
     def _task_uses_zip_workspace(self, task: Dict[str, Any]) -> bool:
         structured = task.get("cli_args_structured") or {}
-        if isinstance(structured, dict) and "use_zip_workspace" in structured:
-            return _as_bool(structured.get("use_zip_workspace"), True)
-        return True
+        # The host may allow archives while an individual task uses a shared directory.
+        return isinstance(structured, dict) and structured.get("use_zip_workspace") is True
 
     def _resolve_workspace_sync_target(self, agent_id: str) -> Dict[str, Any]:
         agent_id = str(agent_id or "").strip()
@@ -907,6 +903,7 @@ class MasterApiServer(
     def _normalized_launch_request(self, req: Dict[str, Any]) -> Dict[str, Any]:
         """Merge launch defaults and validate explicit settings without probing compilation tools."""
         req = dict(req)
+        normalize_log_arguments(req)
         default_args = web_options(self.cfg)
         if hasattr(default_args, "as_dict"):
             default_args = default_args.as_dict()
@@ -928,7 +925,7 @@ class MasterApiServer(
             if req.get("owner_session_id"):
                 # A session supplies its business settings. Retain deployment and service defaults.
                 default_args = {key: value for key, value in default_args.items() if key in {
-                    "web_console", "web_terminal", "mcp_server", "mcp_server_no_file_tools", "mcp_server_port",
+                    "web_console", "web_terminal", "mcp_server", "mcp_server_no_file_tools", "mcp_server_host", "mcp_server_port",
                     "stream_output", "human", "tui", "workspace_base", "force_stage_index"}}
                 if self.local_host and default_args.get("web_console"):
                     default_args["web_console"] = "127.0.0.1:0"
@@ -938,7 +935,6 @@ class MasterApiServer(
             default_args.pop("launch_mode", None)
             req = _merge_launch_default_args(req, default_args)
         validate_launch_fields(req, internal=True)
-        validate_task_arguments(req.get("extra_args", []))
         if "workflow" in req and not req.get("applications"):
             from ucagent.runtime.workspace_preparation import resolve_task_workflow
             resolve_task_workflow(req)
@@ -1043,6 +1039,10 @@ class MasterApiServer(
         process/container, and marks the workspace as launched.
         """
         req = self._managed_launch_request(req)
+        if "launch_config" in req and not req.get("client_launch"):
+            prompt = self.cfg.get_value("management.web.services.mcp.init_prompt")
+            if prompt is not None:
+                req["launch_config"]["overrides"].append({"services.mcp.init_prompt": prompt.replace("@", "@@")})
         if req.get("client_launch"):
             req.update(human=False, tui=False, web_console=False)
         launch_mode = _normalize_launch_mode(req.get("launch_mode", "process"))
@@ -1074,10 +1074,9 @@ class MasterApiServer(
         explicit_cli = bool(req.get("client_launch")) and req.get("export_cmd_api") is not None
         cmd_explicit = explicit_cli or ":" in cmd_spec.partition(" ")[0]
         # Bind automatic Super services in the child to avoid a race across independent Masters.
-        cmd_default_port = (0 if automatic_bind else
-                            find_available_port(start_port=int(self.cfg.get_value("services.cmd.port", 8765))))
-        if explicit_cli:
-            cmd_default_port = int(self.cfg.get_value("services.cmd.port", 8765))
+        cmd_default_port = self.cfg.get_value("services.cmd.port", DEFAULT_CMD_PORT)
+        if not explicit_cli:
+            cmd_default_port = 0 if automatic_bind else find_available_port(start_port=cmd_default_port)
         cmd_host = self.cfg.get_value("services.cmd.host", "127.0.0.1") if explicit_cli else "127.0.0.1"
         cmd_api_host, cmd_api_port, cmd_api_password = _parse_service_spec(cmd_spec, cmd_host, cmd_default_port)
         if cmd_api_port:

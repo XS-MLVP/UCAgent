@@ -14,6 +14,7 @@ from ucagent.util.functions import copy_skill_files, get_template_path, render_t
 from ucagent.util.log import info, warning
 from ucagent.util.markdown import ensure_markdown_heading_spacing
 from ucagent.util.test_tools import ucagent_lib_path
+from ucagent.util.asset_cache import CopiedAssets, asset_paths, guide_cache_path
 from ucagent.util.file_policy import wildcard_entry_overlaps
 from ucagent.core.workspace.permissions import PermissionChanges
 from ucagent.core.plugins import resolve_guide_doc_copy_policy, resolve_plugin_guide_doc_copy_policy
@@ -213,6 +214,12 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
         plugin_guide_doc_copy_policy = resolve_plugin_guide_doc_copy_policy(
             prepared.cfg
         )
+        inventory = CopiedAssets(prepared.workspace)
+        inventory.guide = guide_cache_path(prepared.cfg.guide_doc.path)
+        guide_doc_root = inventory.workspace / inventory.guide
+        runtime_doc_paths = asset_paths(inventory.workspace, guide_doc_root) if prepared.cfg.guide_doc.enable else []
+        if prepared.cfg.skill.enabled:
+            asset_paths(inventory.workspace, inventory.workspace / ".ucagent/skills")
         runtime_config_path = save_runtime_config(
             prepared.workspace,
             prepared.cfg,
@@ -235,7 +242,6 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
         )
         output_dir = os.path.join(prepared.workspace, prepared.output)
         # copy doc/guide_doc to workspace
-        guide_doc_root = os.path.join(prepared.workspace, prepared.cfg.guide_doc.path)
         if resolved_plugin_docs and not prepared.cfg.guide_doc.enable:
             raise ValueError(
                 "Plugin guide_doc contributions require guide_doc.enable to be true"
@@ -352,17 +358,7 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
                 f"{missing_overrides}"
             )
 
-        if os.path.lexists(guide_doc_root):
-            runtime_doc_root = Path(guide_doc_root)
-            runtime_doc_paths = [runtime_doc_root, *runtime_doc_root.rglob("*")]
-            symbolic_paths = [
-                str(path) for path in runtime_doc_paths if path.is_symlink()
-            ]
-            if symbolic_paths:
-                raise ValueError(
-                    "guide_doc destination tree must not contain symbolic links: "
-                    f"{symbolic_paths[:20]}"
-                )
+        if runtime_doc_paths:
             # An interrupted prior run may leave protected runtime documents
             # read-only. Current un_write_dirs are reapplied after initialization.
             permissions.remember(runtime_doc_paths)
@@ -387,6 +383,7 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
                 os.makedirs(os.path.dirname(destination), exist_ok=True)
                 if not os.path.exists(destination):
                     shutil.copy2(source, destination)
+                    inventory.copied(destination)
 
         for relative_path, source in plugin_document_sources.items():
             base_source = base_document_sources.get(relative_path)
@@ -422,10 +419,12 @@ def prepare_resources(prepared, *, runtime_hooks=(), plugin_python_import_roots=
             destination = _guide_doc_destination(guide_doc_root, relative_path)
             os.makedirs(os.path.dirname(destination), exist_ok=True)
             shutil.copy2(source, destination)
+            inventory.copied(destination)
 
         if prepared.cfg.skill.enabled:
             copy_skill_files(prepared.cfg, prepared.workspace,
-                             plugin_skill_paths=resolved_plugin_skills)
+                             plugin_skill_paths=resolved_plugin_skills, on_copy=inventory.copied)
+        inventory.save()
         template = get_template_path(prepared.cfg.template, prepared.cfg.lang, prepared.template_dir)
         render_workspace_template(prepared.workspace, prepared.cfg, prepared.dut_name, template,
             prepared.template_target, prepared.template_context, template_cfg, tmp_overwrite)

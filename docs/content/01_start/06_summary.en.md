@@ -24,7 +24,7 @@ For example, suppose the plan calls for separate checks of the sum and the carry
 
 In `tier_summary`, the planned count for each tier equals `PASS + FAIL + UNCERTAIN + MISSING`. An `UNCERTAIN` comparison counts toward progress, but not as a pass.
 
-If a test fails during the call phase but no individual comparison failed, start with `checkpoints_for_review` in `delivery-summary.json`. For example, if it lists `C1`, get the full node ID from `checkpoints.C1.unmapped_failures`. Check `phases.call.comparisons` in the same run's `cases.json` and read the failure log. The flag means the test shares a scenario with `C1`. It does not establish that a comparison for `C1` failed.
+If a test fails during the call phase but no individual comparison failed, start with `checkpoints_for_review` in `delivery-summary.json`. For example, if it lists `C1`, get the full node ID from `checkpoints.C1.unmapped_failures`. Check `phases.call.evidence.comparisons` in the same run's `cases.json` and read the failure log. The flag means the test shares a scenario with `C1`. It does not establish that a comparison for `C1` failed.
 
 ## 3. Read the delivery status {#read-the-delivery-status}
 

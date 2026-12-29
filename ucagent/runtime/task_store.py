@@ -638,13 +638,16 @@ class TaskStore:
             scope = json.dumps(["task", request["task_id"]])
         else:
             raise ValueError("Supply both owner_session_id and request_id or a direct task_id")
+        limit = request.get("execution_policy", {}).get("max_runs_per_request")
+        if type(limit) is not int or limit < 1:
+            raise ValueError("Missing or invalid execution_policy.max_runs_per_request")
         key = hashlib.sha256(scope.encode()).hexdigest()
         with self.db.lock:
             entry = self.budgets.setdefault(key, {"submissions": [], "failure_counts": {}})
             submission = request["submission_key"]
             if submission in entry["submissions"]:
                 return entry["failure_counts"][submission]
-            if len(entry["submissions"]) >= request.get("execution_policy", {}).get("max_runs_per_request", 12):
+            if len(entry["submissions"]) >= limit:
                 raise ValueError("This request exhausted its persistent launch budget")
             failures = int((previous or {}).get("failure_count", 0)) + int(bool(previous and previous.get("task_outcome") == "failed"))
             if failures >= WorkflowLaunchProfile.model_validate(request["profile"]).max_attempts:

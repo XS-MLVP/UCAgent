@@ -9,6 +9,16 @@ from ucagent.util.output import AGENT_ACTOR
 
 LOG_BYTES = 10 * 1024 * 1024
 LOG_BACKUPS = 5
+SYSTEM_LOG = "ucagent-log.log"
+MESSAGE_LOG = "ucagent-msg.log"
+
+
+def task_log_settings(workspace, task_id, options):
+    """Only the selected names enter the Super's per-execution directory."""
+    base = Path(workspace)
+    return {"run_id": task_id,
+            "system": str(base / Path(options.get("log_file") or SYSTEM_LOG).name),
+            "messages": str(base / Path(options.get("msg_file") or MESSAGE_LOG).name)}
 
 
 def sub_log_path(base, sub_id, attempt):

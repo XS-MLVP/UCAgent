@@ -1724,3 +1724,57 @@ def test_web_stage_edits_checked_before_allocation(manual, mode):
     response = client.post("/api/launch/preview", json={**fields, "launch_options": {"unskip": [0]}})
     assert response.status_code == 200 and "--unskip 0" in response.json()["command"]
     assert not server._tasks
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+@pytest.mark.parametrize("enabled", [True, False])
+def test_web_log_paths_follow_task_and_execution(manual, mode, enabled):
+    server, client, *_ = manual
+    server.cfg.set_value("management.web.logging", {
+        "enabled": True, "file": "system.log", "message_file": "messages.log"})
+    task = submit(client, mode, launch_options=json.dumps({} if enabled else {"log": False}))
+    root = finish_preparation(server, task)
+    req = server._normalized_launch_request(server._get_task(task["task_id"])["waiting_request"])
+    server._validated_launch_context(req)
+    worker = server._managed_launch_request(req)
+    assert worker["log"] is enabled
+    if enabled:
+        directory = root / "log"
+        if mode == "multi":
+            directory /= Path(task["task_id"]) / worker["client_id"]
+        assert root / worker["log_file"] == directory / "system.log"
+        assert root / worker["msg_file"] == directory / "messages.log"
+    else:
+        assert not worker.get("log_file") and not worker.get("msg_file")
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_web_restart_log_switch_round_trip(manual, monkeypatch, mode):
+    server, client, *_ = manual
+    server.cfg.set_value("management.web.logging", {
+        "enabled": True, "file": "custom.log", "message_file": "chat.log"})
+    task = submit(client, mode)
+    root = finish_preparation(server, task)
+    from types import SimpleNamespace
+    monkeypatch.setattr(server, "_start_task_process",
+                        lambda *_: SimpleNamespace(pid=99999999, poll=lambda: None))
+    server.cfg.set_value("management.web.services.mcp.init_prompt", "verify@@local")
+    key = task["task_id"]
+    for changes, enabled in [(None, True), ({"log": False}, False), ({}, False), ({"log": True}, True), ({}, True)]:
+        if changes is not None:
+            server._run_relaunch({"task_id": key, "expected_client_id": task["client_id"], **changes})
+        server._dispatch_waiting_tasks()
+        task = server._get_task(key)
+        assert task["process_status"] == "starting", task.get("error")
+        worker = task["cli_args_structured"]
+        assert {"services.mcp.init_prompt": "verify@@local"} in worker["launch_config"]["overrides"]
+        assert "verify@local" not in " ".join(task["resolved_command"])
+        assert worker["log"] is enabled
+        if enabled:
+            assert (root / worker["log_file"]).name == "custom.log"
+            assert (root / worker["msg_file"]).name == "chat.log"
+        else:
+            assert not worker.get("log_file") and not worker.get("msg_file")
+        task.update(process_status="stopped", task_outcome="cancelled", evidence_status="missing", resume_ready=True)
+        server.management.close_task_runtime(key)
+        server._save_db()

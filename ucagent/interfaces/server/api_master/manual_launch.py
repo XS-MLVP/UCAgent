@@ -434,7 +434,7 @@ class ManualLaunchMixin:
         req = self._normalized_launch_request(request)
         effective = self.management.preview(req)
         req.update(task_id="<task-id>", workspace_id="<workspace-id>", client_id="<client-id>")
-        req = self._managed_launch_request(req)
+        req = self._managed_launch_request(req, preview=True)
         if "override" in req:
             req["override"] = redact_config(req["override"])
         master = fields.get("master", "").strip() if req["agent_role"] == "single" else ""

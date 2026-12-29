@@ -22,7 +22,7 @@
 
 按层级查看 `tier_summary` 时，每层的计划项数应等于 `PASS + FAIL + UNCERTAIN + MISSING`。`UNCERTAIN` 表示已经比较但结论待确认，不能计为通过。
 
-若用例在执行阶段失败，却没有对应的失败比较项，先看 `delivery-summary.json` 的 `checkpoints_for_review`。例如，列表中有 `C1`，就从 `checkpoints.C1.unmapped_failures` 取出完整节点 ID，到同轮 `cases.json` 中核对 `phases.call.comparisons` 和失败日志。列入复核只说明用例和检查点涉及同一场景，不能据此判定 `C1` 比较失败。
+若用例在执行阶段失败，却没有对应的失败比较项，先看 `delivery-summary.json` 的 `checkpoints_for_review`。例如，列表中有 `C1`，就从 `checkpoints.C1.unmapped_failures` 取出完整节点 ID，到同轮 `cases.json` 中核对 `phases.call.evidence.comparisons` 和失败日志。列入复核只说明用例和检查点涉及同一场景，不能据此判定 `C1` 比较失败。
 
 ## 3. 读懂交付状态 {#读懂交付状态}
 

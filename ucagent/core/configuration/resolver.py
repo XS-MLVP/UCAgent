@@ -1,10 +1,13 @@
 """Decisions shared by the local launcher, Web submissions and worker admission."""
-from pydantic import Field
+from pathlib import Path
+
+from pydantic import Field, model_validator
 from ucagent.core.agent.settings import (
     FrameworkSettings, InterfaceSettings, LaunchSettings, LogSettings, StrictSettings,
-    TerminalSettings, McpSettings, agent_scope, launch_settings, plain,
+    TerminalSettings, McpSettings, agent_scope, launch_settings, plain, skills_enabled,
 )
 from ucagent.util.config import flatten_config_values
+from ucagent.util.log_files import MESSAGE_LOG, SYSTEM_LOG
 
 
 class WebServices(StrictSettings):
@@ -13,10 +16,31 @@ class WebServices(StrictSettings):
     mcp: McpSettings = Field(default_factory=McpSettings)
 
 
+class WebLogging(LogSettings):
+    """Web defaults select filenames within the task log directory."""
+
+    @model_validator(mode="after")
+    def validate_names(self):
+        for name in (self.file, self.message_file):
+            if name is not None and (not name.strip() or name != Path(name).name or name.startswith(".")
+                                     or "\\" in name or "\x00" in name):
+                raise ValueError("Web logs require a filename inside the task log directory")
+        if (self.file or SYSTEM_LOG) == (self.message_file or MESSAGE_LOG):
+            raise ValueError("System and message logs must use different files")
+        return self
+
+
 class WebDefaults(StrictSettings):
     ui: InterfaceSettings = Field(default_factory=InterfaceSettings)
     services: WebServices = Field(default_factory=WebServices)
-    logging: LogSettings = Field(default_factory=LogSettings)
+    logging: WebLogging = Field(default_factory=WebLogging)
+
+    @model_validator(mode="after")
+    def validate_console(self):
+        console = self.services.web_console
+        if self.ui.mode == "web" and "enabled" in console.model_fields_set and not console.enabled:
+            raise ValueError("management.web.ui.mode=web requires the Web Console")
+        return self
 
 
 def validate_defaults(policy):
@@ -78,6 +102,18 @@ def check_conflicts(patches):
             seen[path] = value
 
 
+def log_overrides(patches):
+    """An explicit off suppresses inherited paths, which otherwise enable logging on their own."""
+    selected = {k: v for layer in patches for k, v in flatten_config_values(layer).items()
+                if k.startswith("logging.")}
+    if selected.get("logging.enabled") is False:
+        files = ("logging.file", "logging.message_file")
+        if any(selected.get(key) for key in files):
+            raise ValueError("Enable logging before selecting a log file")
+        return {key: None for key in files}
+    return {}
+
+
 def web_options(cfg):
     """Project typed transport preferences into the worker request without task overrides."""
     settings = WebDefaults.model_validate(plain(cfg.get_value("management.web", {})))
@@ -89,10 +125,16 @@ def web_options(cfg):
         fields["stream_output"] = ui.stream
     if "enabled" in settings.logging.model_fields_set:
         fields["log"] = settings.logging.enabled
+    for option, filename in (("log_file", settings.logging.file), ("msg_file", settings.logging.message_file)):
+        if filename:
+            fields[option] = str(Path("log") / filename)
     for name in ("web_console", "web_terminal"):
         spec = getattr(settings.services, name)
         if name in settings.services.model_fields_set:
             fields[name] = f"{spec.host}:{spec.port}" if spec.enabled else False
+    if ui.mode == "web":
+        console = settings.services.web_console
+        fields["web_console"] = f"{console.host}:{console.port}"
     mcp = settings.services.mcp
     if "mcp" in settings.services.model_fields_set:
         fields.update(mcp_server=mcp.mode != "off", mcp_server_no_file_tools=mcp.mode == "restricted",
@@ -110,8 +152,7 @@ def validate_skill_request(cfg, patches):
     """A stored directory may be dormant. A directory supplied for this run must be usable."""
     if not any("skill.extra_path" in flatten_config_values(item or {}) for item in patches):
         return
-    from pathlib import Path
-    if not cfg.get_value("skill.enabled", True):
+    if not skills_enabled(cfg):
         raise ValueError("--skill-path requires --skills when Skill support is disabled")
     path = cfg.get_value("skill.extra_path")
     if path and not Path(path).is_dir():

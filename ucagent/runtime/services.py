@@ -14,6 +14,9 @@ import threading
 import time
 from typing import Callable
 
+from ucagent.core.task.launch import (
+    DEFAULT_CMD_PORT, DEFAULT_DISPLAY_SNAPSHOT_INTERVAL, DEFAULT_MASTER_PORT, DEFAULT_MCP_PORT,
+)
 from ucagent.runtime.control.controller import ControlError, Controller, public_data
 
 
@@ -569,6 +572,15 @@ class ServiceManager:
         result["web_console"] = public_data(getattr(self.agent, "web_console_session_info", None))
         return result
 
+    def _display_tools_match(self, previous, active_subs):
+        """Compare with the published sample, including hot flags that expire between calls."""
+        if self.controller.tool_list(include_schema=False) != previous["tools"]:
+            return False
+        if not active_subs:
+            return True
+        saved = {(item["sub_id"], item["sub_attempt"]): item["tools"] for item in previous["children"]}
+        return all(sub.display.tool_snapshot() == saved.get(identity) for identity, sub in active_subs)
+
     def capture_display(self, *, final=False, task=None):
         """Persist the latest managed presentation before sending it or releasing runtime objects."""
         import copy
@@ -588,16 +600,23 @@ class ServiceManager:
                 "stages": [{key: value for key, value in stage.items() if key != "time_cost"}
                            for stage in task["task_list"]["stage_list"]]}
             multi = getattr(self.agent, "multi_agent", None)
+            active_subs = []
             if multi:
                 with multi._cv:
-                    observation["children"] = [(record.key, record.state, record.sub_attempt) for record in multi.records.values()]
+                    observation["children"] = [(record.key, record.state, record.sub_attempt)
+                                               for record in multi.records.values()]
+                    active_subs = [((record.key, record.sub_attempt), record.sub)
+                                   for record in multi.records.values() if record.sub is not None]
             now = time.monotonic()
-            # Heartbeats keep cheap lifecycle facts current. Full presentation is a periodic
-            # checkpoint, or an immediate capture at stage/Sub transitions and shutdown.
-            if (previous and not final and observation == self._display_observation
-                    and now - self._display_captured_at < 30):
-                return copy.deepcopy(previous)
+            interval = self.agent.cfg.get_value("services.master.display_snapshot_interval",
+                                                DEFAULT_DISPLAY_SNAPSHOT_INTERVAL)
             try:
+                # Only sample cheap counters on unchanged heartbeats. Never hold the
+                # scheduler lock during tool reads, file scans or persistence.
+                if (previous and not final and observation == self._display_observation
+                        and now - self._display_captured_at < interval
+                        and self._display_tools_match(previous, active_subs)):
+                    return copy.deepcopy(previous)
                 display = runtime_agent_display(runtime, task, final=final)
                 fields = set(display) - {"revision", "captured_at"}
                 if previous and all(previous.get(key) == display[key] for key in fields):
@@ -675,7 +694,7 @@ class ServiceManager:
         """Filter configured tools and expose only the MCP listener's actual ready port."""
         if self.mcp_factory is None:
             raise ControlError("unavailable", "No MCP service factory is attached.")
-        host, port = self.listener_address("mcp_server", host, port, "127.0.0.1", 5000)
+        host, port = self.listener_address("mcp_server", host, port, "127.0.0.1", DEFAULT_MCP_PORT)
         return self.start("mcp", lambda: self.mcp_factory(
             host=host, port=port, no_file_ops=no_file_ops), timeout=timeout)
 
@@ -747,7 +766,7 @@ class ServiceManager:
             host = values.host if "://" in values.host else "http://" + values.host
             parsed = urlsplit(host)
             port = values.option_port if values.option_port is not None else values.port
-            port = port if port is not None else parsed.port or 8800
+            port = port if port is not None else parsed.port or DEFAULT_MASTER_PORT
             if not parsed.hostname or not 1 <= port <= 65535:
                 raise ControlError("invalid_argument", "Master connection requires a host and a valid TCP port.")
             return self.connect(f"{parsed.scheme}://{parsed.hostname}:{port}", agent_id=values.agent_id,
@@ -810,8 +829,8 @@ class ServiceManager:
             parser.add_argument("--key", default=defaults.get("access_key", ""))
             parser.add_argument("--timeout", type=float, default=30)
         values = parser.parse_args(argv)
-        key, default_host, default_port = {"cmd": ("cmd_api", "127.0.0.1", 8765),
-                                          "master": ("master_api", "127.0.0.1", 8800),
+        key, default_host, default_port = {"cmd": ("cmd_api", "127.0.0.1", DEFAULT_CMD_PORT),
+                                          "master": ("master_api", "127.0.0.1", DEFAULT_MASTER_PORT),
                                           "terminal": ("terminal_api", *DEFAULT_WEB_TERMINAL)}[name]
         host, port = self.listener_address(key, values.host, values.port, default_host, default_port,
                                            tcp=not getattr(values, "no_tcp", False))

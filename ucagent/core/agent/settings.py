@@ -11,7 +11,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from ucagent.core.task.launch import MasterApiSettings, LaunchConfiguration
+from ucagent.core.task.launch import DEFAULT_CMD_PORT, DEFAULT_MCP_PORT, MasterApiSettings, LaunchConfiguration
+from ucagent.util.asset_cache import guide_cache_path
 from ucagent.util.config import CONFIG_METADATA, Config, flatten_config_values
 from ucagent.util.viewer_settings import XpraSettings, validate_viewers
 
@@ -40,6 +41,11 @@ class SkillSettings(StrictSettings):
     enable_skill_list: list[str] = Field(default_factory=list)
     disable_skill_list: list[str] = Field(default_factory=list)
     general_skill_list: list[str] = Field(default_factory=list)
+
+
+def skills_enabled(cfg):
+    """Resolve sparse settings consistently with a fully initialized Agent."""
+    return cfg.get_value("skill.enabled", SkillSettings.model_fields["enabled"].default)
 
 
 class PluginSettings(StrictSettings):
@@ -82,7 +88,7 @@ class McpSettings(StrictSettings):
 
     host: str = ""
     mode: Literal["full", "restricted", "off"] = "off"
-    port: int = Field(default=5000, ge=-1, le=65535)
+    port: int = Field(default=DEFAULT_MCP_PORT, ge=-1, le=65535)
     init_prompt: str = ""
 
 
@@ -122,6 +128,8 @@ class GuideSettings(StrictSettings):
     core_copy_policy: GuideCopySettings = Field(default_factory=GuideCopySettings)
     plugin_copy_policy: GuideCopySettings = Field(default_factory=GuideCopySettings)
 
+    _validate_path = field_validator("path")(guide_cache_path)
+
 
 class DisplaySettings(StrictSettings):
     """Terminal demo commands, independent of live pane dimensions."""
@@ -153,7 +161,7 @@ class CommandServiceSettings(StrictSettings):
 
     host: str = ""
     enabled: bool = False
-    port: int = Field(default=8765, ge=0, le=65535)
+    port: int = Field(default=DEFAULT_CMD_PORT, ge=0, le=65535)
     waveform_viewers: dict[str, dict[str, Any]] = Field(default_factory=dict)
     xpra: XpraSettings = Field(default_factory=XpraSettings)
 

@@ -467,7 +467,7 @@ def test_live_capture_contains_scoped_sub_details_before_completion(tmp_path):
               'state': 'running', 'stage_index': 1, 'display_name': '2-build-1'}
     multi = SimpleNamespace(_cv=threading.RLock(), sub_snapshots=lambda: {'stage-002-build-sub-001': sub},
         records={'sub': SimpleNamespace(key='stage-002-build-sub-001', display_name='2-build-1',
-                                        state='running', sub_attempt=1, stage_index=1)})
+                                        state='running', sub_attempt=1, stage_index=1, sub=None)})
     controller = SimpleNamespace(status=lambda: {'Tool Calls': 100}, tool_list=lambda **kwargs: [],
                                  changed_files=lambda **kwargs: [])
     from ucagent.runtime.services import ServiceManager
@@ -490,6 +490,62 @@ def test_live_capture_contains_scoped_sub_details_before_completion(tmp_path):
     assert restarted['revision'] > snapshot['revision']
     saved = json.loads((tmp_path / '.ucagent/display/run.json').read_text())
     assert saved == restarted
+
+
+def test_tool_changes_refresh_display_on_heartbeat_without_idle_rescans(tmp_path, monkeypatch):
+    """Counts, hot-to-idle transitions and periodic file refresh have independent triggers."""
+    from ucagent.runtime.services import ServiceManager
+    from ucagent.core.agent.settings import validate_scopes
+    from ucagent.util.config import get_config
+
+    clock = [0]
+    scans = []
+    monkeypatch.setattr("ucagent.runtime.services.time.monotonic", lambda: clock[0])
+    project = tmp_path / "config.yaml"
+    project.write_text("applications: []\n")
+    cfg = get_config(str(project), {"services.master.display_snapshot_interval": 7}, workspace=str(tmp_path))
+    validate_scopes(cfg)
+    cfg = Config({"agent_run": {"task_id": "task", "client_id": "run"},
+                  "agent": {"backend": {"key_name": "fixture"}}, "services": cfg.services.as_dict()})
+    task = {"mission_name": "Super", "task_index": 0, "task_list": {"stage_list": []}}
+    parent = {"name": "SubAgentTool", "call_count": 1, "is_hot": False}
+    tool = {"name": "EditTextFile", "call_count": 1, "is_hot": True}
+    sub = SimpleNamespace(display=SimpleNamespace(tool_snapshot=lambda: [tool.copy()]))
+    record = SimpleNamespace(key="sub", state="running", sub_attempt=1, sub=sub)
+    multi = SimpleNamespace(_cv=threading.RLock(), records={"sub": record}, issue=None,
+        sub_snapshots=lambda: {"sub": {"state": "running", "sub_attempt": 1,
+            "tools": sub.display.tool_snapshot(), "statistics": {"Tool Calls": tool["call_count"]}}})
+    controller = SimpleNamespace(status=lambda: {}, tool_list=lambda **kwargs: [parent.copy()],
+        changed_files=lambda **kwargs: scans.append(clock[0]) or [])
+    agent = SimpleNamespace(cfg=cfg, workspace=str(tmp_path), multi_agent=multi)
+    agent.runtime_host = SimpleNamespace(agent=agent, controller=controller)
+    services = ServiceManager(agent, controller=controller)
+
+    def heartbeat(at):
+        clock[0] = at
+        return services.capture_display(task=task)
+
+    first = heartbeat(0)
+    assert heartbeat(1) == first and scans == [0]
+    tool["call_count"] = 2
+    second = heartbeat(2)
+    assert second["children"][0]["statistics"]["Tool Calls"] == 2
+    assert second["revision"] > first["revision"]
+    tool["is_hot"] = False
+    settled = heartbeat(3)
+    assert not settled["children"][0]["tools"][0]["is_hot"]
+    assert second["children"][0]["tools"][0]["is_hot"]
+    parent.update(call_count=2, is_hot=True)
+    assert heartbeat(4)["tools"] == [parent]
+    parent["is_hot"] = False
+    idle = heartbeat(5)
+    assert idle["tools"] == [parent]
+    assert heartbeat(11) == idle and scans == [0, 2, 3, 4, 5]
+    assert heartbeat(12) == idle and scans == [0, 2, 3, 4, 5, 12]
+    tool["is_hot"] = True
+    final = services.capture_display(task=task, final=True)
+    assert not final["children"][0]["tools"][0]["is_hot"]
+    assert heartbeat(20) == final
 
 
 def test_sub_terminal_update_wins_capture_during_cleanup(tmp_path):

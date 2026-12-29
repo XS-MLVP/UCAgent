@@ -17,6 +17,10 @@ from ucagent.launcher.master import management_settings
 
 def run_application(request: LaunchRequest):
     """Prepare one task and retain startup cleanup until its host accepts ownership."""
+    if request.emulate_config:
+        # An exercise cannot own the configured deployment's listeners or logs.
+        request = replace(request, interface="none", services=(), service_commands=(),
+                          commands=(), log=False, log_file=None, msg_file=None)
     with ExitStack() as workspace_cleanup:
         prepared, plan, agent_options = prepare_launch(request, cleanup=workspace_cleanup)
         request = replace(request, interface=plan.interface if request.managed_interface is None else "none")
@@ -161,8 +165,8 @@ def run_application(request: LaunchRequest):
                         host.output.emit(f"Submitted {submission['task_id']}\n")
                         host.request_shutdown("global_submission_confirmed")
                     elif request.emulate_config:
-                        agent.emulate_config()
-                        host.request_shutdown("emulation_finished")
+                        passed = agent.emulate_config()
+                        host.request_shutdown("emulation_finished", exit_code=0 if passed else 1)
                     else:
                         agent.pre_run()
                         # The construction-time checkpoint predates RuntimeHost and its

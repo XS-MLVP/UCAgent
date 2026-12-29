@@ -8,6 +8,8 @@ from typing import Any, Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from ucagent.core.agent.settings import skills_enabled
+
 
 class CheckerBinding(BaseModel):
     """Only checker-owned argument maps are extensible."""
@@ -60,9 +62,9 @@ def stage_declarations(stages, *, partial=False):
         raise ValueError("Invalid stage configuration: " + "; ".join(problems)) from None
 
 
-def is_group(children, checkers, outputs, references):
+def is_group(children, checkers, outputs, references, pre_cmds=None, post_cmds=None):
     """A container contributes an index only if it has an independent responsibility."""
-    return bool(children) and not (checkers or outputs or references)
+    return bool(children) and not (checkers or outputs or references or pre_cmds or post_cmds)
 
 
 def execution_order(stages):
@@ -70,17 +72,19 @@ def execution_order(stages):
     for stage in stages:
         if stage.ignore:
             continue
-        children = [item for item in stage.stage if not item.ignore]
-        yield from execution_order(children)
-        if not is_group(children, stage.checker, stage.output_files, stage.reference_files):
+        yield from execution_order(stage.stage)
+        if not is_group(stage.stage, stage.checker, stage.output_files, stage.reference_files,
+                        stage.pre_cmds, stage.post_cmds):
             yield stage
 
 
-def validate_stage_selection(cfg, skip=None, unskip=None, start=None):
+def validate_stage_selection(cfg, skip=None, unskip=None, start=None, *, require_stages=False):
     """Check explicit startup edits against the same indices the stage manager will execute."""
-    if not skip and not unskip and start is None:
+    if not require_stages and not skip and not unskip and start is None:
         return
     count = sum(1 for _ in execution_order(stage_declarations(cfg.get_value("stage", []))))
+    if require_stages and not count:
+        raise ValueError("A YAML workflow must define at least one stage outside ignored subtrees")
     for name, indices in (("skip", skip or ()), ("unskip", unskip or ()),
                           ("force_stage_index", () if start is None else (start,))):
         if any(type(index) is not int or not 0 <= index < count for index in indices):
@@ -101,7 +105,7 @@ def stage_plan_digest(cfg):
     plan = {
         "applications": cfg.get_value("applications", []),
         "output": cfg.get_value("output"),
-        "skill": cfg.get_value("skill.enabled"),
+        "skill": skills_enabled(cfg),
         "stages": [declaration(stage) for stage in stages],
     }
     encoded = json.dumps(plan, ensure_ascii=False, sort_keys=True, default=str).encode()

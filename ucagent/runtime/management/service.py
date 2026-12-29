@@ -702,6 +702,10 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         upload_root = req.pop("upload_root", None)
         ws = self._allocate_workspace(spec, req["agent_role"])
         req.update(workspace_id=ws["workspace_id"], task_id=ws["task_id"], use_zip_workspace=False)
+        if (req["agent_role"] == "super" and req.get("submission_source") == "web"
+                and (req.get("log") or req.get("log_file") or req.get("msg_file"))):
+            from ucagent.util.log_files import task_log_settings
+            req["output_logs"] = task_log_settings(ws["workspace_dir"], req["task_id"], req)
         req["task_name"] = spec.task_name
         ws["workflow_preparation"] = {"status": "pending", "workflow": req["workflow"],
             "source_workspace": str(source), "options": req.get("preparation", {}), "outputs": list(workflow.outputs)}
@@ -829,11 +833,14 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         excluded = self._workflow_source_exclusions(req)
         log_path = Path(self.db_dir) / "task_history" / task["task_id"] / task["client_id"] / "preparation.log"
         from ucagent.runtime.task_workspaces import task_preparation
+        timeout = req.get("preparation_timeout")
+        if timeout is None:
+            timeout = WorkflowLaunchProfile.model_validate(req.get("profile", {})).preparation_timeout
         job = task_preparation(task_id=task["task_id"], workspace=ws["workspace_dir"],
             mode=req["agent_role"], workflow_ref=req["workflow"], workflow=resolve_task_workflow(req),
             source=req["source_workspace"], dut=req["dut_name"], task_name=req.get("task_name"),
             options=req.get("preparation", {}), inputs=inputs,
-            timeout=req.get("preparation_timeout", 900), progress=progress,
+            timeout=timeout, progress=progress,
             launch={key: req[key] for key in ("applications", "application_sources", "config")
                     if key in req and (key == "applications" or req[key])},
             source_config=req.get("source_config"),

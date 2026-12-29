@@ -33,7 +33,7 @@ ucagent global --root workspace --dut Adder --app toffee-ut:ut --start Adder --s
 
 `--message` 可补充首任务的要求，未指定工作流时可用它发起对话。Global 默认继续等待指令。加上 `--exit-on-completion` 后，会在结果验收和最终回复完成后退出，任务失败时返回非零退出码。
 
-在源码仓库中可用 `make global GLOBAL_BACKEND=opencode`。`GLOBAL_DUT` 和 `GLOBAL_TASK_WORKFLOW` 指定首个任务，`GLOBAL_WORKFLOW` 限制会话可选的工作流。`GLOBAL_UI='--ui console'` 切换到 Console，`WORKSPACE=workspace_B` 选择另一套项目。其余参数见 `make global_help`。
+在源码仓库中可用 `make global GLOBAL_BACKEND=opencode`。`GLOBAL_DUT` 指定模块名，`GLOBAL_TASK_WORKFLOW` 指定首任务工作流。`GLOBAL_SOURCE` 将输入目录原样传给 `--start`，省略时使用启动目录下与 DUT 同名的直接子目录。从仓库根目录可运行 `make global GLOBAL_DUT=Adder GLOBAL_SOURCE=examples/Adder GLOBAL_TASK_WORKFLOW=toffee-ut:ut`。`GLOBAL_WORKFLOW` 限制会话可选的工作流。`GLOBAL_UI='--ui console'` 切换到 Console，`WORKSPACE=workspace_B` 选择另一套项目。其余参数见 `make global_help`。
 
 Global 请求 Master 准备并执行任务，你可以在右侧边栏选中任务查看进度。ToffeeUT 的报告和运行证据位于任务工作区的 `ut_project/`（参见[结果分析](../01_start/06_summary.md)），其他 ToffeeUT 工作流和已有工程操作见[用户指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ToffeeUT/docs/user-guide.md)。
 

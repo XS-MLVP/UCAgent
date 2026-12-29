@@ -70,7 +70,8 @@ def build_launch_plan(request: LaunchRequest, cfg) -> LaunchPlan:
     from ucagent.core.agent.stages import validate_stage_selection
     options = request.task_options
     validate_stage_selection(cfg, options.get("stage_skip_list"), options.get("stage_unskip_list"),
-                             options.get("force_stage_index"))
+                             options.get("force_stage_index"),
+                             require_stages=request.emulate_config and not cfg.get_value("applications"))
     cfg = execution_config(cfg)
     role = agent_role(cfg)
     start_mcp = "mcp" in request.services

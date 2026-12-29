@@ -177,6 +177,8 @@ Master 先搜索和筛选状态，再对结果分页。找不到任务时，先�
 - **Stopped** 或 **Failed** 时，点击 **Open** 查看已保存的阶段和文件，任务仍保持停止。**Saved Workspaces** 汇总管理根下已准备好且有进度文件的直属任务目录。两个入口都需要 Master 自身的 CMD 服务，`make as_master` 已启用，直接运行时加 `--cmd-api`。
 - 点击 **Task ID** 后，可用 **Resume task in Launch** 或 **Retry preparation in Launch** 打开[已有任务](#existing-task)。从 **Saved progress** 或 **Saved Workspaces → Open** 进入时，可勾选一个阶段，再点 **Open in Launch**。这些入口只预填目标。只查结果时点击 **View execution**。
 
+查看当前工具活动时，请通过 **Open** 连接运行中的任务。Master 保存的展示快照在心跳时更新，可能落后于实时状态。任务配置中的 `services.master.display_snapshot_interval` 控制定期检查的间隔，单位为秒，必须是正整数，默认值为 `30`。阶段、Sub 状态、工具调用次数或活跃标记发生变化时，下一次心跳会提前检查。任务退出时还会保存最终快照。
+
 在同一浏览器中打开另一个 Dashboard 标签页时，旧标签页会显示 **Dashboard opened in another tab**，停止访问 Master，并取消仍在等待的请求。点击 **Reactivate this tab** 会重新加载当前页并恢复刷新。
 
 列表和 Detail 中的进度条按已完成及跳过的阶段数计算，分别显示 completed 和 skipped 数量；开始最后一个阶段不会自动显示满条。缺少阶段状态的记录显示完成情况不可用，不根据当前阶段序号猜测完成数量。
@@ -257,6 +259,10 @@ files:
 ### 4.2 参数与执行
 
 表单只提交编辑过的选项。预览就绪后，Skill、上下文管理工具、循环、完成退出和 Single 专用的 TODO 开关会在 **Inherit** 旁显示生效值和来源。选回 **Inherit** 可撤销本次覆盖。`management.web` 设置界面与服务，`management.task_defaults` 设置受管任务默认值。Backend 和 Use Skill 默认沿用工作流及任务配置。管理员可以显式设置默认值，提交者也可以在表单中指定。命令预览复用执行器的命令构建逻辑，任务路径、客户端标识和服务端口在启动前显示占位值。预览不分配任务编号或创建任务目录，凭据会被遮蔽。
+
+- 显式设置 `mcp_server=false` 会关闭 MCP，即使 `management.web.services.mcp.mode` 为 `restricted`。开启 MCP 时，`mcp_server_no_file_tools` 决定是否禁用文件工具。服务的监听地址和端口沿用 `management.web.services.mcp` 中的配置。
+- 启用 `management.web.services.web_console.enabled` 时使用浏览器控制台。选择 `management.web.ui.mode=web` 也会启用该服务，与显式关闭服务的配置冲突。
+- 在 `management.web.logging` 中设置 `enabled`，可用 `file` 和 `message_file` 分别指定两个不同的文件名，不含目录。Single 写入编号任务的 `log/`，Super 每次执行写入独立的 `log/<task-id>/<client-id>/`。显式关闭日志会同时停用继承的文件路径。同一次请求中不要同时关闭日志和指定文件名。
 
 | 控件 | 用法 |
 | --- | --- |

@@ -6,10 +6,10 @@ import os
 
 import yaml
 
-from ucagent.core.agent.settings import worker_scopes
+from ucagent.core.agent.settings import skills_enabled, worker_scopes
 from ucagent.core.task.catalog import CatalogEntry
 from ucagent.core.task.contracts import YAML_WORKFLOW
-from ucagent.core.task.launch import ExecutionOptions, SingleLaunchOptions
+from ucagent.core.task.launch import ExecutionOptions, SingleLaunchOptions, mcp_mode
 from ucagent.core.task.profiles import WorkflowLaunchProfile
 from ucagent.runtime.task_contracts import workflow_mode
 from ucagent.core.plugins import load_plugin
@@ -77,8 +77,6 @@ def submission_settings(workspace, cfg, req, workflow):
         providers[name] = owner
         entry = CatalogEntry(req["workflow"], owner, workflow)
     names, resolved = resolve_child_settings(workspace, providers, entry, req, environment)
-    if req.get("workflow") == YAML_WORKFLOW and not resolved.get_value("stage"):
-        raise ValueError("A YAML workflow must define at least one stage")
     settings = effective_settings(resolved, names)
     from ucagent.core.configuration.resolver import validate_skill_request
     validate_skill_request(resolved, [req.get("override", {}), req.get("profile", {}).get("task", {}),
@@ -104,7 +102,7 @@ def submission_settings(workspace, cfg, req, workflow):
         # Super executes its profile. The generic Web defaults may also contain
         # Single flags, which are removed when the worker command is built.
         automatic = False
-        mcp = req.get("mcp_server") or req.get("mcp_server_no_file_tools")
+        mcp = mcp_mode(req) != "off"
     requested = validate_model_startup(resolved, commands, automatic=automatic, loop=loop)
     if req["agent_role"] == "super":
         from ucagent.core.multi_agent.super_agent.contracts import load_settings
@@ -118,7 +116,8 @@ def submission_settings(workspace, cfg, req, workflow):
     from ucagent.core.agent.stages import validate_stage_selection
     options = (client or {}).get("task_options", {})
     validate_stage_selection(resolved, options.get("stage_skip_list", req.get("skip")),
-                             options.get("stage_unskip_list", req.get("unskip")), req.get("force_stage_index"))
+                             options.get("stage_unskip_list", req.get("unskip")), req.get("force_stage_index"),
+                             require_stages=req.get("workflow") == YAML_WORKFLOW)
     return settings
 
 
@@ -176,7 +175,7 @@ def effective_settings(resolved, names):
     return {"backend": backend,
             "agent_model_enabled": resolved.get_value("runtime_options.agent_model_enabled", True),
             "output": resolved.get_value("output") or "output",
-            "use_skill": resolved.get_value("skill.enabled", False)}
+            "use_skill": skills_enabled(resolved)}
 
 
 def resolve_child_settings(workspace, providers, entry, req, environment):

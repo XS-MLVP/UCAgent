@@ -6,6 +6,8 @@ from ucagent.core.agent.settings import AgentSettings, DirectSettings, LaunchSet
 from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings
 from ucagent.core.task.contracts import StrictContract
 
+DEFAULT_PREPARATION_TIMEOUT = 900
+
 _PROTECTED_SECTIONS = frozenset({
     "applications", "workflow_config_file", "plugin", "agent_run", "global", "management",
     "services", "deployment", "ui", "logging",
@@ -38,7 +40,7 @@ class WorkflowLaunchProfile(StrictContract):
     single: SingleOverrides = Field(default_factory=SingleOverrides)
     super: SuperOverrides = Field(default_factory=SuperOverrides)
     max_attempts: int = Field(default=2, ge=1, le=10)
-    preparation_timeout: int = Field(default=900, ge=1, le=86400)
+    preparation_timeout: int = Field(default=DEFAULT_PREPARATION_TIMEOUT, ge=1, le=86400)
     config: str | None = None
     resources: list[str] = Field(default_factory=list)
     task: dict[str, Any] = Field(default_factory=dict, repr=False)
@@ -88,7 +90,7 @@ class ManagementPolicy(StrictContract):
     resources: dict[str, int] = Field(default_factory=dict)
     workspace_roots: list[str] = Field(default_factory=list)
     max_parallel_supers: int = Field(default=10, ge=1, le=32)
-    max_runs_per_request: int = Field(default=12, ge=1, le=1000)
+    max_runs_per_request: int = Field(default=30, ge=1, le=1000)
     max_task_count: int = Field(default=100, ge=1)
 
     @model_validator(mode="after")

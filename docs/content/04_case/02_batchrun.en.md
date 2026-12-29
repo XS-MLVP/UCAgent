@@ -5,7 +5,7 @@ To run independent tasks sequentially, give each task its own workspace and laun
 
 ## 1. Automatic Exit
 
-Launch UCAgent with `--exit-on-completion` (short form `-eoc`). In Single mode the process exits automatically when the last required stage passes `Complete`.
+Launch UCAgent with `--exit-on-completion`. In Single mode the process exits automatically when the last required stage passes `Complete`.
 
 Run this Bash script from the repository root to verify Adder and then Mux with OpenCode. Submit each DUT once. Master creates a separate [task directory](../01_start/02_normal_mode.md) under `workspace/`.
 

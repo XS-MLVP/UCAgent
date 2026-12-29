@@ -1,4 +1,5 @@
 """Parse explicit restart settings shared by the shell and Global /resume."""
+from ucagent.core.task.contracts import MAX_PARALLEL_SUBS
 from ucagent.core.locales import RESUME_FAILURE
 import argparse
 from pathlib import Path
@@ -37,7 +38,7 @@ def resume_arguments(arguments, *, global_session=False):
         parser.add_argument("--" + name, metavar="NAME", help=purpose)
     parser.add_argument("--from-stage", dest="force_stage_index", type=int, metavar="N",
                         help="Restart from the current or a passed stage (zero-based, required for a completed Super)")
-    parser.add_argument("--max-subs", type=int, metavar="N", help="Limit concurrent Subs (1..128)")
+    parser.add_argument("--max-subs", type=int, metavar="N", help=f"Limit concurrent Subs (1..{MAX_PARALLEL_SUBS})")
     parser.add_argument("--message", dest="instruction", metavar="TEXT",
                         help="Give one-time guidance for this execution")
     for name in ("loop", "log", "exit-on-completion"):

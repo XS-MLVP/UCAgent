@@ -9,6 +9,8 @@ from pathlib import Path
 import sys
 from typing import Any, Dict, List, Optional, Union
 
+from ucagent.core.task.contracts import MAX_PARALLEL_SUBS
+from ucagent.core.task.launch import DEFAULT_MASTER_PORT
 from ucagent.interfaces.cli.actions import discovery_search_paths, plugin_help_text
 from ucagent.util.workspace_archive import is_workspace_archive_source
 from ucagent.version import __version__
@@ -169,14 +171,15 @@ class PreferenceHelp(argparse.RawDescriptionHelpFormatter):
             self.add_argument(action)
 
 
-def switch(parser, name, dest=None, *, default=None, visible=True, disable_only=False):
+def switch(parser, name, dest=None, *, default=None, disable_only=False):
     """Omission inherits a preference. The two explicit values are mutually exclusive."""
     dest = dest or name.replace("-", "_")
     group = parser.add_mutually_exclusive_group()
     for prefix, action, verb in (("", "store_true", "Enable"), ("no-", "store_false", "Disable")):
-        show = visible and (not disable_only or prefix == "no-")
+        if disable_only and not prefix:
+            continue
         group.add_argument("--" + prefix + name, dest=dest, action=action, default=default,
-                           help=f"{verb} {_PREFERENCES[name]}" if show else argparse.SUPPRESS)
+                           help=f"{verb} {_PREFERENCES[name]}")
 
 
 class Scalar(argparse.Action):
@@ -268,6 +271,11 @@ def _override(parser, *, visible=True, **kwargs):
                         help=description if visible else argparse.SUPPRESS, **kwargs)
 
 
+def _python_path(parser):
+    parser.add_argument("--append-py-path", action="append", default=[], metavar="DIR", type=str,
+                        help="Extend the Python import path (repeatable)")
+
+
 def _configuration(parser, *, visible=True):
     parser.add_argument("--config", metavar="FILE",
                         help="Select a file in place of ./config.yaml" if visible else argparse.SUPPRESS)
@@ -292,15 +300,19 @@ def _interface(parser, *, master=False, global_session=False):
     group.add_argument("--cmd-password-file", type=Path, metavar="FILE", help="Read the command API password")
     # Global may explicitly turn off an inherited browser terminal.
     switch(group, "web-terminal", "terminal_enabled", disable_only=global_session)
-    group.add_argument("--terminal-listen", type=address, metavar="HOST:PORT",
-                       help=argparse.SUPPRESS if global_session else "Bind the enabled Web Terminal")
-    group.add_argument("--terminal-password-file", type=Path, metavar="FILE",
-                       help=argparse.SUPPRESS if global_session else "Read the Web Terminal password")
-    if not master:
-        group.add_argument("--web-listen", type=address, metavar="HOST:PORT",
-                           help=argparse.SUPPRESS if global_session else "Bind the Web Console (--ui web)")
-        group.add_argument("--web-password-file", type=Path, metavar="FILE",
-                           help=argparse.SUPPRESS if global_session else "Read the Web Console password (--ui web)")
+    if global_session:
+        group.set_defaults(terminal_listen=None, terminal_password_file=None,
+                           web_listen=None, web_password_file=None)
+    else:
+        group.add_argument("--terminal-listen", type=address, metavar="HOST:PORT",
+                           help="Bind the enabled Web Terminal")
+        group.add_argument("--terminal-password-file", type=Path, metavar="FILE",
+                           help="Read the Web Terminal password")
+        if not master:
+            group.add_argument("--web-listen", type=address, metavar="HOST:PORT",
+                               help="Bind the Web Console (--ui web)")
+            group.add_argument("--web-password-file", type=Path, metavar="FILE",
+                               help="Read the Web Console password (--ui web)")
     switch(group, "log")
     group.add_argument("--log-file", metavar="FILE", help="Write the system log to FILE")
     group.add_argument("--msg-file", metavar="FILE", help="Write the message log to FILE")
@@ -363,8 +375,11 @@ def build_argument_parser(prog="ucagent run", *, discovery=False, global_session
     task.add_argument("--prepare", dest="prepare_options", type=parse_preparation_options, metavar="JSON",
                       help="Supply workflow preparation options as a JSON object")
     task.add_argument("--output", metavar="DIR", help="Override the workflow output directory")
-    task.add_argument("--extract-dir", dest="workspace_base", metavar="DIR",
-                      help="Base directory for .tar.gz extraction" if command == "run" else argparse.SUPPRESS)
+    if command == "run" and prog != "ucagent resume":
+        task.add_argument("--extract-dir", dest="workspace_base", metavar="DIR",
+                          help="Base directory for .tar.gz extraction")
+    else:
+        task.set_defaults(workspace_base=None)
     _configuration(task)
     mode = task.add_mutually_exclusive_group()
     mode.add_argument("--single", dest="agent_mode", action="store_const", const="single",
@@ -382,7 +397,7 @@ def build_argument_parser(prog="ucagent run", *, discovery=False, global_session
     execution.add_argument("--embed-tools", choices=("auto", "on", "off"),
                            help="Select embedding tools by role and backend or force on/off")
     execution.add_argument("--max-subs", dest="max_parallel_subs", type=int, metavar="N",
-                           help="Limit concurrent Subs (Multi only, 1..128)")
+                           help=f"Limit concurrent Subs (Multi only, 1..{MAX_PARALLEL_SUBS})")
     execution.add_argument("--backend", metavar="NAME",
                            help="Select the Global backend" if global_session else "Select the Single or Super backend")
     execution.add_argument("--model", metavar="NAME", help="Set the current role's model connection")
@@ -390,29 +405,33 @@ def build_argument_parser(prog="ucagent run", *, discovery=False, global_session
                            help="Choose the Single interaction strategy")
     execution.add_argument("--seed", type=int, metavar="N", help="Set the random seed")
     if global_session:
-        p.set_defaults(sys_tips="")
+        # Global has no stages. Initial tasks receive only explicitly forwarded options.
+        p.set_defaults(sys_tips="", force_stage_index=None, template_dir=None, template_cfg_override=[],
+                       ref=[], skip=[], unskip=[], ex_tools=[])
     else:
         execution.add_argument("--sys-tips", default="", metavar="TEXT", help="Set the Single or Super task prompt")
-    execution.add_argument("--from-stage", dest="force_stage_index", type=int, metavar="N",
-                           help=argparse.SUPPRESS if global_session else "Start at stage N (zero-based)")
-    execution.add_argument("--template-dir", metavar="DIR",
-                           help=argparse.SUPPRESS if global_session else "Use a custom task template directory")
+        execution.add_argument("--from-stage", dest="force_stage_index", type=int, metavar="N",
+                               help="Start at stage N (zero-based)")
+        execution.add_argument("--template-dir", metavar="DIR", help="Use a custom task template directory")
+        execution.add_argument("--template-values", dest="template_cfg_override", action="append",
+                               default=[], metavar="FILE", type=str, help="Read template values from YAML (repeatable)")
+        execution.add_argument("--ex-tools", action="append", default=[], metavar="TOOLS", type=str,
+                               help="Load comma-separated extra tools (repeatable)")
+        execution.add_argument("--ref", action="append", default=[], metavar="[N:]FILES", type=str,
+                               help="Add comma-separated references (stage 0 by default, -1 for all) (repeatable)")
+        for name, purpose in (("skip", "Skip zero-based stage N"), ("unskip", "Enable skipped stage N")):
+            execution.add_argument("--" + name, action="append", default=[], metavar="N", type=int,
+                                   help=purpose + " (repeatable)")
     execution.add_argument("--gen-instruct-file", metavar="FILE", help="Generate a workspace instruction file")
+    _python_path(execution)
     for name, value, purpose in (
-        ("ex-tools", "TOOLS", "Load comma-separated extra tools"),
-        ("append-py-path", "DIR", "Extend the Python import path"),
         ("guide-doc-path", "PATH", "Add workflow guidance"),
         ("icmd", "COMMAND", "Run a startup command in argument order"),
-        ("ref", "[N:]FILES", "Add comma-separated references (stage 0 by default, -1 for all)"),
-        ("skip", "N", "Skip zero-based stage N"),
-        ("unskip", "N", "Enable skipped stage N"),
         ("protect", "PATH", "Protect a workspace path against writes"),
-        ("template-values", "FILE", "Read template values from YAML"),
     ):
         execution.add_argument("--" + name, action="append", default=[], metavar=value,
-            dest={"protect": "no_write", "template-values": "template_cfg_override"}.get(name, name.replace("-", "_")),
-            type=int if name in ("skip", "unskip") else str,
-            help=argparse.SUPPRESS if global_session and name in ("ref", "skip", "unskip") else purpose + " (repeatable)")
+            dest="no_write" if name == "protect" else name.replace("-", "_"),
+            type=str, help=purpose + " (repeatable)")
     _interface(p, global_session=global_session)
     network = p.add_argument_group("MCP and Master connections")
     network.add_argument("--mcp", choices=("full", "restricted", "off"),
@@ -425,13 +444,17 @@ def build_argument_parser(prog="ucagent run", *, discovery=False, global_session
     network.add_argument("--connect-key-file", type=Path, action="append", default=[], metavar="FILE",
                          help="Read one key per --connect-master in the same order")
     network.add_argument("--client-id", metavar="ID", help="Set the client ID for registration")
-    # Private worker transport is never part of the public command reference.
-    for name in ("internal-super", "internal-switch-config"):
-        p.add_argument("--" + name, action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--meta", action="append", type=get_meta_pair, help=argparse.SUPPRESS)
-    for name in ("host", "port"):
-        p.add_argument("--web-console-session-" + name, type=int if name == "port" else str, help=argparse.SUPPRESS)
-    p.add_argument("--web-console-capture-path", help=argparse.SUPPRESS)
+    # Only workflow workers can receive a private grant or a Web Console session.
+    if global_session:
+        p.set_defaults(internal_super=False, internal_switch_config=False,
+                       web_console_session_host=None, web_console_session_port=None, web_console_capture_path=None)
+    else:
+        for name in ("internal-super", "internal-switch-config"):
+            p.add_argument("--" + name, action="store_true", help=argparse.SUPPRESS)
+        for name in ("host", "port"):
+            p.add_argument("--web-console-session-" + name, type=int if name == "port" else str, help=argparse.SUPPRESS)
+        p.add_argument("--web-console-capture-path", help=argparse.SUPPRESS)
     return p
 
 
@@ -443,7 +466,7 @@ def build_management_parser():
                       epilog=_examples("master", "master ./workspace --listen 127.0.0.1:0"))
     p.add_argument("workspace", nargs="?", default="workspace", metavar="ROOT", help=_ROOT_HELP)
     p.add_argument("--listen", type=address, metavar="HOST:PORT",
-                   help="Bind Master (default 127.0.0.1:8800, port 0 for automatic allocation)")
+                   help=f"Bind Master (default 127.0.0.1:{DEFAULT_MASTER_PORT}, port 0 for automatic allocation)")
     p.add_argument("--key-file", type=Path, metavar="FILE", help="Read the client registration key")
     p.add_argument("--password-file", type=Path, metavar="FILE", help="Read the Web dashboard password")
     p.add_argument("--default-backend", dest="backend", metavar="NAME",
@@ -512,12 +535,15 @@ def get_args(argv=None):
         p = build_argument_parser("ucagent " + cmd, global_session=global_session)
         if test:
             test_parser = CommandParser(prog="ucagent config test", allow_abbrev=False,
-                                        description="Exercise configuration in a temporary workspace with a test DUT.")
+                                        description="Exercise enabled stages in a temporary workspace. "
+                                                    "Entry commands and checkers run, so use trusted configurations. "
+                                                    "Run Check once per initialized stage. Blocked or incomplete checks exit nonzero.")
             test_parser.add_argument("file", metavar="FILE", help="Configuration file to exercise")
+            _python_path(test_parser)
             _override(test_parser, default=[])
             opts = test_parser.parse_args(rest[1:])
             a = p.parse_args([])
-            a.config, a.override = opts.file, opts.override
+            a.config, a.override, a.append_py_path = opts.file, opts.override, opts.append_py_path
         else:
             if ("--help" in rest or "-h" in rest) and any(x == "--app" or x.startswith("--app=") for x in rest):
                 from ucagent.core.plugins import resolve_application_selection
@@ -528,8 +554,6 @@ def get_args(argv=None):
                 if selected:
                     p.epilog = plugin_help_text(selected[0].plugin) or p.epilog
             a = p.parse_args(rest)
-        if global_session and (a.internal_super or a.internal_switch_config):
-            p.error("Private worker options cannot be used by Global")
         path = getattr(a, "task_path", None)
         if path:
             if a.source or a.root or words[0] not in ("resume", "plan"):

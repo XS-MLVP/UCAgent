@@ -16,7 +16,7 @@ from ucagent.core.task.contracts import YAML_WORKFLOW
 from ucagent.launcher.master import ensure_master, management_settings
 from ucagent.launcher.plan import LaunchRequest
 from ucagent.runtime.task_contracts import TaskUnavailable, WorkflowSelection, workflow_mode
-from ucagent.util.config import discovery_overrides, get_config
+from ucagent.util.config import discovery_overrides, flatten_config_values, get_config
 from ucagent.util.workspace_archive import is_workspace_archive_source
 from ucagent.util.workspace_identity import read_workspace_identity, workspace_path
 
@@ -124,10 +124,14 @@ def _local_request(request, args):
         if mode == "multi":
             if payload["force_stage_index"] is None:
                 del payload["force_stage_index"]
-            if request.log_file is not None or request.msg_file is not None:
+            explicit = {key for layer in overrides for key, value in flatten_config_values(layer).items()
+                        if value is not None}
+            if explicit.intersection({"logging.file", "logging.message_file"}):
                 raise ValueError(f"{RESUME_FAILURE}Super log paths are managed per execution. Use --log.")
-            if request.log:
-                payload["log"] = True
+            # request.log already contains discovery defaults. Only an explicit
+            # CLI declaration may override the last execution's logging intent.
+            if "logging.enabled" in explicit:
+                payload["log"] = request.log
         if args.loop_msg is not None:
             payload["instruction"] = args.loop_msg
         if existing.get("prepared") is not True:
@@ -253,11 +257,11 @@ def follow(client, task, request, *, args=None):
                 time.sleep(.25)
                 task = client.task(task_id)
                 continue
-            if waiting_for_result:
+            if request.interface != "none":
                 from ucagent.interfaces.terminal.presentation import task_exit_text
                 print(task_exit_text(task_id, client_id, task, Path(task["workspace_dir"]).parent),
                       file=sys.stderr, flush=True)
-            if (waiting_for_result and not request.completion_nonce and task.get("exit_code") == 0
+            if (request.interface != "none" and not request.completion_nonce and task.get("exit_code") == 0
                     and task.get("task_outcome") == "cancelled"):
                 # A confirmed manual stop is successful control, never acceptance.
                 return 0

@@ -38,6 +38,12 @@ ucagent resume task-1 --preview
 ucagent config explain skill.enabled --role single
 ```
 
+`config validate FILE` only validates configuration. Run `config test FILE` on trusted configurations to exercise each enabled stage once in a temporary directory. Entry commands and checkers can have external effects. The walkthrough calls `Check` once per initialized stage. If an entry command fails, it reports `BLOCKED` and continues to the next stage. It skips `Complete`, service listeners and model conversations. Blocked stages, missing inputs, missing outputs and unfinished batches produce a nonzero exit. A passing walkthrough does not certify task completion.
+
+A settings file may omit `stage`. A YAML workflow needs at least one stage outside ignored subtrees. For local checkers, use `ucagent config test task.yaml --append-py-path ./checkers`. Relative import directories resolve from the launch directory before the temporary workspace becomes active.
+
+Use `resume TASK --preview` to inspect a restart by ID. Only the ID form supports `--preview` and `--reload-config`. For a task directory, use `plan --path TASK_DIR` to preview and `resume --path TASK_DIR` to restart with applicable workflow options. Omit SOURCE and `--root`.
+
 ## How settings take effect
 
 In help and the tables below, `--[no-]skills` means choose `--skills` to enable skills or `--no-skills` to disable them. Omit both to inherit the setting. Workflow skills default to enabled. The same syntax applies to other paired flags. In Global, Single-specific options apply only to the initial task with `--start SOURCE --single`. One-time actions such as `--once` run only when requested.
@@ -119,10 +125,10 @@ Read the command column before combining options. The management root defaults t
 | `--ref [N:]FILES` | run, plan | Add comma-separated references (repeatable). Default stage 0, `--ref=-1:FILE` for all stages |
 | `--protect PATH` | run, plan, global | Protect a workspace path from writes, once per path |
 | `--template-dir DIR` | run, plan | Standalone template directory |
-| `--template-values FILE` | run, plan, global | Supply template values from a file |
+| `--template-values FILE` | run, plan | Supply template values from a file |
 | `--gen-instruct-file FILE` | run, plan, global | Generate instructions at a workspace-relative path |
-| `--ex-tools TOOLS` | run, plan, global | Load extra tools |
-| `--append-py-path DIR` | run, plan, global | Add a Python import directory |
+| `--ex-tools TOOLS` | run, plan | Load extra tools |
+| `--append-py-path DIR` | run, plan, global, config test | Add a Python import directory |
 | `--guide-doc-path PATH` | run, plan, global | Append guidance documents |
 | `--icmd COMMAND` | run, plan, global | Run a startup command in order |
 

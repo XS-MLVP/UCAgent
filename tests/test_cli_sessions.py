@@ -3,11 +3,63 @@
 import json
 from pathlib import Path
 import sys
+import time
 
 import pytest
 
 from test_multi_agent import make_agent, stage
 from ucagent.interfaces.server.sub_mcp import sub_endpoint
+
+
+def wait_for_cli(service, plan_id=None, *, idle_timeout=20, timeout=60):
+    """Bound both scheduler silence and total time across real CLI process launches."""
+    start = progress = time.monotonic()
+    last_event = None
+    while True:
+        now = time.monotonic()
+        # Read only the last published event. A stuck scheduler may hold its
+        # condition lock, so don't request a full status while joining its thread.
+        events = service._events[-1:]
+        if events and events[0] is not last_event:
+            last_event = events[0]
+            progress = now
+        remaining = min(start + timeout, progress + idle_timeout) - now
+        if remaining <= 0:
+            event = last_event or {}
+            pytest.fail(f"CLI did not finish after {now - start:.1f}s (idle {now - progress:.1f}s), "
+                        f"workflow={service.workflow_state}, plan={plan_id}, "
+                        f"last event={event.get('event')}, stage={event.get('stage_index')}, "
+                        f"sub={event.get('sub_id')}, final={event.get('final')}")
+        interval = min(remaining, 0.5)
+        if plan_id is None:
+            service.workflow_thread.join(interval)
+            if not service.workflow_thread.is_alive():
+                return
+        else:
+            result = service.wait(plan_id, interval)
+            if result["plans"][plan_id]["state"] != "running":
+                return result
+
+
+@pytest.mark.parametrize("progress, expected", [(False, 2), (True, 5)])
+def test_cli_wait_bounds_stalls_and_continuous_activity(monkeypatch, progress, expected):
+    """Both a stalled last turn and an endless stream of events must fail the test."""
+    from types import SimpleNamespace
+
+    now = 0
+    service = SimpleNamespace(workflow_state="running", _events=[])
+
+    def join(interval):
+        nonlocal now
+        now += interval
+        if progress:
+            service._events.append({"event": "tool_evidence"})
+
+    service.workflow_thread = SimpleNamespace(join=join, is_alive=lambda: True)
+    monkeypatch.setattr(sys.modules[__name__], "time", SimpleNamespace(monotonic=lambda: now))
+    with pytest.raises(pytest.fail.Exception, match="CLI did not finish"):
+        wait_for_cli(service, idle_timeout=2, timeout=5)
+    assert now == expected
 
 
 @pytest.mark.parametrize("managed", [False, True])
@@ -149,7 +201,7 @@ def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkey
     agent.multi_agent.endpoint_factory = sub_endpoint
     try:
         agent.multi_agent.start_workflow()
-        agent.multi_agent.workflow_thread.join(20)
+        wait_for_cli(agent.multi_agent)
         assert agent.multi_agent.workflow_state == "completed", agent.multi_agent.status()
         history = agent.multi_agent.sub_history_page()
         records = history["subs"]
@@ -179,7 +231,6 @@ def test_managed_cli_super_and_subtree_resume_without_langchain(tmp_path, monkey
 @pytest.mark.parametrize("backend_name", ["codex", "opencode"])
 def test_managed_cli_keeps_all_batches_in_one_sub_session(tmp_path, backend_name):
     """Real CLI subprocess/MCP resumes retain batch ownership after a rejected early result."""
-    from test_multi_agent import finish
     from test_multi_agent_submission import batch_stage
 
     helper = Path(__file__).parent / "helpers" / "session_cli.py"
@@ -200,7 +251,7 @@ def test_managed_cli_keeps_all_batches_in_one_sub_session(tmp_path, backend_name
     agent.multi_agent.endpoint_factory = sub_endpoint
     try:
         agent.multi_agent.submit({"plan_id": "batches", "tasks": [{"task_ref": "work", "instruction": "Complete all batches"}]})
-        result = finish(agent.multi_agent, "batches", 20)
+        result = wait_for_cli(agent.multi_agent, "batches")
         assert result["plans"]["batches"]["state"] == "completed", result
         assert len(subs) == result["metrics"]["sub_attempt_starts"] == 1
         assert subs[0].record.sub_attempt == 1 and subs[0].closed
@@ -248,7 +299,6 @@ def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch
     from langchain_core.outputs import ChatGeneration, ChatResult
     import re
     import ucagent.core.backends.langchain.agent as langchain
-    from test_multi_agent import finish
 
     class FileModel(BaseChatModel):
         """Represent file production through real model and managed tool boundaries."""
@@ -297,7 +347,7 @@ def test_backends_share_dependency_validation_and_capacity(tmp_path, monkeypatch
             {"task_ref": name, "instruction": f"Write out/{name}.txt", "outputs": [f"out/{name}.txt"],
              "depends_on": ["a", "b"] if name == "c" else [],
              "inputs": ["out/a.txt", "out/b.txt"] if name == "c" else []} for name in "abc"]})
-        result = finish(agent.multi_agent, "dag", 20)
+        result = wait_for_cli(agent.multi_agent, "dag")
         assert result["plans"]["dag"]["state"] == "completed", result
         active, peak, verified = 0, 0, set()
         task_refs = result["plans"]["dag"]["task_refs"]

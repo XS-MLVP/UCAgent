@@ -235,9 +235,27 @@ def attach_terminal(client, task, interface, *, sub=None, attempt=None, follow_r
         """Keep the selected task on each request through the private Master proxy."""
         return client.cmd(task_id, path.removeprefix("/api/"), method=method, **kwargs)
 
-    with closing(RemoteTerminal(request, client_id)) as terminal:
-        failure = run_terminal(terminal, interface, task=task, client=client, sub=sub, attempt=attempt)
     reader = copy(client)
+    try:
+        terminal = RemoteTerminal(request, client_id)
+    except TaskUnavailable:
+        # The worker can exit after its last live heartbeat. Re-read only the
+        # owner record, never retry a session open or submit another command.
+        deadline = time.monotonic() + 5
+        while True:
+            reader.timeout = max(.1, deadline - time.monotonic())
+            current = reader.task(task_id)
+            if current["client_id"] != client_id:
+                raise TaskUnavailable(f"{task_id} was replaced. Inspect execution {client_id} in history.")
+            if current["process_status"] in {"stopped", "failed", "stopping"}:
+                if not follow_result:
+                    print(task_exit_text(task_id, client_id, current, root), file=sys.stderr, flush=True)
+                return TerminalExit.CLOSING
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(.2)
+    with closing(terminal):
+        failure = run_terminal(terminal, interface, task=task, client=client, sub=sub, attempt=attempt)
     deadline = time.monotonic() + 5
     try:
         while True:

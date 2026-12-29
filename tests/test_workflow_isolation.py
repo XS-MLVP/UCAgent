@@ -370,3 +370,55 @@ def test_global_identity_cannot_store_workflow_metadata(tmp_path):
     with pytest.raises(ValueError, match="Global"):
         write_workspace_identity(tmp_path, "global", prepared=True)
     assert not (tmp_path / "global").exists()
+
+
+def test_sparse_policy_matches_shipped_defaults(tmp_path, monkeypatch):
+    from ucagent.core.agent.settings import AgentSettings, LoopSettings, ServiceSettings, SkillSettings
+    from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings, Limits
+    from ucagent.core.task.profiles import ManagementPolicy
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    cfg = get_config(workspace=str(tmp_path), discovery=True)
+    services = ServiceSettings()
+    for prefix, model, keys in (
+        ("services.mcp", services.mcp, ("port",)),
+        ("services.cmd", services.cmd, ("port",)),
+        ("services.master", services.master, ("port",)),
+        ("common.agent", AgentSettings(), ("cmd_timeout",)),
+        ("common.agent.loop_settings", LoopSettings(), tuple(LoopSettings.model_fields)),
+        ("management", ManagementPolicy(), ("max_parallel_supers", "max_runs_per_request")),
+        ("multi.super.delegation", DelegationSettings(), ("max_parallel_subs",)),
+        ("multi.super.delegation.limits", Limits(), ("task_max_attempts", "backend_error_streak")),
+        ("skill", SkillSettings(), ("enabled", "max_skill_list_count")),
+    ):
+        for key in keys:
+            assert cfg.get_value(f"{prefix}.{key}") == getattr(model, key)
+
+
+@pytest.mark.parametrize("parallel,runs", [(3, 4), (14, 17)])
+def test_management_limits_follow_admitted_policy(tmp_path, parallel, runs, request):
+    from ucagent.runtime.management.service import WorkflowAdmission
+    from ucagent.runtime.task_queue import TaskQueue
+    from ucagent.runtime.task_store import TaskStore
+    from ucagent.util.config import Config
+
+    cfg = Config({"management": {"max_parallel_supers": parallel, "max_runs_per_request": runs}})
+    store = TaskStore(tmp_path / "db")
+    request.addfinalizer(store.db.close)
+    launch = dict(agent_role="super", owner_session_id="session", request_id="request", profile={})
+    WorkflowAdmission(str(tmp_path), cfg).apply_policy(launch)
+    active = [dict(task_id=str(i), agent_role="super", process_status="running", owner_session_id="session")
+              for i in range(parallel)]
+    assert TaskQueue.capacity(active[:-1], launch)
+    assert not TaskQueue.capacity(active, launch)
+    for limit in (None, 0, True, "3"):
+        invalid = dict(launch, execution_policy={"max_parallel_supers": limit, "max_runs_per_request": limit})
+        with pytest.raises(ValueError, match="max_parallel_supers"):
+            TaskQueue.capacity([], invalid)
+        with pytest.raises(ValueError, match="max_runs_per_request"):
+            store.charge(dict(invalid, submission_key="invalid"))
+    for index in range(runs):
+        store.charge(dict(launch, submission_key=str(index)))
+    assert store.charge(dict(launch, submission_key="0")) == 0
+    with pytest.raises(ValueError, match="persistent launch budget"):
+        store.charge(dict(launch, submission_key="excess"))

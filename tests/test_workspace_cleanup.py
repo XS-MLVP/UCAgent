@@ -844,23 +844,35 @@ def test_gencov_preparation_owns_only_local_output(repository):
     source = ROOT / 'examples/Gencov/GenCov'
     shutil.copytree(source / 'skeletons', example / 'GenCov/skeletons')
     shutil.copy(source / 'check_tp_consistency.py', example / 'GenCov')
+    shutil.copy(source / 'prepare.py', example / 'GenCov')
+    for name in ('rtl/IFU.sv', 'doc/spec.md', 'chisel/IFU.scala'):
+        path = example / 'IFU' / name
+        path.parent.mkdir(parents=True)
+        path.write_text('example')
     (example / 'IFU/hvp').mkdir(parents=True)
-    (example / 'IFU/hvp/plan.hvp').write_text('CK-example')
+    (example / 'IFU/hvp/plan.hvp').write_text('CK-EXAMPLE')
     external = repository / 'output'
     external.mkdir()
     (external / 'keep').touch()
     output = example / 'output'
     (output / '.ucagent').mkdir(parents=True)
     for target in ('clean', 'gencov_IFU'):
-        result = run_cleanup(example, target, f'OUT_DIR={external}')
-        assert result.returncode != 0 and 'OUT_DIR' in result.stderr
+        result = run_cleanup(example, target, f'UNDECLARED={external}')
+        assert result.returncode != 0 and 'UNDECLARED' in result.stderr
         assert (output / '.ucagent').is_dir()
     missing = run_cleanup(example, 'gencov_Missing')
     assert missing.returncode != 0 and (output / '.ucagent').is_dir()
+    result = run_cleanup(example, 'prepare_IFU')
+    assert result.returncode == 0, result.stdout + result.stderr
+    script = output / 'IFU/gencov/check_tp_consistency.py'
+    assert script.read_bytes() == (source / 'check_tp_consistency.py').read_bytes()
+    (output / 'IFU/keep').touch()
+    result = run_cleanup(example, 'prepare_IFU')
+    assert result.returncode == 0 and (output / 'IFU/keep').exists()
     result = run_cleanup(example, 'gencov_IFU', 'CMD=true')
     assert result.returncode == 0, result.stdout + result.stderr
     assert (external / 'keep').is_file() and (output / '.ucagent').exists()
-    assert (output / 'IFU/spec/IFU_verification_plan.hvp').read_text() == 'CK-example'
+    assert (output / 'IFU/spec/IFU_verification_plan.hvp').read_text() == 'CK-EXAMPLE'
     assert (output / 'IFU/gencov/skeletons/fcov.sv').is_file()
     assert (output / 'IFU/gencov/check_tp_consistency.py').is_file()
     for target in ('gencov_IFU', 'gencov_mcp_IFU'):

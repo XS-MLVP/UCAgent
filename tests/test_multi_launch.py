@@ -667,6 +667,7 @@ def test_real_child_config_inherits_private_execution_settings(process_fixture):
     marker = "fixture-private-cross-process-credential"
     child_config = config.with_name("child.yaml")
     child_config.write_text(yaml.safe_dump({"common": {"agent": {"cmd_timeout": 71}},
+        "services": {"master": {"display_snapshot_interval": 7}},
         "multi": {"super": {"agent": {"cmd_timeout": 53}}, "sub": {"agent": {"cmd_timeout": 99}}}}))
     values = yaml.safe_load(config.read_text())
     values["management"] = {"target_configs": {"multi-evidence:verify": str(child_config)}}
@@ -676,6 +677,7 @@ def test_real_child_config_inherits_private_execution_settings(process_fixture):
     provider = next((plugin / "src").glob("*/__init__.py"))
     content = provider.read_text().replace('        path = Path(self.workspace)',
         '        from ucagent.core.agent.settings import resolve_agent_config\n'
+        '        assert self.cfg.services.master.display_snapshot_interval == 7\n'
         '        assert self.cfg.agent.cmd_timeout == 53\n'
         f'        assert self.cfg.agent.openai.openai_api_key == {marker!r}\n'
         '        assert resolve_agent_config(self.cfg, "sub").agent.cmd_timeout == 17\n'
@@ -725,22 +727,32 @@ def test_real_stop_running_sub_preserves_final_presentation(process_fixture, pau
         task = client.submit(request)
         deadline = time.monotonic() + 50
         child = None
+        state = {}
         while time.monotonic() < deadline:
             row = client.task(task['task_id'])
-            saved = row.get('display_snapshot', {})
-            child = next((item for item in saved.get('children', [])
-                          if item.get('status') == 'running' and item.get('statistics', {}).get('Tool Calls', 0) >= 2
-                          and item.get('tools') and not any(tool['is_hot'] for tool in item['tools'])), None)
-            if child:
-                break
+            assert row["client_id"] == task["client_id"]
+            assert row["process_status"] not in {"failed", "stopped"}, row.get("error")
+            if row["process_status"] == "running" and row.get("cmd_api", {}).get("status") == "running":
+                # The saved display is a checkpoint. Only live CMD can establish
+                # that both calls have settled in the current execution.
+                state = client.cmd(task["task_id"], "runtime/status", params={
+                    "details": "false", "expected_client_id": task["client_id"]})["data"]
+                assert (state["task_id"], state["client_id"]) == (task["task_id"], task["client_id"])
+                child = next((item for item in state["children"]
+                              if item["client_id"] == task["client_id"] and item["status"] == "running"
+                              and item["statistics"].get("Tool Calls", 0) >= 2
+                              and item["tools"] and not any(tool["is_hot"] for tool in item["tools"])), None)
+                if child:
+                    break
             time.sleep(.1)
-        assert child is not None, {key: row.get(key) for key in ('process_status', 'error', 'exit_code', 'display_snapshot')}
+        assert child is not None, (row["process_status"], row.get("error"), state.get("children", []))
         from ucagent.runtime.views.tasks import TaskViews
         provider = TaskViews(client)
         parent = SuperAgentView(provider, task['task_id'])
         live = parent.snapshot()
         matching = [item for item in live['children'] if item['sub_id'] == child['sub_id']]
         assert len(matching) == 1, matching
+        assert matching[0]['sub_attempt'] == child['sub_attempt']
         assert matching[0]['client_id'] == task['client_id']
         assert matching[0]['status'] == 'running' and not matching[0].get('historical')
         selected = SubAgentView(parent, child['sub_id'], client_id=task['client_id']).initial_snapshot()

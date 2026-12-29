@@ -5,7 +5,7 @@
 
 ## 1. 自动退出
 
-启动 UCAgent 时加上 `--exit-on-completion`（简写 `-eoc`）。Single 最后一个有效阶段通过 `Complete` 后，进程就会自动退出。
+启动 UCAgent 时加上 `--exit-on-completion`。Single 最后一个有效阶段通过 `Complete` 后，进程就会自动退出。
 
 在仓库根目录运行这段 Bash 脚本，依次用 OpenCode 验证 Adder 和 Mux。每个 DUT 提交一次，Master 在 `workspace/` 下创建独立的[任务目录](../01_start/02_normal_mode.md)。
 

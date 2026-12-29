@@ -23,6 +23,7 @@ from typing import Callable
 from uuid import uuid4
 
 from ucagent.runtime.control.commands import CommandSession, COMMAND_ORIGIN
+from ucagent.core.agent.settings import AgentSettings, LoopSettings
 from ucagent.core.backends.base import NonRetryableBackendError
 from ucagent.core.stage.vmanager import StageManager
 from ucagent.runtime.control.controller import ControlError, Controller, public_data
@@ -54,10 +55,10 @@ class OperationFailure(ControlError):
 class RetryPolicy:
     """Match loop_settings: an attempt budget refreshed only by sustained progress."""
 
-    max_attempts: int = 10
-    delay_min: float = 5
-    delay_max: float = 10
-    progress_reset_after: float = 120
+    max_attempts: int = LoopSettings.model_fields["max_loop_retry"].default
+    delay_min: float = LoopSettings.model_fields["retry_delay_start"].default
+    delay_max: float = LoopSettings.model_fields["retry_delay_end"].default
+    progress_reset_after: float = LoopSettings.model_fields["loop_alive_time"].default
 
     def __post_init__(self):
         """Reject invalid retry settings before accepting any work."""
@@ -297,11 +298,11 @@ class OperationExecutor:
         self.controller = controller
         self.agent = controller.agent
         cfg = self.agent.cfg.as_dict()
-        settings = cfg.get("agent", {}).get("loop_settings", {})
+        agent = cfg.get("agent", {})
+        settings = LoopSettings.model_validate(agent.get("loop_settings", {}))
         self.retry_policy = retry_policy or RetryPolicy(
-            settings.get("max_loop_retry", 10), settings.get("retry_delay_start", 5),
-            settings.get("retry_delay_end", 10), settings.get("loop_alive_time", 120))
-        self.shell_timeout = self.parse_timeout(cfg.get("agent", {}).get("cmd_timeout", 1200))
+            settings.max_loop_retry, settings.retry_delay_start, settings.retry_delay_end, settings.loop_alive_time)
+        self.shell_timeout = self.parse_timeout(agent.get("cmd_timeout", AgentSettings.model_fields["cmd_timeout"].default))
         self.output_limit = output_limit
         self._clock = clock
         self._lock = threading.RLock()

@@ -179,6 +179,8 @@ After restarting Master, use the same `WORKSPACE` and the address printed at sta
 - **Stopped** or **Failed**. **Open** shows saved stages and files for a prepared task directory directly under this management root when a progress file is available. Viewing it leaves the process stopped. **Saved Workspaces** lists these local snapshots. Both views require the Master's CMD service, enabled by `make as_master` or `--cmd-api`.
 - Select **Task ID**, then **Resume task in Launch** or **Retry preparation in Launch** to [review an existing task](#existing-task). From **Saved progress** or **Saved Workspaces → Open**, optionally select one stage and click **Open in Launch**. These links only prefill the form. Choose **View execution** to inspect results.
 
+Use **Open** to inspect live tool activity. Master’s saved display can lag behind the running task. In the task configuration, `services.master.display_snapshot_interval` sets the periodic check interval in seconds. It accepts positive integers and defaults to `30`. Workers check on heartbeats and refresh sooner when stages, Sub states, tool counts or activity indicators change. They capture a final snapshot on exit.
+
 Opening another Dashboard tab in the same browser shows **Dashboard opened in another tab** on the previous tab. The previous tab stops contacting Master and cancels pending requests. Choose **Reactivate this tab** to reload it and resume refreshes.
 
 The list and Detail progress bars count completed and skipped stages, with separate completed and skipped totals. Starting the last stage does not fill the bar. Records without stage state show completion as unavailable rather than inferring completion from the current stage index.
@@ -259,6 +261,10 @@ Use `dut` for the module and `task_name` for an optional task name. Each YAML fi
 ### 4.2 Settings and Execution
 
 The form submits only edited options. Once the preview is ready, **Inherit** shows the resolved value and source for Skills, context management tools, looping, exit on completion and Single-only TODO switches. Select **Inherit** to clear your override. Configure the interface and services in `management.web` and managed task defaults in `management.task_defaults`. Backend and Use Skill inherit the workflow and task configuration by default. Administrators can set explicit defaults and operators can select values on the form. The command preview reuses the executor's command builder. Task paths, client identities and service ports use placeholders until launch. Previewing does not allocate a task ID or create a task directory, and credentials are masked.
+
+- Setting `mcp_server=false` disables MCP even when `management.web.services.mcp.mode` is `restricted`. When MCP is enabled, `mcp_server_no_file_tools` controls file tools. The listener inherits the host and port from `management.web.services.mcp`.
+- Enabling `management.web.services.web_console.enabled` selects the browser console. Setting `management.web.ui.mode=web` also enables it and conflicts with explicitly disabling the service.
+- Set `enabled` under `management.web.logging`. The optional `file` and `message_file` fields take distinct filenames without directories. Single writes under `log/` in the numbered task directory. Each Super execution uses its own `log/<task-id>/<client-id>/`. Disabling logging suppresses inherited paths. Selecting a file and disabling logging in the same request is an error.
 
 | Control | Effect |
 | --- | --- |

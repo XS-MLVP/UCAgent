@@ -429,6 +429,16 @@ def test_make_preparation_and_launch_share_workspace(target, variable, default, 
     assert (args.agent_mode == "multi") == (target == "test_multi_Adder")
 
 
+@pytest.mark.parametrize("target", ["continue_Example", "refresh_Example"])
+@pytest.mark.parametrize("args", [[], ["CWD="], ["CWD=   "]])
+def test_task_make_targets_require_explicit_directory(target, args, monkeypatch):
+    """Check the directory guard without launching a task or touching copied assets."""
+    monkeypatch.delenv("CWD", raising=False)
+    noop = "PYTHON=true" if target.startswith("refresh") else "CMD=true"
+    result = subprocess.run(["make", target, noop, *args], cwd=ROOT, text=True, capture_output=True)
+    assert result.returncode != 0 and "Set CWD" in result.stdout
+
+
 def test_continue_preserves_launch_settings_without_preparation():
     """Resume forwards custom configuration, output and backend without copying source inputs."""
     task_workspace = "workspace/task-1@Adder@toffee-ut@ut"

@@ -56,6 +56,31 @@ def validate_task_arguments(args):
         raise ValueError("Invalid command-line arguments in extra_args") from error
     if extras or vars(supplied).keys() - supplemental:
         raise ValueError("Use the dedicated launch fields for task settings. Extra Args accepts only supplemental task options.")
+    return vars(supplied)
+
+
+def normalize_log_arguments(req):
+    """Resolve supplemental log flags before defaults and per-execution paths are bound."""
+    args = req.get("extra_args", [])
+    options = validate_task_arguments(args) or {}
+    fields = {"log", "log_file", "msg_file"} & options.keys()
+    if not fields:
+        return
+    for key in fields:
+        if key in req and req[key] != options[key]:
+            raise ValueError(f"Conflicting explicit values for {key}")
+        req[key] = options[key]
+    # The CLI parser already checked the grammar (no abbreviated flags).
+    remaining = []
+    arguments = iter(args)
+    for arg in arguments:
+        flag, sep, _ = arg.partition("=")
+        if flag in {"--log-file", "--msg-file"}:
+            if not sep:
+                next(arguments)
+        elif flag not in {"--log", "--no-log"}:
+            remaining.append(arg)
+    req["extra_args"] = remaining
 
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"}
@@ -110,21 +135,6 @@ def _master_log(msg: str) -> None:
 
 def _now() -> float:
     return time.time()
-
-
-def _as_bool(value: Any, default: bool = False) -> bool:
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return default
-    if isinstance(value, (int, float)):
-        return bool(value)
-    raw = str(value).strip().lower()
-    if raw in {"1", "true", "yes", "y", "on"}:
-        return True
-    if raw in {"0", "false", "no", "n", "off"}:
-        return False
-    return default
 
 
 def _parse_docker_timestamp(value: Any) -> float:
@@ -310,6 +320,15 @@ def _merge_launch_default_args(req: Dict[str, Any], default_args: Dict[str, Any]
             if key not in {"force_stage_index", "config"}:
                 continue
         merged[key] = value
+    if merged.get("mcp_server") is False:
+        merged["mcp_server_no_file_tools"] = False
+    if req.get("log") is None and (req.get("log_file") or req.get("msg_file")):
+        merged["log"] = True
+    if merged.get("log") is False:
+        for key in ("log_file", "msg_file"):
+            if req.get(key):
+                raise ValueError("Enable logging before selecting a log file")
+            merged.pop(key, None)
     return merged
 
 

@@ -31,13 +31,13 @@ stage:
 
 ## 校验和执行
 
-用空后端在临时工作区遍历阶段配置。
+先用 `ucagent config validate task.yaml` 只读校验配置。对可信配置，还可以在临时工作区演练阶段。
 
 ```bash
 ucagent config test task.yaml
 ```
 
-检查输出中的配置加载、阶段描述和验收反馈。模拟会调用阶段的完成检查，配置中的 Checker 可以执行检查命令。依赖真实输入或交付物的检查，需要在任务工作区验证。
+演练按顺序初始化启用的阶段，对初始化成功的阶段各调用一次 `Check`。入口命令失败时显示 `BLOCKED` 并继续下一个阶段。演练不启动模型对话，也不调用 `Complete`。阶段命令和 Checker 会实际执行，临时目录不能隔离外部副作用。本例尚未生成需求文档，预期显示 `OUTPUT_FILE_PATTERN_MISSING` 并退出 1。根据诊断在真实任务中补齐输入和交付物，再检查和完成阶段。
 
 将任务资料放入 `workspace/DUT/`，并使用已配置的模型启动任务。以下命令使用 LangChain。
 
@@ -45,13 +45,13 @@ ucagent config test task.yaml
 ucagent run workspace/DUT --root workspace/ --config task.yaml --backend langchain --ui tui --loop
 ```
 
-该命令使用 `workspace/` 作为执行目录，产物在 `workspace/docs/`，状态在 `workspace/.ucagent/`，加 `--log` 后日志在 `workspace/log/`。续跑使用原路径与 DUT。编号任务和 Web Master 的目录布局见[任务工作区](../docs/content/02_usage/15_workspaces.md)。
+`workspace/` 是管理根，每次 `run` 新建一个编号任务。进入启动时显示的任务目录（例如 `workspace/task-1@DUT@ucagent@yaml/`）查看 `docs/` 中的产物、`.ucagent/` 中的任务状态和启用 `--log` 后生成的 `log/`。要继续已停止的任务，使用 `ucagent resume --path 'workspace/task-1@DUT@ucagent@yaml' --ui tui --loop`，将路径替换为实际任务目录。编号任务和 Web Master 的目录布局见[任务工作区](../docs/content/02_usage/15_workspaces.md)。
 
 ## 增加验收
 
-- 将阶段生成的必需文件列入 `output_files`。需要在 Agent 初始化时检查已有输入时，可用 `OrginFileMustExistChecker`，参数 `files` 接收 workspace 相对路径或路径列表。
+- 将阶段生成的必需文件列入 `output_files`。需要检查阶段输入时，用 `OrginFileMustExistChecker`，参数 `files` 接收工作区相对路径或非空路径列表。`Check` 和 `Complete` 都会重新确认文件存在。目录、空路径和越界链接无效。
 - 为内容、结构或证据编写 Checker 时，从 `ucagent` 导入 `Checker`。自定义构造函数先调用 `super().__init__()`，在 `on_init()` 准备工作区相关状态，在 `do_check(is_complete=False, **kwargs)` 验证当前产物。可明确定位的失败应返回 `error_code`、`error` 和 `next_action`。
-- 在阶段的 `checker` 项中用 `clss` 指定完整类名，用 `args` 提供构造参数。直接开发本地模块时，用 `--append-py-path ./checkers` 指定导入目录。
+- 在阶段的 `checker` 项中用 `clss` 指定完整类名，用 `args` 提供构造参数。直接开发本地模块时，用 `ucagent config test task.yaml --append-py-path ./checkers` 演练，正式启动时也传入相同的导入目录。
 - 补齐阶段任务、参考文档和验收例子。技能用于辅助，关闭技能时仍需通过相同的 Checker。
 
 完整实现和诊断契约见[自定义 Checker](https://ucagent.open-verify.cc/content/03_develop/07_checkers/)。

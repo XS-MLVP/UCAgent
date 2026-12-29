@@ -6,7 +6,7 @@ import re
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
-from ucagent.core.task.launch import LaunchConfiguration, TaskEnvironment, normalize_launch_mode as _normalize_launch_mode
+from ucagent.core.task.launch import LaunchConfiguration, TaskEnvironment, mcp_mode, normalize_launch_mode as _normalize_launch_mode
 
 
 PRIVATE_WORKER_ENV = frozenset({
@@ -118,7 +118,8 @@ def build_command(
     cli_path = cli_path or os.path.join(os.path.dirname(ucagent.__file__), "__main__.py")
     workspace_dir = prepared["workspace_dir"]
     launch_mode = _normalize_launch_mode(req.get("launch_mode", "process"))
-    if req.get("use_zip_workspace", True):
+    zipped = req.get("use_zip_workspace", LaunchConfiguration.model_fields["use_zip_workspace"].default)
+    if zipped:
         archive_ref = str(req.get("task_id") or req.get("workspace_id") or "").strip()
         workspace_arg = archive_url(archive_ref, launch_mode, master_host)
     else:
@@ -147,7 +148,7 @@ def build_command(
     add_value("--config", req.get("config"))
     add_list("--plugin", req.get("plugin", []))
     add_list("--app", req.get("applications", []))
-    if req.get("use_zip_workspace", True):
+    if zipped:
         add_value("--extract-dir", req.get("workspace_base"))
     add_value("--template-dir", req.get("template_dir"))
     add_list("--template-values", req.get("template_cfg_override", []))
@@ -203,7 +204,7 @@ def build_command(
     add_value("--log-file", req.get("log_file"))
     add_value("--msg-file", req.get("msg_file"))
     if "mcp_server" in req or "mcp_server_no_file_tools" in req:
-        add_value("--mcp", "restricted" if req.get("mcp_server_no_file_tools") else "full" if req.get("mcp_server") else "off")
+        add_value("--mcp", mcp_mode(req))
     add_value("--mcp-host", req.get("mcp_server_host"))
     if req.get("mcp_server_port") is not None:
         add_value("--mcp-port", req.get("mcp_server_port"))

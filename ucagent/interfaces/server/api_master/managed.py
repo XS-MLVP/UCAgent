@@ -39,7 +39,7 @@ class ManagedWorkflowMixin:
         return ws, {"workspace_dir": str(path),
                     "dut_name": req["dut_name"], "use_zip_workspace": False}
 
-    def _managed_launch_request(self, req):
+    def _managed_launch_request(self, req, *, preview=False):
         """Bind role and execution identity before using the shared command builder."""
         if req.get("agent_role") not in {"single", "super"}:
             return req
@@ -72,7 +72,10 @@ class ManagedWorkflowMixin:
         req.pop("override", None)
         from ucagent.util.log_files import super_log_files
         files = {}
-        if req.get("output_logs"):
+        if preview and (req.get("log") or req.get("log_file") or req.get("msg_file")):
+            from ucagent.util.log_files import task_log_settings
+            files = task_log_settings(Path("log") / req["task_id"] / req["client_id"], req["task_id"], req)
+        elif req.get("output_logs"):
             workspace = self._get_workspace(req["workspace_id"])["workspace_dir"]
             files = super_log_files(req["output_logs"], workspace, req["client_id"])
         # Raw launch flags must never redirect siblings into one shared file.

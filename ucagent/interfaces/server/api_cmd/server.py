@@ -5,6 +5,7 @@ import atexit
 import os
 import re
 import threading
+from ucagent.core.task.launch import DEFAULT_CMD_PORT
 from ucagent.runtime.services import start_http_listeners, stop_http_listeners
 import warnings
 from typing import List, Optional, Tuple
@@ -80,7 +81,7 @@ class ControlApiServer:
         services=None,
         host_control=None,
         host: str = "127.0.0.1",
-        port: int = 8765,
+        port: int = DEFAULT_CMD_PORT,
         sock: Optional[str] = None,
         tcp: bool = True,
         password: str = "",

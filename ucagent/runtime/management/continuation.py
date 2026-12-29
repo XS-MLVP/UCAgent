@@ -60,7 +60,7 @@ def continuation_request(admission, body, status, current, original, normalize=N
         from ucagent.runtime.management.resume import prepare_resume
         from ucagent.runtime.management.command import default_environment, launch_environment
         prepare_resume(body, original, status["workspace"]["workspace_dir"],
-                       launch_environment(saved, default_environment(admission.cfg)))
+                       launch_environment(saved, default_environment(admission.cfg)), cfg=admission.cfg)
     durable = {
         "resume_state",
         "agent_role", "task_name", "dut_name", "workflow", "applications",
@@ -76,6 +76,10 @@ def continuation_request(admission, body, status, current, original, normalize=N
         durable.update({"override", "output", "backend", "use_skill"})
         if not body.get("client_launch") and not saved.get("client_launch"):
             durable.update({"loop", "exit_on_completion", "embed_tools"})
+            if saved.get("submission_source") == "web":
+                durable.add("log")
+                if body.get("log") is not False:
+                    durable.update({"log_file", "msg_file"})
     if not body.get("client_launch") and not saved.get("client_launch"):
         durable.update({"mcp_server", "mcp_server_no_file_tools", "mcp_server_host", "mcp_server_port"})
     req = {key: copy.deepcopy(value) for key, value in saved.items() if key in durable}

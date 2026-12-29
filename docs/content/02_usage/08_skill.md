@@ -42,7 +42,7 @@ stage:
 ucagent run ./workspace/Calculator --root ./workspace --config ./analysis.yaml --skills --skill-path ./skills --ui tui --loop
 ```
 
-第一次调用 `ListSkill` 时应能看到 `ext/analysis`。结束后核对 `workspace/output/notes.md`。想让其他阶段也能按需使用这份技能，把它加入 `skill.general_skill_list`。修改已有工作流时，在原阶段上添加技能字段，避免用单个阶段[替换完整列表](../03_develop/03_workflow.md#3-配置加载和模板变量)。
+第一次调用 `ListSkill` 时应能看到 `ext/analysis`。结束后进入启动时打印的编号任务目录，核对 `output/notes.md`。想让其他阶段也能按需使用这份技能，把它加入 `skill.general_skill_list`。修改已有工作流时，在原阶段上添加技能字段，避免用单个阶段[替换完整列表](../03_develop/03_workflow.md#3-配置加载和模板变量)。
 
 | 配置 | 使用要求 |
 | --- | --- |

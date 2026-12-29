@@ -545,3 +545,20 @@ def test_resume_preserves_declared_summary_limits_and_detects_corruption(managed
     del state["values"]["multi.sub.agent.conversation_summary.max_tokens"]
     with pytest.raises(ValueError, match="Invalid effective Super settings"):
         server._run_relaunch(body, preview=True)
+
+
+def test_super_resume_directory_explicit_log_and_omission(offline_project):
+    """A path restart and the next ID preview must agree on the last explicit choice."""
+    root, plugin, config = offline_project
+    invoke([*command(root, plugin, config, "multi"), "--log"])
+    client = MasterTaskClient.discover(root)
+    path = Path(client.task("task-1")["workspace_dir"])
+    resume = command(root, plugin, config, "multi", resume=path)
+    for flags, enabled in [([], True), (["--no-log"], False), ([], False), (["--log"], True)]:
+        before = set((path / "log").rglob("*.log"))
+        invoke([*resume, *flags])
+        after = set((path / "log").rglob("*.log"))
+        assert bool(after - before) is enabled
+        preview = invoke([sys.executable, str(ROOT / "ucagent.py"), "resume", "--root", str(root),
+                          "task-1", "--from-stage", "0", "--preview"])
+        assert json.loads(preview.stdout)["log"] is enabled

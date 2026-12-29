@@ -9,6 +9,7 @@ from tempfile import NamedTemporaryFile
 import threading
 from uuid import uuid4
 
+from ucagent.core.agent.settings import skills_enabled
 from ucagent.runtime.control.commands import CommandSession, CommandResult
 from ucagent.runtime.operations import TERMINAL_STATES
 from ucagent.util.text_buffer import DISPLAY_CHARS, OMITTED, TextBuffer, text_tail
@@ -271,4 +272,4 @@ class RuntimeSession(TerminalState):
 
     def format_result(self, result):
         """Render the same command result for either local display."""
-        return self._result_formatter(result, use_skills=self.agent.cfg.get_value("skill.enabled", False))
+        return self._result_formatter(result, use_skills=skills_enabled(self.agent.cfg))

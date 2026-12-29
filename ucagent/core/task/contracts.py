@@ -31,6 +31,10 @@ _T = TypeVar("_T")
 _ResumeOption = Annotated[_T | SkipJsonSchema[None], Field(default_factory=lambda: None)]
 
 
+MAX_PARALLEL_SUBS = 128
+SubConcurrency = Annotated[StrictInt, Field(ge=1, le=MAX_PARALLEL_SUBS)]
+
+
 class SuperResumeOptions(StrictContract):
     """Execution settings a caller can explicitly supply when restarting a Super."""
 
@@ -38,7 +42,7 @@ class SuperResumeOptions(StrictContract):
     model: _ResumeOption[str]
     sub_backend: _ResumeOption[str]
     sub_model: _ResumeOption[str]
-    max_subs: _ResumeOption[Annotated[StrictInt, Field(ge=1, le=128)]]
+    max_subs: _ResumeOption[SubConcurrency]
     force_stage_index: _ResumeOption[Annotated[StrictInt, Field(ge=0)]]
     loop: _ResumeOption[StrictBool]
     log: _ResumeOption[StrictBool]

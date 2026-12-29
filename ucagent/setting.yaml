@@ -93,6 +93,7 @@ services:
   master:
     host: 127.0.0.1
     port: 8800
+    display_snapshot_interval: 30  # seconds between periodic worker display checks on heartbeat
     sync_workspace:
       on_stage_complete: true  # client uploads workspace back to master after each completed stage when supported
       on_exit: true            # client uploads zipped workspace back to master on exit when supported

@@ -10,6 +10,7 @@ import threading
 import time
 
 from ucagent.core.agent.settings import validate_scopes
+from ucagent.core.task.launch import DEFAULT_CMD_PORT, DEFAULT_MASTER_PORT
 from ucagent.launcher.master import WebPublication, ensure_master, management_root, management_settings
 from ucagent.runtime.services import DEFAULT_WEB_TERMINAL, listener_address
 from ucagent.util.config import get_config
@@ -29,7 +30,7 @@ def management_request(args):
     """Validate options and policy before acquiring any listeners or filesystem leases."""
     root = management_root(args.workspace)
     overrides = list(args.override)
-    from ucagent.core.configuration.resolver import check_conflicts
+    from ucagent.core.configuration.resolver import check_conflicts, log_overrides
     if args.backend:
         overrides.append({"management.task_defaults.common.agent.backend.key_name": args.backend})
     for name, value in (("master", args.listen), ("cmd", args.cmd_listen), ("web_terminal", args.terminal_listen)):
@@ -37,9 +38,12 @@ def management_request(args):
             host, port = value.rsplit(":", 1)
             overrides.append({f"services.{name}.host": host, f"services.{name}.port": int(port)})
     for key, value in (("services.cmd.enabled", args.cmd_api), ("services.web_terminal.enabled", args.terminal_enabled),
-                       ("logging.enabled", args.log), ("ui.mode", args.ui)):
+                       ("logging.enabled", args.log), ("logging.file", args.log_file),
+                       ("logging.message_file", args.msg_file), ("ui.mode", args.ui)):
         if value is not None:
-            overrides.append({key: value})
+            overrides.append({key: value.replace("@", "@@") if isinstance(value, str) else value})
+    if reset := log_overrides(overrides):
+        overrides.append(reset)
     check_conflicts(overrides)
     cfg = get_config(args.config, overrides, str(root), discovery=True)
     cfg.update_template({"WORKSPACE": str(root)})
@@ -48,8 +52,8 @@ def management_request(args):
         raise ValueError("Master ui.mode must be none, console or tui")
     settings = management_settings({"config_file": args.config, "cfg_override": overrides}, cfg, management=True)
     listeners = {}
-    for name, key, address, defaults in (("master", "master", args.listen, ("127.0.0.1", 8800)),
-                                         ("cmd", "cmd", args.cmd_listen, ("127.0.0.1", 8765)),
+    for name, key, address, defaults in (("master", "master", args.listen, ("127.0.0.1", DEFAULT_MASTER_PORT)),
+                                         ("cmd", "cmd", args.cmd_listen, ("127.0.0.1", DEFAULT_CMD_PORT)),
                                          ("terminal", "web_terminal", args.terminal_listen, DEFAULT_WEB_TERMINAL)):
         if name != "master" and not cfg.get_value(f"services.{key}.enabled", False):
             if address:

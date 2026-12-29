@@ -16,6 +16,7 @@ import yaml
 from pydantic import Field, BaseModel, field_validator
 
 import subprocess
+from ucagent.core.agent.settings import SkillSettings
 from ucagent.core.tools.uctool import UCTool, ArgsSchema, EmptyArgs
 from ucagent.util.config import load_runtime_config
 import ucagent.util.functions as fc
@@ -297,7 +298,8 @@ class ListSkill(UCTool):
 
         stage_manager = self.agent.stage_manager
         current_stage = stage_manager.get_current_stage()
-        max_skill_list_count = stage_manager.cfg.get_value('skill.max_skill_list_count', 0)
+        max_skill_list_count = stage_manager.cfg.get_value(
+            'skill.max_skill_list_count', SkillSettings.model_fields['max_skill_list_count'].default)
         skills_to_list = []
         skill_names_added = set()
         # 1. add skills in skill_list

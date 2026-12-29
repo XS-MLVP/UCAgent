@@ -136,7 +136,7 @@ def test_make_entry_contract(target, workflow, interface, tmp_path, monkeypatch)
     args = get_args(launch[2:])
     assert args.global_session and args.agent_mode == ("multi" if workflow else None)
     assert args.applications == ([workflow] if workflow else None)
-    assert args.dut == ("Adder" if workflow else None)
+    assert args.source == args.dut == ("Adder" if workflow else None)
     assert args.task_name == ("Adder-UT" if workflow else None)
     assert interface in launch
     assert "--message" not in launch
@@ -290,3 +290,73 @@ def test_master_is_independent_of_workflow_mode(tmp_path, mode):
     request = management_request(get_args(["master", str(tmp_path)]))
     assert request.cfg.get_value("runtime_options.agent_mode") == mode
     assert not (tmp_path / "global").exists()
+
+
+@pytest.mark.parametrize("initial", [[], ["--start", "Adder", "--single"], ["--start", "Adder", "--multi"]])
+@pytest.mark.parametrize("flag,value", [
+    ("--ref", "source.md"), ("--template-dir", "resources"), ("--from-stage", "0"),
+    ("--skip", "0"), ("--unskip", "0"), ("--terminal-listen", "localhost:0"),
+    ("--terminal-password-file", "key"), ("--web-listen", "localhost:0"),
+    ("--web-password-file", "key"), ("--extract-dir", "base"),
+    ("--template-values", "values.yaml"), ("--ex-tools", "tools.Example"),
+    ("--web-console-session-host", "localhost"), ("--web-console-session-port", "10000"),
+    ("--web-console-capture-path", "stdout.log"),
+])
+def test_global_rejects_unavailable_options_during_parsing(tmp_path, capsys, initial, flag, value):
+    root = tmp_path / "new"
+    with pytest.raises(SystemExit) as exc:
+        get_args(["global", "--root", str(root), *initial, flag, value])
+    assert exc.value.code == 2 and flag in capsys.readouterr().err
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("entry", [["run", "Example"], ["plan", "Example"], ["resume", "--path", "task"]])
+def test_workflow_parsers_keep_template_and_tool_inputs(entry):
+    args = get_args([*entry, "--template-values", "values.yaml", "--ex-tools", "tools.Example",
+                     "--ref", "source.md", "--from-stage", "0", "--skip", "1", "--unskip", "2"])
+    assert args.template_cfg_override == ["values.yaml"] and args.ex_tools == ["tools.Example"]
+    assert args.ref == ["source.md"] and args.force_stage_index == 0
+    assert args.skip == [1] and args.unskip == [2]
+
+
+@pytest.mark.parametrize("mode", ["single", "multi"])
+def test_global_make_explicit_source_and_dut_are_independent(tmp_path, mode):
+    """Resolve the directory through both CLI normalization and the Global catalog."""
+    from ucagent.core.orchestration.duts import DUTCatalog
+    source = tmp_path / "project files" / "rtl"
+    source.mkdir(parents=True)
+    root = tmp_path / "managed tasks"
+    result = subprocess.run(["make", "--no-print-directory", "-n", "global", f"WORKSPACE={root}",
+                             f"GLOBAL_AGENT_MODE={mode}",
+                             "GLOBAL_DUT=Adder", f"GLOBAL_SOURCE={source}", "GLOBAL_TASK_WORKFLOW=toffee-ut:ut"],
+                            cwd=ROOT, text=True, capture_output=True, check=True)
+    args = get_args(shlex.split(result.stdout.strip().splitlines()[-1])[2:])
+    options = parse_launch_options(args)
+    assert args.agent_mode == mode and Path(args.workspace) == root
+    assert DUTCatalog(root, [tmp_path]).resolve(args.dut, options["source"]) == ("Adder", source)
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("values", [
+    ["GLOBAL_SOURCE=examples/Adder"], ["GLOBAL_DUT=Adder", "GLOBAL_SOURCE="],
+])
+def test_global_make_requires_both_dut_and_input(values):
+    for target in ("global_check", "global"):
+        result = subprocess.run(["make", "-n", target, *values], cwd=ROOT, text=True, capture_output=True)
+        assert result.returncode != 0 and "GLOBAL_SOURCE" in result.stderr
+
+
+def test_global_make_check_shows_exact_input(tmp_path):
+    root = tmp_path / "managed"
+    result = subprocess.run(["make", "global_check", f"WORKSPACE={root}", "GLOBAL_DUT=Adder",
+                             "GLOBAL_SOURCE=examples/Adder"], cwd=ROOT, text=True, capture_output=True, check=True)
+    assert "input directory: examples/Adder" in result.stdout
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("mode", ["", "loop", "once", "single multi", "multi --once", "unknown"])
+@pytest.mark.parametrize("target", ["global", "global_check"])
+def test_global_mode_is_a_choice_not_an_option_name(mode, target):
+    result = subprocess.run(["make", "-n", target, "GLOBAL_DUT=Adder", f"GLOBAL_AGENT_MODE={mode}"],
+                            cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode != 0 and "GLOBAL_AGENT_MODE" in result.stderr

@@ -1,5 +1,10 @@
 """Public configuration decisions against real files, worker commands and CLI execution."""
 import json
+import os
+import subprocess
+import sys
+
+import yaml
 from pathlib import Path
 import pytest
 
@@ -37,6 +42,20 @@ def test_init_and_read_only_inspection(tmp_path, capsys):
             assert report["project"] == str(file)
             assert next(row for row in report["settings"] if row["field"] == "skill.enabled")["source"] == str(file)
     assert not (tmp_path / "workspace").exists()
+
+
+def test_display_snapshot_interval_configuration(capsys):
+    """Expose the worker display interval with ordinary file and override precedence."""
+    field = "services.master.display_snapshot_interval"
+    assert run(["config", "show", field])
+    assert json.loads(capsys.readouterr().out) == {field: 30}
+    project = Path("config.yaml")
+    project.write_text("services: {master: {display_snapshot_interval: 7}}\n")
+    assert run(["config", "explain", field])
+    row, = json.loads(capsys.readouterr().out)["fields"]
+    assert row["value"] == 7 and row["source"] == str(project.resolve())
+    assert run(["config", "show", field, "--override", field + "=1"])
+    assert json.loads(capsys.readouterr().out) == {field: 1}
 
 
 @pytest.mark.parametrize("flag, expected", [(None, False), ("--skills", True), ("--no-skills", False)])
@@ -165,13 +184,17 @@ def test_global_once_rejects_disabled_turn():
         build_launch_plan(LaunchRequest(**options), cfg)
 
 
-@pytest.mark.parametrize("option", [["--web-terminal"], []])
-def test_global_local_interface_only(option):
-    if not option:
-        Path("config.yaml").write_text("ui: {mode: web}\n")
-    with pytest.raises(ValueError, match="local terminal"):
-        run(["global", "--message", "status", *option])
-    assert not Path("workspace").exists()
+def test_global_local_interface_only():
+    with pytest.raises(SystemExit) as exc:
+        get_args(["global", "--message", "status", "--web-terminal"])
+    assert exc.value.code == 2
+    for setting in ("ui: {mode: web}", "services: {web_terminal: {enabled: true}}"):
+        Path("config.yaml").write_text(setting + "\n")
+        with pytest.raises(ValueError, match="local terminal"):
+            run(["global", "--message", "status"])
+        assert not Path("workspace").exists()
+    options = parse_launch_options(get_args(["global", "--ui", "tui", "--no-web-terminal"]))
+    assert "terminal" not in options["services"]
 
 
 def test_web_listener_port_and_credentials(tmp_path, monkeypatch):
@@ -276,7 +299,10 @@ def test_stage_edits_use_executable_indices_before_admission(tmp_path):
     stage = dict(name="A", desc="test", task="verify")
     cfg = Config({"stage": [dict(stage, stage=[stage, dict(stage, ignore=True)]), dict(stage, skip=True)]})
     validate_stage_selection(cfg, [0], [1], 0)
-    for skip, unskip in (([1], [1]), ([-1], []), ([], [2]), ([True], [])):
+    for start in (-2, 2, True, "0"):
+        with pytest.raises(ValueError, match="force_stage_index"):
+            validate_stage_selection(cfg, start=start)
+    for skip, unskip in (([1], [1]), ([-1], []), ([], [2]), ([True], []), (["1"], [])):
         with pytest.raises(ValueError, match="stage"):
             validate_stage_selection(cfg, skip, unskip)
 
@@ -304,3 +330,101 @@ def test_help_is_task_free_even_with_invalid_project_settings(command, tmp_path,
     assert "private-model-example" not in output.out + output.err
     assert project.read_text() == "invalid: ["
     assert not (tmp_path / "workspace").exists()
+
+
+@pytest.mark.parametrize("command", [["run", "Example"], ["global", "--message", "status"], ["master", "root"]])
+def test_explicit_no_log_suppresses_inherited_files(command):
+    from ucagent.launcher.management import management_request
+
+    Path("config.yaml").write_text("logging: {enabled: true, file: trace.log, message_file: chat.log}\n")
+    args = get_args([*command, "--no-log"])
+    if command[0] == "master":
+        assert not management_request(args).logs
+    else:
+        launch = parse_launch_options(args)
+        assert launch["log"] is False and launch["log_file"] is None and launch["msg_file"] is None
+    for flag in ("--log-file", "--msg-file"):
+        args = get_args([*command, "--no-log", flag, "custom.log"])
+        with pytest.raises(ValueError, match="Enable logging"):
+            (management_request if command[0] == "master" else parse_launch_options)(args)
+
+
+@pytest.mark.parametrize("missing_output", [False, True])
+def test_config_walkthrough_runs_each_enabled_stage_once(tmp_path, missing_output):
+    """Exercise real stages without model access, completion receipts or a live task."""
+    root = Path(__file__).resolve().parents[1]
+    record = tmp_path / "events"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    skill = Path("skills/analysis")
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("---\nname: analysis\ndescription: inspect inputs\n---\n")
+    script = (
+        "from pathlib import Path; import sys, ucagent; "
+        "assert Path(ucagent.__file__).resolve() == Path(sys.argv[1]); "
+        "f = Path(sys.argv[2]); "
+        "f.open('a').write(sys.argv[3] + ' ' + str(Path.cwd()) + '\\n')"
+    )
+
+    def stage(name, **kwargs):
+        args = {"cmd": sys.executable, "arguments": [
+            "-c", script, str(root / "ucagent/__init__.py"), str(record), name]}
+        return dict(name=name, desc=name, task="inspect", checker=[
+            {"clss": "BashScriptChecker", "args": args}], **kwargs)
+
+    config = {
+        "applications": [], "runtime_options": {"agent_model_enabled": False},
+        "skill": {"extra_path": "./skills"},
+        "logging": {"enabled": True, "file": str(tmp_path / "external.log")},
+        "services": {"mcp": {"mode": "full"}, "cmd": {"enabled": True}},
+        "stage": [
+            stage("skip_first", skip=True),
+            stage("first", skill_list=["ext/analysis"], output_files=["expected.txt"] if missing_output else []),
+            stage("ignored", ignore=True), stage("skip_middle", skip=True),
+            stage("last"),
+        ],
+    }
+    Path("walk.yaml").write_text(yaml.safe_dump(config))
+    env = dict(os.environ, TMPDIR=str(scratch),
+               PYTHONPATH=os.pathsep.join([str(root), os.environ.get("PYTHONPATH", "")]))
+    result = subprocess.run([sys.executable, "-m", "ucagent", "config", "test", "walk.yaml"],
+                            env=env, capture_output=True, text=True, timeout=45)
+    output = result.stdout + result.stderr
+    assert result.returncode == int(missing_output), output[-1800:]
+    assert record.is_file(), output[-1800:]
+    events = [row.split(" ", 1) for row in record.read_text().splitlines()]
+    assert [name for name, _ in events] == ["first", "last"]
+    directory = Path(events[0][1])
+    assert directory.parent == scratch and directory == Path(events[1][1])
+    assert not directory.exists() and not Path("workspace").exists()
+    assert output.count("Check | PASS") == 2 - int(missing_output)
+    assert ("OUTPUT_FILE_PATTERN_MISSING" in output) == missing_output
+    assert "2 skipped" in output
+    assert "general_skill_list must be a list" not in output
+    assert not (tmp_path / "external.log").exists()
+
+
+def test_walkthrough_reports_blocked_entry_and_checker_timeout(tmp_path):
+    """Only an initialized stage may run Check. A timeout must not hide the next stage."""
+    config = {
+        "applications": [], "runtime_options": {"agent_model_enabled": False},
+        "single": {"agent": {"call_time_out": 1, "cmd_timeout": 1}},
+        "stage": [
+            dict(name="bad_entry", desc="bad entry", task="check", pre_cmds=["exit 17"]),
+            dict(name="slow_entry", desc="slow entry", task="check", pre_cmds=["sleep 10"]),
+            dict(name="slow_check", desc="slow check", task="check", checker=[
+                {"clss": "BashScriptChecker", "args": {"cmd": "sleep", "arguments": ["10"]}}]),
+            dict(name="last", desc="inspect", task={"item": "review"}),
+        ],
+    }
+    Path("walk.yaml").write_text(yaml.safe_dump(config))
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run([sys.executable, "-m", "ucagent", "config", "test", "walk.yaml"],
+                            env=dict(os.environ, PYTHONPATH=os.pathsep.join([str(root), os.environ.get("PYTHONPATH", "")])),
+                            capture_output=True, text=True, timeout=45)
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output[-1500:]
+    assert "command 1 exited with status 17" in output and "timed out" in output
+    assert output.count("Check | BLOCKED") == 2
+    assert "2 checked, 1 passed, 2 blocked, 0 skipped" in output
+    assert "item: review" in output

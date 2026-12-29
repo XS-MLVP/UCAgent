@@ -963,3 +963,32 @@ def test_task_tui_round_trip_and_attach_keep_execution(offline_project, mode):
     [same] = list(client.tasks())
     assert same["process_status"] == "running"
     assert (same["client_id"], same["pid"]) == (task["client_id"], task["pid"])
+
+
+@pytest.mark.parametrize("already_stopped", [True, False])
+def test_fast_stop_during_console_attach_is_not_acceptance(already_stopped, monkeypatch):
+    """Losing a terminal open to a confirmed stop never retries the open or invents acceptance."""
+    from types import SimpleNamespace
+    from ucagent.launcher.submission import follow
+    from ucagent.runtime.task_contracts import TaskUnavailable
+
+    stopped = dict(task_id="task-1", workspace_dir="/project/task-1", client_id="run",
+                   process_status="stopped", exit_code=0, receipt_required=True,
+                   evidence_status="rejected", task_outcome="cancelled")
+    opened = []
+    class Client:
+        def task(self, task_id):
+            return stopped
+
+        def cmd(self, *args, **kwargs):
+            opened.append(kwargs["body"]["action"])
+            raise TaskUnavailable("closed")
+
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    running = dict(stopped, process_status="running", cmd_api={"status": "running"})
+    request = SimpleNamespace(interface="console", completion_nonce=None)
+    assert follow(Client(), stopped if already_stopped else running, request) == 0
+    assert opened == ([] if already_stopped else ["open"])
+    assert stopped["evidence_status"] == "rejected"
+    stopped["task_outcome"] = "failed"
+    assert follow(Client(), stopped, request) == 1

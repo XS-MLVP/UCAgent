@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 import yaml
 
+from ucagent.core.task.contracts import MAX_PARALLEL_SUBS
 from ucagent.interfaces.cli.arguments import OverrideDict, OverrideValues, get_list_from_str, parse_reference_files
 from ucagent.util.functions import append_python_path
 from ucagent.util.config import LAUNCH_CONFIG, discovery_overrides, flatten_config_values, get_config
@@ -124,11 +125,11 @@ def parse_launch_options(args) -> dict:
         args.dut = GLOBAL_DUT_NAME
     if args.dut is None or (args.workspace is None and temporary_prefix is None):
         argparse.ArgumentParser(prog="ucagent").error("the following argument is required: dut")
-    from ucagent.core.configuration.resolver import check_conflicts
+    from ucagent.core.configuration.resolver import check_conflicts, log_overrides
     initial = {}
     if args.max_parallel_subs is not None:
-        if not 1 <= args.max_parallel_subs <= 128 or (args.agent_mode or ("multi" if global_session else agent_mode)) != "multi":
-            raise ValueError("--max-subs requires multi-agent execution and a value in 1..128")
+        if not 1 <= args.max_parallel_subs <= MAX_PARALLEL_SUBS or (args.agent_mode or ("multi" if global_session else agent_mode)) != "multi":
+            raise ValueError(f"--max-subs requires multi-agent execution and a value in 1..{MAX_PARALLEL_SUBS}")
         if global_session:
             initial["max_parallel_subs"] = args.max_parallel_subs
         else:
@@ -165,6 +166,8 @@ def parse_launch_options(args) -> dict:
                        ("services.web_terminal.enabled", args.terminal_enabled)):
         if value is not None:
             args.override = _append_override(args.override, key, value)
+    if reset := log_overrides(args.override):
+        args.override.append(reset)
     for name, value in (("cmd", args.cmd_listen), ("web_terminal", args.terminal_listen)):
         if value:
             host, port = value.rsplit(":", 1)
@@ -179,7 +182,7 @@ def parse_launch_options(args) -> dict:
     args.log, args.log_file, args.msg_file = get("logging.enabled", False), get("logging.file"), get("logging.message_file")
     args.workspace_base = args.workspace_base or get("deployment.workspace_base.process", "/tmp/ucagent_workspace_base")
     mcp = get("services.mcp.mode", "off")
-    args.mcp_server, args.mcp_server_no_file_tools = mcp == "full", mcp == "restricted"
+    args.mcp_server, args.mcp_server_no_file_tools = mcp != "off", mcp == "restricted"
     if args.mcp_server_port == -1:
         args.mcp_server_port = 0
     init_cmds = []
@@ -299,7 +302,7 @@ def parse_launch_options(args) -> dict:
         applications=applications,
     )
     services = tuple(name for name, enabled in (
-        ("mcp", args.mcp_server or args.mcp_server_no_file_tools),
+        ("mcp", args.mcp_server),
         ("http", args.export_cmd_api is not None),
         ("terminal", args.web_terminal is not None),
     ) if enabled)

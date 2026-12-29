@@ -32,11 +32,15 @@ make test_Adder WORKSPACE=workspace
 make test_multi_Adder WORKSPACE=workspace TASK_NAME=Adder
 ```
 
-The example selects `examples/Adder` via `SRC` because this repository has multiple modules named Adder. For an unambiguous source, use `make global GLOBAL_DUT=Adder GLOBAL_TASK_WORKFLOW=toffee-ut:ut GLOBAL_TASK_NAME=Adder` or `ucagent run examples/Adder --multi --app toffee-ut:ut --name Adder --ui tui`. Task names allow 1–80 ASCII letters, digits, underscores or hyphens. All-digit names and a leading `task-` are reserved. `--output` selects the workflow artifact directory.
+The example selects `examples/Adder` via `SRC` because this repository has multiple modules named Adder. Global defaults to `./Adder`. For a nested source, specify its path even if the name is unique. Use `make global GLOBAL_DUT=Adder GLOBAL_SOURCE=examples/Adder GLOBAL_TASK_WORKFLOW=toffee-ut:ut GLOBAL_TASK_NAME=Adder` or `ucagent run examples/Adder --multi --app toffee-ut:ut --name Adder --ui tui`. Task names allow 1–80 ASCII letters, digits, underscores or hyphens. All-digit names and a leading `task-` are reserved. `--output` selects the workflow artifact directory.
 
 All same-root tasks enter the Master queue. A direct submission neither creates Global nor uses its request budget.
 
 To resume, use `make continue_Adder CWD='workspace/task-1@Adder@toffee-ut@ut' ARGS='--ui tui --loop'` with the actual task path. The task record supplies the mode, applications and configuration file when omitted. A `config.yaml` copied as input stays data. Relative paths passed to `--config` resolve from the caller’s directory. Make passes `CFG` and `APPLICATION` only when explicitly set. For Single, resupply any required backend, output, interface, loop, service and temporary overrides. Super inherits its last effective settings. Specify the interface and any adjustable settings for this run as needed. For a completed Super, include a starting stage such as `--from-stage 0` in `ARGS`. A rewind applies only to this execution.
+
+Set `guide_doc.path` to a task-relative directory outside `.ucagent` without `..` components. When embedding tools are enabled, guide search indexes that directory. Disabling `guide_doc.enable` turns off guide copying and indexing. Move symbolic links and hard-linked files out of the caches before startup to protect other files.
+
+To refresh copied guides and Skills, stop the task, set `CWD` to its numbered directory and run `make refresh_Adder CWD="$CWD"` with the actual DUT name. Refresh checks task identity, exclusive access and the installed file hashes in `.ucagent/copied_assets.json`. It refuses modified or untracked files. Back them up outside the cache before retrying. The recorded guide directory is used automatically. An explicit `GUIDE_DOC_CACHE` must match it. Resume the task to reinstall assets.
 
 Before creating a task, run `ucagent plan examples/Adder --app toffee-ut:ut --multi` to check the backend, output, Skills, source digest, preparation options and quotas. Before resuming, use `ucagent plan --path workspace/task-1@Adder@toffee-ut@ut --dut Adder --ui tui --no-loop` to check the task, mode and effective choices. Preview allocates no ID and starts no service. `ucagent config explain` only reports settings and their sources. Admission checks startup requirements and dispatch rechecks inputs and settings.
 

@@ -14,6 +14,8 @@ import threading
 import time
 from typing import Any, List, Optional, Tuple
 
+from ucagent.core.task.launch import DEFAULT_MCP_PORT
+
 
 def _collect_mcp_tools(agent: Any, no_file_ops: bool) -> List[Any]:
     """Return configuration-filtered MCP tools, optionally without file operations."""
@@ -62,7 +64,7 @@ def _collect_mcp_tools(agent: Any, no_file_ops: bool) -> List[Any]:
 class McpServer:
     """Own one ready MCP application and its graceful background-thread shutdown."""
 
-    def __init__(self, tools, *, cfg, host="127.0.0.1", port=5000, no_file_ops=False, bearer_token=None):
+    def __init__(self, tools, *, cfg, host="127.0.0.1", port=DEFAULT_MCP_PORT, no_file_ops=False, bearer_token=None):
         """Accept filtered tools and configuration without constructing an agent or debugger."""
         self.bearer_token = bearer_token
         self.tools = list(tools)

@@ -10,6 +10,7 @@ import traceback
 
 from pydantic import StrictBool
 
+from ucagent.core.task.profiles import DEFAULT_PREPARATION_TIMEOUT
 from ucagent.core.plugins import PluginWorkflow, load_plugin, resolve_application_selection
 from ucagent.core.task.contracts import YAML_WORKFLOW
 from ucagent.core.workspace.preparation import WorkspacePreparation, PreparationOptions, preparation_manifest
@@ -57,7 +58,7 @@ class PreparationCancelled(RuntimeError):
 class PreparationJob:
     """Own one workflow preparation attempt and all of its subprocesses."""
 
-    def __init__(self, workflow, source, workspace, dut_name, options, *, timeout=900,
+    def __init__(self, workflow, source, workspace, dut_name, options, *, timeout=DEFAULT_PREPARATION_TIMEOUT,
                  progress=None, inputs=(), cache=None, managed=False, excluded_paths=(), source_manifest=None, selected_paths=None,
                  source_categories=None, log_path=None, on_created=None, on_ready=None):
         """Build an unstarted job; callbacks must honor the supplied cancellation check."""

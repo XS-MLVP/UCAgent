@@ -14,7 +14,8 @@ import yaml
 
 from ucagent.core.agent.settings import AgentSettings, launch_settings, resolve_agent_config, scope_declarations
 from ucagent.core.agent.stages import stage_plan_digest
-from ucagent.core.task.contracts import StageReceipt, StrictContract
+from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings
+from ucagent.core.task.contracts import MAX_PARALLEL_SUBS, StageReceipt, StrictContract, SubConcurrency
 from ucagent.core.task.result import validate_accepted_stages
 from ucagent.util.config import Config, flatten_config_values, _merge_config_file
 from ucagent.util.config_references import ConfigFileRender
@@ -110,7 +111,7 @@ def snapshot(cfg, req):
     launch = launch_settings(cfg)
     for name in ("loop", "exit_on_completion", "embed_tools"):
         patch[FIELDS[name]] = getattr(launch, name)
-    patch[FIELDS["max_subs"]] = cfg.get_value(FIELDS["max_subs"], 5)
+    patch[FIELDS["max_subs"]] = cfg.get_value(FIELDS["max_subs"], DelegationSettings.model_fields["max_parallel_subs"].default)
     # The stage plan has its own fingerprint. Host and per-execution values are
     # resolved afresh. Clearing an optional leaf can leave an empty container.
     transient = ("agent.", "agent_run.", "global.", "single.", "deployment.", "management.", "services.", "ui.", "logging.",
@@ -125,7 +126,12 @@ def snapshot(cfg, req):
     output = req.get("client_launch", {}).get("task_options", {}).get("output") or req.get("output")
     public = {name: patch[path] for name, path in FIELDS.items() if path in patch}
     client = req.get("client_launch", {})
-    public["log"] = bool(req.get("output_logs") or client.get("log") or client.get("log_file") or client.get("msg_file"))
+    # Prepared Super log settings own the decision on every restart, including explicit off.
+    if "output_logs" in req:
+        public["log"] = bool(req["output_logs"])
+    else:
+        options = client or req
+        public["log"] = bool(options.get("log") or options.get("log_file") or options.get("msg_file"))
     for prefix, resolved in (("", cfg), ("sub_", resolve_agent_config(cfg, "sub"))):
         provider = resolved.get_value("agent.model_type")
         public[prefix + "backend"] = resolved.get_value("agent.backend.key_name")
@@ -140,7 +146,7 @@ class _PublicSettings(StrictContract):
     sub_backend: str
     model: str | None
     sub_model: str | None
-    max_subs: int
+    max_subs: SubConcurrency
     loop: bool
     exit_on_completion: bool
     embed_tools: Literal["auto", "on", "off"]
@@ -227,8 +233,8 @@ def _validate_changes(changes):
     for key, value in changes.items():
         if key not in ALLOWED:
             errors.append(key + " is not adjustable")
-        elif key == FIELDS["max_subs"] and (type(value) is not int or not 1 <= value <= 128):
-            errors.append("max_subs must be an integer in 1..128")
+        elif key == FIELDS["max_subs"] and (type(value) is not int or not 1 <= value <= MAX_PARALLEL_SUBS):
+            errors.append(f"max_subs must be an integer in 1..{MAX_PARALLEL_SUBS}")
         elif key == FIELDS["embed_tools"]:
             if value not in ("auto", "on", "off"):
                 errors.append(key + " must be auto, on or off")
@@ -257,7 +263,7 @@ def _changed(fields, state):
     return {k: v for k, v in fields.items() if k in ALLOWED or state["unchanged"].get(k) != _digest(v)}
 
 
-def prepare_resume(body, original, workspace, environment):
+def prepare_resume(body, original, workspace, environment, *, cfg):
     """Validate the entire proposed change before charging, archiving or acquiring a lease."""
     saved = original["cli_args_structured"]
     state = saved.get("resume_state")
@@ -350,9 +356,14 @@ def prepare_resume(body, original, workspace, environment):
     _merge_settings(patch, changes)
     patch[permission] = enabled
     if log:
-        body["output_logs"] = saved.get("output_logs") or {
-            "run_id": original["task_id"], "system": str(Path(workspace) / "ucagent-log.log"),
-            "messages": str(Path(workspace) / "ucagent-msg.log")}
+        from ucagent.util.log_files import task_log_settings
+        options = saved.get("client_launch") or saved
+        if saved.get("submission_source") == "web" and not saved.get("output_logs"):
+            # A disabled execution has no derived filenames. Re-enabling should
+            # use the Web operator's names, even when the default switch is off.
+            from ucagent.core.configuration.resolver import web_options
+            options = web_options(cfg)
+        body["output_logs"] = saved.get("output_logs") or task_log_settings(workspace, original["task_id"], options)
     else:
         body["output_logs"] = {}
     if state["output"]:

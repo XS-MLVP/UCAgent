@@ -384,6 +384,8 @@ Pausing or exiting preserves the workspace and accepted progress: a clean shutdo
 
 Super persists its original task, recent feedback, unaccepted delegations, budgets, pending human actions, and guidance in its original workspace. After a relaunch, the first planning turn receives the saved feedback and continuation instructions (new instructions supplement rather than overwrite the original goal), while never auto-approving reviews, resetting consumption, or skipping final submission and acceptance. Global and Web share Master launch, queues, relaunch, logs, and result history, keeping TUI pages, layouts, and interactions intact; see [Global Agent](13_global_agent.md) for default sessions and continuation.
 
+When resuming a Super by task ID or `--path`, omit the logging switch to inherit the last execution’s choice. Use `--log` to enable logging or `--no-log` to disable it. Later executions inherit that choice. A preview leaves the saved choice unchanged.
+
 ### Plan and Guidance History
 
 `TaskStatus()` returns currently retained plans, and passing a specific `plan_id` still fetches archived plans. `TaskHistory(kind="plans"|"subs"|"instructions"|"recovery", after="", limit=20)` pages through history with `cursor/has_more`, using `entry_id` to fetch full entries. Because planning context includes only bounded excerpts of recent guidance, read any entry marked `truncated=true` in full before acting. Archiving never resets cumulative budgets or releases a Sub referenced by an active recovery issue; see [architecture](../03_develop/12_multi_agent_architecture.md#history-storage-and-resource-bounds) for storage and resource limits.

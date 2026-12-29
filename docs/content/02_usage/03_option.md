@@ -38,6 +38,12 @@ ucagent resume task-1 --preview
 ucagent config explain skill.enabled --role single
 ```
 
+`config validate FILE` 只校验配置。对可信配置可运行 `config test FILE`，在临时目录按顺序初始化启用的阶段，对初始化成功的阶段各执行一次 `Check`。入口命令失败时显示 `BLOCKED` 并继续下一阶段。阶段命令和 Checker 可能产生外部副作用。演练不启动模型对话、监听服务或 `Complete`。阶段受阻、缺少必需输入或产物、批次未完成时退出码非零。演练通过也不代表正式任务已完成。
+
+设置文件可以省略 `stage`。YAML 工作流在排除 `ignore: true` 的子树后必须仍有可执行阶段。使用本地 Checker 时可运行 `ucagent config test task.yaml --append-py-path ./checkers`，相对导入目录在进入临时工作区前按启动目录解析。
+
+按编号续跑时，用 `resume TASK --preview` 查看设置。`--preview` 和 `--reload-config` 仅适用于编号形式。已知任务目录时，用 `plan --path TASK_DIR` 预览，用 `resume --path TASK_DIR` 续跑，可附加适用的工作流参数，省略 SOURCE 和 `--root`。
+
 ## 如何判断配置是否生效
 
 帮助和下表中的 `--[no-]skills` 表示两种互斥写法。输入 `--skills` 开启，输入 `--no-skills` 关闭，省略则继承配置。工作流默认开启技能。其他成对开关遵循同一规则。Global 的 Single 专属选项仅用于 `--start SOURCE --single` 指定的首个任务。`--once` 等一次性操作仅在本次明确请求时执行。
@@ -119,10 +125,10 @@ ucagent config explain common.agent.cli_backend.extra_args --role single
 | `--ref [N:]FILES` | run, plan | 按阶段添加逗号分隔的文件，可重复。默认第 0 阶段，`--ref=-1:FILE` 用于全部阶段 |
 | `--protect PATH` | run, plan, global | 保护工作区路径，每个路径传一次 |
 | `--template-dir DIR` | run, plan | 指定任务模板目录 |
-| `--template-values FILE` | run, plan, global | 从文件提供模板变量 |
+| `--template-values FILE` | run, plan | 从文件提供模板变量 |
 | `--gen-instruct-file FILE` | run, plan, global | 在工作区内生成指令文件 |
-| `--ex-tools TOOLS` | run, plan, global | 加载附加工具 |
-| `--append-py-path DIR` | run, plan, global | 增加 Python 导入目录 |
+| `--ex-tools TOOLS` | run, plan | 加载附加工具 |
+| `--append-py-path DIR` | run, plan, global, config test | 增加 Python 导入目录 |
 | `--guide-doc-path PATH` | run, plan, global | 附加指导文档 |
 | `--icmd COMMAND` | run, plan, global | 按顺序执行启动命令 |
 

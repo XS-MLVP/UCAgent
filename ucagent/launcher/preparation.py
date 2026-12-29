@@ -4,6 +4,7 @@ from ucagent.core.agent.configuration import resolve_task_configuration
 from ucagent.launcher.plan import LaunchRequest, build_launch_plan
 from ucagent.launcher.workspace import prepare_workspace
 from ucagent.core.task.contracts import YAML_WORKFLOW
+from ucagent.util.log_files import MESSAGE_LOG, SYSTEM_LOG
 from ucagent.util.log import init_log_logger, init_msg_logger
 from ucagent.util.config import get_config, discovery_overrides
 from ucagent.core.agent.mode import GLOBAL_DUT_NAME, agent_role
@@ -123,8 +124,8 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
         log_dir = root / "log"
         if role == "global":
             log_dir /= "global"
-        log_file = str((root / request.log_file).resolve() if request.log_file else log_dir / "ucagent-log.log")
-        msg_file = str((root / request.msg_file).resolve() if request.msg_file else log_dir / "ucagent-msg.log")
+        log_file = str((root / request.log_file).resolve() if request.log_file else log_dir / SYSTEM_LOG)
+        msg_file = str((root / request.msg_file).resolve() if request.msg_file else log_dir / MESSAGE_LOG)
         if log_file == msg_file:
             raise ValueError("System and message logs must use different files")
         multi = role in {"super", "global"}
@@ -140,6 +141,7 @@ def prepare_launch(request: LaunchRequest, *, cleanup=None):
 
     if request.emulate_config:
         print(f"Check config file: {options['config_file']}")
+        options["_emulate_config"] = True
         options["_run_backend_startup"] = False
     prepared = resolve_task_configuration(
         options["workspace"], options["dut_name"], options.get("output"),

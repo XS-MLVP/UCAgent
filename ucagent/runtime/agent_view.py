@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import time
 
+from ucagent.core.agent.settings import skills_enabled
 from ucagent.runtime.task_contracts import WORKFLOW_MODES
 from ucagent.runtime.views.contracts import PanelSnapshot, TaskSummary
 from ucagent.util.redaction import redact_config
@@ -180,7 +181,7 @@ def panel_snapshot(controller, *, include_outcomes=False) -> PanelSnapshot:
     return {"mission": controller.mission_info(include_outcomes=include_outcomes),
             "statistics": controller.status(),
             "backend": cfg.get_value("agent.backend.key_name", "unknown"),
-            "use_skills": cfg.get_value("skill.enabled", False),
+            "use_skills": skills_enabled(cfg),
             "tools": controller.tool_list(include_schema=False)}
 
 
@@ -288,6 +289,9 @@ def runtime_agent_display(host, task, *, final=False):
                 "task_id": agent.cfg.get_value("agent_run.task_id"),
                 "client_id": agent.cfg.get_value("agent_run.client_id"), "status": view["state"]})
     label_sub_agents(children)
+    if final:
+        for child in children:
+            freeze_display(child)
     for stage in stages:
         stage["time_running"] = (not final and not (multi and multi.issue)
                                  and bool(stage.get("time_start") and not stage.get("time_end")))
@@ -297,7 +301,7 @@ def runtime_agent_display(host, task, *, final=False):
             "mission": {"mission_name": task["mission_name"], "current_index": task["task_index"], "stages": stages},
             "statistics": host.controller.status(),
             "backend": agent.cfg.agent.backend.get_value("key_name", "unknown"),
-            "use_skills": agent.cfg.get_value("skill.enabled", False),
+            "use_skills": skills_enabled(agent.cfg),
             "tools": [{"name": row["name"], "call_count": row["call_count"],
                        "is_hot": False if final else row["is_hot"]}
                       for row in host.controller.tool_list(include_schema=False)],

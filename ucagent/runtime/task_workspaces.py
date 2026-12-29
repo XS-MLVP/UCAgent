@@ -1,6 +1,7 @@
 """Allocate and materialize task workspaces independently of launch interfaces."""
 from pathlib import Path
 
+from ucagent.core.task.profiles import DEFAULT_PREPARATION_TIMEOUT
 from ucagent.runtime.workspace_preparation import PreparationJob, preparation_options
 from ucagent.util.workspace_identity import allocate_task_workspace, write_workspace_identity, workspace_exclusions
 from ucagent.util.persistence import DirectoryLease
@@ -46,7 +47,7 @@ def task_preparation(*, task_id, workspace, mode, workflow_ref, workflow, source
 
 
 def prepare_new_task(*, workspace_root, source, dut, workflow_ref, workflow,
-                     task_name=None, options=None, timeout=900, progress=None):
+                     task_name=None, options=None, timeout=DEFAULT_PREPARATION_TIMEOUT, progress=None):
     """Allocate one Single and finish its workflow preparation before launching it."""
     source = Path(source).expanduser().resolve(strict=True)
     if not source.is_dir():

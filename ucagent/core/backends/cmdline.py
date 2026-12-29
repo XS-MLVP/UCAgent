@@ -14,6 +14,7 @@ from ucagent.util.output import output_context, output_source
 import ucagent.util.functions as fc
 from ucagent.util.config import load_yaml_with_env_vars
 from ucagent.core.agent.model_config import model_subprocess_environment
+from ucagent.core.agent.settings import AgentSettings
 from ucagent.util.config import Config
 
 
@@ -27,9 +28,8 @@ def _idle_timeout(config, value):
     """Resolve the shared CLI idle timeout without treating booleans as seconds."""
     if value is None:
         get_value = getattr(config, "get_value", None)
-        value = (
-            get_value("agent.cmd_timeout", 1200) if callable(get_value) else 1200
-        )
+        default = AgentSettings.model_fields["cmd_timeout"].default
+        value = get_value("agent.cmd_timeout", default) if callable(get_value) else default
     if isinstance(value, bool):
         raise ValueError("command_idle_timeout must be a non-negative number")
     if isinstance(value, str) and value.lower() in {
