@@ -537,6 +537,13 @@ def test_launch_source_files_and_manifest_preview(tmp_path):
                 find("#new-source-path").press("Enter")
                 expect(find('[data-file-path="Adder.v"]')).to_be_visible()
                 find("#file-actions").click()
+                responses = []
+                def record_launch_response(response):
+                    path = urlsplit(response.url).path
+                    if path in ("/api/launch/backends", "/api/launch/preview"):
+                        responses.append((path, response.status))
+
+                page.on("response", record_launch_response)
                 find("#select-directory").click()
                 for term in (".v", ".md"):
                     find("#browse-search").fill(term)
@@ -544,7 +551,13 @@ def test_launch_source_files_and_manifest_preview(tmp_path):
                 find("#browse-search").clear()
                 expect(find("#selected-toggle")).to_have_text("Selected (2)")
                 expect(find('[data-file-path="config.yaml"]')).not_to_be_checked()
-                expect(launch).to_be_enabled(timeout=10000)
+                try:
+                    expect(launch).to_be_enabled(timeout=10000)
+                except AssertionError as error:
+                    readiness = find("#launch-readiness").text_content(timeout=1000)
+                    roles = find("[data-file-category]").evaluate_all("inputs => inputs.map(i => i.value)")
+                    error.add_note(f"Launch readiness: {readiness!r}, roles: {roles}, responses: {responses}")
+                    raise
                 config = find("#config")
                 backend = find("#backend option:checked")
                 expect(config).to_have_value("config.yaml")
