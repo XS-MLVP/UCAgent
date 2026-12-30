@@ -119,7 +119,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [Formal, ACT4, RTL2Spec, DesignWithPPA]
+        app: [Formal, ACT4, RTL2Spec, DesignWithPPA, RCA]
     steps:
       - uses: actions/checkout@v4
         with:

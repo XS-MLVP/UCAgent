@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ucagent import Plugin, PluginWorkflow
 
-from . import __version__
+from ._distribution import REQUIRES_UCAGENT, __version__
 from .indexed import IndexedGroupChecker
 from .review import RCAReviewChecker
 
@@ -71,7 +71,7 @@ def get_plugin():
         default_workflow="review",
         version=__version__,
         root=root,
-        requires_ucagent=">=2.10,<3",
+        requires_ucagent=REQUIRES_UCAGENT,
         description="RCA v1 · 缺陷复核、物理根因分析与反事实修复验证",
         python_requirements=("uc-toffee[runner]>=2.5,<3", "pywellen>=0.25.7,<0.26", "pydantic>=2.7,<3"),
         tool_factories=(create_tools,),

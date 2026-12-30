@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77", "wheel"]
+requires = ["setuptools>=80", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,8 +8,9 @@ version = "1.0.0"
 description = "RCA v1 - root cause analysis and counterfactual RTL validation for UCAgent"
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE","NOTICE.md"]
 requires-python = ">=3.11"
-dependencies = ["ucagent>=2.10,<3", "pydantic>=2.7,<3", "PyYAML>=6,<7"]
+dependencies = ["UCAgent>=2.10.0,<4.0.0", "pydantic>=2.7,<3", "PyYAML>=6,<7", "pyslang>=9.1,<10"]
 
 [project.scripts]
 rca = "rca.__main__:main"
@@ -17,7 +18,6 @@ rca = "rca.__main__:main"
 [project.optional-dependencies]
 review = ["ucagent-rtl2spec>=0.7,<1"]
 dev = ["pytest>=8", "build>=1"]
-trace = ["pyslang>=9,<10"]
 
 [project.entry-points."ucagent.plugins"]
 rca = "rca.plugin:get_plugin"
