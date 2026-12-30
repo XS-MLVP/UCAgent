@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ucagent-rca"
+version = "1.0.0"
+description = "RCA v1 - root cause analysis and counterfactual RTL validation for UCAgent"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["ucagent>=2.10,<3", "pydantic>=2.7,<3", "PyYAML>=6,<7"]
+
+[project.scripts]
+rca = "rca.__main__:main"
+
+[project.optional-dependencies]
+review = ["ucagent-rtl2spec>=0.7,<1"]
+dev = ["pytest>=8", "build>=1"]
+trace = ["pyslang>=9,<10"]
+
+[project.entry-points."ucagent.plugins"]
+rca = "rca.plugin:get_plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.setuptools.package-data]
+rca = ["workflows/*.yaml", "guide_doc/*.md", "launch_configs/*.yaml", "scripts/*.sh"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "../ToffeeUT/src"]

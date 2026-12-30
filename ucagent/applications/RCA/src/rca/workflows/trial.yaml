@@ -1,0 +1,34 @@
+output: ut_project
+template: null
+manager_tools: [RunToffee]
+skill: {enabled: false}
+runtime_options:
+  ut_preserve_runs: true
+  ut_timeout: 1200
+  ut_workers: 1
+  ut_run_seed: null
+  ut_native_build_recipe: null
+  ut_waveform_readers: {}
+  ut_native_coverage_thresholds: default
+write_dirs: ['{OUT}/results', '{OUT}/dut']
+un_write_dirs: [claim.json, specification.md, guide_doc, '{DUT}_RTL', '{OUT}/tests', '{OUT}/docs', '{OUT}/env']
+guide_doc: {enable: false}
+tools:
+  selected_tools: [CurrentTips, Check, Complete, SetCurrentStageJournal, ReadTextFile, SearchText, PathList, FindFiles, GetFileInfo, WaveInfo, CoverageInfo, UTProject, BuildToffeeDUT, RunToffee]
+  ignore_tools: [RunBashCommand, WorkDiff, WorkCommit, EditTextFile, ReplaceStringInFile, DeleteTextLines, UTBatchWrite]
+mission:
+  name: '{DUT} RTL 对照回归'
+  prompt:
+    system: |
+      读取 claim.json，自主选择原生工具完成隔离构建和真实对照。已登记完整构建配方，使用默认空参数，单线程。不要自行指定参数或修改任何源文件。
+      除 claim.json、RTL、测试、规格和本次产生的构建运行记录外，不检索其他目录和配置。
+      保留所有测试失败，失败即观察值。禁止刷新、删除或发布。禁止子任务和外部命令。工具故障保留现场并报告。
+stage:
+  - name: trial
+    desc: 全量与定向对照
+    task:
+      - 读取 claim.json，先用 UTProject(action="inspect") 在本任务重新盘点当前 RTL 与规格，必须成功。仅允许 UTProject 的 inspect，禁止其他 action。然后用 BuildToffeeDUT 的空参数构建登记的 RTL。首次仿真必须全量且仅一次，然后执行一次 targets 中的全部定向节点，保留波形。两次均使用登记种子。不得再次全量。
+      - 按需查波形，简要记录两次运行路径、失败和局限。用 Check、SetCurrentStageJournal、Complete 结束。
+      - 若 claim.json 含 native_window，请对新定向运行的 targets 第一项，以其中的 signal_groups、begin_time、end_time 和 at_time 使用 WaveInfo 获取该时窗实际 timeline，禁止只查目录。无需搜索其他文件。
+      - 首次全量不传 refresh 或显式为 false，任何运行禁止 refresh=true。不要手工指定超时，沿用注册值。严格两次 RunToffee，只有首次全量不指定节点。
+    checker: [{name: run_index, clss: OrginFileMustExistChecker, args: {files: ['{OUT}/results/{DUT}-runs.json']}}]

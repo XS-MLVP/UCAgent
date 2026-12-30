@@ -1,0 +1,3 @@
+UCAgent>=2.10,<3
+pydantic>=2.7,<3
+PyYAML>=6,<7

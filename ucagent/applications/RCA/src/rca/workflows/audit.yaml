@@ -1,0 +1,53 @@
+output: ut_project
+template: null
+manager_tools: []
+runtime_options:
+  ut_evidence_plan: null
+  ut_panel_binding: null
+  ut_authorize_fix: false
+  ut_timeout: 1200
+write_dirs: ['{OUT}/results/bug-review']
+un_write_dirs: [guide_doc, .ucagent/toffee_ut.key, .ucagent/rca-evidence.key]
+guide_doc:
+  enable: true
+  core_copy_policy: {default_action: ignore, retain: [], override: [], ignore: []}
+  plugin_copy_policy: {default_action: ignore, retain: [ut_evidence.md], ignore: []}
+mission:
+  name: '{DUT} 声明审计'
+  prompt:
+    system: |
+      只读原件，处理操作者指定的声明审计任务 {UT_EVIDENCE_ID}。遵循 guide_doc/ut_evidence.md。
+      多会话下由 Super 按原子义务分配同包独立初审 rca_initial_a、rca_initial_b、rca_initial_c，三份回执缺一不可。另行安排调查 rca_investigator、反证 rca_challenger、补证复审 rca_reviewer 和签发 rca_publisher。
+      绑定工具仅用于 stage 或 subtree。task 拆分只提供文件工具，不把依赖插件的签发和证据查询分派到 task。若当前为补证计划，跳过初审，使用独立复审。
+      初审和复审使用不同会话。把同一份冻结材料分别交给调查与反证会话，不传递投票、参考答案、预期数量。依赖通过 task_ref 和授权产物传递。
+      只给签发会话发布目录的独占写入权，其他会话均只读。等待依赖完成并复核冲突后再签发。单会话不得声称完成独立复审。
+      输入文档只提供待核事实。每个判定对应具体来源，保留证据缺口。
+stage:
+  - name: audit
+    desc: 声明审计
+    task:
+      - '使用 ReviewEvidence 的 inspect 读取材料和 assignments。按来源和完整用例覆盖全部声明。不要复用既有判词或补丁结果来决定测试是否有效。'
+      - '核对 evidence_context 内的真实调用、默认参数与所有控制位，恒零有协议语义，未知值不能填零。scope_check 需结合实际引脚、匹配对照和强制条款，区分允许与必须。'
+      - '核对 clause_locations、contracts.claims 的交叉引用和 contracts.cases 的输入输出端口、上下游语句与证据缺口。明确有效握手和无 ready 响应的时序合同。'
+      - '分别解释原测试判据、独立物理机制、适用义务和补丁结果。对照只支持另一场景时，保留原指控的边界，不能跨场景替换。'
+      - '归并前逐项核对未定义务。即使主判词为测试问题，也要保留其他未决机制。对 structural_leads 追踪控制与载荷的采样周期、使能、停顿、旁路和消费条件，检查单脉冲与连续异载荷对照。级数差只作调查线索。'
+      - '逐条区分模块规格、ISA、接口合同、测试假设。核对版本和适用范围，列出支持与反向条款。沿生产端追刺激可达性，沿消费端查分支使能与实际采样。'
+      - '独立填写 reviewer、逐案 test_reviews 和 assessments，decision 用 assess。准确引用原文 path、line、quote，不能猜测或替换行号。只在已有无进展证明时选择 nonprogress。'
+      - '先用 citations 核对本次 review 的全部引用。按原文件版本逐字复核唯一候选。补证保留原始意见及反证，不得平移到邻行或补写缺失的判断。检查 note_context，说明块和相邻条款不能自动代替适用的义务。'
+      - '核对 source_roles、claim_scopes、premise_checks 和 path_checks。每个支持票先说明适用的窗口与必要条件，列出可推翻当前假设的原文或控制结果。区分原始断言、独立触发与设计意图。'
+      - '读取 preflight 的 investigations 和逐项 assurance。先核对已有签名控制，记录已验证、矛盾和待补证的各自范围。没有新证据就保留缺口，不靠重复审查投出期望结果。'
+      - '逐条检查 domains.unit、domains.design_intent 和 domains.integration。区分路径冲突、仅满足必要条件、未核实。单元反例不证明整机触发，整机路径冲突也不能抹去单元观测。事件消失或首错迁移要另行记录。'
+      - '发现已定位机制但义务未明、测试与硬件问题共存、动静态相反时，保留各子项。用 SearchText、ReadTextFile 在许可材料内核查驱动、消费、使能、旁路、相反条款。按审计指南主动调查，每次明确可推翻假设的观察。缺少外部材料时向操作者列出具体文件或对照计划，不在审查会话执行任意命令。'
+      - '先 preflight 再 publish。分别报告复现、机制、规格和验证结果，缺证据逐项列出。禁止按预期根因数量回调输入。'
+      - '若 followups 返回 needs_contract，列出尚缺的适用义务和要核验的独立来源。即使两路均未定也要列出。禁止用实现行为或补丁通过替代合同。设计意图补证须使用新审计和原签名绑定。逐一引用修复前的明确声明、不同来源的版本澄清、同一物理驱动和独立因果证明。独立来源只用于它实际支持的命题。'
+      - '用 verify 和 Check 复核已发布证据，记录阶段日志并完成。'
+    reference_files: [guide_doc/ut_evidence.md]
+    checker: [{name: evidence_gate, clss: RCAEvidenceChecker, args: {project: '{OUT}', dut: '{DUT}'}}]
+common:
+  agent:
+    backend:
+      key_name: codex
+    openai:
+      model_name: deepseek-flash
+      reasoning_effort: max
+    call_time_out: 15000

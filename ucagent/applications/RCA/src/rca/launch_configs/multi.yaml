@@ -1,0 +1,131 @@
+common:
+  agent:
+    backend:
+      key_name: codex
+    call_time_out: 1200
+    cli_backend:
+      extra_args: -c 'model_reasoning_effort="max"' -c features.shell_tool=false -c features.unified_exec=false
+        -c features.apply_patch_freeform=false -c features.multi_agent=false -c 'web_search="disabled"'
+    openai:
+      model_name: deepseek-flash
+      openai_api_base: '$(OPENAI_API_BASE: )'
+      openai_api_key: '$(OPENAI_API_KEY: )'
+      reasoning_effort: max
+    langfuse:
+      enable: false
+multi:
+  super:
+    delegation:
+      max_parallel_subs: 1
+      delegation_scope: stage
+      default_profile: panel
+      stage_profiles:
+        panel: panel
+        investigate: investigate
+        counter: counter
+        merge: merge
+      limits:
+        task_max_attempts: 3
+        sub_timeout_seconds: 1350
+        super_timeout_seconds: 700
+        sub_tool_calls: 65
+  sub:
+    profiles:
+      panel:
+        description: 独立读原子声明和来源，形成初审与可推翻的机制假设。
+        system: 独立读原子声明和来源，形成初审与可推翻的机制假设。 按原生阶段任务执行。先读 claim.json 和 evidence/map.tsv。路径中的行号范围为允许引用；依据提交 R、S、T
+          行号，不复制大段原文。不搜索 .ucagent 或运行配置。仅写自己负责的 JSON，禁止修改其他结果。完成后按工具要求通过检查、记录日志并提交任务。 证据充分时立即落盘。请优先精确检索，不反复读取长文件。任务工具调用上限
+          65 次，保留至少 8 次给写文件、检查、必要修正和提交。
+        agent:
+          backend:
+            key_name: codex
+          openai:
+            model_name: deepseek-flash
+            reasoning_effort: max
+            openai_api_base: '$(OPENAI_API_BASE: )'
+            openai_api_key: '$(OPENAI_API_KEY: )'
+        allowed_tools:
+        - ReadTextFile
+        - SearchText
+        - FindFiles
+        - PathList
+        - GetFileInfo
+        - EditTextFile
+        - ReadDVSpec
+      investigate:
+        description: 在只读原件上按需主动调查并寻找反例，保留可复验增量。
+        system: 在只读原件上按需主动调查并寻找反例，保留可复验增量。 按原生阶段任务执行。先读 claim.json 和 evidence/map.tsv。路径中的行号范围为允许引用；依据提交 R、S、T
+          行号，不复制大段原文。不搜索 .ucagent 或运行配置。仅写自己负责的 JSON，禁止修改其他结果。完成后按工具要求通过检查、记录日志并提交任务。调查时先阅读 evidence/TOOLS.md
+          和 evidence/observations.tsv。若要取波形，时间窗参数和目录参数必须分开。数值查询显式设置 signal_query 为 **、signal_limit 为 100、signal_offset
+          为 0、signal_metadata 为 false，传完整节点名和真实信号层级。若参数纠正三次仍无时间线，保留缺口，回到已封存的文件证据并完成阶段，严禁继续重复无效查询。 证据充分时立即落盘。请优先精确检索，不反复读取长文件。任务工具调用上限
+          65 次，保留至少 8 次给写文件、检查、必要修正和提交。
+        agent:
+          backend:
+            key_name: codex
+          openai:
+            model_name: deepseek-flash
+            reasoning_effort: max
+            openai_api_base: '$(OPENAI_API_BASE: )'
+            openai_api_key: '$(OPENAI_API_KEY: )'
+        allowed_tools:
+        - ReadTextFile
+        - SearchText
+        - FindFiles
+        - PathList
+        - GetFileInfo
+        - EditTextFile
+        - ReadDVSpec
+        - UTProject
+        - RunToffee
+        - WaveInfo
+        - CoverageInfo
+        - ReviewUTCase
+        - RTL2SpecCommand
+      counter:
+        description: 从反面审查是否可分离。仅可查原始材料与调查增量，禁止阅读 panel 和 merge 结果。
+        system: 从反面审查是否可分离。仅可查原始材料与调查增量，禁止阅读 panel 和 merge 结果。 按原生阶段任务执行。先读 claim.json 和 evidence/map.tsv。路径中的行号范围为允许引用；依据提交
+          R、S、T 行号，不复制大段原文。不搜索 .ucagent 或运行配置。仅写自己负责的 JSON，禁止修改其他结果。完成后按工具要求通过检查、记录日志并提交任务。 证据充分时立即落盘。请优先精确检索，不反复读取长文件。任务工具调用上限
+          65 次，保留至少 8 次给写文件、检查、必要修正和提交。
+        agent:
+          backend:
+            key_name: codex
+          openai:
+            model_name: deepseek-flash
+            reasoning_effort: max
+            openai_api_base: '$(OPENAI_API_BASE: )'
+            openai_api_key: '$(OPENAI_API_KEY: )'
+        allowed_tools:
+        - ReadTextFile
+        - SearchText
+        - FindFiles
+        - PathList
+        - GetFileInfo
+        - EditTextFile
+        - ReadDVSpec
+      merge:
+        description: 独立归并。仅限原始材料和调查增量，禁止阅读 panel 和 counter 结果。
+        system: 独立归并。仅限原始材料和调查增量，禁止阅读 panel 和 counter 结果。 按原生阶段任务执行。先读 claim.json 和 evidence/map.tsv。路径中的行号范围为允许引用；依据提交
+          R、S、T 行号，不复制大段原文。不搜索 .ucagent 或运行配置。仅写自己负责的 JSON，禁止修改其他结果。完成后按工具要求通过检查、记录日志并提交任务。 证据充分时立即落盘。请优先精确检索，不反复读取长文件。任务工具调用上限
+          65 次，保留至少 8 次给写文件、检查、必要修正和提交。
+        agent:
+          backend:
+            key_name: codex
+          openai:
+            model_name: deepseek-flash
+            reasoning_effort: max
+            openai_api_base: '$(OPENAI_API_BASE: )'
+            openai_api_key: '$(OPENAI_API_KEY: )'
+        allowed_tools:
+        - ReadTextFile
+        - SearchText
+        - FindFiles
+        - PathList
+        - GetFileInfo
+        - EditTextFile
+        - ReadDVSpec
+vmanager:
+  llm_suggestion:
+    check_fail_refinement:
+      enable: false
+    check_pass_refinement:
+      enable: false
