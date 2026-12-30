@@ -183,7 +183,19 @@ def copy_plugin_project(tmp_path, name):
     return project
 
 
-@pytest.mark.parametrize("name", ["Formal", "ToffeeUT", "Lemmas", "ACT4", "RTL2Spec", "DesignWithPPA"])
+def build_ucuvmgen_dependency(tmp_path):
+    """Install the generator separately from the host-pinned application wheels."""
+    source = ROOT / "ucagent/applications/UniUVM/packages/ucuvmgen"
+    project = tmp_path / "ucuvmgen"
+    shutil.copytree(source, project, ignore=shutil.ignore_patterns(
+        "__pycache__", ".venv", "build", "dist", "*.egg-info", "output"))
+    dependencies = tmp_path / "dependencies"
+    with zipfile.ZipFile(build_artifact(project, "wheel")) as archive:
+        archive.extractall(dependencies)
+    return dependencies
+
+
+@pytest.mark.parametrize("name", ["Formal", "ToffeeUT", "Lemmas", "ACT4", "RTL2Spec", "DesignWithPPA", "UniUVM"])
 def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
     """The standard application wheel and its plugin must declare the same host range."""
     project = copy_plugin_project(tmp_path, name)
@@ -205,7 +217,11 @@ installed = Path(sys.argv[1])
 sys.path[:0] = sys.argv[1:]
 distribution, = distributions(path=[str(installed)])
 host, = (req for req in map(Requirement, distribution.requires) if req.name.lower() == 'ucagent')
-minimum = '2.8.0' if distribution.name in ('ucagent-toffee-ut', 'ucagent-lemmas') else '2.6.0'
+minimum = {
+    'ucagent-toffee-ut': '2.8.0',
+    'ucagent-lemmas': '2.8.0',
+    'uniuvm': '2.10.0',
+}.get(distribution.name, '2.6.0')
 assert host == Requirement(f'UCAgent>={minimum},<4.0.0'), host
 entry, = (ep for ep in distribution.entry_points if ep.group == 'ucagent.plugins')
 plugin = entry.load()()
@@ -213,7 +229,10 @@ assert plugin.root.is_relative_to(installed)
 assert plugin.version == distribution.version
 assert host == Requirement('UCAgent' + plugin.requires_ucagent)
 """
-    result = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(installed), str(ROOT)],
+    roots = [str(installed), str(ROOT)]
+    if name == "UniUVM":
+        roots.append(str(build_ucuvmgen_dependency(tmp_path)))
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", script, *roots],
                             cwd=tmp_path, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -252,7 +271,7 @@ from packaging.requirements import Requirement
 from packaging.version import Version
 
 installed = Path(sys.argv[1])
-sys.path.insert(0, str(installed))
+sys.path[:0] = sys.argv[1:]
 import ucagent
 from ucagent.core import plugins
 
@@ -260,7 +279,10 @@ assert not ucagent.SOURCE_TREE_RUNTIME and Path(ucagent.__file__).is_relative_to
 packages = {dist.name.lower(): dist for dist in distributions(path=[str(installed)])}
 host = Version(packages.pop('ucagent').version)
 assert host.local.startswith('src.') and str(host) == ucagent.__version__
-assert set(packages) == {'ucagent-' + app for app in ('formal', 'rtl2spec', 'act4', 'design-with-ppa', 'toffee-ut')}
+assert set(packages) == {
+    'ucagent-formal', 'ucagent-rtl2spec', 'ucagent-act4',
+    'ucagent-design-with-ppa', 'ucagent-toffee-ut', 'uniuvm',
+}, sorted(packages)
 other = host.public + '+src.other'
 for dist in packages.values():
     assert Version(dist.version).local == host.local
@@ -280,7 +302,8 @@ for dist in packages.values():
     finally:
         plugins.__version__ = str(host)
 """
-    result = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(installed)],
+    dependencies = build_ucuvmgen_dependency(tmp_path)
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(installed), str(dependencies)],
                             cwd=tmp_path, capture_output=True, text=True, timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
     existing = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=15)

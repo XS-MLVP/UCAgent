@@ -4,6 +4,7 @@ from pathlib import Path
 
 from ucagent import Plugin, PluginLaunchHooks, PluginWorkflow
 
+from ._distribution import REQUIRES_UCAGENT, __version__
 from .checkers.coverage import CoverageImplementationChecker
 from .checkers.plan import CovergroupsChecker, DutBehaviorsChecker, TestpointsChecker
 from .checkers.project_syntax import ProjectSyntaxChecker
@@ -77,10 +78,10 @@ def get_plugin():
     root = Path(__file__).resolve().parent
     return Plugin(
         name="uniuvm",
-        version="0.1.0",
+        version=__version__,
         description="UniUVM: plan, build and run SystemVerilog UVM verification",
         root=root,
-        requires_ucagent=">=2.10.0,<4.0.0",
+        requires_ucagent=REQUIRES_UCAGENT,
         python_requirements=("ucuvmgen==0.1.0", "PyYAML>=6,<7", "pyslang==10.0.0", "wavekit>=0.7.0,<0.8"),
         checkers=(
             CovergroupsChecker, DutBehaviorsChecker, TestpointsChecker,
