@@ -1,0 +1,304 @@
+dut_behaviors:
+- id: reg_reset_values
+  name: 控制寄存器复位值
+  desc: 复位后通道 0/1/2 的控制寄存器（地址 0x00、0x04、0x08）读值为 32'h0000_0007，即 bit0 使能=1、bits2:1 优先级=3、bits5:3 包长编码=0、保留位为 0。
+- id: reg_write_update
+  name: 控制寄存器写更新
+  desc: 在时钟上升沿 cmd_i=2'b10 时，对地址 0x00、0x04、0x08 的写入将 cmd_data_i[5:0] 更新到对应通道控制寄存器（bit0 使能、bits2:1 优先级、bits5:3 包长编码），cmd_data_i[31:6] 保留位不写入且保持为 0。
+- id: reg_read_timing
+  name: 寄存器读数据时序
+  desc: 在时钟上升沿 cmd_i=2'b01 时，按 cmd_addr_i 选择控制寄存器（0x00/0x04/0x08）或状态寄存器（0x10/0x14/0x18），其读值在下一个时钟上升沿后出现在 cmd_data_o 并保持到下一次读命令。读保留地址不改变当前 cmd_data_o。
+- id: margin_status_reflect
+  name: FIFO 余量复位值
+  desc: FIFO 复位为空，状态寄存器 0x10、0x14、0x18 的读数均为 32。
+- id: packet_length_decode
+  name: 包长编码解码
+  desc: 被选中通道的包长编码 bits5:3 决定输出包长：编码 0、1、2、3 分别对应 4、8、16、32 拍，编码 4、5、6、7 均对应 32 拍。fmt_length_o 输出解码后的拍数。
+- id: packet_req_grant_handshake
+  name: 输出包级请求与授权握手
+  desc: 当被选中通道 FIFO 中已积累足够数据（达到配置包长）时，fmt_req_o 拉高并保持，同时 fmt_chid_o 和 fmt_length_o 保持稳定，直到 fmt_grant_i 在时钟上升沿采样为 1；获得授权后才开始发送该包，发送期间 fmt_req_o 为 0。
+- id: packet_framing_start_end
+  name: 输出包边界与连续拍
+  desc: 获得授权后，fmt_start_o 与第一拍 fmt_data_o 在同一拍有效；其后每拍连续输出一包数据，共输出 fmt_length_o 拍；最后一拍同时 fmt_end_o 有效。包发送期间 fmt_start_o 仅首拍为 1，fmt_end_o 仅末拍为 1。
+- id: packet_data_integrity
+  name: 输出包数据完整性与通道一致
+  desc: 一个输出包内所有拍的 fmt_chid_o 相同且等于被仲裁选中的通道，输出数据序列等于该通道 FIFO 按序取出的对应数据拍；一个包发送过程中不会切换通道。
+- id: packet_idle_gap
+  name: 相邻包之间空闲拍
+  desc: fmt_end_o 有效后的下一个时钟拍不发送有效数据（fmt_start_o、fmt_end_o、fmt_data_o 不表示新包的有效拍），至少间隔一拍空闲后才开始下一包的请求与发送。
+- id: arbitration_priority
+  name: 多通道请求优先级仲裁
+  desc: 当多个通道 FIFO 非空并同时请求发送时，仲裁器选择优先级值最小的通道（0 最高、3 最低）；优先级相同时选择通道号较小的通道。仅一个通道有请求时直接选择该通道，仅被选通道的数据被取出发送。
+testpoints:
+- id: tp_register_ctrl
+  name: 控制寄存器读写与复位
+  desc: 验证控制寄存器复位值、使能/优先级/包长字段写入、保留位屏蔽、读回时序以及读命令覆盖的各地址。
+  cases:
+  - id: reg_reset_and_read_timing
+    name: 寄存器复位读值与读时序
+    stimulus: 复位释放后依次向地址 0x00、0x04、0x08 发送读命令，再依次读 0x10、0x14、0x18 状态寄存器，读命令之间插入空闲拍并读一个未定义地址，观察 cmd_data_o 在各拍的变化。
+    check: 控制寄存器复位读数为 0x0000_0007，状态寄存器复位读数为 0x0000_0020。空闲期间和读未定义地址时保持上次读值。
+    behavior_refs:
+    - reg_reset_values
+    - reg_read_timing
+    - margin_status_reflect
+    coverage_refs:
+    - register_access_cg.reg_op.read_ctrl0
+    - register_access_cg.reg_op.read_ctrl1
+    - register_access_cg.reg_op.read_ctrl2
+    - register_access_cg.reg_op.read_status0
+    - register_access_cg.reg_op.read_status1
+    - register_access_cg.reg_op.read_status2
+  - id: reg_write_fields_and_reserved
+    name: 控制寄存器字段写入与保留位屏蔽
+    stimulus: 对控制寄存器 0x00、0x04、0x08 依次写入覆盖使能 0/1、优先级 0/1/2/3、包长编码 0 至 7 的字段组合，并包含保留位 bits[31:6] 全 0 与非 0 的写数据（如高位全 1），每次写后读回控制寄存器。
+    check: 读回 bits[5:0] 与最近写入的字段一致，bits[31:6] 始终为 0。
+    behavior_refs:
+    - reg_write_update
+    - reg_read_timing
+    coverage_refs:
+    - register_access_cg.reg_op.write_ctrl0
+    - register_access_cg.reg_op.write_ctrl1
+    - register_access_cg.reg_op.write_ctrl2
+    - register_access_cg.ctrl_wr_en.en_disable
+    - register_access_cg.ctrl_wr_en.en_enable
+    - register_access_cg.ctrl_wr_prio.prio0
+    - register_access_cg.ctrl_wr_prio.prio1
+    - register_access_cg.ctrl_wr_prio.prio2
+    - register_access_cg.ctrl_wr_prio.prio3
+    - register_access_cg.ctrl_wr_reserved.reserved_zero
+    - register_access_cg.ctrl_wr_reserved.reserved_nonzero
+- id: tp_packet_length
+  name: 包长编码与成帧拍数
+  desc: 验证包长编码 0 至 7 的写入与解码结果，以及实际输出包首拍/中间/末拍成帧和对应拍数。
+  cases:
+  - id: packet_length_all_codes
+    name: 包长编码 0 至 7 解码与输出拍数
+    stimulus: 依次配置包长编码 0 至 7，向相应通道发送一个包的数据并授权，8 个包轮流使用三个通道。
+    check: 每个包 fmt_req_o 有效时 fmt_length_o 对编码 0/1/2/3 分别为 4/8/16/32，对编码 4 至 7 均为 32；实际输出拍数等于解码长度；首拍 fmt_start_o=1 且与首数据同拍，末拍 fmt_end_o=1，中间拍 start/end 均为 0；数据与写入顺序一致。
+    behavior_refs:
+    - packet_length_decode
+    - packet_framing_start_end
+    - packet_data_integrity
+    - packet_req_grant_handshake
+    coverage_refs:
+    - output_packet_cg.decoded_length.len4
+    - output_packet_cg.decoded_length.len8
+    - output_packet_cg.decoded_length.len16
+    - output_packet_cg.decoded_length.len32
+    - output_packet_cg.beat_count.beats4
+    - output_packet_cg.beat_count.beats8
+    - output_packet_cg.beat_count.beats16
+    - output_packet_cg.beat_count.beats32
+    - output_packet_cg.beat_role.first
+    - output_packet_cg.beat_role.middle
+    - output_packet_cg.beat_role.last
+    - output_packet_cg.output_chid.ch0
+    - output_packet_cg.output_chid.ch1
+    - output_packet_cg.output_chid.ch2
+- id: tp_arbitration
+  name: 多通道请求与优先级仲裁
+  desc: 验证单通道请求、多通道同时请求、不同优先级与相同优先级下的仲裁获胜通道选择。
+  cases:
+  - id: arbitration_priority_order_and_tie
+    name: 优先级大小与相同优先级仲裁
+    stimulus: 依次配置优先级组合覆盖 0、1、2、3 各值，例如 ch0=3/ch1=2/ch2=1、ch0=3/ch1=0/ch2=2、三通道全部为 3（相同优先级），在格式化器空闲选通时刻同时向相关通道写入数据并发送，记录输出通道。
+    check: Scoreboard 用锁存的候选请求位和控制寄存器预测获胜通道。优先级数值较小者获胜，相同时通道号较小者获胜，同时逐拍检查输出数据。
+    behavior_refs:
+    - arbitration_priority
+    - packet_data_integrity
+    coverage_refs:
+    - arbitration_cg.contention_winner.win_ch0
+    - arbitration_cg.contention_winner.win_ch1
+    - arbitration_cg.contention_winner.win_ch2
+    - register_access_cg.ctrl_wr_prio.prio0
+    - register_access_cg.ctrl_wr_prio.prio1
+    - register_access_cg.ctrl_wr_prio.prio2
+    - register_access_cg.ctrl_wr_prio.prio3
+- id: tp_output_handshake
+  name: 输出请求授权握手与包间间隔
+  desc: 验证 fmt_req/fmt_grant 握手、不同授权等待拍数、发送期间通道稳定与相邻包之间的空闲间隔。
+  cases:
+  - id: output_handshake_and_idle_gap
+    name: 输出授权等待与包间空闲成帧
+    stimulus: 向通道 0 发送 3 个四拍包的数据，依次在观察到请求后的第 1、2、3 拍给予授权。
+    check: fmt_req_o 拉高后保持且 fmt_chid_o/fmt_length_o 稳定直到授权采样；统计请求到授权等待拍数覆盖 1、2、不少于 3 拍；授权后 fmt_req_o 为 0，start 与首拍数据同时有效，end 与末拍同时有效，共 4 拍；发送期间通道与长度稳定；相邻包之间至少存在一拍 start=end=0 的空闲；下一包数据正确。
+    behavior_refs:
+    - packet_req_grant_handshake
+    - packet_framing_start_end
+    - packet_idle_gap
+    - packet_data_integrity
+    coverage_refs:
+    - output_packet_cg.grant_wait.wait1
+    - output_packet_cg.grant_wait.wait2
+    - output_packet_cg.grant_wait.wait3_plus
+    - output_packet_cg.beat_role.first
+    - output_packet_cg.beat_role.middle
+    - output_packet_cg.beat_role.last
+    - output_packet_cg.output_chid.ch0
+    - output_packet_cg.decoded_length.len4
+    - output_packet_cg.beat_count.beats4
+covergroups:
+- id: register_access_cg
+  name: 寄存器读写与状态
+  desc: 覆盖控制及状态寄存器的访问地址，以及控制写入中的使能、优先级和保留位。
+  coverpoints:
+  - id: reg_op
+    name: 寄存器命令与地址组合
+    sample: 在 regbus Monitor 发布的有效寄存器命令事务上采样 {cmd_i, cmd_addr_i}。
+    bins:
+    - id: write_ctrl0
+      name: 写通道 0 控制寄存器
+      condition: cmd == 2'b10 且 addr == 8'h00。
+    - id: write_ctrl1
+      name: 写通道 1 控制寄存器
+      condition: cmd == 2'b10 且 addr == 8'h04。
+    - id: write_ctrl2
+      name: 写通道 2 控制寄存器
+      condition: cmd == 2'b10 且 addr == 8'h08。
+    - id: read_ctrl0
+      name: 读通道 0 控制寄存器
+      condition: cmd == 2'b01 且 addr == 8'h00。
+    - id: read_ctrl1
+      name: 读通道 1 控制寄存器
+      condition: cmd == 2'b01 且 addr == 8'h04。
+    - id: read_ctrl2
+      name: 读通道 2 控制寄存器
+      condition: cmd == 2'b01 且 addr == 8'h08。
+    - id: read_status0
+      name: 读通道 0 状态寄存器
+      condition: cmd == 2'b01 且 addr == 8'h10。
+    - id: read_status1
+      name: 读通道 1 状态寄存器
+      condition: cmd == 2'b01 且 addr == 8'h14。
+    - id: read_status2
+      name: 读通道 2 状态寄存器
+      condition: cmd == 2'b01 且 addr == 8'h18。
+  - id: ctrl_wr_en
+    name: 控制寄存器写使能位
+    sample: 对控制寄存器（0x00/0x04/0x08）写命令采样 cmd_data_i[0]。
+    bins:
+    - id: en_disable
+      name: 写使能为 0
+      condition: cmd == 2'b10、addr 为控制寄存器且 wdata[0] == 0。
+    - id: en_enable
+      name: 写使能为 1
+      condition: cmd == 2'b10、addr 为控制寄存器且 wdata[0] == 1。
+  - id: ctrl_wr_prio
+    name: 控制寄存器写优先级值
+    sample: 对控制寄存器写命令采样 cmd_data_i[2:1]。
+    bins:
+    - id: prio0
+      name: 优先级 0
+      condition: 控制寄存器写命令且 wdata[2:1] == 2'd0。
+    - id: prio1
+      name: 优先级 1
+      condition: 控制寄存器写命令且 wdata[2:1] == 2'd1。
+    - id: prio2
+      name: 优先级 2
+      condition: 控制寄存器写命令且 wdata[2:1] == 2'd2。
+    - id: prio3
+      name: 优先级 3
+      condition: 控制寄存器写命令且 wdata[2:1] == 2'd3。
+  - id: ctrl_wr_reserved
+    name: 控制寄存器写保留位
+    sample: 对控制寄存器写命令采样 cmd_data_i[31:6] 是否全为 0。
+    bins:
+    - id: reserved_zero
+      name: 保留位写入全 0
+      condition: 控制寄存器写命令且 wdata[31:6] == 0。
+    - id: reserved_nonzero
+      name: 保留位写入非 0
+      condition: 控制寄存器写命令且 wdata[31:6] != 0。
+- id: arbitration_cg
+  name: 多通道优先级仲裁
+  desc: 覆盖有多个候选通道时各通道获胜的场景。
+  coverpoints:
+  - id: contention_winner
+    name: 多通道竞争获胜者
+    sample: 当仲裁候选请求位至少有两个通道有效时采样获胜通道编号。
+    bins:
+    - id: win_ch0
+      name: 竞争下通道 0 获胜
+      condition: req mask 至少两位为 1 且获胜通道为 0。
+    - id: win_ch1
+      name: 竞争下通道 1 获胜
+      condition: req mask 至少两位为 1 且获胜通道为 1。
+    - id: win_ch2
+      name: 竞争下通道 2 获胜
+      condition: req mask 至少两位为 1 且获胜通道为 2。
+- id: output_packet_cg
+  name: 输出包成帧与握手
+  desc: 覆盖输出通道、解码包长、实际拍数、授权等待拍数和数据拍位置。
+  coverpoints:
+  - id: output_chid
+    name: 输出包通道
+    sample: 在每个输出包第一拍（fmt_start_o 有效）采样 fmt_chid_o。
+    bins:
+    - id: ch0
+      name: 输出通道 0 包
+      condition: fmt_start_o 有效时 fmt_chid_o == 2'b00。
+    - id: ch1
+      name: 输出通道 1 包
+      condition: fmt_start_o 有效时 fmt_chid_o == 2'b01。
+    - id: ch2
+      name: 输出通道 2 包
+      condition: fmt_start_o 有效时 fmt_chid_o == 2'b10。
+  - id: decoded_length
+    name: 输出包解码长度
+    sample: 在输出包 fmt_req_o 有效时采样 fmt_length_o。
+    bins:
+    - id: len4
+      name: 包长 4 拍
+      condition: fmt_req_o 有效时 fmt_length_o == 6'd4。
+    - id: len8
+      name: 包长 8 拍
+      condition: fmt_req_o 有效时 fmt_length_o == 6'd8。
+    - id: len16
+      name: 包长 16 拍
+      condition: fmt_req_o 有效时 fmt_length_o == 6'd16。
+    - id: len32
+      name: 包长 32 拍
+      condition: fmt_req_o 有效时 fmt_length_o == 6'd32。
+  - id: beat_count
+    name: 输出包实际拍数
+    sample: 统计每个输出包从 fmt_start_o 到 fmt_end_o 的数据拍数。
+    bins:
+    - id: beats4
+      name: 实际发送 4 拍
+      condition: 一个输出包共发送 4 个数据拍。
+    - id: beats8
+      name: 实际发送 8 拍
+      condition: 一个输出包共发送 8 个数据拍。
+    - id: beats16
+      name: 实际发送 16 拍
+      condition: 一个输出包共发送 16 个数据拍。
+    - id: beats32
+      name: 实际发送 32 拍
+      condition: 一个输出包共发送 32 个数据拍。
+  - id: grant_wait
+    name: 输出请求到授权等待拍数
+    sample: 统计 fmt_req_o 首次有效到 fmt_grant_i 被采样有效的时钟拍数。
+    bins:
+    - id: wait1
+      name: 等待 1 拍授权
+      condition: 从 fmt_req_o 首次有效到授权被采样经历 1 个时钟拍。
+    - id: wait2
+      name: 等待 2 拍授权
+      condition: 从 fmt_req_o 首次有效到授权被采样经历 2 个时钟拍。
+    - id: wait3_plus
+      name: 等待 3 拍及以上授权
+      condition: 从 fmt_req_o 首次有效到授权被采样经历不少于 3 个时钟拍。
+  - id: beat_role
+    name: 输出拍在包内的位置
+    sample: 对每个输出数据拍按是否首拍、中间拍、末拍分类。
+    bins:
+    - id: first
+      name: 首拍
+      condition: fmt_start_o 有效的数据拍。
+    - id: middle
+      name: 中间拍
+      condition: 既非首拍也非末拍的数据拍。
+    - id: last
+      name: 末拍
+      condition: fmt_end_o 有效的数据拍。

@@ -1,0 +1,16 @@
+name: regbus
+interface:
+  declarations: fills/regbus_if_declarations.svh
+  drives: [cmd, addr, data]
+transaction:
+  definition: fills/regbus_txn_definition.svh
+sequences:
+  write_reg: fills/sequences/regbus_write_reg_seq.svh
+  read_reg: fills/sequences/regbus_read_reg_seq.svh
+agent:
+  driver:
+    drive_trans: fills/regbus_drive_trans.svh
+  monitor:
+    collect_trans: fills/regbus_collect_trans.svh
+response_transaction:
+  definition: fills/regbus_rsp_definition.svh

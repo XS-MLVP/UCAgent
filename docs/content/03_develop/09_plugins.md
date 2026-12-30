@@ -127,6 +127,7 @@ print(loaded.plugin.name, [flow.name for flow in loaded.plugin.workflows])
 | [Formal](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/README.md) | `formal:formal` | 基于 SystemVerilog Assertions 的形式化验证 |
 | [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` / `design-with-ppa:repo-module-tdd` | 测试驱动 RTL 设计与 PPA 优化 |
 | [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` 及各自的 `-fmagent` 变体 / `rtl2spec:xiangshan-fmagent-analysis` | 根据通用 RTL 或香山源码生成中文设计文档和独立的验证计划 |
+| UniUVM (`ucagent/applications/UniUVM/`) | `uniuvm:verify` | 使用 SystemVerilog 和 UVM 进行验证规划、环境搭建、仿真回归与覆盖率补测 |
 | [ACT4](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md) | `act4:privileged-suite-generation` / `act4:unprivileged-suite-generation` / `act4:xiangshan-v3-handoff` | RISC-V ACT4 测试资产生成、验收与交接 |
 
 框架 wheel 内置 ToffeeUT 工作流。为 `toffee-ut:bug_review` 准备独立工作区的 `toffee-ut prepare-review` 命令由独立包 `ucagent-toffee-ut` 提供。开发版请按[同源码配套安装](../01_start/00_installation.md#local-wheels)。已安装 `UCAgent>=2.6.0,<4.0.0` 正式版时，可从仓库根目录按需安装独立应用。

@@ -1,0 +1,12 @@
+logic clk;
+logic rstn;
+logic grant = 1'b0;
+logic req;
+logic [1:0] chid;
+logic [5:0] length;
+logic [31:0] data;
+logic start;
+logic packet_end;
+logic [2:0] arb_mask;
+logic arb_valid;
+logic [1:0] arb_winner;

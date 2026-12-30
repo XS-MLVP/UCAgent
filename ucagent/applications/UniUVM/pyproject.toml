@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uniuvm"
+version = "0.1.0"
+description = "UniUVM verification workflows for UCAgent"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE.md"]
+requires-python = ">=3.11"
+dependencies = ["UCAgent>=2.10.0,<4.0.0", "ucuvmgen==0.1.0", "PyYAML>=6,<7", "pyslang==10.0.0", "wavekit>=0.7.0,<0.8"]
+
+[project.entry-points."ucagent.plugins"]
+uniuvm = "uniuvm.plugin:get_plugin"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+uniuvm = [
+    "workflows/*.yaml",
+    "workflows/subflows/*.yaml",
+    "guide_doc/*.md",
+]

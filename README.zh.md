@@ -142,7 +142,7 @@ pip 用户可以通过 `ucagent apps` 查看可用应用，单任务通过 `--ap
 make test_Adder APPLICATION=toffee-ut:ut  # 显式选择 ToffeeUT 工作流运行 Adder
 ```
 
-Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不随框架 wheel 分发。其他工作流及其输入要求见[按任务选择应用](https://ucagent.open-verify.cc/content/04_case/applications/)。
+[UniUVM](ucagent/applications/UniUVM/README.md)、Formal、RTL2Spec、DesignWithPPA、ACT4 等扩展在源码仓库中提供，不随框架 wheel 分发。其他工作流及其输入要求见[按任务选择应用](https://ucagent.open-verify.cc/content/04_case/applications/)。
 
 排查编译和仿真环境时，可用仓库的[回归脚本](examples/ToffeeUT/README.md)执行预先写好的测试。仿真器配置和报告位置见[仿真器指南](https://ucagent.open-verify.cc/content/02_usage/15_simulators/)。
 

@@ -1,0 +1,81 @@
+name: mcdf_tb
+tb:
+  dut:
+    module: mcdf
+    filelist: rtl/mcdf.f
+    clock:
+      port: clk_i
+      period_ns: 10
+    reset:
+      port: rstn_i
+      active_low: true
+      cycles: 4
+    ports:
+      ch0_input.clk: clk_i
+      ch0_input.rstn: rstn_i
+      ch0_input.data: ch0_data_i
+      ch0_input.valid: ch0_vld_i
+      ch0_input.ready: ch0_ready_o
+      ch1_input.clk: clk_i
+      ch1_input.rstn: rstn_i
+      ch1_input.data: ch1_data_i
+      ch1_input.valid: ch1_vld_i
+      ch1_input.ready: ch1_ready_o
+      ch2_input.clk: clk_i
+      ch2_input.rstn: rstn_i
+      ch2_input.data: ch2_data_i
+      ch2_input.valid: ch2_vld_i
+      ch2_input.ready: ch2_ready_o
+      reg_cmd.clk: clk_i
+      reg_cmd.rstn: rstn_i
+      reg_cmd.cmd: cmd_i
+      reg_cmd.addr: cmd_addr_i
+      reg_cmd.data: cmd_data_i
+      reg_cmd.data_out: cmd_data_o
+      formatter.clk: clk_i
+      formatter.rstn: rstn_i
+      formatter.grant: fmt_grant_i
+      formatter.req: fmt_req_o
+      formatter.chid: fmt_chid_o
+      formatter.length: fmt_length_o
+      formatter.data: fmt_data_o
+      formatter.start: fmt_start_o
+      formatter.packet_end: fmt_end_o
+    unconnected:
+      formatter.arb_mask: tb.top_fill supplies the candidate-channel mask from the DUT arbiter.
+      formatter.arb_valid: tb.top_fill supplies the arbitration observation event.
+      formatter.arb_winner: tb.top_fill supplies the selected channel from the DUT arbiter.
+  top_fill: fills/tb_top.svh
+env:
+  agents:
+    ch0_input:
+      mode: active
+      spec: agents/channel_agent/agent.yaml
+    ch1_input:
+      mode: active
+      spec: agents/channel_agent/agent.yaml
+    ch2_input:
+      mode: active
+      spec: agents/channel_agent/agent.yaml
+    reg_cmd:
+      mode: active
+      spec: agents/regbus_agent/agent.yaml
+    formatter:
+      mode: active
+      spec: agents/fmt_agent/agent.yaml
+  scoreboards:
+    scoreboard:
+      checks: fills/scoreboard_checks.svh
+  coverage:
+    groups:
+      register_access_cg: fills/coverage/register_access_cg.svh
+      arbitration_cg: fills/coverage/arbitration_cg.svh
+      output_packet_cg: fills/coverage/output_packet_cg.svh
+tests:
+  cases:
+    reg_reset_and_read_timing: fills/tests/reg_reset_and_read_timing_body.svh
+    reg_write_fields_and_reserved: fills/tests/reg_write_fields_and_reserved_body.svh
+    packet_length_all_codes: fills/tests/packet_length_all_codes_body.svh
+    arbitration_priority_order_and_tie: fills/tests/arbitration_priority_order_and_tie_body.svh
+    output_handshake_and_idle_gap: fills/tests/output_handshake_and_idle_gap_body.svh
+  hierarchical_sequences: fills/tests/hierarchical_sequences.svh
