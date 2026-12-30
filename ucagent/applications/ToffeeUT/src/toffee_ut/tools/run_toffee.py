@@ -58,7 +58,7 @@ class RunToffee(ManagerTool):
     """Run real tests with the selected interpreter and expose verifiable outcomes."""
 
     name: str = "RunToffee"
-    description: str = "Execute registered DUT tests and collect exact outcomes and coverage. Empty targets acquire current full evidence or reuse an applicable complete run. Exact targets execute selected cases. refresh=true forces an unfiltered full run. Optional coverage_batch validates comparison claims; coverage gaps and FAIL outcomes do not block a full. Final acceptance still requires Check."
+    description: str = "Execute registered DUT tests and collect exact outcomes and coverage. Empty targets acquire current full evidence or reuse an applicable complete run. Exact targets execute selected cases. refresh=true forces an unfiltered full run unless the workflow preserves prior runs. Optional coverage_batch validates comparison claims; coverage gaps and FAIL outcomes do not block a full. Final acceptance still requires Check."
     args_schema: type[BaseModel] = RunArgs
     manager: Any = None
     workspace: str = ""
@@ -85,6 +85,11 @@ class RunToffee(ManagerTool):
             root = local_path(self.workspace, self.project, allow_root=True)
             require_writable(self.workspace, self.manager.cfg, [root / "results"], tree=True)
             cfg = self.manager.cfg
+            preserve_runs = cfg.get_value("runtime_options.ut_preserve_runs", False)
+            if type(preserve_runs) is not bool:
+                raise ValueError("ut_preserve_runs must be a boolean")
+            if preserve_runs and args.refresh:
+                raise ValueError("ut_preserve_runs is enabled. Keep the prior run and use a new workspace for a fresh full.")
             configured_seed = cfg.get_value("runtime_options.ut_run_seed", None)
             if configured_seed is not None and args.seed not in (None, configured_seed):
                 raise ValueError(f"This task requires the registered seed {configured_seed}")
@@ -183,11 +188,14 @@ class RunToffee(ManagerTool):
                             check_run_build(self.workspace, layout, build_options)
                             result = run_result(root, checked, {"full_run": record["run"], "delta_count": len(state["delta"])}, reused=True)
                             if result.get("vendor_coverage_error"):
-                                result["next_action"] += " After repairing optional coverage reporting, call RunToffee(refresh=true)."
+                                result["next_action"] += (" Use a new workspace after repairing coverage reporting."
+                                                          if preserve_runs else
+                                                          " After repairing optional coverage reporting, call RunToffee(refresh=true).")
                             return result
                     except (RunNotApplicable, FileNotFoundError):
                         pass
                 result = run_tests(self.workspace, self.dut, self.project, args.targets,
+                                   preserve_runs=preserve_runs,
                                    keyword=args.keyword, markers=args.markers,
                                    workers=cfg.get_value("runtime_options.ut_workers", 1),
                                    timeout=args.timeout or cfg.get_value("runtime_options.ut_timeout", 1200),
@@ -199,7 +207,9 @@ class RunToffee(ManagerTool):
                                    cancelled=lambda: self.is_force_exit() or self.manager.agent.is_break(),
                                    progress=lambda message: self.stream_queue.put(message))
                 if result.get("vendor_coverage_error"):
-                    result["next_action"] += " After repairing optional coverage reporting, call RunToffee(refresh=true)."
+                    result["next_action"] += (" Use a new workspace after repairing coverage reporting."
+                                              if preserve_runs else
+                                              " After repairing optional coverage reporting, call RunToffee(refresh=true).")
                 if not full and result["ok"] and line_required:
                     if simulator == "vcs":
                         result["next_action"] = ("Check the targeted outcomes, then use RunToffee() for new full coverage. "

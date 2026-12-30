@@ -781,3 +781,14 @@ def test_requested_waveform_absence_and_corruption_are_distinct(project, launch_
         wave.write_text("Modified waveform bytes.\n")
         result = tool.invoke({})
         assert not result["ok"] and "录制后被改动" in result["error"] and not calls, result
+
+
+def test_preservation_rejects_forced_refresh_before_execution(launch_gate, monkeypatch):
+    """The runtime, not a task argument, owns the retention policy."""
+    tool, calls, *_ = launch_gate
+    cfg = tool.manager.cfg
+    get_value = cfg.get_value
+    monkeypatch.setattr(cfg, "get_value", lambda key, default=None: (
+        True if key == "runtime_options.ut_preserve_runs" else get_value(key, default)))
+    result = tool.invoke({"refresh": True})
+    assert not result["ok"] and "ut_preserve_runs" in result["error"] and not calls
