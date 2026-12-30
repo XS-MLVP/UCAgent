@@ -23,7 +23,7 @@ from ucagent.core.orchestration.duts import DUTCatalog
 from ucagent.core.task.business import business_configuration_digest
 from ucagent.util.workspace_identity import global_workspace, workspace_exclusions
 from ucagent.core.workspace.preparation import PreparationOptions, preparation_manifest, preparation_digest
-from ucagent.runtime.global_session.events import GlobalInbox, InboxFull
+from ucagent.runtime.global_session.events import GlobalInbox, InboxFull, SubmissionConflict
 from ucagent.util.persistence import atomic_json
 from ucagent.util.config_references import CONFIG_APPLICATION_SOURCES_ENV
 
@@ -42,6 +42,7 @@ class GlobalSession:
         self.client, self.host, self.config_file = client, host, config_file
         self.events = host.events if host else None
         self.lock = threading.RLock()
+        self.launch_lock = threading.Lock()
         self.stop = threading.Event()
         self.thread, self.closed = None, False
         self.connection_state = "connected"
@@ -220,11 +221,11 @@ class GlobalSession:
         if not self.closed:
             self.inbox.tick(allow_notifications=self.last_synced is not None and self.connection_state == "connected")
 
-    def submit_input(self, text, *, session_id=None, once=False):
+    def submit_input(self, text, *, session_id=None, once=False, submission_id=None):
         """Queue a durable user request in the existing single model-operation owner."""
         if self.inbox is None:
             raise RuntimeError("Global conversation runtime is not attached")
-        return self.inbox.submit(text, session_id=session_id, once=once)
+        return self.inbox.submit(text, session_id=session_id, once=once, submission_id=submission_id)
 
     def cancel_turn(self, operation_id, *, session_id):
         """Interrupt only the Global conversation turn observed by this operator."""
@@ -374,6 +375,31 @@ class GlobalSession:
                     "request_id": request_id, "status": "succeeded"}
             self.save()
         return self.agent_status(task["task_id"])
+
+    def submit_workflow(self, request, submission_id):
+        """Serialize operator retries without holding the notification lock during preparation."""
+        spec = OrchestrationRequest.model_validate(request)
+        digest = hashlib.sha256(json.dumps(spec.model_dump(), sort_keys=True).encode()).hexdigest()
+        key = "launch-" + submission_id
+        with self.launch_lock:
+            previous = self.controls.get(key)
+            if previous:
+                if previous["digest"] != digest:
+                    raise SubmissionConflict("Submission ID already used for a different workflow")
+                if previous.get("receipt"):
+                    return previous["receipt"]
+                raise SubmissionConflict("Previous submission has no confirmed receipt. Check task status before resubmitting.")
+            policy.select_entry(self.catalog, self.settings, spec)
+            self.controls[key] = {"status": "submitted", "digest": digest}
+            self.save()
+            row = self.start_workflow(spec, request_id=key, control_id=key)
+            receipt = {field: row[field] for field in (
+                "task_id", "client_id", "status", "accepted", "error_code", "error", "next_action"
+            ) if field in row}
+            status = "succeeded" if receipt.get("task_id") and receipt.get("accepted", True) else "blocked"
+            self.controls[key] = {"status": status, "digest": digest, "receipt": receipt}
+            self.save()
+            return receipt
 
     def start_initial_task(self, *, workflow, dut_name, agent_mode="multi", task_name=None, preparation=None, source_workspace=None, instruction=None, applications=None, plugins=(), initial_options=None):
         """Resolve a CLI task with the same default reuse rule as model tool calls."""

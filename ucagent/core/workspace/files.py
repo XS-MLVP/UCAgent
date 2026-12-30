@@ -63,7 +63,7 @@ class WorkspaceFiles:
             raise WorkspaceAccessError("not_found", f"File '{relative}' not found or is a directory")
         return Path(target).read_bytes()
 
-    def read_text(self, relative):
+    def read_text(self, relative, *, max_bytes=None):
         """Read file-manager text using the existing UTF-8/Latin-1 decoding contract."""
         target = self.path(relative)
         if not os.path.isfile(target):
@@ -71,10 +71,21 @@ class WorkspaceFiles:
         if not is_text_file(target):
             raise WorkspaceAccessError("invalid_argument", f"'{relative}' does not appear to be a text file")
         size = os.stat(target).st_size
-        for encoding in ("utf-8", "utf-8-sig", "latin-1"):
+        if max_bytes is not None:
+            if type(max_bytes) is not int or max_bytes < 1 or size > max_bytes:
+                raise WorkspaceAccessError("invalid_argument", f"File exceeds {max_bytes} bytes")
+            # Bound the actual read as well, even if the file grows after stat.
+            with open(target, "rb") as stream:
+                data = stream.read(size + 1)
+            if len(data) != size:
+                raise WorkspaceAccessError("invalid_argument", "File changed during preview. Refresh and try again.")
+        for encoding in ("utf-8", "latin-1"):
             try:
-                with open(target, encoding=encoding) as stream:
-                    content = stream.read()
+                if max_bytes is None:
+                    with open(target, encoding=encoding) as stream:
+                        content = stream.read()
+                else:
+                    content = data.decode(encoding).replace("\r\n", "\n").replace("\r", "\n")
                 break
             except UnicodeDecodeError:
                 continue

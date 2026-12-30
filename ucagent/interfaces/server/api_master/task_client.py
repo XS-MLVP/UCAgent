@@ -132,6 +132,17 @@ class MasterTaskClient(ApiClient):
             return self.cmd(task_id, "events", params={**params, "expected_client_id": client_id})
         return self.request("GET", f"/api/task/{task_id}/events", params={**params, "client_id": client_id})
 
+    def actor_logs(self, stream):
+        """Keep filesystem paths and download URLs private to Master."""
+        params = {"client_id": stream.client_id}
+        if stream.sub_id:
+            params.update(sub_id=stream.sub_id, sub_attempt=stream.sub_attempt)
+        results = {}
+        for channel in ("messages", "system"):
+            data = self.request("GET", f"/api/task/{stream.task_id}/logs", params={**params, "channel": channel})
+            results[channel] = {key: value for key, value in data.items() if key != "path"}
+        return results
+
     def review(self, task_id, *, index, expected_revision, message):
         """Approve only the stage revision seen by the operator."""
         return self.cmd(task_id, "stages/review", method="POST", body={

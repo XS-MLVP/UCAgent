@@ -668,7 +668,18 @@ class MasterApiServer(
                 task["awaiting_finalization"] = awaiting
                 changed = True
         if task.get("agent_role") == "single" and task.get("client_id") == agent.get("id"):
-            execution = (agent.get("extra") or {}).get("runtime", {}).get("execution")
+            runtime = (agent.get("extra") or {}).get("runtime", {})
+            execution = runtime.get("execution")
+            # Keep the bounded review facts for managed Single tasks. The outer
+            # execution state still owns admission and process transitions.
+            snapshot = runtime.get("snapshot") or {}
+            if (task.get("receipt_required") and snapshot.get("task_id") == task.get("task_id")
+                    and snapshot.get("client_id") == task.get("client_id")):
+                facts = {key: copy.deepcopy(snapshot[key]) for key in
+                         ("task_id", "client_id", "stage_index", "stage_count", "recovery") if key in snapshot}
+                if task.get("runtime_snapshot") != facts:
+                    task["runtime_snapshot"] = facts
+                    changed = True
             if execution and task.get("execution") != execution:
                 task["execution"] = execution
                 changed = True

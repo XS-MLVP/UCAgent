@@ -116,11 +116,12 @@ class WorkspaceClient:
         if row.get("sub_id"):
             return self.control("guide", row["task_id"], row["client_id"], sub_id=row["sub_id"],
                                 attempt=row["sub_attempt"], message=text, session_id=session_id)
-        single = row["agent_role"] == "single"
-        line = text if command else ("chat " if single else "workflow_message ") + shlex.quote(text)
         if self._direct_single(row):
+            line = text if command else "chat " + shlex.quote(text)
             return self.request("cmd", body={"cmd": line, "session_id": session_id, "foreground": foreground})
-        return self.control("command", row["task_id"], row["client_id"], command=line, session_id=session_id, foreground=foreground)
+        return self.control("command" if command else "guidance", row["task_id"], row["client_id"],
+                            **({"command": text} if command else {"message": text}),
+                            session_id=session_id, foreground=foreground)
 
     def recover(self, row, request):
         """Preserve the issue and revision observed by the attached user."""

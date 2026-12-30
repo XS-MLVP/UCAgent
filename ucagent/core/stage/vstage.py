@@ -500,7 +500,8 @@ class VerifyStage(object):
     def get_stage_outcome(self, use_cache=True):
         """Read committed artifacts or preview current output without writing history."""
         commit = self.meta_data.get("commit", {}).get("hash")
-        preview = self.is_curent_active() and not self.is_completed() and commit is None
+        # hist_init already records a commit on the first stage. Its files remain live until completion.
+        preview = self.is_curent_active() and not self.is_completed()
         if use_cache and not preview and self._cached_stage_outcome is not None:
             if commit == self._cached_stage_outcome.get("commit_hash"):
                 return self._cached_stage_outcome

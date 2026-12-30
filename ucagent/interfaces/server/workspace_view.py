@@ -53,12 +53,12 @@ def register_workspace_view_routes(app, request_workspace, *, dependencies=(), r
         return JSONResponse(status_code=403, content={"detail": str(error)})
 
     @app.get("/api/file", summary="Read text file content", dependencies=dependencies)
-    def read_file_api(request: Request, path: str = Query(...)):
+    def read_file_api(request: Request, path: str = Query(...), max_bytes: int | None = Query(None, ge=1)):
         """Read text without creating LLM reference-file evidence."""
         files = WorkspaceFiles(request_workspace(request).root)
         if private_root is not None:
             view_target(files, path)
-        return {"status": "ok", **files.read_text(path)}
+        return {"status": "ok", **files.read_text(path, max_bytes=max_bytes)}
 
     @app.get("/workspace", include_in_schema=False, dependencies=dependencies)
     @app.get("/workspace/", include_in_schema=False, dependencies=dependencies)

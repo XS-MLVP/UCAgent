@@ -126,3 +126,20 @@ def test_live_preview_records_link_identity_without_reading_target(control, tmp_
     payload = stage.history_query().current_file("out/escape.txt", suppress_diff=True)
     assert payload["error"] is None and payload["content"] == str(outside)
     assert outside.read_text() == "outside evidence"
+
+
+def test_active_stage_refreshes_after_initial_commit(control, tmp_path):
+    """Reading the first stage before a Sub writes must not cache the empty output."""
+    stage = control.agent.stage_manager.stages[0]
+    stage.output_files = ["out/result.md"]
+    stage.hist_init()
+    before = diff_ops.get_latest_commit_hash(stage.hist_sav_dir)
+    assert control.stage_outcome(0)["output_files"]["out/result.md"] == []
+    path = tmp_path / "out/result.md"
+    path.write_text("fresh evidence")
+    current = control.stage_outcome(0)
+    assert current["output_files"]["out/result.md"] == ["out/result.md"]
+    assert current["changed_file_statuses"]["out/result.md"] == "added"
+    path.unlink()
+    assert control.stage_outcome(0)["output_files"]["out/result.md"] == []
+    assert diff_ops.get_latest_commit_hash(stage.hist_sav_dir) == before

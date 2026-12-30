@@ -192,6 +192,10 @@ class TaskClient(Protocol):
         """Read an actor's live events or its archived availability."""
         ...
 
+    def actor_logs(self, stream):
+        """Read the registered log tails of one exact execution or attempt."""
+        ...
+
     def sub_status(self, task_id, sub_id, client_id):
         """Project a parent containing only the requested Sub."""
         ...

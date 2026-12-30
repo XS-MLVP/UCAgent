@@ -120,12 +120,16 @@ class TaskViews:
         return project_super(row)
 
     def archived_super(self, task_id, client_id):
+        return self.archived_execution(task_id, client_id, role="super")
+
+    def archived_execution(self, task_id, client_id, *, role=None):
         """Return the selected Sub's original parent without borrowing live controls."""
         if self.session:
             self.session.require_visible(self.client.task(task_id))
         task = self.client.history(task_id, client_id=client_id)["task"]
-        if (task["task_id"], task["client_id"], task["agent_role"]) != (task_id, client_id, "super"):
-            raise ValueError("Saved Super belongs to a different execution")
+        if ((task["task_id"], task["client_id"]) != (task_id, client_id)
+                or task["agent_role"] not in {"single", "super"} or (role and task["agent_role"] != role)):
+            raise ValueError("Saved task belongs to a different execution")
         if self.session:
             self.session.require_visible(task)
         row = project_super(project_task_status({**task, "cmd_api": {}}))
@@ -173,11 +177,21 @@ class TaskViews:
         if self.session:
             self.session.require_visible(parent)
         if attempt is not None and not live:
-            current = next((item for item in parent.get("children", [])
-                            if item.get("client_id") == client_id and item["sub_id"] == sub_id
-                            and item.get("sub_attempt") == attempt and not item.get("historical")), None)
-            if current and parent.get("live_events") and client_id == parent["client_id"]:
-                return self.project_child(parent, current, client_id, sub_id)
+            if parent.get("live_events") and client_id == parent["client_id"]:
+                def matching_child(row):
+                    return next((item for item in row.get("children", [])
+                                 if item.get("client_id") == client_id and item.get("sub_id") == sub_id
+                                 and item.get("sub_attempt") == attempt and not item.get("historical")), None)
+
+                current = matching_child(parent)
+                # Master heartbeats may omit live Sub details until their first archive.
+                if not current:
+                    row = self.client.sub_status(task_id, sub_id, client_id)
+                    if self.session:
+                        self.session.require_visible(row)
+                    current = matching_child(row)
+                if current:
+                    return self.project_child(parent, current, client_id, sub_id)
             child = self.client.history(task_id, kind="subs", client_id=client_id, sub_id=sub_id,
                                         sub_attempt=attempt)["sub"]
             if child.get("sub_attempt") != attempt:
@@ -195,7 +209,10 @@ class TaskViews:
                 row = self.client.sub_status(task_id, sub_id, client_id)
                 if self.session:
                     self.session.require_visible(row)
-                parent = project_super(row)
+                # A live read must never widen the selected parent's permissions.
+                refreshed = project_super(row)
+                refreshed["readonly"] |= parent["readonly"]
+                parent = refreshed
             child = next((item for item in parent.get("children", [])
                           if item["sub_id"] == sub_id and item["client_id"] == client_id), None)
             if child is None or (not live and child.get("historical") and "mission" not in child):
@@ -276,7 +293,7 @@ class TaskViews:
         if row.get("sub_id"):
             params.update(guide_sub=row["sub_id"], attempt=row["sub_attempt"])
             text = f"Regarding Sub {row['sub_id']}: {text}"
-        line = text if command else "workflow_message " + shlex.quote(text)
+        line = text if command else ("chat " if row.get("agent_role") == "single" else "workflow_message ") + shlex.quote(text)
         return self.client.cmd(row["task_id"], "cmd", params=params, method="POST", body={"cmd": line, "session_id": session_id, "foreground": foreground})
 
     def recover(self, row, request):

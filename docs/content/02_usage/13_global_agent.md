@@ -294,3 +294,15 @@ Global 任务树、Super 页和 Sub 页共用同一套主状态 `status` 规则�
 - **人工暂停与等待**：操作员主动暂停为 `paused`，需要补充输入、审核、处理环境问题或追加预算时为 `waiting_human`（Global 待人工处理计数同口径）。由 Super 调度器统一维护执行事实，Runtime 把 `waiting_plan` 映射为 `idle`、把 `needs_attention` 映射为 `waiting_human`，各界面直接展示同一结果。Super 提交计划后结束规划调用属于正常调度，只读对话也不改变工作流状态；Global 对新暂停通知先向存活实例核实，避免旧心跳误触发提示。自动通知会标记为运行时事件，模型历史仅包含当前回合前的消息，不提前混入排队中的后续指令。
 - **Sub 与 Super 终态**：Sub 提交后主状态变为 `validating`，通过后变为 `verified`（界面显示 **Verified**，详情 `state` 保留 `submitted`、`verified` 等调度事实；`needs_attention` 单独保留用于请求 Super 协调，不一定需要人工）。注意 Sub 的 **Verified** 仅表示该子任务通过；Super 的 `completed` 展示为 **Execution complete**（执行完成），只有 Master 同时给出 `task_outcome=succeeded` 和 `evidence_status=accepted` 才代表整个任务验收通过。控制操作的 `succeeded` 仅代表动作已受理（重放旧暂停不会再次暂停已恢复任务，新暂停会取消待执行的续跑）。
 - **警告与失败隔离**：展示快照采集或 Sub 追踪导出失败不会把已验收的 `succeeded` / `verified` 改成 `failed`，只会在树和详情中显示警告计数与原因（采集失败时保留最近有效快照并标注不完整，心跳和验收继续）。只有保存进度、产物校验、执行收尾、结果上报或最终心跳本身失败时，才会阻止成功验收并记录具体出错环节（阶段全部完成也不能代替 Sub 的正式结果提交）。
+
+## 本地会话接口
+
+启用 CMD API 的 Global 在 `GET /api/session` 发布协议和能力列表。客户端核对管理根与控制器身份后，后续请求用 `expected_client_id` 固定 Global。任务的 `client_id` 单独选择目标执行。
+
+在 `/api/session` 下，`tasks`、`counts`、`changes` 和 `children` 共享当前可见范围。`actor` 返回任务快照和当前会话的工作流操作。`events` 和 `logs` 按执行及 Sub 尝试隔离。`files`、`file` 只读访问在线执行或活动 Sub 的工作区，文本预览限制为 2 MiB。`operation` 查询父执行的操作结果。
+
+通过 `POST /api/session/action` 提交输入或控制。用户消息可以提供稳定的 `submission_id`，相同内容重试返回原投递凭据，内容冲突返回 HTTP 409。`messages` 按 `before` 游标读取仍保留的回合。指导、命令确认与审核交给任务控制器，审核携带阶段索引和观察到的控制版本。退出 Global 后，已托管的工作流仍可继续执行。
+
+当能力列表包含 `workbench` 时，`GET /api/session/catalog` 返回当前可选的 DUT、工作流和启动配置。`issues` 分页返回可见的待人工处理任务及恢复动作。提交前重新读取 `actor` 核对问题和阶段版本。直接启动时向 `action` 提交 `action=start_workflow`、`session_id`、`submission_id` 和遵循 Global 编排规则的 `request`。已确认的同一请求可重放回执，内容冲突或上次未确认时返回 409，请先核对任务。
+
+`history` 按 `task_id` 列出执行，增加 `client_id` 可查看指定执行的 Sub 尝试，支持 `after` 或 `before` 游标。`stage` 以任务、执行和阶段 `index` 读取在线阶段输出及文件变更，不写入历史。`artifact` 以任务、执行和 `path` 读取已验收且摘要校验通过的产物，最多预览 1 MiB。

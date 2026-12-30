@@ -494,6 +494,16 @@ class ControlApiServer:
                 raise HTTPException(409, "Execution is ending; inspect task status before continuing")
             return {"status": "ok", "data": self.host_control.pause()}
 
+        @app.get("/api/stages/output")
+        def stage_output(request: Request, index: int = Query(ge=0)):
+            """Use the stage's read-only history query, never synchronize history on a GET."""
+            if _request_workspace(request).is_sub:
+                raise HTTPException(403, "Select the parent workflow")
+            state = control.stage_state()
+            if index > state["stage_index"]:
+                raise HTTPException(409, "Stage has not started")
+            return {"status": "ok", "data": control.stage_outcome(index)}
+
         @app.get("/api/stages/state")
         def stage_state(request: Request):
             """Only the running workspace has a current control revision."""
@@ -676,6 +686,8 @@ class ControlApiServer:
             session, _ = command_session(request, body["session_id"])
             note = body.get("message", "")
             if action == "review":
+                if body.get("stage_index", state["stage_index"]) != state["stage_index"]:
+                    raise HTTPException(409, "Stage changed. Refresh the task.")
                 single = state["agent_role"] == "single"
                 result = control.review_stage(state["stage_index"], state["control_revision"], True, note,
                                               resume=single, session=session)

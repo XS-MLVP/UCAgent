@@ -185,6 +185,22 @@ def panel_snapshot(controller, *, include_outcomes=False) -> PanelSnapshot:
             "tools": controller.tool_list(include_schema=False)}
 
 
+def _runtime_recovery(host, stages=None):
+    """Use the same allowed actions for live controls and bounded heartbeat facts."""
+    agent = host.agent
+    multi = getattr(agent, "multi_agent", None)
+    recovery = multi.recovery_status() if multi else {}
+    if not multi and getattr(agent, "_need_human", False):
+        if stages is None:
+            stages = host.operations.stages.snapshot() if host.operations.stages else {"stages": []}
+        current = next((stage for stage in stages["stages"] if stage["index"] == stages["stage_index"]), None)
+        if current and current["needs_human_check"]:
+            recovery = {"issue": {"id": f"review-{stages['control_revision']}", "kind": "review",
+                                   "summary": current["name"], "next_action": "Review the current stage."},
+                        "actions": ["review"]}
+    return recovery
+
+
 def runtime_agent_snapshot(host, *, include_outcomes=False):
     """Project existing domain owners without a separate HTTP server, queue or event buffer."""
     agent = host.agent
@@ -194,13 +210,7 @@ def runtime_agent_snapshot(host, *, include_outcomes=False):
     identity = host.events.identity
     task_id = identity.get("task_id")
     client_id = identity.get("client_id")
-    recovery = multi.recovery_status() if multi else {}
-    if not multi and getattr(agent, "_need_human", False):
-        current = next((stage for stage in stages["stages"] if stage["index"] == stages["stage_index"]), None)
-        if current and current["needs_human_check"]:
-            recovery = {"issue": {"id": f"review-{stages['control_revision']}", "kind": "review",
-                                   "summary": current["name"], "next_action": "Review the current stage."},
-                        "actions": ["review"]}
+    recovery = _runtime_recovery(host, stages)
     children = []
     if multi:
         for sub_id, item in multi.sub_snapshots().items():
@@ -225,14 +235,16 @@ def runtime_agent_summary(host):
     multi = getattr(agent, "multi_agent", None)
     manager = agent.stage_manager
     state = host.snapshot()
-    issue = (multi.issue or {}) if multi else {}
+    recovery = _runtime_recovery(host) if not multi or multi.issue else {}
+    issue = recovery.get("issue") or {}
     return {**state, "status": task_status(state), "agent_model_enabled": getattr(agent, "agent_model_enabled", True),
             "task_id": agent.cfg.get_value("agent_run.task_id", None),
             "client_id": agent.cfg.get_value("agent_run.client_id", None),
             "stage_index": manager.stage_index, "stage_count": len(manager.stages),
             "child_count": len(multi.records) if multi else 0,
             "recovery": {"issue": {key: copy.deepcopy(issue[key]) for key in
-                ("id", "kind", "summary", "next_action", "stage_index") if key in issue} or None},
+                ("id", "kind", "summary", "next_action", "stage_index") if key in issue} or None,
+                         "actions": recovery.get("actions", [])},
             "stage_issues": multi.stage_issues() if multi else []}
 
 

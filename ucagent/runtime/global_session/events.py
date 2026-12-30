@@ -1,5 +1,6 @@
 """Durable, bounded event delivery and serialized Global conversation turns."""
 from pathlib import Path
+import re
 import copy
 import json
 import hashlib
@@ -14,6 +15,10 @@ from ucagent.util.persistence import atomic_json
 
 
 CURRENT_REQUEST = ContextVar("global_request", default=None)
+
+
+class SubmissionConflict(ValueError):
+    """A submission key already belongs to another prompt."""
 
 
 class InboxFull(ValueError):
@@ -72,6 +77,9 @@ class GlobalInbox:
             root = self.path.parent / "inbox_history"
             receipt = {key: item[key] for key in ("id", "event_id", "request_id", "state")}
             atomic_json(root / "messages" / (item["id"] + ".json"), receipt)
+            if "submission_id" in item:
+                atomic_json(root / "submissions" / (item["submission_id"] + ".json"),
+                            {**receipt, "digest": hashlib.sha256(item["text"].encode()).hexdigest()})
             if item["event_id"] is not None:
                 key = hashlib.sha256(item["event_id"].encode()).hexdigest()
                 atomic_json(root / "events" / (key + ".json"), {"id": item["id"]})
@@ -94,13 +102,49 @@ class GlobalInbox:
         self._reply["text"] = joined[:2000]
         self._reply["truncated"] |= len(joined) > 2000 or row.get("truncated", False)
 
-    def submit(self, text, *, request_id=None, event_id=None, session_id=None, once=False, report_only=False):
+    def messages(self, before="", limit=20):
+        """Page retained turns only. Older receipts contain no conversation text."""
+        with self.lock:
+            end = len(self.items)
+            if before:
+                end = next((i for i, item in enumerate(self.items) if item["id"] == before), None)
+                if end is None:
+                    raise ValueError("Message cursor expired. Refresh the conversation.")
+            start = max(0, end - limit)
+            rows = [{k: copy.deepcopy(v) for k, v in item.items() if k not in {"session_id", "submission_id"}}
+                    for item in self.items[start:end]]
+            return {"messages": rows, "has_previous": start > 0, "first": rows[0]["id"] if rows else "",
+                    "history_limited": self.sequence > len(self.items)}
+
+    def _submitted(self, key, text):
+        """Check active and archived receipts under the same lock as admission."""
+        if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", key):
+            raise ValueError("Invalid submission_id")
+        previous = next((item for item in self.items if item.get("submission_id") == key), None)
+        if previous:
+            if previous["text"] == text:
+                return copy.deepcopy(previous)
+        else:
+            path = self.path.parent / "inbox_history" / "submissions" / (key + ".json")
+            try:
+                receipt = json.loads(path.read_text())
+            except FileNotFoundError:
+                return None
+            if receipt.pop("digest") == hashlib.sha256(text.encode()).hexdigest():
+                return receipt
+        raise SubmissionConflict("Submission ID already used for different text")
+
+    def submit(self, text, *, submission_id=None, request_id=None, event_id=None, session_id=None, once=False, report_only=False):
         """Persist a turn or a system-only historical notice before advancing Master's cursor."""
         if report_only and (not event_id or not event_id.startswith("notice:") or once):
             raise ValueError("Only historical notices can be delivered directly")
-        if not text.strip(): raise ValueError("Message cannot be empty")
+        if not isinstance(text, str) or not text.strip(): raise ValueError("Message cannot be empty")
         if len(text) > 64000: raise ValueError("Message exceeds 64000 characters")
         with self.lock:
+            if submission_id is not None:
+                previous = self._submitted(submission_id, text)
+                if previous:
+                    return previous
             if event_id is not None:
                 previous = next((x for x in self.items if x["event_id"] == event_id), None)
                 if previous: return copy.deepcopy(previous)
@@ -119,6 +163,8 @@ class GlobalInbox:
             atomic_json(self.sequence_path, {"last": number})
             item = dict(id=f"message-{number:06d}", request_id=request_id or f"request-{number:06d}", text=text,
                         event_id=event_id, state="delivered" if report_only else "queued", operation_id=None, deliveries=0)
+            if submission_id is not None:
+                item["submission_id"] = submission_id
             if session_id:
                 item["session_id"] = session_id
             if once:
