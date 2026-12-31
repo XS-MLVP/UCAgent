@@ -1,0 +1,4 @@
+schema_version = 1
+name = "cross-verify"
+entry = "cross_verify.plugin:get_plugin"
+python_path = "src"

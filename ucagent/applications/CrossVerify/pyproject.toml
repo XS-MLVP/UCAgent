@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=80", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ucagent-cross-verify"
+version = "0.1.0"
+description = "Pre-integration cross-module audit: blind-spot discovery, top-level structural defects, and failure triage for UCAgent"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE.md"]
+dependencies = ["UCAgent>=2.8.0,<4.0.0", "pyslang>=9.1,<10", "pydantic>=2.7,<3"]
+
+[project.entry-points."ucagent.plugins"]
+cross-verify = "cross_verify.plugin:get_plugin"
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
+
+[tool.setuptools.package-data]
+cross_verify = ["workflows/*.yaml", "guide_doc/*.md"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

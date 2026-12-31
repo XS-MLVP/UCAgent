@@ -1,0 +1,2 @@
+pyslang>=9.1,<10
+pydantic>=2.7,<3

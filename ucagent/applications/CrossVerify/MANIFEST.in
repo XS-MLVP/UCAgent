@@ -1,0 +1,5 @@
+include ucagent-plugin.toml
+include requirements.txt
+recursive-include src/cross_verify/workflows *.yaml
+recursive-include src/cross_verify/guide_doc *.md
+global-exclude *.py[cod]

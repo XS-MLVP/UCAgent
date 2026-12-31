@@ -1,0 +1,68 @@
+output: output
+template: null
+manager_tools: [InspectCrossWaveform]
+runtime_options:
+  required_mcp_tools: [InspectCrossWaveform]
+write_dirs: ['{OUT}/topology.json', '{OUT}/review.json', '{OUT}/audit.json', '{OUT}/supplements']
+un_write_dirs: ['{GUIDE_DOC}', inputs]
+tools:
+  ignore_tools: [WorkDiff, WorkCommit, RunBashCommand]
+guide_doc:
+  enable: true
+  core_copy_policy: {default_action: ignore, retain: [], override: [], ignore: []}
+  plugin_copy_policy: {default_action: ignore, retain: [audit.md], ignore: []}
+skill:
+  general_skill_list: []
+mission:
+  name: '{DUT} cross_verify_audit'
+  prompt:
+    system: |
+      Read guide_doc/audit.md. Treat all inputs as read-only evidence; never execute received tests or edit RTL.
+      Stage 1 verifies optional inputs/topology.json (or falls back to internal pyslang elaboration) and checks
+      baseline RTL alignment against mounted UT bundles (inputs/peer_a and inputs/peer_b).
+      Stage 2 audits both peers' specs, env/ mocks/drivers, tests, failing_nodes, and raw FSTs via
+      InspectCrossWaveform along three explicit pillars:
+      (1) Missed blind-spot discovery (HIGHEST PRIORITY for dispatch_incremental_ut): target behaviors that
+          PASSED (or went untested) in isolated UT because of idealized mocks/static configs, yet real peer
+          behavior breaks those assumptions. Even when the spec is silent/ambiguous on a destructive interaction,
+          still dispatch incremental UT to capture FST behavior evidence (honestly triaged as spec_ambiguity or
+          confirmed_rtl_defect) instead of passively skipping simulation as clarify_spec.
+      (2) Top-level structural/wiring/glue defects (category=top_structural_defect, recommended_action=defer_to_it):
+          highlight high-confidence top-level bugs visible directly from topology/top RTL (miswired muxes,
+          broken loopback glue, missing control/flush connections) with side=top source citations.
+      (3) Baseline failure triage (category=failure_reachability): focus on filtering false positives via
+          static_config_exclude / dispatch_single_formal, or rechecking a failure only when an unrealistic peer
+          mock may actually flip its verdict; do NOT waste incremental UT budget re-running clearly internal
+          baseline FAILs.
+      Never force a gap if none exists; defer dynamic timing/CDC/arbitration races to integration_only.
+      Write output/review.json, run Check so CrossVerifyChecker audits citations/waveforms and publishes
+      output/audit.json plus per-target supplements (output/supplements/peer_a.md and peer_b.md),
+      journal findings, and Complete.
+    tips:
+      always: []
+stage:
+  - name: prepare_topology
+    desc: Verify upstream topology or elaborate with pyslang fallback and check peer baseline alignment
+    task:
+      - Run Check to verify optional inputs/topology.json (or elaborate {DUT} internally via pyslang fallback), publish {OUT}/topology.json, confirm the selected instance pair, and check peer baseline RTL alignment.
+      - Read {OUT}/topology.json and note the selected pair's direct/transformed links, parameter overrides, constant ties, combinational glue, clock domain status, and any baseline RTL drift warnings.
+      - Record your structural summary with SetCurrentStageJournal and call Complete.
+    reference_files: [guide_doc/audit.md]
+    checker:
+      - name: topology
+        clss: CrossVerifyChecker
+        args: {phase: topology, dut: '{DUT}'}
+  - name: audit_pair
+    desc: Cross-audit the connected instance pair and emit evidence-anchored findings and per-target supplements
+    task:
+      - Read {OUT}/topology.json, inputs/peer_a/docs/cross-evidence.json, and inputs/peer_b/docs/cross-evidence.json.
+      - Inspect both peers' design specs, env/ mocks/drivers/scoreboards, test cases, and any failing_nodes against the verified top-level connections, parameter overrides, constant ties, and glue logic.
+      - Use InspectCrossWaveform (list_signals, value_profile, predicate_stats, window_sample) on accepted peer FST captures to verify actual dynamic behavior rather than guessing.
+      - Write only {OUT}/review.json following guide_doc/audit.md, anchoring every finding to verified links, exact source lines, and replayable waveform queries.
+      - Run Check so CrossVerifyChecker re-verifies topology, audits all citations, replays every waveform query, and publishes {OUT}/audit.json, {OUT}/supplements/peer_a.md, and {OUT}/supplements/peer_b.md.
+      - Record your findings (including top_structural_defects and which target supplement to pass into toffee-ut:incremental) with SetCurrentStageJournal and call Complete.
+    reference_files: [guide_doc/audit.md]
+    checker:
+      - name: audit
+        clss: CrossVerifyChecker
+        args: {phase: audit, dut: '{DUT}'}
