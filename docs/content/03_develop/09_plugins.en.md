@@ -144,9 +144,18 @@ The table lists the current co-located applications. See each README for runtime
 | [Formal](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/Formal/README.md) | `formal:formal` | SystemVerilog assertion-based formal verification |
 | [DesignWithPPA](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/DesignWithPPA/README.md) | `design-with-ppa:unit-design-tdd` / `design-with-ppa:repo-module-tdd` | Test-driven RTL design and PPA optimization |
 | [RTL2Spec](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RTL2Spec/README.md) | `rtl2spec:xiangshan-design-document` / `rtl2spec:generic-design-document` and their `-fmagent` variants / `rtl2spec:xiangshan-fmagent-analysis` | Produce a Chinese design specification and a separate verification plan from supplied RTL or XiangShan source |
+| [UniUVM](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/UniUVM/README.md) | `uniuvm:verify` | Plan verification, build SystemVerilog UVM testbenches, run regressions and target coverage gaps |
 | [ACT4](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md) | `act4:privileged-suite-generation` / `act4:unprivileged-suite-generation` / `act4:xiangshan-v3-handoff` | Generate, validate, and hand off RISC-V ACT4 test assets |
 
-The framework wheel bundles the ToffeeUT workflows. The `toffee-ut prepare-review` command for preparing a separate `toffee-ut:bug_review` workspace comes from the standalone `ucagent-toffee-ut` package. For a development checkout, use [matched development wheels](../01_start/00_installation.md#local-wheels). With a released `UCAgent>=2.6.0,<4.0.0`, install an independent application from the repository root.
+The [UniUVM guide](../04_case/uniuvm.md) covers the `ucagent-uniuvm` distribution. It requires `UCAgent>=2.10.0,<4.0.0`. With a compatible release installed, install the generator and the application together from the repository root.
+
+```bash
+app=ucagent/applications/UniUVM
+python -m pip install "./$app/packages/ucuvmgen" "./$app"
+ucagent plugin validate uniuvm
+```
+
+The framework wheel bundles the ToffeeUT workflows. The `toffee-ut prepare-review` command for preparing a separate `toffee-ut:bug_review` workspace comes from the standalone `ucagent-toffee-ut` package. For a development checkout, use [matched development wheels](../01_start/00_installation.md#local-wheels). The RTL2Spec example below requires `UCAgent>=2.6.0,<4.0.0`.
 
 ```bash
 python -m pip install ./ucagent/applications/RTL2Spec

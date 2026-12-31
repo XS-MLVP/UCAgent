@@ -105,6 +105,7 @@ nav:
                   - 使用 VCS: content/02_usage/10_vcs.md
                   - 波形工具与查看器: content/03_develop/10_waveform_analysis.md
                   - 参数与阶段速查: content/04_case/toffee_ut/options.md
+          - UniUVM 功能验证: content/04_case/uniuvm.md
           - Formal 形式化验证: content/04_case/formal.md
           - RTL2Spec 文档生成: content/04_case/00_rtl2spec.md
           - DesignWithPPA 设计与优化: content/04_case/design_with_ppa.md
@@ -251,6 +252,7 @@ plugins:
             使用 VCS: Using VCS
             波形工具与查看器: Waveform Tools and Viewers
             参数与阶段速查: Options and Stages
+            UniUVM 功能验证: UniUVM Functional Verification
             Formal 形式化验证: Formal Verification
             DesignWithPPA 设计与优化: DesignWithPPA Design and Optimization
             ACT4 架构测试: ACT4 Architecture Tests

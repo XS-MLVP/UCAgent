@@ -10,6 +10,8 @@ import sys
 from tempfile import TemporaryDirectory
 
 from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
+from packaging.utils import canonicalize_name
 from packaging.version import Version
 from setuptools_scm import get_version
 import tomlkit
@@ -42,7 +44,23 @@ def snapshot(destination: Path, public_version: str) -> str:
     return digest.hexdigest()[:16]
 
 
-def pin_application(project: Path, host: str, build_id: str) -> None:
+def pin_libraries(projects: list[Path], build_id: str) -> dict[str, str]:
+    """Version standalone libraries under applications/*/packages without adding a host dependency."""
+    versions = {}
+    for project in projects:
+        path = project / "pyproject.toml"
+        data = tomlkit.parse(path.read_text(encoding="utf-8"))
+        metadata = data["project"]
+        name = canonicalize_name(metadata["name"])
+        if name in versions:
+            raise ValueError(f"Duplicate local library: {name}")
+        versions[name] = f"{Version(metadata['version']).public}+{build_id}"
+        metadata["version"] = versions[name]
+        path.write_text(tomlkit.dumps(data), encoding="utf-8")
+    return versions
+
+
+def pin_application(project: Path, host: str, build_id: str, libraries: dict[str, str]) -> None:
     """Pin both installer and runtime declarations in the temporary application tree."""
     path = project / "pyproject.toml"
     data = tomlkit.parse(path.read_text(encoding="utf-8"))
@@ -52,6 +70,14 @@ def pin_application(project: Path, host: str, build_id: str) -> None:
     requirements = metadata["dependencies"]
     index, = [i for i, item in enumerate(requirements) if Requirement(item).name.lower() == "ucagent"]
     requirements[index] = f"UCAgent=={host}"
+    for i, raw in enumerate(requirements):
+        requirement = Requirement(raw)
+        version = libraries.get(canonicalize_name(requirement.name))
+        if version is not None:
+            if requirement.url or version not in requirement.specifier:
+                raise ValueError(f"{project.name} requires {raw}, incompatible with local {version}")
+            requirement.specifier = SpecifierSet(f"=={version}")
+            requirements[i] = str(requirement)
     version = f"{Version(metadata['version']).public}+{build_id}"
     metadata["version"] = version
     path.write_text(tomlkit.dumps(data), encoding="utf-8")
@@ -76,15 +102,17 @@ def main():
         projects = sorted(path.parent for path in (tree / "ucagent/applications").glob("*/pyproject.toml"))
         if not projects:
             raise ValueError("No application projects found")
+        libraries = sorted(path.parent for app in projects for path in app.glob("packages/*/pyproject.toml"))
+        versions = pin_libraries(libraries, build_id)
         for project in projects:
-            pin_application(project, host, build_id)
+            pin_application(project, host, build_id, versions)
         env = dict(os.environ, SETUPTOOLS_SCM_PRETEND_VERSION_FOR_UCAGENT=host)
         wheels = tree / "dist"
-        for project in (tree, *projects):
+        for project in (tree, *libraries, *projects):
             subprocess.run([sys.executable, "-m", "build", "--wheel", "--no-isolation",
                             "--outdir", str(wheels)], cwd=project, env=env, check=True)
         shutil.copytree(wheels, output)
-        print(f"Built UCAgent {host} and {len(projects)} matching applications in {output}")
+        print(f"Built UCAgent {host} in {output} (applications: {len(projects)}, libraries: {len(libraries)})")
 
 
 if __name__ == "__main__":

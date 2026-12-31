@@ -24,6 +24,7 @@ Use this guide to run tasks with existing applications. Choose an application fo
 
 - Design and documentation: [Document a design from source](04_case/00_rtl2spec.md) · [Implement and optimize a design](04_case/design_with_ppa.md)
 - [ToffeeUT unit verification](04_case/toffee_ut/overview.md): [Verify your circuit](01_start/02_normal_mode.md) · [Take over a project](04_case/toffee_ut/adopt.md) · [Check the delivery report](01_start/06_summary.md) · [Investigate a failure](04_case/toffee_ut/failures.md)
+- [UniUVM functional verification](04_case/uniuvm.md) · Plan tests, generate a UVM testbench, run regressions, and target coverage gaps.
 - Other tests and analysis: [Formal verification](04_case/formal.md) · [RISC-V architecture tests](04_case/act4.md)
 
 See [Discover UCAgent](01_start/05_architecture.md) for how the platform, applications and workflows fit together. To define your own workflow, open the [Developer Guide](03_develop/00_index.md).
