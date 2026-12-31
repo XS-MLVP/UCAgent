@@ -3,6 +3,8 @@
 
 ## 获取实际观察
 
+默认查询只读取录制文件。工作流若显式设置 `runtime_options.ut_record_observations: true`，带 `at_time` 的成功采样会在允许写入的 `results/observations/` 下创建新回执，返回 `observation_receipt`。不指定采样点的查询不落盘。回执引用精确运行、节点、波形、窗口和数值。复核仍需原始波形。
+
 `RunToffee` 默认请求采集功能用例的原生 DUT 波形。波形是否可用取决于 DUT 包是否支持录制并实际写出。
 每个用例的 fixture 各自创建 DUT，在复位或驱动前用 `toffee_register_dut(dut)` 登记，并在收尾调用 `Finish()`。
 同一用例使用同包多个 DUT 实例，或多个用例共用一个实例时，录制无法唯一归属。若候选为空，先核对 `waveform_errors`，保留原始失败，修正 fixture 为每例使用该包的一个独立实例，再定向补采。

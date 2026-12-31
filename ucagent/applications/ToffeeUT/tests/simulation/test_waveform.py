@@ -814,3 +814,54 @@ def test_capture(native_dut, value):
     with pytest.raises(ValueError, match="录制后被改动"):
         waveform_revision(root, checked["record"], paths[0])
     assert waveform_revision(root, checked["record"], paths[1])[0] == root / paths[1]
+
+
+@pytest.mark.parametrize("waveform_input", ["vcd", "fst"], indirect=True)
+def test_opt_in_wave_receipt_is_new_and_replayable(project, waveform_input):
+    """Only an authorized explicit cursor can publish a separate non-replacing record."""
+    from toffee_ut.evidence import _observations
+
+    checked, sample = waveform_input
+    common = dict(workspace=str(project), project="ut_project", dut="Block")
+    query = dict(test_case_name=sample["nodeid"], signal_groups=sample["signal_groups"],
+                 begin_time=4, end_time=16, at_time=9)
+    options = {"runtime_options": {"ut_record_observations": True}}
+    ordinary = WaveInfo(**common, cfg=Config({"write_dirs": []})).invoke(query)
+    assert ordinary["ok"] and "observation_receipt" not in ordinary
+    denied = WaveInfo(**common, cfg=Config(dict(options, write_dirs=[]))).invoke(query)
+    assert not denied["ok"]
+    tool = WaveInfo(**common, cfg=Config(dict(options, write_dirs=["ut_project/results"])))
+    first = tool.invoke(query)
+    assert first["ok"], first
+    path = project / "ut_project" / first["observation_receipt"]
+    original = path.read_bytes()
+    second = tool.invoke(query)
+    assert second["ok"] and first["observation_receipt"] != second["observation_receipt"]
+    assert path.read_bytes() == original
+
+    def replay(time=9):
+        return _observations(project, "ut_project", "Block", checked, sample["nodeid"], time, {"TOP.response"})
+
+    assert len(replay()) == 2
+    with pytest.raises(ValueError, match="WaveInfo"):
+        replay(10)
+    changed = json.loads(original)
+    changed["values"]["TOP.response"] = "invalid"
+    write_json(path, changed)
+    with pytest.raises(ValueError, match="differs"):
+        replay()
+
+
+@pytest.mark.parametrize("invalid", [
+    {"targets": []}, {"targets": ["n", "n"]}, {"targets": [[]]}, {"seed": True},
+    {"cycle": -1}, {"scope": None}, {"handshake": ["v"]}, {"require_observation": 0},
+    {"clock": "pending"}, {"project": "../outside"},
+])
+def test_public_native_regression_validates_selection_before_reading_a_project(tmp_path, invalid):
+    from toffee_ut import verify_native_regression
+
+    selection = dict(recipe={}, seed=0, targets=["n"], scope="TOP.Block", clock="clk",
+                     output="response", witness="pending", cycle=0)
+    with pytest.raises(ValueError, match="Invalid native regression selection"):
+        verify_native_regression(tmp_path, "Block", **{**selection, **invalid})
+    assert not list(tmp_path.iterdir())

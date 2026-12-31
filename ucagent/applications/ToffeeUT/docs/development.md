@@ -209,3 +209,20 @@ python -m build ucagent/applications/ToffeeUT
 ```
 
 插件回归在临时工作区中运行真实 Toffee/pytest 适配器；编译用受控工具核对参数、产物和取消。硬件结论要另看实际 DUT 的构建与运行。改动资源或模块位置后，在安装包中核对插件入口、工作流 YAML、指南、模板、Skill 及许可，避免源码可用而 wheel 缺文件。
+
+## 公开的原生回归校验接口
+
+`from toffee_ut import verify_native_regression` 供依赖应用只读核对当前工程中已发布的全量和随后一次完整定向运行。包、构建输入、登记配方、Python 与 Toffee 运行时须仍可复查。校验不会启动仿真。
+
+```python
+from toffee_ut import verify_native_regression
+
+report = verify_native_regression(
+    workspace, dut, recipe=registered_recipe, seed=seed, targets=ordered_nodes,
+    scope=top_scope, clock="clk", output="response", witness="pending", cycle=4,
+)
+```
+
+`recipe` 与 `runtime_options.ut_native_build_recipe` 使用相同的显式顶层、源文件和仿真器字段。`targets` 是定向节点名列表，第一项是观察目标。`cycle` 从录制开始按实际上升沿从零计数。当前接口要求一个原生实例、明确的数字端口方向、独立单比特输出与内部信号，以及不含跳过、预期失败或基础设施故障的运行。辅助用例仅允许出现在全量。可选 `handshake=(valid, ready)` 给出两个引脚的沿前轨迹。
+
+返回值包含 `seed`、`runtime`、`build`、`full`、`targeted`、`waves` 和通过核对的 `observations`。每次运行包含编号、回执摘要、逐节点状态、首错摘要与录制来源。`waves` 包含逐沿输入和输出摘要、目标响应与内部信号轨迹、指定沿的时间与采样值。默认要求 `runtime_options.ut_record_observations: true` 下生成的目标采样回执，读回时会重放原始时间窗。仅复核物理轨迹的调用者可选择 `require_observation=False`，此时没有 `observations` 字段，也无法据此声称做过主动采样。校验不通过会抛出异常。调用方须独立检查任务状态。
