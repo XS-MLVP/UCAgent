@@ -44,6 +44,12 @@ def snapshot(destination: Path, public_version: str) -> str:
     return digest.hexdigest()[:16]
 
 
+def build_identity(public_version: str, source_id: str) -> tuple[str, str]:
+    """Keep generated runtime pins identical to wheel metadata even for an all-digit source ID."""
+    host = str(Version(f"{public_version}+src.{source_id}"))
+    return host, host.partition("+")[2]
+
+
 def pin_libraries(projects: list[Path], build_id: str) -> dict[str, str]:
     """Version standalone libraries under applications/*/packages without adding a host dependency."""
     versions = {}
@@ -97,8 +103,7 @@ def main():
     with TemporaryDirectory(prefix="ucagent-build-") as temp:
         tree = Path(temp)
         base = Version(get_version(root=str(ROOT)))
-        build_id = f"src.{snapshot(tree, base.public)}"
-        host = f"{base.public}+{build_id}"
+        host, build_id = build_identity(base.public, snapshot(tree, base.public))
         projects = sorted(path.parent for path in (tree / "ucagent/applications").glob("*/pyproject.toml"))
         if not projects:
             raise ValueError("No application projects found")
