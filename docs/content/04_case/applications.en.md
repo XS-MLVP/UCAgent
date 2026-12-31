@@ -9,6 +9,7 @@ Pick an application based on the deliverable you need, then follow its guide to 
 | Generate a UVM testbench, run regressions, and target coverage gaps | RTL, design specification, and VCS or Verilator | [UniUVM functional verification](uniuvm.md) |
 | Check SVA properties and inspect counterexamples | Standalone RTL, clocks, reset and environment constraints | [Formal verification](formal.md) |
 | Derive interfaces, behavior and a verification plan | Generic RTL or XiangShan sources with matching RTL | [RTL2Spec documentation](00_rtl2spec.md) |
+| Review an RTL allegation independently | `case.json` and the declared text evidence | [RCA v1 review](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RCA/README.en.md) |
 | Implement a module or compare performance, power, area and timing | Unit requirements and specifications, or a target repository and brief | [DesignWithPPA optimization](design_with_ppa.md) |
 | Generate RISC-V tests or prepare a XiangShan handoff | Test suite ID or target module, run configuration | [ACT4 architecture tests](act4.md) |
 

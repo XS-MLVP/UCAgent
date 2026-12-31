@@ -686,6 +686,17 @@ class MultiAgentService(RecoveryControl):
                                  "in one sub; stage/task requires scope_reason for intentional narrowing. "
                                  "scope=task has no Check, ListSkill, SetSkillUsage or stage journal tools.")
             split = plan.scope == "task"
+            if self.settings.isolated_stages:
+                names = [stage.name for stage in self.agent.stage_manager.stages]
+                if any(names.count(key) != 1 for key in self.settings.isolated_stages):
+                    raise ValueError("Each isolated stage must name one existing workflow stage")
+                scope = self.settings.delegation_scope if plan.scope == "auto" else plan.scope
+                root, steps = self.driver.resolve_scope(scope)
+                for stage in (root, *steps):
+                    group = self.settings.isolated_stages.get(getattr(stage, "name", None))
+                    if group is not None:
+                        plan = plan.model_copy(deep=True)
+                        group.bind(plan)
             if not split and len(plan.tasks) != 1:
                 raise ValueError("Multiple tasks require scope=task and explicit non-conflicting file outputs")
             if submission_target is not None:
@@ -1205,6 +1216,9 @@ class MultiAgentService(RecoveryControl):
                         pass
                     else:
                         continue
+                if (record.lease.root.name in self.settings.isolated_stages
+                        and hashlib.sha256(sub.artifact_path(name).read_bytes()).hexdigest() != digest):
+                    raise RuntimeError("Isolated input changed while the task was running")
                 if hashlib.sha256(self.path(name).read_bytes()).hexdigest() != digest:
                     raise RuntimeError("Input artifact changed while the task was running")
             contents = {name: sub.artifact_path(name).read_bytes() for name in record.spec.outputs}
@@ -1388,10 +1402,19 @@ class MultiAgentService(RecoveryControl):
                     "user_instruction": self._instruction,
                     "task_contracts": {name: contract.model_dump()
                                        for name, contract in self.settings.task_contracts.items()},
-                    "split_policy": "Independent file tasks may declare outputs without a named contract. "
-                                    "Configured output rules and final stage Checker remain mandatory. "
-                                    "Tests and shared protocol state require exclusive scope. "
-                                    "Continuous subtree steps use auto/subtree, not separate stage plans."}
+                    "split_policy": self._split_policy(current)}
+
+    def _split_policy(self, current):
+        """Give the planner only the active stage's additional constraints."""
+        group = self.settings.isolated_stages.get(getattr(current, "name", None))
+        if group is not None:
+            return ("Use one scope=task plan. Set contract on each task. No dependencies. "
+                    f"Required contracts: {group.contracts}. Inputs are supplied by the workflow. "
+                    "Omit inputs and declare the matching outputs and profiles.")
+        return ("Independent file tasks may declare outputs without a named contract. "
+                "Configured output rules and final stage Checker remain mandatory. "
+                "Tests and shared protocol state require exclusive scope. "
+                "Continuous subtree steps use auto/subtree, not separate stage plans.")
 
     def validate_planning(self, token=None, *, submitting=False):
         """Fence stale callbacks, cancelled turns and extra submissions across both transports."""

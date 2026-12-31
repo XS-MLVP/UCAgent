@@ -143,7 +143,9 @@ class SubSession:
         from ucagent.core.backends.cmdline import UCAgentCmdLineBackend
         self.backend_class = UCAgentCmdLineBackend if record.profile.command else get_backend_class(self.cfg)
         record.model_rounds_available = self.backend_class.capabilities.model_rounds
-        self.isolated = record.split and self.backend_class.requires_mcp
+        self.isolated = record.split and (
+            self.backend_class.requires_mcp or record.lease.root.name in service.settings.isolated_stages
+        )
         self.session_dir = service.workspace / ".ucagent" / "sessions" / self.parent.session_id.hex / record.key / str(record.sub_attempt)
         self.workspace = str(self.session_dir / "workspace" if self.isolated else service.workspace)
         self.output_baselines = {}

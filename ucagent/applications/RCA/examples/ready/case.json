@@ -1,0 +1,9 @@
+{
+  "dut": "Ready",
+  "claim": "A stalled request can trigger a response on the next cycle.",
+  "sources": {
+    "evidence/Ready.sv": "rtl",
+    "evidence/contract.md": "requirement",
+    "evidence/stimulus.txt": "observation"
+  }
+}

@@ -142,7 +142,7 @@ With pip, run `ucagent apps` to see what is installed and select one via `--app 
 make test_Adder APPLICATION=toffee-ut:ut  # Run Adder with the ToffeeUT workflow selected explicitly
 ```
 
-Extensions such as [UniUVM](ucagent/applications/UniUVM/README.md), Formal, RTL2Spec, DesignWithPPA, and ACT4 are provided in the source repository, not in the framework wheel. See [Choose an application](https://ucagent.open-verify.cc/en/content/04_case/applications/) for other workflows and their input requirements.
+Extensions such as [UniUVM](ucagent/applications/UniUVM/README.md), Formal, RTL2Spec, [RCA v1](ucagent/applications/RCA/README.en.md), DesignWithPPA, and ACT4 are provided in the source repository, not in the framework wheel. See [Choose an application](https://ucagent.open-verify.cc/en/content/04_case/applications/) for other workflows and their input requirements.
 
 To diagnose build or simulation problems, run the repository's [regression script](https://github.com/XS-MLVP/UCAgent/blob/main/examples/ToffeeUT/README.md) with prewritten tests. See the [simulator guide](https://ucagent.open-verify.cc/en/content/02_usage/15_simulators/) for setup and report locations.
 

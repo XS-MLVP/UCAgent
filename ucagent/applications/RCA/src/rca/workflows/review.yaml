@@ -1,0 +1,32 @@
+output: rca_output
+template: null
+manager_tools: []
+write_dirs: ['{OUT}']
+un_write_dirs: [case.json, packet.json, evidence]
+guide_doc: {enable: false}
+tools:
+  selected_tools: [CurrentTips, ReadTextFile, SearchText, GetFileInfo, EditTextFile]
+mission:
+  name: '{DUT} RCA v1'
+  prompt:
+    system: |
+      Review one claim using only supplied text evidence. Never infer an executed run or a validated
+      repair. Each profile reviews all four axes independently and supplies a counterexample.
+stage:
+  - name: review
+    desc: Assess the RTL driver, independent obligation, trigger and consumer.
+    task:
+      - Submit one SubAgentTool plan with scope=task and three independent file tasks.
+      - Use design, test and counter as both contract and profile. Each task owns only its matching
+        file in rca_output, respectively design.json, test.json and counter.json.
+      - Omit inputs and depends_on. The workflow supplies each task with the same registered packet.
+        Do not pass any other opinion. Sub tasks finish with SubmitTaskResult.
+    checker:
+      - name: cited_opinions
+        clss: ReviewChecker
+        args: {dut: "{DUT}"}
+    output_files:
+      - '{OUT}/design.json'
+      - '{OUT}/test.json'
+      - '{OUT}/counter.json'
+      - '{OUT}/summary.json'

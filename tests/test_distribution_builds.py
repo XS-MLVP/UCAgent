@@ -103,7 +103,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
                     assert member in names, f"Runtime resource missing from {wheel.name}: {member}"
                     assert archive.read(member) == file.read_bytes(), member
             assert not any(name.startswith("ucagent/applications/" + plugin + "/") for name in names
-                           for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4", "UniUVM"))
+                           for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4", "UniUVM", "RCA"))
             assert not any(name.startswith("ucagent/applications/ToffeeUT/tests/") for name in names)
             assert not any(name.startswith("ucagent/applications/DVSpec/tests/") for name in names)
             for document in ("ucagent-plugin.toml", "README.md", "docs/integration.md", "docs/api.md"):
@@ -183,7 +183,7 @@ def copy_plugin_project(tmp_path, name):
     return project
 
 
-@pytest.mark.parametrize("name", ["Formal", "ToffeeUT", "Lemmas", "ACT4", "RTL2Spec", "DesignWithPPA", "UniUVM"])
+@pytest.mark.parametrize("name", ["Formal", "ToffeeUT", "Lemmas", "ACT4", "RTL2Spec", "DesignWithPPA", "UniUVM", "RCA"])
 def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
     """The standard application wheel and its plugin must declare the same host range."""
     project = copy_plugin_project(tmp_path, name)
@@ -191,6 +191,8 @@ def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
     installed = tmp_path / "installed"
     with zipfile.ZipFile(wheel) as archive:
         archive.extractall(installed)
+    if name == "RCA":
+        assert (installed / "rca/workflows/review.yaml").read_bytes() == (project / "src/rca/workflows/review.yaml").read_bytes()
     if name == "RTL2Spec":
         for resource in ("assets/artifact_templates.json", "templates/document_quality_review.md",
                          "skills/evidence-figures/SKILL.md"):
@@ -209,6 +211,7 @@ minimum = {
     'ucagent-toffee-ut': '2.8.0',
     'ucagent-lemmas': '2.8.0',
     'ucagent-uniuvm': '2.10.0',
+    'ucagent-rca': '2.11.2.dev0',
 }.get(distribution.name, '2.6.0')
 assert host == Requirement(f'UCAgent>={minimum},<4.0.0'), host
 entry, = (ep for ep in distribution.entry_points if ep.group == 'ucagent.plugins')
@@ -228,7 +231,7 @@ assert host == Requirement('UCAgent' + plugin.requires_ucagent)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("name", ["RTL2Spec", "DesignWithPPA", "ACT4", "UniUVM"])
+@pytest.mark.parametrize("name", ["RTL2Spec", "DesignWithPPA", "ACT4", "UniUVM", "RCA"])
 def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, name):
     """License roots survive both source-checkout and published-sdist build layouts."""
     project = copy_plugin_project(tmp_path, name)
@@ -278,7 +281,7 @@ host = Version(packages.pop('ucagent').version)
 assert host.local.startswith('src.') and str(host) == ucagent.__version__
 assert set(packages) == {
     'ucagent-formal', 'ucagent-rtl2spec', 'ucagent-act4',
-    'ucagent-design-with-ppa', 'ucagent-toffee-ut', 'ucagent-uniuvm', 'ucuvmgen',
+    'ucagent-design-with-ppa', 'ucagent-toffee-ut', 'ucagent-uniuvm', 'ucuvmgen', 'ucagent-rca',
 }, sorted(packages)
 generator = packages.pop("ucuvmgen")
 assert Version(generator.version).local == host.local

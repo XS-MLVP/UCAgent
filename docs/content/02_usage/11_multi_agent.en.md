@@ -226,6 +226,20 @@ File access rules differ by scope:
 - **`auto/stage/subtree`**: Inherits workflow `write_dirs / un_write_dirs`. Declaring `inputs` does not freeze files the workflow allows editing, and `outputs` may be omitted or partial without narrowing the write scope (for example, a later stage can still edit an input API file without listing it under `outputs`). Protected inputs remain enforced by write checks and final verification.
 - **`scope=task`**: Must declare concrete `outputs` and may write only to those paths (including creating their parent directories). Any path in `inputs` omitted from `outputs` is read-only; list a path in both for in-place edits (within one task, in-place edits need no self-dependency, though inputs produced by other tasks must declare dependencies). Check `CurrentTips.file_access` for effective file-tool permissions; isolated tasks preserve existing file permissions when publishing updates.
 
+A workflow can bind independent file reviews to a named stage through `multi.super.delegation.isolated_stages`. The example refers to existing `task_contracts` with disjoint outputs and designated profiles.
+
+```yaml
+multi:
+  super:
+    delegation:
+      isolated_stages:
+        review:
+          inputs: [case.json, evidence/rule.md]
+          contracts: [first, second]
+```
+
+This stage requires one `scope=task` plan with each named contract exactly once and no dependencies. Omit `inputs` to use the declared list or supply the exact same selection. Each attempt receives private copies of the inputs and its own output files. Retries keep the existing task budget. Other stages retain their usual behavior.
+
 Tasks exceeding the concurrency limit stay queued rather than being dropped, and dependent task C waits until A and B pass artifact acceptance. Subs in construction, execution, post-submission teardown, or post-cancel teardown all count against Sub capacity (Super itself does not). Retries, replanning, and renamed plan/task IDs never reset a logical task's cumulative budget or absolute deadline.
 
 **The exclusive Sub runs `Check`, `CompleteSubStage` advances substages, and the framework executes the final `Complete` for the authorized root stage after all Subs exit.** Everything flows through the same `StageDriver`, `StageManager`, and `Checker` (pure grouping nodes add no parent Checker), keeping Skill, human review, `BatchTask`, and signed-evidence gates intact. Note that neither `SubmitTaskResult`, a zero process exit code, nor timing out after advancing the last substage counts as passing acceptance.
