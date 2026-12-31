@@ -328,7 +328,8 @@ class SubSession:
                 plugins = create_plugin_tools(getattr(self.parent, "plugins", []), PluginContext(
                     workspace=Path(self.workspace), output_dir=os.path.relpath(self.parent.output_dir, self.workspace),
                     write_dirs=tuple(writes), un_write_dirs=tuple(readonly), cfg=self.cfg,
-                    plugin_root=Path(self.workspace), dut_name=self.parent.dut_name))
+                    plugin_root=Path(self.workspace), dut_name=self.parent.dut_name,
+                    processes=self.parent.processes))
                 tools.extend(t for t in plugins if t.name in allowed and t.name in parent_names)
                 for name in self.cfg.get_value("manager_tools", []):
                     if name in allowed:

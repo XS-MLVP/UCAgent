@@ -124,6 +124,35 @@ def test_cli_override_and_max_limit(tmp_path):
         parse_launch_options(args)
 
 
+def test_sub_plugin_uses_parent_dispatcher(tmp_path):
+    """Rebuilding an allowed plugin tool for a Sub must preserve the host dispatcher."""
+    from unittest.mock import patch
+    from ucagent import ExecutionResult
+
+    plugin = Path(__file__).resolve().parents[1] / "examples" / "ProcessPlugin"
+    agent = make_agent(tmp_path, stages=[stage("smoke")],
+                       config_overrides={"plugin.selectors": [str(plugin)]},
+                       profiles={"default": {"system": "test", "allowed_tools": ["RunIcarusSmoke"]}})
+    service = agent.multi_agent
+
+    def run(sub):
+        """Use the tool through the Sub's normal execution gate."""
+        assert "compiler unavailable" in tool(sub, "RunIcarusSmoke")
+        submit_ready(sub, summary="Reported compiler failure")
+
+    try:
+        service.runner_factory = run
+        with patch.object(agent.processes, "run", return_value=ExecutionResult(1, "", "compiler unavailable")) as dispatch:
+            service.submit({"plan_id": "one", "tasks": [{"task_ref": "work", "instruction": "test compiler"}]})
+            result = finish(service, "one")
+            assert result["plans"]["one"]["state"] == "completed", result
+            dispatch.assert_called_once()
+            assert dispatch.call_args.kwargs["profile"] == "compile"
+    finally:
+        service.close(5)
+        agent._startup_cleanup.close()
+
+
 def test_delegate_submission_freezes_tools_and_preserves_gate(agent):
     """A real sub writes, reports once, and cannot mutate after relinquishing its lease."""
     subs = []

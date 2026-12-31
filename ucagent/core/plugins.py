@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from importlib import import_module, metadata
 from pathlib import Path
 import json
@@ -21,6 +21,7 @@ from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 import yaml
 
+from ucagent.core.process import ProcessDispatcher
 from ucagent.version import SOURCE_TREE_RUNTIME, __version__
 
 if TYPE_CHECKING:
@@ -260,7 +261,7 @@ class Plugin:
 
 @dataclass(frozen=True)
 class PluginContext:
-    """Provide a plugin tool factory with resolved runtime paths and policy."""
+    """Give a tool factory the workspace policy and the Agent's process dispatcher."""
 
     workspace: Path
     output_dir: str
@@ -269,6 +270,7 @@ class PluginContext:
     cfg: Any
     plugin_root: Path
     dut_name: str = ""
+    processes: ProcessDispatcher = field(default_factory=ProcessDispatcher, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -1641,15 +1643,7 @@ def create_plugin_tools(
     tools = []
     seen: dict[str, str] = {}
     for loaded in plugins:
-        plugin_context = PluginContext(
-            workspace=context.workspace,
-            output_dir=context.output_dir,
-            write_dirs=context.write_dirs,
-            un_write_dirs=context.un_write_dirs,
-            cfg=context.cfg,
-            plugin_root=loaded.plugin.root,
-            dut_name=context.dut_name,
-        )
+        plugin_context = replace(context, plugin_root=loaded.plugin.root)
         for factory in loaded.plugin.tool_factories:
             result = factory(plugin_context)
             instances = list(result) if isinstance(result, (list, tuple)) else [result]

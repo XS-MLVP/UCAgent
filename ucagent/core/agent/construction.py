@@ -295,7 +295,12 @@ def assemble_stage_tools(agent, options, history):
 
 def assemble_tools(agent, options):
     """Assemble plugin, file, task and planning tools under the resolved file policy."""
-    agent.tool_list_plugin = create_plugin_tools(agent.plugins, PluginContext(workspace=Path(agent.workspace), output_dir=os.path.relpath(agent.output_dir, agent.workspace), write_dirs=tuple(agent.cfg.write_dirs), un_write_dirs=tuple(agent.cfg.un_write_dirs), cfg=agent.cfg, plugin_root=Path(agent.workspace), dut_name=agent.dut_name))
+    agent.tool_list_plugin = create_plugin_tools(agent.plugins, PluginContext(
+        workspace=Path(agent.workspace), output_dir=os.path.relpath(agent.output_dir, agent.workspace),
+        write_dirs=tuple(agent.cfg.write_dirs), un_write_dirs=tuple(agent.cfg.un_write_dirs),
+        cfg=agent.cfg, plugin_root=Path(agent.workspace), dut_name=agent.dut_name,
+        processes=agent.processes,
+    ))
     agent.tool_waveinfo = next((tool for tool in agent.tool_list_plugin if getattr(tool, 'name', '') == 'WaveInfo'), None)
     heading_companions = tuple(agent.cfg.get_value('markdown.heading_companions', []))
     agent.tool_list_file = [

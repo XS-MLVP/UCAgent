@@ -25,6 +25,7 @@ from ucagent.core.plugins import (
 from ucagent import (
     PluginContext,
     PluginError,
+    ProcessDispatcher,
 )
 from ucagent import to_mcp_tool
 from ucagent.util.file_policy import is_file_writeable
@@ -305,7 +306,7 @@ def test_stage_worker_receives_rtl_command_only_for_stage_work(tmp_path, monkeyp
     assert {"RTL2SpecCommand", "ReadDVSpec"} <= set(profile.allowed_tools)
     parent = SimpleNamespace(test_tools=[], multi_agent_business_names=set(cfg.tools.selected_tools),
                              plugins=[LoadedPlugin(plugin, plugin.name, "test")], managed_artifacts={},
-                             output_dir=str(tmp_path / "outputs"), dut_name="Block")
+                             output_dir=str(tmp_path / "outputs"), dut_name="Block", processes=ProcessDispatcher({}))
     record = SimpleNamespace(profile=profile, split=False, lease=SimpleNamespace(steps=[]))
     worker = SimpleNamespace(parent=parent, record=record, cfg=profile_backend_config(cfg, profile),
                              workspace=str(tmp_path), isolated=False,
