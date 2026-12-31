@@ -17,7 +17,7 @@ from ..simulation.pytest_runner import MAX_RUN_SEED
 from ..simulation.run_state import read_run_state
 from ..waveforms.readers import configured_readers
 from ._task_scope import stage_catalog, validate_task_selection
-from ..workspace.source_staging import prepare_toffee_workspace
+from ..workspace.source_staging import UTPreparation, prepare_toffee_workspace
 from ..tools.build_toffee_dut import registered_build
 from ._project_failure_review import CASE_TOOLS, supports_case_tools
 
@@ -32,8 +32,11 @@ def get_workflow(root):
                          "requirement": (".md", ".txt", ".rst", ".pdf"), "spec": (".md", ".txt", ".rst", ".pdf")},
         required_source_categories=("main_verilog", "requirement"),
         name="ut", config_file=root / "workflows/ut.yaml",
-        purpose="Verify a digital DUT from RTL and specifications using Toffee and native simulation.",
-        prepare_workspace=prepare_toffee_workspace, template_context_factory=prepare_context,
+        purpose="Verify a digital DUT from RTL and specifications using Toffee and native simulation. "
+                "Set preparation.export_cross_evidence=true to export protocol-agnostic "
+                "ut_project/docs/cross-evidence.json at final delivery (guide_doc/ut_cross.md).",
+        prepare_workspace=prepare_toffee_workspace, preparation_schema=UTPreparation,
+        template_context_factory=prepare_context,
         validate_launch_source=validate_launch_source, preview_context_factory=preview_context,
         launch_source_help="Select the top RTL and one verification requirements document. Add RTL dependencies and supporting specifications as needed.",
         guide_doc_paths=(root / "guide_doc",), skill_paths=(root / "skills",),

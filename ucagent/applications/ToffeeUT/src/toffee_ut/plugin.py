@@ -10,13 +10,13 @@ from .checkers import (ToffeeUTAdoptionAssetChecker, ToffeeUTAdoptionHandoffChec
                        ToffeeUTAdoptionTaskChecker, ToffeeUTCandidateFixChecker,
                        ToffeeUTCaseReproductionChecker, ToffeeUTChecker, ToffeeUTCoverageBatchChecker,
                        ToffeeUTCoverageChecker, ToffeeUTDeliveryChecker, ToffeeUTEnvironmentChecker,
-                       ToffeeUTExecutionBatchChecker, ToffeeUTExecutionChecker, ToffeeUTFollowupChecker,
+                       ToffeeUTExecutionBatchChecker, ToffeeUTExecutionChecker, ToffeeUTFollowupChecker, ToffeeUTLinkChecker,
                        ToffeeUTReviewFixChecker, ToffeeUTReviewIntakeChecker,
                        ToffeeUTReviewPublishChecker, ToffeeUTReviewReproduceChecker,
                        ToffeeUTSourceBatchChecker, ToffeeUTSpecificationChecker)
 from .handoff import ToffeeUTHandoff
 from .tools import RunToffee, create_tools
-from .workflows import adopt, bug_review, fix, review, ut
+from .workflows import adopt, bug_review, fix, incremental, review, ut
 
 
 def get_plugin():
@@ -34,10 +34,11 @@ def get_plugin():
         python_requirements=("uc-toffee[runner]>=2.5.0,<3", "PyYAML>=6,<7", "Jinja2>=3.1.6,<4", "markdown-it-py>=3,<5"),
         description="Toffee 2 UT projects with document-aware preparation and deterministic automation",
         workflows=(ut.get_workflow(root), review.get_workflow(root), fix.get_workflow(root),
-                   adopt.get_workflow(root), bug_review.get_workflow(root)),
+                   adopt.get_workflow(root), bug_review.get_workflow(root),
+                   incremental.get_workflow(root)),
         tool_factories=(create_tools,), manager_tools=(RunToffee,),
         runtime_hooks=(ToffeeUTHandoff,),
-        checkers=(ToffeeUTChecker, ToffeeUTSourceBatchChecker, ToffeeUTCoverageBatchChecker,
+        checkers=(ToffeeUTChecker, ToffeeUTLinkChecker, ToffeeUTSourceBatchChecker, ToffeeUTCoverageBatchChecker,
                   ToffeeUTExecutionBatchChecker, ToffeeUTSpecificationChecker,
                   ToffeeUTEnvironmentChecker, ToffeeUTCoverageChecker, ToffeeUTExecutionChecker,
                   ToffeeUTDeliveryChecker, ToffeeUTAdoptionTaskChecker, ToffeeUTAdoptionAssetChecker,

@@ -1,0 +1,78 @@
+output: ut_project
+template: null
+manager_tools: [RunToffee]
+runtime_options:
+  ut_simulator: verilator
+  ut_timeout: 1200
+  ut_workers: 1
+  ut_waveform_readers: {}
+  ut_line_coverage: true
+  ut_native_coverage_thresholds: default
+write_dirs: ['{OUT}']
+un_write_dirs: ['{GUIDE_DOC}', inputs, '{DUT}']
+tools:
+  ignore_tools: [WorkDiff, WorkCommit, RunBashCommand, UTProject, UTBatchWrite]
+guide_doc:
+  enable: true
+  core_copy_policy: {default_action: ignore, retain: [], override: [], ignore: []}
+  plugin_copy_policy: {default_action: ignore, retain: [ut_cross.md, ut_waveform.md], ignore: []}
+skill:
+  general_skill_list: []
+mission:
+  name: '{DUT} Diff-Driven incremental UT'
+  prompt:
+    system: |
+      Read guide_doc/ut_cross.md. inputs/baseline/ and {DUT}/ and inputs/extra_spec.md are read-only;
+      all edits happen in your writable working copy {OUT}/. Never modify RTL or external specs.
+      First run Check in diff_and_impact to compute {OUT}/docs/diff-report.json, then scope edits
+      strictly to real RTL/Spec/supplement diffs while protecting unchanged confirmed requirements
+      and baseline passing tests. Use Check, SetCurrentStageJournal and Complete.
+    tips:
+      always: []
+stage:
+  - name: diff_and_impact
+    desc: Compute deterministic RTL/Spec/supplement diff and declare incremental impact scope
+    task:
+      - Run Check first to materialize {OUT}/ from read-only inputs/baseline/ and generate {OUT}/docs/diff-report.json.
+      - Read {OUT}/docs/diff-report.json, changed RTL/docs under {DUT}/ (and inputs/extra_spec.md if present), and baseline specs under inputs/baseline/docs/spec/.
+      - Write {OUT}/docs/impact-plan.json citing diff_report_sha256 and every planned requirement, scenario, env, and test change.
+      - Re-run Check, record your summary with SetCurrentStageJournal, and call Complete.
+    reference_files: [guide_doc/ut_cross.md]
+    checker:
+      - name: diff_gate
+        clss: ToffeeUTLinkChecker
+        args: {phase: diff, dut: '{DUT}'}
+  - name: update_contracts
+    desc: Incrementally update Design and Verification Specs under Diff-scoped protection guards
+    task:
+      - Update {OUT}/docs/spec/design/{DUT}.md and {OUT}/docs/spec/verification/{DUT}.md to incorporate real RTL/Spec diffs or verification_supplement scenarios/hazards.
+      - Preserve all confirmed requirements whose authoritative source document did not change; never mark verification_supplement items as confirmed authoritative requirements.
+      - Run Check to audit contract diffs against inputs/baseline/docs/spec/, journal, and Complete.
+    reference_files: [guide_doc/ut_cross.md, '{OUT}/docs/diff-report.json', '{OUT}/docs/impact-plan.json']
+    checker:
+      - name: contract_gate
+        clss: ToffeeUTLinkChecker
+        args: {phase: contracts, dut: '{DUT}'}
+  - name: implement_and_verify
+    desc: Incrementally update env/tests, rebuild DUT, and pass regression, AST, and weak-assertion gates
+    task:
+      - Call BuildToffeeDUT on the current RTL under {DUT}/ (passing any rtl_defines from diff-report.json; note BuildToffeeDUT takes rtl_defines macros rather than direct Verilog parameter overrides).
+      - Update {OUT}/env/ and {OUT}/tests/ strictly within {OUT}/docs/impact-plan.json (declare any env/ edits in planned_env_changes). When neither RTL nor authoritative specs changed, do not alter conftest.py or existing baseline PASS test functions.
+      - 'Run full regression: RunToffee(refresh=true, seed=BASELINE_SEED), then replay all added/modified target node(s): RunToffee(targets=[...], seed=BASELINE_SEED). Use CoverageInfo if needed to inspect coverage delta.'
+      - Run Check to verify build receipts, AST test guards, weak-assertion soundness, and full+replay consistency, then Complete.
+    reference_files: [guide_doc/ut_cross.md, guide_doc/ut_waveform.md, '{OUT}/docs/diff-report.json', '{OUT}/docs/impact-plan.json']
+    checker:
+      - name: verify_gate
+        clss: ToffeeUTLinkChecker
+        args: {phase: verify, dut: '{DUT}'}
+  - name: triage_and_publish
+    desc: Triage new/changed failures against confirmed specs and raw FSTs, and publish refreshed baseline
+    task:
+      - Inspect any failing target or regressed test with WaveInfo (exact run, test_case_name, clock, bounded window).
+      - Write {OUT}/docs/incremental-assessment.json distinguishing confirmed_rtl_defect (requiring confirmed authoritative requirement + FST-verified first_deviation), candidate_rtl_fix, incremental_env_or_stimulus_issue, spec_ambiguity, and no_violation_observed. When covering multiple independent requirements, scenarios, or supplement items (e.g. XF-... IDs), also record per-item verdicts in item_verdicts ([{ref, nodes, verdict, summary}]) so passing and failing items remain cleanly separated.
+      - Run Check to publish {OUT}/docs/incremental-result.json and refresh results/input_snapshot/ (and cross-evidence.json) as a self-contained next baseline, then Complete.
+    reference_files: [guide_doc/ut_cross.md, guide_doc/ut_waveform.md, '{OUT}/docs/diff-report.json']
+    checker:
+      - name: publish_gate
+        clss: ToffeeUTLinkChecker
+        args: {phase: publish, dut: '{DUT}'}

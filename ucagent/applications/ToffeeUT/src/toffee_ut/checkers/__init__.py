@@ -20,6 +20,7 @@ _ADAPTER_MODULES = {
     'ToffeeUTExecutionBatchChecker': 'phases',
     'ToffeeUTExecutionChecker': 'phases',
     'ToffeeUTFollowupChecker': 'case_publication',
+    'ToffeeUTLinkChecker': 'link',
     'ToffeeUTReviewChecker': 'review',
     'ToffeeUTReviewFixChecker': 'review',
     'ToffeeUTReviewIntakeChecker': 'review',

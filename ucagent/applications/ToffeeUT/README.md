@@ -5,6 +5,8 @@ ToffeeUT 是 UCAgent 的单元测试应用。一个 DUT 对应一个长期验证
 
 按任务选择工作流，见 [ToffeeUT 用户指南](docs/user-guide.md)。
 
+跨模块协同验证可以启用[跨模块证据导出与通用增量 UT](src/toffee_ut/guide_doc/ut_cross.md)，并与 [CrossVerify](../CrossVerify/README.md) 配合使用。
+
 ## 开始验证
 
 使用 `uc-toffee[runner]>=2.5.0,<3`。实际编译需要 Picker 及所选仿真器（默认 Verilator）。其他后端和结果查看见[仿真器指南](../../../docs/content/02_usage/15_simulators.md)。

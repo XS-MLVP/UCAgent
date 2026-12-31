@@ -70,14 +70,17 @@ def test_bundled_plugin_accepts_the_installed_v3_host(monkeypatch):
 
 def test_workflow_selectors_resolve_to_their_own_entry_and_stage_file():
     """Keep every selectable workflow paired with its own preparation, stages and resources."""
+    from toffee_ut.incremental.lifecycle import stage_incremental_sources
     from toffee_ut.workflows.bug_review import prepare_review_workspace, validate_review_source
     from toffee_ut.workspace.launch_inputs import validate_launch_source
     from toffee_ut.workspace.source_staging import prepare_toffee_workspace
 
     plugin = validate_plugin(get_plugin())
     assert plugin.default_workflow_name == 'ut'
-    assert [w.name for w in plugin.workflows] == ['ut', 'review', 'fix', 'adopt', 'bug_review']
-    preparation = {'ut': prepare_toffee_workspace, 'bug_review': prepare_review_workspace}
+    assert [w.name for w in plugin.workflows] == ['ut', 'review', 'fix', 'adopt', 'bug_review',
+                                                 'incremental']
+    preparation = {'ut': prepare_toffee_workspace, 'bug_review': prepare_review_workspace,
+                   'incremental': stage_incremental_sources}
     validators = {'ut': validate_launch_source, 'bug_review': validate_review_source}
     for workflow in plugin.workflows:
         entry = import_module(f'toffee_ut.workflows.{workflow.name}')

@@ -1,0 +1,55 @@
+"""Generic Diff-Driven incremental verification engine for ToffeeUT."""
+
+from .contracts import (
+    DiffHunk,
+    DiffReport,
+    DocDiff,
+    DocumentRole,
+    FileDiff,
+    FirstDeviation,
+    ImpactPlan,
+    IncrementalAssessment,
+    PortSignatureDiff,
+    ProtectionPolicy,
+    TestChangeIntent,
+)
+from .diff_engine import EXTRA_SPEC_PATH, compute_diff_report, parse_doc_role
+from .lifecycle import (
+    INPUT_BUNDLES,
+    OPTIONAL_INPUTS,
+    PROJECT,
+    IncrementalPreparation,
+    materialize_working_project,
+    run_diff_and_impact,
+    run_implement_and_verify,
+    run_triage_and_publish,
+    run_update_contracts,
+    stage_incremental_sources,
+)
+
+__all__ = [
+    "DiffHunk",
+    "DiffReport",
+    "DocDiff",
+    "DocumentRole",
+    "EXTRA_SPEC_PATH",
+    "FileDiff",
+    "FirstDeviation",
+    "INPUT_BUNDLES",
+    "ImpactPlan",
+    "IncrementalAssessment",
+    "IncrementalPreparation",
+    "OPTIONAL_INPUTS",
+    "PROJECT",
+    "PortSignatureDiff",
+    "ProtectionPolicy",
+    "TestChangeIntent",
+    "compute_diff_report",
+    "materialize_working_project",
+    "parse_doc_role",
+    "run_diff_and_impact",
+    "run_implement_and_verify",
+    "run_triage_and_publish",
+    "run_update_contracts",
+    "stage_incremental_sources",
+]

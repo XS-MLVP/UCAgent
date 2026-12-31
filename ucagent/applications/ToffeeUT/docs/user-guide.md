@@ -16,6 +16,7 @@
 | 已登记的原版失败，需要复现 | [toffee-ut:review](../../../../docs/content/04_case/toffee_ut/review.md) |
 | 同一 RTL 失败已有验收通过的复现，已获试修授权 | [toffee-ut:fix](../../../../docs/content/04_case/toffee_ut/fix.md) |
 | 要把原例交给独立工作区调试 | [toffee-ut:bug_review](../../../../docs/content/04_case/toffee_ut/bug_review.md) |
+| 单模块 RTL/Spec 变更或补充说明驱动的通用增量 UT，以及集成前跨模块审计 | [toffee-ut:incremental 通用增量 UT](../src/toffee_ut/guide_doc/ut_cross.md) · [CrossVerify 跨模块审计](../../CrossVerify/README.md) · [多模块示例](../../../../examples/CrossVerify/README.md) |
 
 ### 接手已有工程或只处理部分工作
 

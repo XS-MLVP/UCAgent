@@ -123,6 +123,38 @@ class ToffeeUTDeliveryChecker(ToffeeUTChecker):
 
     accepted_phases = PHASE_FAMILIES['delivery']
 
+    def do_check(self, is_complete=False, **kwargs):
+        """After normal final acceptance, optionally export protocol-agnostic cross-module evidence."""
+        ok, result = super().do_check(is_complete=is_complete, **kwargs)
+        if not ok or self.phase != "final":
+            return ok, result
+        from ..workspace.paths import direct_path, local_path
+        from ..workspace.source_staging import UTPreparation
+        from ..workspace.write_permissions import require_writable
+        from ..cross.evidence import export_cross_evidence, publish_input_snapshot
+
+        try:
+            inv_path = local_path(self.workspace, f"{self.project}/results/input_inventory.json")
+            if inv_path.is_file():
+                snap_manifest = local_path(self.workspace, f"{self.project}/results/input_snapshot/snapshot-manifest.json")
+                require_writable(self.workspace, self.cfg, [snap_manifest])
+                publish_input_snapshot(self.workspace, self.project, self.dut)
+            selection = direct_path(local_path(self.workspace, ".ucagent/toffee-cross-evidence.json"))
+            if selection.exists() and UTPreparation.model_validate_json(selection.read_bytes()).export_cross_evidence:
+                target = local_path(self.workspace, f"{self.project}/docs/cross-evidence.json")
+                require_writable(self.workspace, self.cfg, [target])
+                evidence = export_cross_evidence(self.workspace, self.project, self.dut, seed=self.context().seed)
+                result["cross_evidence"] = {
+                    "artifact": f"{self.project}/docs/cross-evidence.json",
+                    "run": evidence.run,
+                    "passing_nodes": len(evidence.passing_nodes),
+                    "failing_nodes": len(evidence.failing_nodes),
+                }
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            return False, {"error_code": "UT_CROSS_EVIDENCE", "error": str(error)[:1200],
+                           "next_action": "Check guide_doc/ut_cross.md and rerun a complete recorded native selection."}
+        return ok, result
+
 
 class ToffeeUTBatchChecker(ToffeeUTChecker, ABC):
     """Reconcile verified items and recheck the complete phase using the shared batch lifecycle."""
