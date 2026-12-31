@@ -8,6 +8,7 @@ from urllib.parse import unquote
 
 import pytest
 
+from toffee_ut.verification_report.view import result_view
 from toffee_ut.verification_report.rendering import (
     SUMMARY_END,
     SUMMARY_START,
@@ -81,6 +82,9 @@ def test_complete_view_is_deterministic_literal_and_does_not_mutate_evidence(rep
     assert report_data == before
     assert "```json" not in text and "(delivery-summary.json)" in text
     assert json.loads(machine_summary(report_data)) == report_data
+    view = result_view({"docs/delivery-summary.json"}, lambda _: machine_summary(report_data))
+    assert view["status"] == "INCOMPLETE" and view["metrics"]["通过"] == 1
+    assert list(view["percentages"].values()) == [None] * 4
     assert text.count("<details>") == 2
     for phrase in ("全量选择：true", "交付状态：INCOMPLETE", "| 功能候选 | 1 |",
                    "| 设施自检 | 0 |", "已比较：1 / 1 个计划项（100.00%）", "1 / 1 | UNCERTAIN |",

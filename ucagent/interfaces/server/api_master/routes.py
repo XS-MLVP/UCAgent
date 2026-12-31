@@ -1262,11 +1262,13 @@ class RoutesMixin:
         @app.get("/api/tasks", summary="Page through task summaries", dependencies=[Depends(_check_password)])
         def list_tasks(status: list[str] = Query(default=[]), dut: str = "", q: str = "", after: str = "", before: str = "",
                        limit: int = Query(default=50, ge=1, le=100), workflow: str = "",
-                       source: str = "", business: str = "", owner: str = "", client: str = ""):
+                       source: str = "", business: str = "", owner: str = "", client: str = "",
+                       search: str = Query("", max_length=128), filter_by: str = ""):
             """Select a bounded indexed page before constructing public display rows."""
             try:
                 page = self.views.tasks(status=status, dut=dut, q=q, after=after, before=before, limit=limit,
-                                        workflow=workflow, source=source, business=business, owner=owner, client=client)
+                                        workflow=workflow, source=source, business=business, owner=owner, client=client,
+                                        search=search, filter_by=filter_by)
             except ValueError as error:
                 raise HTTPException(400, str(error)) from error
             for task in page["tasks"]:

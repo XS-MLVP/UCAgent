@@ -306,3 +306,12 @@ Global 任务树、Super 页和 Sub 页共用同一套主状态 `status` 规则�
 当能力列表包含 `workbench` 时，`GET /api/session/catalog` 返回当前可选的 DUT、工作流和启动配置。`issues` 分页返回可见的待人工处理任务及恢复动作。提交前重新读取 `actor` 核对问题和阶段版本。直接启动时向 `action` 提交 `action=start_workflow`、`session_id`、`submission_id` 和遵循 Global 编排规则的 `request`。已确认的同一请求可重放回执，内容冲突或上次未确认时返回 409，请先核对任务。
 
 `history` 按 `task_id` 列出执行，增加 `client_id` 可查看指定执行的 Sub 尝试，支持 `after` 或 `before` 游标。`stage` 以任务、执行和阶段 `index` 读取在线阶段输出及文件变更，不写入历史。`artifact` 以任务、执行和 `path` 读取已验收且摘要校验通过的产物，最多预览 1 MiB。
+
+### 可选工作台能力
+
+客户端应先读取协议与能力。独立客户端 `uc-desktop` 使用协议 1 和 `messages`，按能力开启下列查询。升级后请让 Global 和 Master 都运行配套版本。所有查询都沿用 Global 的可见范围，客户端应带上 `expected_client_id`。
+
+- `task_search` 允许 `GET /api/session/tasks` 使用 `query` 在任务编号、名称、DUT 和工作流中查找子串，最多 128 个字符。`filter_by` 可选 `active`、`ended`、`waiting_human`、`single`、`super`。更改条件时清空分页游标。后续页保持条件，`after` 和 `before` 只能选一个。
+- `related_tasks` 提供 `GET /api/session/related`。同一页可重复传入 `request_id`，一次 1 至 20 项，最多检查 100 条关联记录。结果不受左侧任务分页影响。
+- `submission_query` 提供 `GET /api/session/submission?submission_id=...`。`unknown` 表示没有查到记录，`submitted` 表示还没有确定回执，`succeeded` 和 `blocked` 附带原始受理结果 `receipt`。查询不会启动任务。受理成功与任务完成是两个状态。回执未确认时请先核对原任务，避免更换编号重复提交。
+- `result_view` 提供 `GET /api/session/result?task_id=...&client_id=...`。仅限执行成功且证据已验收的任务。应用可返回通用结果摘要，未提供摘要时返回 `null`。无效摘要不会改变验收结论。可继续从 `artifact` 查看验收产物。

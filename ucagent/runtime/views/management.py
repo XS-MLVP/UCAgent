@@ -102,7 +102,7 @@ class ManagementViews:
         }
 
     def tasks(self, *, status=(), dut="", q="", after="", before="", limit=50, workflow="",
-              source="", business="", owner="", client=""):
+              source="", business="", owner="", client="", search="", filter_by=""):
         """Use one ordering and predicate for the bounded page and both edge probes."""
         status = list(dict.fromkeys(value for value in status if value))
         filters = {key: value for key, value in (("status", status), ("dut", dut), ("workflow", workflow),
@@ -111,7 +111,10 @@ class ManagementViews:
         watermark = self.store.watermark()
         if after and before:
             raise ValueError("Use either after or before")
-        queued = status == ["waiting"] and not any((dut, q, workflow, source, business, owner, client))
+        if filter_by not in ("", "active", "ended", "waiting_human", "single", "super"):
+            raise ValueError("Invalid task filter")
+        queued = status == ["waiting"] and not any((dut, q, workflow, source, business, owner, client, search, filter_by))
+        term = search.strip().casefold()
 
         def matching_tasks(*, after="", before="", limit):
             """Apply the same ordering and search predicate to page rows and boundary probes."""
@@ -124,6 +127,19 @@ class ManagementViews:
             count = 0
             for task in self.store.tasks.select(after=after, before=before, key_length_order=True, **filters):
                 if q and q.lower() not in " ".join(str(task.get(key, "")) for key in ("task_id", "task_name", "dut_name", "workspace_dir")).lower():
+                    continue
+                if term and not any(term in str(task.get(key, "")).casefold()
+                                    for key in ("task_id", "task_name", "dut_name", "workflow")):
+                    continue
+                if filter_by in ("single", "super") and task.get("agent_role") != filter_by:
+                    continue
+                if filter_by in ("active", "waiting_human") and (
+                        task.get("task_outcome") is not None or task.get("process_status") not in
+                        {"waiting", "preparing", "starting", "running", "stopping"}):
+                    continue
+                if filter_by == "waiting_human" and task_summary(task)["status"] != "waiting_human":
+                    continue
+                if filter_by == "ended" and task.get("process_status") not in ("failed", "stopped"):
                     continue
                 yield task
                 count += 1

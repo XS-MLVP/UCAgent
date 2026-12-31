@@ -6,6 +6,8 @@ from pathlib import Path
 
 from ucagent import PluginWorkflow
 
+from ..verification_report.view import result_view
+
 from ..workspace.launch_inputs import check_main_source, configured_inputs, validate_launch_source
 from ..lemmas import build_lemma_hint, screening_inputs
 from ..workspace.layout import preserve_source_layout, project_layout
@@ -31,7 +33,7 @@ def get_workflow(root):
                          "rtl_extra": (".v", ".sv", ".fir", ".vh", ".svh", ".scala"),
                          "requirement": (".md", ".txt", ".rst", ".pdf"), "spec": (".md", ".txt", ".rst", ".pdf")},
         required_source_categories=("main_verilog", "requirement"),
-        name="ut", config_file=root / "workflows/ut.yaml",
+        name="ut", config_file=root / "workflows/ut.yaml", result_view=result_view,
         purpose="Verify a digital DUT from RTL and specifications using Toffee and native simulation.",
         prepare_workspace=prepare_toffee_workspace, template_context_factory=prepare_context,
         validate_launch_source=validate_launch_source, preview_context_factory=preview_context,

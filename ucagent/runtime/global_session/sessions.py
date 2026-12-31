@@ -376,6 +376,14 @@ class GlobalSession:
             self.save()
         return self.agent_status(task["task_id"])
 
+    def workflow_submission(self, submission_id):
+        """Read the durable operator receipt without executing or inferring a task outcome."""
+        with self.lock:
+            record = self.controls.get("launch-" + submission_id)
+            if record is None:
+                return {"status": "unknown"}
+            return {key: copy.deepcopy(record[key]) for key in ("status", "receipt") if key in record}
+
     def submit_workflow(self, request, submission_id):
         """Serialize operator retries without holding the notification lock during preparation."""
         spec = OrchestrationRequest.model_validate(request)
@@ -390,15 +398,17 @@ class GlobalSession:
                     return previous["receipt"]
                 raise SubmissionConflict("Previous submission has no confirmed receipt. Check task status before resubmitting.")
             policy.select_entry(self.catalog, self.settings, spec)
-            self.controls[key] = {"status": "submitted", "digest": digest}
-            self.save()
+            with self.lock:
+                self.controls[key] = {"status": "submitted", "digest": digest}
+                self.save()
             row = self.start_workflow(spec, request_id=key, control_id=key)
             receipt = {field: row[field] for field in (
                 "task_id", "client_id", "status", "accepted", "error_code", "error", "next_action"
             ) if field in row}
             status = "succeeded" if receipt.get("task_id") and receipt.get("accepted", True) else "blocked"
-            self.controls[key] = {"status": status, "digest": digest, "receipt": receipt}
-            self.save()
+            with self.lock:
+                self.controls[key] = {"status": status, "digest": digest, "receipt": receipt}
+                self.save()
             return receipt
 
     def start_initial_task(self, *, workflow, dut_name, agent_mode="multi", task_name=None, preparation=None, source_workspace=None, instruction=None, applications=None, plugins=(), initial_options=None):
@@ -440,9 +450,10 @@ class GlobalSession:
         return self.client.history(task_id, kind=kind, after=after, limit=limit,
                                    client_id=client_id, sub_id=sub_id)
 
-    def list_agents(self, after="", limit=50, *, before=""):
+    def list_agents(self, after="", limit=50, *, before="", query="", filter_by=""):
         """Return one authorized task-summary page with an explicit continuation cursor."""
-        page = self.client.task_page(after=after, before=before, limit=limit)
+        filters = {"search": query, "filter_by": filter_by} if query or filter_by else {}
+        page = self.client.task_page(after=after, before=before, limit=limit, **filters)
         return {"session_id": self.session_id, "session_dir": str(self.root),
                 "agents": [self._session_status(row) for row in page["tasks"] if self._visible(row)],
                 "cursor": page["cursor"], "has_more": page["has_more"], "watermark": page["watermark"],

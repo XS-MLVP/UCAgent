@@ -10,9 +10,32 @@ class GlobalViews:
         """Use the session's existing Master connection and conversation owners."""
         self.session = session
 
-    def tasks(self, after="", *, before="", limit=50):
+    def tasks(self, after="", *, before="", limit=50, query="", filter_by=""):
         """Retain the source page boundary even when all its rows are hidden."""
-        return self.session.list_agents(after, before=before, limit=limit)
+        filters = {"query": query, "filter_by": filter_by} if query or filter_by else {}
+        return self.session.list_agents(after, before=before, limit=limit, **filters)
+
+    def related(self, request_ids):
+        """Read at most 100 indexed references and check the current view scope again."""
+        owners = {}
+        for request_id in dict.fromkeys(request_ids):
+            for key in self.session.references.keys_where(owner=request_id, limit=100 - len(owners)):
+                owners[key] = request_id
+            if len(owners) >= 100:
+                break
+        rows = self.session.client.status_batch(list(owners)) if owners else {}
+        return [{**{k: row[k] for k in ("task_id", "client_id", "task_name", "display_name", "dut_name",
+                                        "workflow", "agent_role", "status", "stage_index", "stage_count") if k in row},
+                 "request_id": owners[key]}
+                for key, row in rows.items() if key in owners and self.session.visible_task(row)]
+
+    def result(self, row):
+        """Give the registered workflow only its accepted paths and an execution-pinned reader."""
+        from ucagent.runtime.views.result import project_result
+
+        entry = self.session.catalog.entries.get(row.get("workflow"))
+        provider = entry.workflow.result_view if entry else None
+        return project_result(provider, self.session, row)
 
     def counts(self):
         """Count across all authorized pages."""

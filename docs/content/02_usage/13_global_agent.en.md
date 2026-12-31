@@ -308,3 +308,12 @@ Submit input and controls to `POST /api/session/action`. A stable `submission_id
 When Global advertises `workbench`, `GET /api/session/catalog` lists available DUTs, workflows and launch profiles. The `issues` endpoint pages through visible tasks waiting for human intervention and their recovery actions. Recheck the issue and revision with `actor` before acting. To launch directly, post `action=start_workflow`, `session_id`, `submission_id` and a Global orchestration `request` to `action`. Confirmed retries replay the receipt. Conflicting or unconfirmed submissions return 409. Check the task before resubmitting.
 
 Use `history` with `task_id` for executions or add `client_id` for Sub attempts in one execution. Page using either `after` or `before`. With the task and execution IDs, `stage` takes a stage `index` and reads live outputs and changes without writing history. The `artifact` endpoint reads a listed, digest-verified accepted `path` with a 1 MiB preview limit.
+
+### Optional workbench capabilities
+
+Check the protocol and capabilities first. The standalone `uc-desktop` client requires protocol 1 and `messages`. After an upgrade, run matching versions of Global and Master. Send `expected_client_id` on subsequent requests. The Global visibility rules still apply.
+
+- `task_search` enables `query` on `GET /api/session/tasks` for a substring of a task ID, name, DUT or workflow (up to 128 characters). The optional `filter_by` accepts `active`, `ended`, `waiting_human`, `single` or `super`. Reset the cursor when a filter changes. Keep the same filters when paging with either `after` or `before`.
+- `related_tasks` enables `GET /api/session/related`. Repeat `request_id` for 1–20 IDs on a conversation page. The server checks up to 100 references independently of the current task page.
+- `submission_query` enables `GET /api/session/submission?submission_id=...`. `unknown` means no record was found. `submitted` means the receipt remains unconfirmed. `succeeded` and `blocked` include the original admission `receipt`. This lookup never launches a task. Admission does not imply completion. Check existing tasks before using a new ID.
+- `result_view` enables `GET /api/session/result?task_id=...&client_id=...` for successful executions with accepted evidence. The application returns a presentation or `null` when no summary is available. Presentation errors leave acceptance unchanged. Use `artifact` to read accepted files.

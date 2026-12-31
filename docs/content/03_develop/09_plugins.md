@@ -829,3 +829,24 @@ UCAgent 启动时解析阶段配置和模板上下文、检查依赖并准备工
 上下文提供 `source`、全新 `workspace`、`dut_name`、校验后的 `options`、`progress(text)`、`check_cancelled()` 和 `run_command(argv, cwd=...)`。使用上下文的 `copy(source, destination)` 进行可取消复制；只写目标目录，在循环中检查取消，通过提供的 runner 执行命令。失败时抛出异常。准备只生成工作区；验证仍由原有 Check/Complete 把关。
 
 CLI、Web 和 Global 提交新任务后，Master 在派发执行前调用工作流声明的 `PluginWorkflow.prepare_workspace` 钩子。实现示例见 ToffeeUT 的 `prepare_toffee_workspace` 和 Formal 的 `prepare_formal`。测试需覆盖成功、非法参数、来源边界、失败、取消和重试。运行行为见 [Global 指南](../02_usage/13_global_agent.md)。
+
+## 工作流结果摘要
+
+在 `PluginWorkflow` 上设置可选的 `result_view=result_view`，由应用负责解释已验收的交付物。Global 仅在 `task_outcome=succeeded` 且 `evidence_status=accepted` 时调用此函数。`paths` 是该执行的产物路径集合，`read(path)` 从 Master 读取经过摘要校验的完整文本，每个文件最多 1 MiB。不要读取实时工作区或修改任务。缺少适用的报告时返回 `None`，格式损坏时抛出 `ValueError`。
+
+```python
+def result_view(paths, read):
+    path = "out/result.txt"
+    if path not in paths:
+        return None
+    text = read(path)
+    return {
+        "title": "Run log", "status": "INFO", "run": path,
+        "metrics": {"Lines": len(text.splitlines())},
+        "percentages": {},
+        "sections": [{"title": "Excerpt", "detail": text[:500], "links": [path]}],
+        "report": path,
+    }
+```
+
+返回对象最多 2 MiB。`title` 和 `run` 为字符串。`status` 可取 `PASS`、`FAIL`、`INCOMPLETE` 或 `INFO`，独立于工作流验收状态。`metrics` 的值为安全整数或字符串，`percentages` 的值为 0 到 100 的数字，未采集时用 `None`。`sections` 的每项包含字符串 `title`、`detail` 和可选的 `links` 列表。可选的 `report` 和所有链接都必须来自 `paths`。客户端以纯文本显示内容。

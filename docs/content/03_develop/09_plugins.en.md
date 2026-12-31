@@ -811,3 +811,24 @@ For selected inputs, use `ctx.includes(path)` during layout discovery. `ctx.sour
 The context supplies `source`, a fresh `workspace`, `dut_name`, validated `options`, `progress(text)`, `check_cancelled()`, and `run_command(argv, cwd=...)`. Use the context's `copy(source, destination)` for cancellable copying. Write only inside the destination, check cancellation in loops, and run child commands through the supplied runner. Raise an exception on failure. Preparation only creates the workspace; normal Check/Complete gates still apply.
 
 For new tasks submitted through the CLI, Web or Global, Master runs the workflow’s `PluginWorkflow.prepare_workspace` hook before dispatch. See ToffeeUT's `prepare_toffee_workspace` and Formal's `prepare_formal` for examples. Test success, malformed options, source boundaries, failure, cancellation, and retry. See the [Global guide](../02_usage/13_global_agent.md) for operational behavior.
+
+## Workflow result presentations
+
+Set the optional `result_view=result_view` hook on `PluginWorkflow` to interpret your application's accepted outputs. Global calls the hook only for `task_outcome=succeeded` and `evidence_status=accepted`. The `paths` set contains the execution's registered artifacts. `read(path)` reads a complete, digest-verified text file from Master, up to 1 MiB per file. Keep this hook read-only and avoid the live workspace. Return `None` for an inapplicable report and raise `ValueError` for malformed input.
+
+```python
+def result_view(paths, read):
+    path = "out/result.txt"
+    if path not in paths:
+        return None
+    text = read(path)
+    return {
+        "title": "Run log", "status": "INFO", "run": path,
+        "metrics": {"Lines": len(text.splitlines())},
+        "percentages": {},
+        "sections": [{"title": "Excerpt", "detail": text[:500], "links": [path]}],
+        "report": path,
+    }
+```
+
+The returned object is limited to 2 MiB. Supply string fields `title` and `run`. The `status` field accepts `PASS`, `FAIL`, `INCOMPLETE` or `INFO` independently of workflow acceptance. Use safe integers or strings in `metrics` and numbers from 0 to 100 in `percentages`. Use `None` for uncollected percentages. Each entry in `sections` contains strings `title` and `detail` and an optional list of `links`. All links and the optional `report` must belong to `paths`. Clients render the content as plain text.

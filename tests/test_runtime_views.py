@@ -257,3 +257,28 @@ def test_mixed_attempt_event_page_cannot_advance_cursor():
     live, archive = client.events_page.call_args_list
     assert live.kwargs["live"] and not archive.kwargs["live"]
     assert archive.kwargs["after"] == 4 and archive.kwargs["sub_attempt"] == 2
+
+
+def test_filtered_task_pages_keep_the_same_predicate_in_both_directions(tmp_path):
+    store = TaskStore(tmp_path / "filtered")
+    try:
+        views = ManagementViews(store, TaskQueue([]))
+        for key, role, state in [("a", "single", "running"), ("b", "super", "running"),
+                                 ("c", "single", "stopped"), ("d", "single", "running")]:
+            store.tasks[key] = dict(task_id=key, client_id="run", agent_role=role, process_status=state,
+                                    workflow="fixture:UT", dut_name="Adder", task_name="Test " + key)
+        store.flush()
+        options = dict(search=":ut", filter_by="active", limit=1)
+        first = views.tasks(**options)
+        second = views.tasks(after=first["cursor"], **options)
+        last = views.tasks(after=second["cursor"], **options)
+        assert [page["tasks"][0]["task_id"] for page in (first, second, last)] == ["a", "b", "d"]
+        assert not first["has_previous"] and not last["has_more"]
+        assert views.tasks(before=last["first"], **options) == second
+        for choice, ids in [("single", "acd"), ("super", "b"), ("ended", "c"), ("waiting_human", "")]:
+            assert [row["task_id"] for row in views.tasks(search="ADDER", filter_by=choice)["tasks"]] == list(ids)
+        assert not views.tasks(search="absent")["tasks"]
+        with pytest.raises(ValueError):
+            views.tasks(filter_by="invalid")
+    finally:
+        store.db.close()

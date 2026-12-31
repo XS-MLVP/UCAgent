@@ -125,6 +125,7 @@ class PluginWorkflow:
     resume_blocker: str = ""
     skill_entry_point_groups: tuple[str, ...] = ()
     preview_context_factory: Callable | None = None
+    result_view: Callable | None = None
 
     def __post_init__(self):
         """Normalize optional catalog metadata without registering any business tools."""
@@ -175,6 +176,8 @@ class PluginWorkflow:
                 or any(not isinstance(name, str) or name not in self.source_categories for name in self.required_source_categories)
                 or len(set(self.required_source_categories)) != len(self.required_source_categories)):
             raise PluginError("Workflow required_source_categories must be a tuple of unique declared tags")
+        if self.result_view is not None and not callable(self.result_view):
+            raise PluginError("Workflow result_view must be callable")
         if self.prepare_workspace is not None and not callable(self.prepare_workspace):
             raise PluginError("Workflow prepare_workspace must be callable")
         if self.preparation_schema is not None and (not isinstance(self.preparation_schema, type) or
@@ -935,7 +938,7 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                 source_categories=workflow.source_categories, source_suffixes=workflow.source_suffixes,
                 required_source_categories=workflow.required_source_categories,
                 validate_launch_settings=workflow.validate_launch_settings, manual_launch=workflow.manual_launch,
-                preview_context_factory=workflow.preview_context_factory,
+                preview_context_factory=workflow.preview_context_factory, result_view=workflow.result_view,
                 resume_blocker=workflow.resume_blocker,
             )
         )

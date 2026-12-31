@@ -1,5 +1,6 @@
 """Scope-checked workspace access for attached terminal clients."""
 import re
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -29,8 +30,11 @@ def register_session_routes(app, server):
         """Identify the controller without disclosing endpoint credentials."""
         state = execution_snapshot(host)
         if hasattr(host, "agent_sessions"):
-            state.update(protocol=1, capabilities=["actor_logs", "task_changes", "actor_history", "actor_files",
-                         "operation_query", "review", "command_confirmation", "messages", "guidance", "workbench"])
+            state.update(protocol=1, capabilities=[
+                "messages", "actor_logs", "task_changes", "actor_history", "actor_files", "operation_query",
+                "review", "command_confirmation", "guidance", "workbench", "submission_query", "result_view",
+                "task_search", "related_tasks",
+            ])
         return state
 
     if not hasattr(host, "agent_sessions"):
@@ -105,10 +109,30 @@ def register_session_routes(app, server):
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
 
+    @router.get("/submission")
+    def submission(submission_id: str):
+        """Look up an operator receipt without repeating admission."""
+        validate_actor(submission_id)
+        result = session.workflow_submission(submission_id)
+        task = result.get("receipt", {}).get("task_id")
+        if task:
+            visible(task)
+        return result
+
+    @router.get("/related")
+    def related(request_id: list[str] = Query(min_length=1, max_length=20)):
+        """Resolve the visible conversation independently of the current task page."""
+        validate_actor(*request_id)
+        return views.related(request_id)
+
     @router.get("/tasks")
-    def listing(after: str = "", before: str = "", limit: int = Query(50, ge=1, le=100)):
+    def listing(after: str = "", before: str = "", limit: int = Query(50, ge=1, le=100),
+                query: str = Query("", max_length=128),
+                filter_by: Literal["", "active", "ended", "waiting_human", "single", "super"] = ""):
         """Retain continuation cursors even across an empty filtered page."""
-        return views.tasks(after, before=before, limit=limit)
+        if after and before:
+            raise HTTPException(400, "Use either after or before")
+        return views.tasks(after, before=before, limit=limit, query=query, filter_by=filter_by)
 
     @router.get("/counts")
     def counts():
@@ -200,6 +224,20 @@ def register_session_routes(app, server):
             return session.client.cmd(task_id, route, params={**params, "expected_client_id": client_id})
         except RequestError as error:
             raise HTTPException(error.status_code, str(error)) from error
+
+    @router.get("/result")
+    def result(task_id: str, client_id: str):
+        """A workflow projects only digest-verified artifacts of the selected execution."""
+        validate_actor(task_id, client_id)
+        row = actor(task_id, client_id, live=False)
+        if row.get("evidence_status") != "accepted" or row.get("task_outcome") != "succeeded":
+            raise HTTPException(409, "Execution has no accepted result")
+        try:
+            return views.result(row)
+        except RequestError as error:
+            raise HTTPException(error.status_code, str(error)) from error
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
 
     @router.get("/artifact")
     def artifact(task_id: str, client_id: str, path: str = Query(min_length=1, max_length=4096)):
