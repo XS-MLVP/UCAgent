@@ -64,6 +64,7 @@ class RunToffee(ManagerTool):
     workspace: str = ""
     project: str = ""
     dut: str = ""
+    stage_cfg: Any = None
 
     def bind(self, manager):
         """Bind once to resolved task configuration and stage cancellation ownership."""
@@ -72,6 +73,14 @@ class RunToffee(ManagerTool):
         values = manager.cfg.get_value("_temp_cfg")
         self.project = values["OUT"]
         self.dut = values["DUT"]
+        return self
+
+    def bind_workspace(self, manager, context):
+        """Run inside the delegated directory. Cancellation and package discovery stay task-owned."""
+        self.bind(manager)
+        self.workspace = str(context.workspace)
+        self.project = context.output_dir
+        self.stage_cfg = context.cfg
         return self
 
     def _run(self, targets=None, keyword="", markers="", timeout=0, seed=None, waveforms=True, run_manager=None,
@@ -83,8 +92,8 @@ class RunToffee(ManagerTool):
             if args.refresh and (args.targets or args.keyword or args.markers or args.coverage_batch is not None):
                 raise ValueError("RunToffee(refresh=true) requires an unfiltered full run without coverage_batch")
             root = local_path(self.workspace, self.project, allow_root=True)
-            require_writable(self.workspace, self.manager.cfg, [root / "results"], tree=True)
-            cfg = self.manager.cfg
+            cfg = self.stage_cfg if self.stage_cfg is not None else self.manager.cfg
+            require_writable(self.workspace, cfg, [root / "results"], tree=True)
             preserve_runs = cfg.get_value("runtime_options.ut_preserve_runs", False)
             if type(preserve_runs) is not bool:
                 raise ValueError("ut_preserve_runs must be a boolean")
@@ -103,6 +112,14 @@ class RunToffee(ManagerTool):
             build_options = registered_build_options(cfg)
             defaults = default_targets(root, layout)
             full = is_full_selection(args.targets, defaults, keyword=args.keyword, markers=args.markers)
+            registered = cfg.get_value("runtime_options.ut_target_nodes", None)
+            if registered is not None:
+                if (not isinstance(registered, list) or not registered
+                        or any(not isinstance(node, str) or "::" not in node for node in registered)
+                        or len(registered) != len(set(registered))):
+                    raise ValueError("ut_target_nodes must list distinct exact pytest node IDs")
+                if not full and (args.targets != registered or args.keyword or args.markers):
+                    raise ValueError(f"Use the full selection or exactly these targets without filters: {registered}")
             if args.coverage_batch is not None and (not full or not line_required):
                 raise RunCoveragePreflight("coverage_batch requires a full selection with native coverage enabled")
             if args.coverage_batch is not None and simulator not in (None, "verilator"):
@@ -118,7 +135,7 @@ class RunToffee(ManagerTool):
             except (ValueError, KeyError, TypeError, OSError) as error:
                 return {"ok": False, "error_code": "UT_INPUT_SELECTION_CHANGED", "error": str(error)[:2000],
                         "next_action": "核对输入，调用 UTProject(action='inspect') 重新盘点并复审受影响的内容。"}
-            runtime = load_runtime_config(self.workspace)
+            runtime = load_runtime_config(self.manager.workspace if self.stage_cfg is not None else self.workspace)
             from ..lemmas import lemma_catalog
 
             catalog = None
