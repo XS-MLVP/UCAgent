@@ -128,6 +128,7 @@ class CoverageInfo(UCTool):
     """Inspect recorded simulator counters, functional coverage reports, and line-gap reviews."""
 
     name: str = "CoverageInfo"
+    budget_category: str = Field(default="inspect", exclude=True)
     description: str = ("Read recorded line/branch/toggle coverage or functional coverage (metric='functional', "
                         "view='groups'|'points'|'bins', group/item/only_unmet filters). Functional covered requires "
                         "a current full, met goals and all mandatory CK/Hazard hits from functional tests, independent of page filters. "

@@ -22,7 +22,7 @@ CONFIG_SECTIONS = frozenset({
     "lang", "global", "management", "deployment", "markdown", "multi", "plugin", "runtime_options",
     "single", "skill", "template", "template_overwrite", "tools", "tui", "un_write_dirs", "vibe_coding",
     "vmanager", "write_dirs", "mission", "applications", "workflow_config_file", "output", "stage", "manager_tools", "include",
-    "seed", "_temp_cfg", "ex_tools",
+    "seed", "_temp_cfg", "ex_tools", "tool_ledger", "tool_budget",
 })
 
 
@@ -407,6 +407,12 @@ def validate_domains(cfg, touched):
     from ucagent.core.task.profiles import ManagementPolicy, WorkflowLaunchProfile
     from ucagent.core.task.catalog import CatalogSettings
 
+    if "tool_ledger" in touched:
+        from ucagent.core.tools.ledger import resolve_tool_ledger_config
+        resolve_tool_ledger_config(cfg)
+    if "tool_budget" in touched:
+        from ucagent.core.tools.budget import resolve_tool_budget_config
+        resolve_tool_budget_config(cfg)
     if "runtime_options" in touched:
         agent_scope(cfg)
         required = cfg.get_value("runtime_options.required_mcp_tools", [])

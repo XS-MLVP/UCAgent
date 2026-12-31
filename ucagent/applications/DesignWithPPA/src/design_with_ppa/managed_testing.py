@@ -117,6 +117,7 @@ class RunDesignTests(ManagerTool):
     """Debug DesignWithPPA reference tests through the same ToffeeUT runner as Check."""
 
     name: str = "RunDesignTests"
+    budget_category: str = Field(default="execution", exclude=True)
     description: str = "Run existing Python-reference pytest tests with Toffee. Use Check for managed RTL validation."
     args_schema: type[BaseModel] = DesignTestArgs
     workspace: str = ""

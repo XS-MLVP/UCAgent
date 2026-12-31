@@ -63,6 +63,7 @@ class ACT4ReviewDocument(UCTool):
     """Edit only the active review's documents and extract retained, byte-checked quotations."""
 
     name: str = "ACT4ReviewDocument"
+    budget_category: str = Field(default="mutate", exclude=True)
     description: str = (
         "Use status for the document revision and current review batch. After native evidence collection, "
         "initialize creates an explicitly unfinished audit draft, not judgments. Use quote for exact source excerpts; "

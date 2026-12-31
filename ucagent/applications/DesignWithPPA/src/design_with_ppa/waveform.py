@@ -26,6 +26,7 @@ class InspectDesignWaveform(UCTool):
     """Read RTL debug traces without accessing private DUT members or restarting tests."""
 
     name: str = "InspectDesignWaveform"
+    budget_category: str = Field(default="waveform", exclude=True)
     description: str = "Inspect rtl_debug.waveform from a targeted Check. Query the signal catalog, then specify signal_groups and an explicit begin_time/end_time window."
     args_schema: type[BaseModel] = DesignWaveformArgs
     workspace: str

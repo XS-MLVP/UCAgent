@@ -1,7 +1,7 @@
 """The UTBatchWrite tool."""
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import yaml
 
 from ucagent import UCTool
@@ -14,6 +14,7 @@ class UTBatchWrite(UCTool):
     """Author one maintained contract through the same batch engine used by the Skill."""
 
     name: str = "UTBatchWrite"
+    budget_category: str = Field(default="mutate", exclude=True)
     description: str = ("Preview or atomically apply structured document batches. Upsert requirements, scenarios, "
                         "source reviews and review fields; expand current native zeros without copying them manually. "
                         "Uses existing artifact formats. No tests run and no stage acceptance is granted. "

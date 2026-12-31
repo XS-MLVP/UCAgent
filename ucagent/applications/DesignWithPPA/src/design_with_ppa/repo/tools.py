@@ -28,6 +28,7 @@ class RunRepoValidation(UCTool):
     """Execute module-only build, pin-based tests, PPA, and verified delivery operations."""
 
     name: str = "RunRepoValidation"
+    budget_category: str = Field(default="execution", exclude=True)
     description: str = (
         "Validate the current repo/candidate against frozen logical unit workloads and its public pins. "
         "Build only the selected module and source dependencies in an independent copy; never build "
