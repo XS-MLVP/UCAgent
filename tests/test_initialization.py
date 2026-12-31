@@ -763,7 +763,7 @@ def test_public_help_describes_each_command_and_argument(help_pages):
     """No command should require a launch to learn its syntax, inputs and purpose."""
     summary = help_pages["ucagent"][1].split("Examples:", 1)[0]
     assert set(re.findall(r"^  ([a-z][a-z-]*) +", summary, re.MULTILINE)) == {
-        name for name in help_pages if name not in {"ucagent", "config test"}}
+        name for name in help_pages if name not in {"ucagent", "config test"}} | {"desktop"}
     for command, (parser, output) in help_pages.items():
         assert parser.description and output.startswith(f"usage: {parser.prog} ")
         flags = displayed_options(output)

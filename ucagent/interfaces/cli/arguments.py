@@ -223,6 +223,7 @@ _COMMANDS = {
         "run SOURCE": "Run a workflow from a DUT directory or archive.",
         "plan SOURCE": "Preview a workflow as JSON without starting it or allocating a task.",
         "global": "Open a Global session and optionally submit an initial workflow.",
+        "desktop [ARGS...]": "Open the current project with this UCAgent environment. Use --connect for a running Global.",
         "master [ROOT]": "Open the Web Master and management console.",
     },
     "Manage tasks": {

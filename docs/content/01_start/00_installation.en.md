@@ -54,6 +54,19 @@ python -m pip install -e .
 
 In each new terminal, run `source .venv/bin/activate` from the repository root. With an editable install, both `ucagent` and Make targets use the checkout directly. Python edits take effect the next time you run a command.
 
+### Optional desktop workbench (Linux x64)
+
+The default installation excludes Electron. Install `UCAgent[desktop]` where the matching client wheel is available. For local UC-Desktop builds, use the generated requirements file to select the matching framework and client. Set `WHEELS` to the actual directory.
+
+```bash
+WHEELS=/path/to/UC-Desktop/release/wheels
+python -m pip install --find-links "$WHEELS" -r "$WHEELS/desktop-extra.txt"
+cd /path/to/project
+ucagent desktop
+```
+
+For an editable checkout, run `python -m pip install --find-links "$WHEELS" -e '.[desktop]'` at the repository root instead. The command looks for `uc-desktop` in the interpreter's scripts directory first, then on PATH. The calling Python and imported UCAgent package determine the runtime. The default starts Global in the current project. Use `ucagent desktop --connect server-01` to attach to an existing server without starting a local Global. The graphical session needs a working Chromium sandbox.
+
 ### Packages and workflows
 
 The framework wheel built from the current source bundles ToffeeUT. Pip also installs `uc-toffee[runner]>=2.5.0,<3`, which both the workflow and the test runner require. If you reuse an environment, check the installed version with `python -m pip show uc-toffee`.

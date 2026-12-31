@@ -10,6 +10,7 @@
 | `run SOURCE` / `plan SOURCE` | 运行工作流，或仅预览 JSON 而不分配任务。目录名默认用作 DUT 名，发行默认工作流为 `toffee-ut:ut`。 |
 | `run ARCHIVE --dut NAME` | 解压本地或 HTTP(S) 的 `.tar.gz` 归档，省略 `--root`。 |
 | `global` / `master [ROOT]` | 打开 [Global 会话](13_global_agent.md)或 [Web Master](07_web_master.md)。 |
+| `desktop [ARGS...]` | 使用当前解释器和 UCAgent 打开当前项目并启动 Global。`--project DIR` 选择其他项目，`--connect HOST[:PORT]` 连接已有实例。`--help` 显示客户端参数。 |
 | `tasks` / `attach TASK` / `attach --path PATH` | 列出任务编号，接入当前执行或浏览保存状态。 |
 | `pause TASK` / `continue TASK` | 暂停或继续仍在运行的执行。 |
 | `cancel TASK` / `stop TASK` / `resume TASK` | 取消等待中的工作、停止当前执行或重启已退出的任务。角色限制见[任务生命周期](00_lifecycle.md)。 |

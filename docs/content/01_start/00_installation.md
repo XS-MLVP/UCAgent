@@ -54,6 +54,19 @@ python -m pip install -e .
 
 每次新开终端时，在仓库根目录执行 `source .venv/bin/activate`。可编辑安装让 `ucagent` 和 Make 命令直接使用当前源码，修改 Python 代码后再次运行命令即可看到更新。
 
+### 选装桌面工作台（Linux x64）
+
+常规安装不会安装 Electron。需要工作台时，在提供配套客户端 wheel 的环境中安装 `UCAgent[desktop]`。使用 UC-Desktop 本地构建产物时，以下命令会选中同次构建的框架和客户端。把 `WHEELS` 设为实际目录。
+
+```bash
+WHEELS=/path/to/UC-Desktop/release/wheels
+python -m pip install --find-links "$WHEELS" -r "$WHEELS/desktop-extra.txt"
+cd /path/to/project
+ucagent desktop
+```
+
+开发环境可改用 `python -m pip install --find-links "$WHEELS" -e '.[desktop]'`，在本仓库根目录执行。启动时优先使用当前解释器对应的客户端，找不到时从 PATH 查找 `uc-desktop`。加载的 UCAgent 由发起命令的 Python 和源码位置决定。默认在当前目录下启动 Global。使用 `ucagent desktop --connect server-01` 可改为连接已启动的服务器，不会创建本地 Global。图形会话需支持 Chromium 沙箱。
+
 ### 安装包与工作流的关系
 
 当前源码构建的框架 wheel 内置 ToffeeUT。安装时，pip 会一并安装工作流和测试运行器所需的 `uc-toffee[runner]>=2.5.0,<3`。复用已有环境时，可用 `python -m pip show uc-toffee` 核对版本。

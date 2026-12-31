@@ -10,6 +10,7 @@ Use `ucagent --help` to list commands and `ucagent COMMAND --help` for the relev
 | `run SOURCE` / `plan SOURCE` | Run a workflow or preview it as JSON without allocating a task. A directory supplies the DUT name by default. The packaged default workflow is `toffee-ut:ut`. |
 | `run ARCHIVE --dut NAME` | Extract a local or HTTP(S) `.tar.gz` archive. Omit `--root`. |
 | `global` / `master [ROOT]` | Open a [Global session](13_global_agent.md) or [Web Master](07_web_master.md). |
+| `desktop [ARGS...]` | Start Global for the current project using this interpreter and UCAgent. Select a directory with `--project DIR` or attach to a running instance with `--connect HOST[:PORT]`. Use `--help` for client options. |
 | `tasks` / `attach TASK` / `attach --path PATH` | List task IDs, connect to an execution or browse saved state. |
 | `pause TASK` / `continue TASK` | Pause or continue a live execution. |
 | `cancel TASK` / `stop TASK` / `resume TASK` | Cancel pending work, stop an execution or restart an exited task. See [task lifecycle](00_lifecycle.md) for role restrictions. |
