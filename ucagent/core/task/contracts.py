@@ -21,6 +21,48 @@ def canonical_file(value, *, inputs_only=False):
     return path
 
 
+def canonical_bundle_dir(value):
+    """Return a canonical relative target directory under inputs/ for a read-only artifact bundle."""
+    path = PurePosixPath(value)
+    if (not value or "\\" in value or value.endswith("/") or path.is_absolute() or path.as_posix() != value
+            or ".." in path.parts or len(path.parts) < 2 or path.parts[0] != "inputs"
+            or any(p.startswith(".") for p in path.parts)):
+        raise ValueError("Bundle targets must be canonical directories under inputs/ (e.g. inputs/peer_a)")
+    return path
+
+
+def canonical_prefix(value):
+    """Validate an optional accepted-artifact directory prefix (empty string means the snapshot root)."""
+    if value == "":
+        return ""
+    if value.endswith("/"):
+        raise ValueError("Bundle prefix must not have a trailing slash")
+    canonical_file(value)
+    return value
+
+
+def canonical_glob(value):
+    """Validate a relative glob pattern used to filter accepted artifacts within a bundle."""
+    if (not isinstance(value, str) or not value or "\\" in value or value.startswith("/")
+            or ".." in PurePosixPath(value).parts or any(p.startswith(".") for p in PurePosixPath(value).parts)):
+        raise ValueError("Bundle glob patterns must be relative data paths without '..' or hidden segments")
+    return value
+
+
+def check_input_overlap(inputs, input_bundles):
+    """Reject collisions where a file input and a bundle directory overlap under inputs/."""
+    bundle_parts = [PurePosixPath(target).parts for target in input_bundles]
+    for i, first in enumerate(bundle_parts):
+        for second in bundle_parts[i + 1:]:
+            if first[:len(second)] == second or second[:len(first)] == first:
+                raise ValueError("Declared input_bundles must not nest inside one another")
+    for file_target in inputs:
+        fparts = PurePosixPath(file_target).parts
+        for bparts in bundle_parts:
+            if fparts[:len(bparts)] == bparts or bparts[:len(fparts)] == fparts:
+                raise ValueError(f"Input path {file_target!r} overlaps with an input_bundles directory")
+
+
 class StrictContract(BaseModel):
     """Reject undeclared fields and coercion at the shared task boundary."""
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
@@ -80,6 +122,29 @@ class AgentArtifactRef(StrictContract):
         return value
 
 
+class AgentBundleRef(StrictContract):
+    """Pin a read-only input directory to a filtered set of accepted artifacts from one execution."""
+    task_id: str = Field(pattern=ID_PATTERN)
+    client_id: str = Field(pattern=ID_PATTERN)
+    prefix: str = Field(default="", description="Optional accepted directory prefix; empty mounts the snapshot root.")
+    include: list[str] = Field(default_factory=list, max_length=32,
+                               description="Optional relative glob patterns to include within prefix.")
+    exclude: list[str] = Field(default_factory=list, max_length=32,
+                               description="Optional relative glob patterns to exclude within prefix.")
+
+    @field_validator("prefix")
+    @classmethod
+    def check_prefix(cls, value):
+        return canonical_prefix(value)
+
+    @field_validator("include", "exclude")
+    @classmethod
+    def check_globs(cls, values):
+        for pattern in values:
+            canonical_glob(pattern)
+        return values
+
+
 class WorkflowRequest(StrictContract):
     """Validate the normalized workflow fields shared by all submitters."""
     agent_mode: Literal["single", "multi"]
@@ -90,6 +155,7 @@ class WorkflowRequest(StrictContract):
     preparation: dict[str, Any] = Field(default_factory=dict, description="Workflow preparation options from ListWorkflows; omit to use defaults.")
     task_name: str | None = Field(default=None, description="Optional unique task name.")
     inputs: dict[str, AgentArtifactRef] = Field(default_factory=dict)
+    input_bundles: dict[str, AgentBundleRef] = Field(default_factory=dict)
 
     @field_validator("task_name")
     @classmethod
@@ -104,6 +170,19 @@ class WorkflowRequest(StrictContract):
         for path in value:
             canonical_file(path, inputs_only=True)
         return value
+
+    @field_validator("input_bundles")
+    @classmethod
+    def check_input_bundles(cls, value):
+        """Restrict read-only bundle mounts to canonical directories under inputs/."""
+        for path in value:
+            canonical_bundle_dir(path)
+        return value
+
+    @model_validator(mode="after")
+    def check_input_paths_disjoint(self):
+        check_input_overlap(self.inputs, self.input_bundles)
+        return self
 
 
 class WorkflowSpec(WorkflowRequest):

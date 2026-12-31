@@ -31,7 +31,7 @@ LAUNCH_TEXT_FIELDS = {
 }
 LAUNCH_JSON_FIELDS = {
     "source_files": list, "source_categories": dict, "launch_options": dict, "env": dict,
-    "workflow_settings": dict, "preparation": dict, "inputs": dict,
+    "workflow_settings": dict, "preparation": dict, "inputs": dict, "input_bundles": dict,
 }
 
 
@@ -117,7 +117,9 @@ class ManualLaunchMixin:
         presets = WorkflowLaunchSettings.from_config(self.cfg, management)
         profiles = {name: profile.model_dump(exclude_unset=True) for name, profile in presets.profiles.items()}
         workflows = [{"workflow": entry.ref, "purpose": entry.workflow.purpose,
-                      "inputs": dict(entry.workflow.inputs), "unavailable": entry.unavailable,
+                      "inputs": dict(entry.workflow.inputs),
+                      "optional_inputs": dict(entry.workflow.optional_inputs),
+                      "input_bundles": dict(entry.workflow.input_bundles), "unavailable": entry.unavailable,
                       "source_categories": {**entry.workflow.source_categories, "config": "Config", "misc": "Other Source"},
                       "source_suffixes": entry.workflow.source_suffixes,
                       "required_source_categories": entry.workflow.required_source_categories,
@@ -213,7 +215,7 @@ class ManualLaunchMixin:
             raise ValueError("Launch YAML root must be a mapping")
         names = {"task_name", "dut", "config", "backend", "output", "launch_mode", "workspace_base",
                  "master", "workflow", "agent_mode", "launch_profile"}
-        mappings = {"workflow_settings", "preparation", "inputs"}
+        mappings = {"workflow_settings", "preparation", "inputs", "input_bundles"}
         fields = {}
         for name, value in data.items():
             if name == "files":
@@ -364,7 +366,8 @@ class ManualLaunchMixin:
         req = {**advanced, **target, "submission_source": "web",
             "workflow": entry.ref, "applications": [entry.ref], "application_sources": [entry.owner.selector],
             "dut_name": dut, "task_name": task_name, "instruction": f"{entry.workflow.purpose} DUT {dut}.",
-            "inputs": json_field(fields, "inputs"), "preparation": json_field(fields, "preparation"),
+            "inputs": json_field(fields, "inputs"), "input_bundles": json_field(fields, "input_bundles"),
+            "preparation": json_field(fields, "preparation"),
             "env": dict(json_field(fields, "env")), "submission_key": submission,
             "use_zip_workspace": False}
         if "launch_mode" in fields:

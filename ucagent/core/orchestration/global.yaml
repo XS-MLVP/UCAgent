@@ -49,7 +49,10 @@ mission:
       Preparation options are declared by ListWorkflows; omit them to use workflow defaults.
       For "the same DUT", reuse the identified task's dut_name and source_workspace from its
       result or AgentStatus. Choose a new workflow for each task; do not reuse a task workspace
-      as the source unless requested. Use accepted inputs only when the target declares them.
+      as the source unless requested. Use accepted inputs and input_bundles only when the target
+      workflow declares them in ListWorkflows. When passing input_bundles, set task_id, client_id,
+      and optional prefix/include/exclude filters to mount only needed read-only artifacts (for example,
+      prefix="ut_project" with exclude=["dut/*"] to omit compiled binaries while keeping project configs).
       Start independent workflows together when requested. Each Super owns its workflow stages and Subs.
       StartWorkflowTask prepares new workspaces asynchronously, continues compatible unfinished tasks in place and reuses accepted results.
       Use ContinueWorkflowTask for live Supers and for Single tasks. Use ResumeWorkflowTask for exited Supers.

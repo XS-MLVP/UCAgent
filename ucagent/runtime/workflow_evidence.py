@@ -1,10 +1,11 @@
 """Verify and publish workflow evidence independently of Master HTTP and queue state."""
+import fnmatch
 import json
 from pathlib import Path
 import shutil
 
 from ucagent.core.task.contracts import WorkflowRunResult
-from ucagent.core.task.contracts import WorkflowSpec, AgentArtifactRef
+from ucagent.core.task.contracts import WorkflowSpec, AgentArtifactRef, AgentBundleRef
 from ucagent.core.task.result import _artifact_path, sha256_file, verify_workflow_run_result
 from ucagent.util.persistence import atomic_json
 from ucagent.runtime.workspace_preparation import resolve_task_workflow
@@ -131,4 +132,49 @@ class WorkflowEvidence:
         if not target.is_file() or target.stat().st_size != receipt.size or sha256_file(target) != receipt.sha256:
             raise ValueError("Accepted artifact digest does not match")
         return target, receipt.model_dump()
+
+    def bundle(self, task_id, client_id, prefix="", include=(), exclude=()):
+        """Resolve an immutable, digest-verified set of accepted artifacts under an optional prefix."""
+        ref = AgentBundleRef(task_id=task_id, client_id=client_id, prefix=prefix,
+                             include=list(include), exclude=list(exclude))
+        root = self.root / ref.task_id / ref.client_id / "accepted"
+        result = WorkflowRunResult.model_validate_json((root / "receipt.json").read_text())
+        if result.task_id != ref.task_id or result.client_id != ref.client_id or result.status != "succeeded":
+            raise ValueError("Bundle receipt does not match the accepted execution")
+        entries = []
+        manifest_files = {}
+        prefix_slash = ref.prefix + "/" if ref.prefix else ""
+        for receipt in result.artifacts:
+            path = receipt.path
+            if ref.prefix:
+                if path == ref.prefix:
+                    rel = Path(path).name
+                elif path.startswith(prefix_slash):
+                    rel = path[len(prefix_slash):]
+                else:
+                    continue
+            else:
+                rel = path
+            if ref.include and not any(fnmatch.fnmatchcase(rel, pat) for pat in ref.include):
+                continue
+            if ref.exclude and any(fnmatch.fnmatchcase(rel, pat) for pat in ref.exclude):
+                continue
+            target = _artifact_path(root, path)
+            if not target.is_file() or target.stat().st_size != receipt.size or sha256_file(target) != receipt.sha256:
+                raise ValueError(f"Accepted bundle artifact digest does not match: {path}")
+            row = receipt.model_dump()
+            entries.append((rel, target, row))
+            manifest_files[rel] = row
+        if not entries:
+            raise ValueError("No accepted artifacts matched the requested bundle")
+        metadata = {
+            "task_id": ref.task_id,
+            "client_id": ref.client_id,
+            "workflow": result.workflow,
+            "prefix": ref.prefix,
+            "include": list(ref.include),
+            "exclude": list(ref.exclude),
+            "files": manifest_files,
+        }
+        return entries, metadata
 

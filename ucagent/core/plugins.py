@@ -112,6 +112,8 @@ class PluginWorkflow:
     preparation_schema: type | None = None
     purpose: str = ""
     inputs: Mapping[str, str] = field(default_factory=dict)
+    optional_inputs: Mapping[str, str] = field(default_factory=dict)
+    input_bundles: Mapping[str, str] = field(default_factory=dict)
     outputs: Mapping[str, str] = field(default_factory=dict)
     skill_packages: Mapping[str, str] = field(default_factory=dict)
     in_place_for: tuple[str, ...] = ()
@@ -144,10 +146,23 @@ class PluginWorkflow:
             for group in self.skill_entry_point_groups
         ):
             raise PluginError("Workflow skill_entry_point_groups must contain dotted entry-point group names")
-        for name in ("inputs", "outputs"):
+        for name in ("inputs", "optional_inputs", "input_bundles", "outputs"):
             value = getattr(self, name)
             if not isinstance(value, Mapping) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in value.items()):
-                raise PluginError(f"Workflow {name} must map file paths to descriptions")
+                raise PluginError(f"Workflow {name} must map paths to descriptions")
+        overlap_opt = set(self.inputs) & set(self.optional_inputs)
+        if overlap_opt:
+            raise PluginError(f"Workflow inputs and optional_inputs must be disjoint: {sorted(overlap_opt)}")
+        from ucagent.core.task.contracts import canonical_bundle_dir, check_input_overlap
+        for target in self.input_bundles:
+            try:
+                canonical_bundle_dir(target)
+            except ValueError as error:
+                raise PluginError(str(error)) from error
+        try:
+            check_input_overlap({**self.inputs, **self.optional_inputs}, self.input_bundles)
+        except ValueError as error:
+            raise PluginError(str(error)) from error
         from ucagent.core.workspace.preparation import PreparationOptions
         if self.validate_launch_source is not None and not callable(self.validate_launch_source):
             raise PluginError("Workflow validate_launch_source must be callable")
@@ -929,7 +944,9 @@ def validate_plugin(plugin: Plugin, *, check_dependencies: bool = True) -> Plugi
                 template_target=workflow.template_target,
                 template_context_factory=workflow.template_context_factory,
                 runtime_config_keys=workflow_runtime_config_keys,
-                purpose=workflow.purpose, inputs=dict(workflow.inputs), outputs=dict(workflow.outputs),
+                purpose=workflow.purpose, inputs=dict(workflow.inputs),
+                optional_inputs=dict(workflow.optional_inputs),
+                input_bundles=dict(workflow.input_bundles), outputs=dict(workflow.outputs),
                 prepare_workspace=workflow.prepare_workspace, preparation_schema=workflow.preparation_schema,
                 validate_launch_source=workflow.validate_launch_source, launch_source_help=workflow.launch_source_help,
                 source_categories=workflow.source_categories, source_suffixes=workflow.source_suffixes,

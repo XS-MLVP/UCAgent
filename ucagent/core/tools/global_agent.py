@@ -79,7 +79,7 @@ def global_tools(service):
     """Build the Global capability set without exposing arbitrary launch controls."""
     specs = [
         ("ListDUTs", "Find DUT sources and prepared workspaces. Use exact source_workspace when names are ambiguous.", DUTArgs, "list_duts"),
-        ("ListWorkflows", "List available workflow purposes, inputs and outputs.", EmptyArgs, "list_workflows"),
+        ("ListWorkflows", "List available workflow purposes, inputs, input_bundles and outputs.", EmptyArgs, "list_workflows"),
         ("ListLaunchProfiles", "List trusted workflow execution profiles.", EmptyArgs, "list_launch_profiles"),
         ("StartWorkflowTask", "Start a workflow in single or multi mode. A user-specified task_name selects or creates that named task. Reuse and continue a compatible unfinished task, reuse accepted results, or prepare a new task when needed. For a known Super, use ContinueWorkflowTask while live or ResumeWorkflowTask after exit. Status and completion arrive automatically; do not poll.", OrchestrationRequest, "start_workflow"),
         ("ListAgents", "Inspect Single and Super tasks. Match user names to the returned IDs and ask if ambiguous. Follow cursor when has_more is true; use AgentStatus for details.", AgentListArgs, "list_agents"),

@@ -90,10 +90,23 @@ class WorkflowAdmission:
         if workflow.in_place_for:
             raise ValueError("This workflow must be run in an existing compatible task directory")
         preparation_options(workflow, req.get("preparation", {}))
-        if set(spec.inputs) != set(workflow.inputs):
-            raise ValueError(f"Workflow requires exactly these inputs: {sorted(workflow.inputs)}")
+        required_inputs = set(workflow.inputs)
+        optional_inputs = set(getattr(workflow, "optional_inputs", {}) or {})
+        supplied_inputs = set(spec.inputs)
+        if not required_inputs <= supplied_inputs or not supplied_inputs <= (required_inputs | optional_inputs):
+            if not optional_inputs:
+                raise ValueError(f"Workflow requires exactly these inputs: {sorted(required_inputs)}")
+            raise ValueError(
+                f"Workflow requires inputs {sorted(required_inputs)} and accepts optional_inputs {sorted(optional_inputs)}"
+            )
         for ref in req.get("inputs", {}).values():
             self.artifact(ref["task_id"], ref["client_id"], ref["path"])
+        declared_bundles = getattr(workflow, "input_bundles", {}) or {}
+        if set(spec.input_bundles) != set(declared_bundles):
+            raise ValueError(f"Workflow requires exactly these input_bundles: {sorted(declared_bundles)}")
+        for ref in req.get("input_bundles", {}).values():
+            self.bundle(ref["task_id"], ref["client_id"], ref.get("prefix", ""),
+                        ref.get("include", ()), ref.get("exclude", ()))
         if req["agent_role"] == "super" or req.get("owner_session_id"):
             if not isinstance(req.get("profile"), dict):
                 raise ValueError("A managed Super or Global workflow requires a launch profile")
@@ -747,7 +760,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             if field in body and body[field] != current[field]:
                 raise ValueError(f"Cannot change {field} when resuming a task")
         for field in ("source_workspace", "source_config", "source_config_files", "config_root", "source_manifest", "source_digest", "config_digest",
-                      "source_files", "source_categories", "inputs", "application_sources", "applications"):
+                      "source_files", "source_categories", "inputs", "input_bundles", "application_sources", "applications"):
             if field in body and body[field] != original.get(field):
                 raise ValueError(f"Cannot change {field} when resuming a task")
 
@@ -835,6 +848,9 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
             task["cli_args_structured"]["failure_count"] = req["failure_count"]
         inputs = [(target, *self.artifact(ref["task_id"], ref["client_id"], ref["path"]))
                   for target, ref in req.get("inputs", {}).items()]
+        input_bundles = [(target, *self.bundle(ref["task_id"], ref["client_id"], ref.get("prefix", ""),
+                                               ref.get("include", ()), ref.get("exclude", ())))
+                         for target, ref in req.get("input_bundles", {}).items()]
         def progress(message):
             """Expose bounded preparation progress without a second event protocol."""
             task["preparation_progress"] = str(message)[:500]
@@ -848,7 +864,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
         job = task_preparation(task_id=task["task_id"], workspace=ws["workspace_dir"],
             mode=req["agent_role"], workflow_ref=req["workflow"], workflow=resolve_task_workflow(req),
             source=req["source_workspace"], dut=req["dut_name"], task_name=req.get("task_name"),
-            options=req.get("preparation", {}), inputs=inputs,
+            options=req.get("preparation", {}), inputs=inputs, input_bundles=input_bundles,
             timeout=timeout, progress=progress,
             launch={key: req[key] for key in ("applications", "application_sources", "config")
                     if key in req and (key == "applications" or req[key])},
@@ -1367,3 +1383,7 @@ class MasterManagement(TaskContinuation, WorkflowAdmission):
     def artifact(self, task_id, client_id, path):
         """Resolve only immutable, digest-verified accepted artifact versions."""
         return self.evidence.artifact(task_id, client_id, path)
+
+    def bundle(self, task_id, client_id, prefix="", include=(), exclude=()):
+        """Resolve an immutable, digest-verified set of accepted artifacts."""
+        return self.evidence.bundle(task_id, client_id, prefix, include, exclude)

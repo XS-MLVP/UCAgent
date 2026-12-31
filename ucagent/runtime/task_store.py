@@ -176,8 +176,11 @@ class TaskStore:
                 if source and Path(source).resolve().is_relative_to(root):
                     return key
                 if preparation and preparation != "ready":
-                    inputs = self.tasks[key].get("cli_args_structured", {}).get("inputs", {})
-                    if any(ref["task_id"] == task_id for ref in inputs.values()):
+                    cli_args = self.tasks[key].get("cli_args_structured", {})
+                    inputs = cli_args.get("inputs", {})
+                    bundles = cli_args.get("input_bundles", {})
+                    if any(ref["task_id"] == task_id for ref in inputs.values()) or any(
+                            ref["task_id"] == task_id for ref in bundles.values()):
                         return key
         return None
 

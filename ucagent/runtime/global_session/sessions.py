@@ -305,7 +305,8 @@ class GlobalSession:
         applications = list(applications) if applications is not None else [spec.workflow]
         identity = {"agent_mode": spec.agent_mode, "applications": applications, "plugin": list(plugins), "workflow": spec.workflow, "source_workspace": str(source), "dut_name": dut,
                     "preparation": options, "config": config, "override": profile.config_overrides(spec.agent_mode),
-                    "inputs": {key: ref.model_dump() for key, ref in spec.inputs.items()}}
+                    "inputs": {key: ref.model_dump() for key, ref in spec.inputs.items()},
+                    "input_bundles": {key: ref.model_dump() for key, ref in spec.input_bundles.items()}}
         identity["config_digest"] = business_configuration_digest(
             config, profile.config_overrides(spec.agent_mode), str(source), entry.workflow.config_file, agent_mode=spec.agent_mode, dut_name=dut,
             template_context_factory=entry.workflow.template_context_factory,

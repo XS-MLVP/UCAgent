@@ -15,6 +15,7 @@ from ucagent.core.plugins import PluginWorkflow, load_plugin, resolve_applicatio
 from ucagent.core.task.contracts import YAML_WORKFLOW
 from ucagent.core.workspace.preparation import WorkspacePreparation, PreparationOptions, preparation_manifest
 from ucagent.core.task.result import sha256_file, _artifact_path
+from ucagent.util.persistence import atomic_json
 
 
 class YamlPreparation(PreparationOptions):
@@ -59,7 +60,7 @@ class PreparationJob:
     """Own one workflow preparation attempt and all of its subprocesses."""
 
     def __init__(self, workflow, source, workspace, dut_name, options, *, timeout=DEFAULT_PREPARATION_TIMEOUT,
-                 progress=None, inputs=(), cache=None, managed=False, excluded_paths=(), source_manifest=None, selected_paths=None,
+                 progress=None, inputs=(), input_bundles=(), cache=None, managed=False, excluded_paths=(), source_manifest=None, selected_paths=None,
                  source_categories=None, log_path=None, on_created=None, on_ready=None):
         """Build an unstarted job; callbacks must honor the supplied cancellation check."""
         if not isinstance(dut_name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$-]*", dut_name):
@@ -74,6 +75,7 @@ class PreparationJob:
         self.timeout = timeout
         self.deadline = None
         self.inputs = inputs
+        self.input_bundles = input_bundles
         self.log_path = Path(log_path) if log_path else Path(workspace).parent / "preparation.log"
         self.exit_code = None
         self.phase = "Preparing workflow workspace"
@@ -181,6 +183,20 @@ class PreparationJob:
                 if sha256_file(destination) != receipt["sha256"]:
                     raise ValueError("Accepted input changed during preparation")
                 destination.chmod(0o444)
+            for target_dir, entries, metadata in self.input_bundles:
+                mount = _artifact_path(ctx.workspace, target_dir)
+                mount.mkdir(parents=True, exist_ok=True)
+                for rel, path, receipt in entries:
+                    destination = _artifact_path(mount, rel)
+                    source_ctx = WorkspacePreparation(path.parent, ctx.workspace, ctx.dut_name, ctx.options,
+                        ctx.progress, ctx.check_cancelled, ctx.run_command)
+                    source_ctx.copy(path, destination)
+                    if sha256_file(destination) != receipt["sha256"]:
+                        raise ValueError(f"Accepted bundle input changed during preparation: {rel}")
+                    destination.chmod(0o444)
+                manifest_path = mount / ".bundle_manifest.json"
+                atomic_json(manifest_path, metadata)
+                manifest_path.chmod(0o444)
             # An unchanged source does not prove that the hook staged the selected inputs.
             for name, category in ctx.source_categories.items():
                 if category == "misc":

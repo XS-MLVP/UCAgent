@@ -69,7 +69,7 @@ def continuation_request(admission, body, status, current, original, normalize=N
         "resume_state",
         "agent_role", "task_name", "dut_name", "workflow", "applications",
         "application_sources", "source_workspace", "source_files", "source_categories", "source_config",
-        "source_config_files", "config_root", "source_manifest", "source_digest", "inputs", "preparation",
+        "source_config_files", "config_root", "source_manifest", "source_digest", "inputs", "input_bundles", "preparation",
         "config", "config_digest", "business_key", "execution_config", "execution_policy",
         "owner_session_id", "request_id", "profile", "launch_profile", "instruction", "resources",
         "preparation_timeout", "failure_count", "launch_mode", "service_requests", "output_logs",

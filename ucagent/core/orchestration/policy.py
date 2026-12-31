@@ -56,8 +56,18 @@ def select_entry(catalog, settings, spec):
         raise ValueError("Workflow is unavailable; inspect ListWorkflows")
     if spec.launch_profile not in settings.launch.profiles:
         raise ValueError("Unknown launch profile; inspect ListLaunchProfiles")
-    if set(spec.inputs) != set(entry.workflow.inputs):
-        raise ValueError(f"Workflow requires exactly these inputs: {sorted(entry.workflow.inputs)}")
+    required_inputs = set(entry.workflow.inputs)
+    optional_inputs = set(getattr(entry.workflow, "optional_inputs", {}) or {})
+    supplied_inputs = set(spec.inputs)
+    if not required_inputs <= supplied_inputs or not supplied_inputs <= (required_inputs | optional_inputs):
+        if not optional_inputs:
+            raise ValueError(f"Workflow requires exactly these inputs: {sorted(required_inputs)}")
+        raise ValueError(
+            f"Workflow requires inputs {sorted(required_inputs)} and accepts optional_inputs {sorted(optional_inputs)}"
+        )
+    declared_bundles = getattr(entry.workflow, "input_bundles", {}) or {}
+    if set(spec.input_bundles) != set(declared_bundles):
+        raise ValueError(f"Workflow requires exactly these input_bundles: {sorted(declared_bundles)}")
     return entry
 
 

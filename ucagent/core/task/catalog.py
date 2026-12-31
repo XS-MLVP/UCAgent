@@ -9,7 +9,7 @@ from ucagent.core.plugins import (
 from pydantic import Field, field_validator
 
 from ucagent.core.agent.settings import plain
-from ucagent.core.task.contracts import StrictContract, canonical_file
+from ucagent.core.task.contracts import StrictContract, canonical_bundle_dir, canonical_file, check_input_overlap
 from ucagent.util.log import warning
 
 
@@ -45,9 +45,14 @@ class CatalogEntry:
 
     def describe(self):
         """Expose only task metadata and dependency diagnostics to catalog consumers."""
-        return {"workflow_ref": self.ref, "purpose": self.workflow.purpose,
+        data = {"workflow_ref": self.ref, "purpose": self.workflow.purpose,
                 "inputs": dict(self.workflow.inputs), "outputs": dict(self.workflow.outputs),
                 "unavailable": self.unavailable}
+        if self.workflow.optional_inputs:
+            data["optional_inputs"] = dict(self.workflow.optional_inputs)
+        if self.workflow.input_bundles:
+            data["input_bundles"] = dict(self.workflow.input_bundles)
+        return data
 
 
 class WorkflowCatalog:
@@ -112,6 +117,11 @@ class WorkflowCatalog:
                 try:
                     for path in workflow.inputs:
                         canonical_file(path, inputs_only=True)
+                    for path in workflow.optional_inputs:
+                        canonical_file(path, inputs_only=True)
+                    for path in workflow.input_bundles:
+                        canonical_bundle_dir(path)
+                    check_input_overlap({**workflow.inputs, **workflow.optional_inputs}, workflow.input_bundles)
                     for path in workflow.outputs:
                         canonical_file(path)
                     validate_workflow_dependencies(item.plugin.name, workflow)
