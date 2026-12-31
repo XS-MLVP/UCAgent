@@ -35,6 +35,11 @@ def history(path, expected, count=None):
     export, digest = read(path.parent, path.name, Series)
     if digest != expected:
         raise ValueError("Pin the series with its independently retained SHA256")
+    return statistics(export, count)
+
+
+def statistics(export, count=None):
+    """Calculate set comparisons after either label import or full ballot reconstruction."""
     if rounds(len(export.rounds)) != (rounds(count) if count is not None else len(export.rounds)):
         raise ValueError("Round count mismatch")
     baseline = export.rounds[0]
