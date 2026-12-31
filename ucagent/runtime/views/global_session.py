@@ -60,12 +60,14 @@ class GlobalViews:
         service = GlobalAgentService(self.session.settings, self.session.catalog)
         return {**self.session.list_duts(query), **service.list_workflows()}
 
-    def issues(self, after="", limit=50):
+    def issues(self, after="", limit=50, *, max_pages=50):
         """Only scan active Master pages, and hydrate actionable summaries in batches."""
         agents = []
+        pages = 0
         while True:
             page = self.session.client.task_page(after=after, limit=100,
                 status=["waiting", "preparing", "starting", "running", "stopping"])
+            pages += 1
             ids = [row["task_id"] for row in page["tasks"]
                    if row.get("status") == "waiting_human" and self.session.visible_task(row)]
             rows = self.session.client.status_batch(ids) if ids else {}
@@ -79,6 +81,8 @@ class GlobalViews:
             if not page["has_more"]:
                 return {"agents": agents, "cursor": "", "has_more": False}
             after = page["cursor"]
+            if pages >= max_pages:
+                return {"agents": agents, "cursor": after, "has_more": True, "truncated": True}
 
     def inbox_state(self):
         """Read the current delivery and queue without exposing retained prompts."""

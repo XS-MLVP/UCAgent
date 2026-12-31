@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import shlex
 import time
 
+from ucagent.interfaces.server.api_client import RequestError
 from ucagent.runtime.agent_view import freeze_display, label_sub_agents, project_task_status, sub_presentation, super_display_name
 from ucagent.runtime.task_contracts import TaskClient, TaskUnavailable
 from ucagent.runtime.views.contracts import EventPage, Stream, TaskSnapshot
@@ -186,10 +187,13 @@ class TaskViews:
                 current = matching_child(parent)
                 # Master heartbeats may omit live Sub details until their first archive.
                 if not current:
-                    row = self.client.sub_status(task_id, sub_id, client_id)
-                    if self.session:
-                        self.session.require_visible(row)
-                    current = matching_child(row)
+                    try:
+                        row = self.client.sub_status(task_id, sub_id, client_id)
+                        if self.session:
+                            self.session.require_visible(row)
+                        current = matching_child(row)
+                    except (TaskUnavailable, RequestError):
+                        current = None
                 if current:
                     return self.project_child(parent, current, client_id, sub_id)
             child = self.client.history(task_id, kind="subs", client_id=client_id, sub_id=sub_id,

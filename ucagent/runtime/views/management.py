@@ -104,20 +104,31 @@ class ManagementViews:
     def tasks(self, *, status=(), dut="", q="", after="", before="", limit=50, workflow="",
               source="", business="", owner="", client="", search="", filter_by=""):
         """Use one ordering and predicate for the bounded page and both edge probes."""
-        status = list(dict.fromkeys(value for value in status if value))
-        filters = {key: value for key, value in (("status", status), ("dut", dut), ("workflow", workflow),
-                   ("source", source), ("business", business), ("owner", owner), ("client", client)) if value}
-        # Search is an explicit historical query, never the background refresh path.
-        watermark = self.store.watermark()
         if after and before:
             raise ValueError("Use either after or before")
         if filter_by not in ("", "active", "ended", "waiting_human", "single", "super"):
             raise ValueError("Invalid task filter")
+        status = list(dict.fromkeys(value for value in status if value))
+        empty_filter = False
+        if filter_by in ("active", "waiting_human"):
+            allowed = ("waiting", "preparing", "starting", "running", "stopping")
+            status = [value for value in status if value in allowed] if status else list(allowed)
+            empty_filter = not status
+        elif filter_by == "ended":
+            allowed = ("failed", "stopped")
+            status = [value for value in status if value in allowed] if status else list(allowed)
+            empty_filter = not status
+        filters = {key: value for key, value in (("status", status), ("dut", dut), ("workflow", workflow),
+                   ("source", source), ("business", business), ("owner", owner), ("client", client)) if value}
+        # Search is an explicit historical query, never the background refresh path.
+        watermark = self.store.watermark()
         queued = status == ["waiting"] and not any((dut, q, workflow, source, business, owner, client, search, filter_by))
         term = search.strip().casefold()
 
         def matching_tasks(*, after="", before="", limit):
             """Apply the same ordering and search predicate to page rows and boundary probes."""
+            if empty_filter:
+                return
             if queued:
                 boundary = self.store.tasks.get(before or after) if before or after else None
                 position = (self.queue.order(boundary), boundary["task_id"]) if boundary and "queue_seq" in boundary else None

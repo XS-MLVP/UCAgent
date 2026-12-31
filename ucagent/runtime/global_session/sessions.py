@@ -270,7 +270,7 @@ class GlobalSession:
         return select_task_file(self.settings.launch.target_configs.get(workflow), profile.config,
                                 default, self.config_file)
 
-    def start_workflow(self, request, *, request_id="operator", control_id=None, continuation_message=None, applications=None, plugins=(), allow_continue=True, initial_options=None):
+    def start_workflow(self, request, *, request_id="operator", control_id=None, continuation_message=None, applications=None, plugins=(), allow_continue=True, initial_options=None, on_commit=None):
         """Reuse one compatible task by default, continuing exited work through Master relaunch."""
         if self.closed:
             raise RuntimeError("Global session is closing")
@@ -357,6 +357,8 @@ class GlobalSession:
             with self.lock:
                 if self.closed:
                     raise RuntimeError("Global session is closing")
+                if on_commit is not None:
+                    on_commit()
                 self.references.setdefault(task["task_id"], {"request_id": request_id})["workflow"] = spec.workflow
             return self._continue(task["task_id"],
                 spec.instruction if continuation_message is None else continuation_message, request_id=request_id,
@@ -366,6 +368,8 @@ class GlobalSession:
             # reference together before close is allowed to drain their owner.
             if self.closed:
                 raise RuntimeError("Global session is closing")
+            if on_commit is not None:
+                on_commit()
             task = self.client.submit(payload)
             self.current_tasks.add(task["task_id"])
             self.references[task["task_id"]] = {"request_id": request_id}
@@ -398,10 +402,12 @@ class GlobalSession:
                     return previous["receipt"]
                 raise SubmissionConflict("Previous submission has no confirmed receipt. Check task status before resubmitting.")
             policy.select_entry(self.catalog, self.settings, spec)
-            with self.lock:
+
+            def mark_submitted():
                 self.controls[key] = {"status": "submitted", "digest": digest}
                 self.save()
-            row = self.start_workflow(spec, request_id=key, control_id=key)
+
+            row = self.start_workflow(spec, request_id=key, control_id=key, on_commit=mark_submitted)
             receipt = {field: row[field] for field in (
                 "task_id", "client_id", "status", "accepted", "error_code", "error", "next_action"
             ) if field in row}
@@ -844,7 +850,7 @@ class GlobalSession:
 
     def read_agent_artifact(self, task_id, client_id, path, max_bytes=65536):
         """Read immutable accepted history through the same Master evidence verifier."""
-        self.agent_status(task_id)
+        self.agent_status(task_id, live=False)
         return self.client.artifact(task_id, client_id, path, max_bytes)
 
     @staticmethod

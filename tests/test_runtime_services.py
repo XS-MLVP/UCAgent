@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import os
 import select
+import shlex
 import socket
 import tempfile
 import threading
@@ -96,6 +97,50 @@ def test_ready_endpoint_uses_real_port_and_repeated_start_keeps_owner(services):
         services.require_endpoint("mcp")
     with pytest.raises(OSError):
         socket.create_connection(("127.0.0.1", endpoint["port"]), timeout=0.5)
+
+
+@pytest.mark.parametrize("entry", ["global", "terminal", "worker"])
+@pytest.mark.parametrize("value", ["-fixture", "--no-browser", "a b'c=d"])
+def test_generated_service_options_preserve_literal_values(services, tmp_path, monkeypatch, entry, value):
+    """Parse generated commands as the service does, without opening listeners."""
+    from ucagent.interfaces.cli.arguments import get_args
+    from ucagent.interfaces.cli.options import parse_launch_options
+    from ucagent.launcher.submission import worker_launch
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("UCAGENT_PARENT_ENDPOINT", raising=False)
+    if entry == "worker":
+        commands = worker_launch({
+            "launch": {"task_options": {}, "interface": "none", "service_commands": []},
+            "task_options": {}, "workspace": str(tmp_path), "switch_config": False,
+            "master": "localhost:8766 -key", "client_id": "-worker",
+            "cmd_api": "localhost:8765 " + value,
+        }).service_commands
+    else:
+        if entry == "global":
+            monkeypatch.setenv("UCAGENT_CMD_PASSWORD", value)
+            args = ["global", "--cmd-api", "--no-web-terminal"]
+        else:
+            monkeypatch.setenv("UCAGENT_PARENT_ENDPOINT", "localhost:8766 -key")
+            password = tmp_path / "password"
+            password.write_text(value)
+            args = ["run", "DUT", "--dut", "DUT", "--web-terminal", "--terminal-password-file", str(password)]
+        commands = parse_launch_options(get_args([*args, "--root", str(tmp_path), "--ui", "none"]))["service_commands"]
+
+    factory = Mock()
+    monkeypatch.setattr(services, "command_factory", factory)
+    monkeypatch.setattr(services, "terminal_factory", factory)
+    monkeypatch.setattr(services, "start", lambda name, create, **kwargs: create())
+    monkeypatch.setattr(services, "connect", Mock())
+    for line in commands:
+        command, *argv = shlex.split(line)
+        services.execute(command, {"argv": argv}, None)
+    assert factory.call_args.kwargs["password"] == value
+    if entry != "global":
+        assert services.connect.call_args.kwargs["access_key"] == "-key"
+    if entry == "worker":
+        assert services.connect.call_args.kwargs["agent_id"] == "-worker"
 
 
 def test_global_preserves_command_transport_without_advertising_a_browser(services, monkeypatch):

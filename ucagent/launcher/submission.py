@@ -183,9 +183,9 @@ def worker_launch(worker):
     host, port = address.rsplit(":", 1)
     cmd_address, _, password = worker["cmd_api"].partition(" ")
     bind, cmd_port = cmd_address.rsplit(":", 1)
-    auth = ["--passwd", password] if password else []
+    auth = [f"--passwd={password}"] if password else []
     commands = [shlex.join(["cmd_api_start", bind, cmd_port, "--no-browser", *auth]),
-                shlex.join(["connect_master_to", host, port, "--key", key, "--id", worker["client_id"]])]
+                shlex.join(["connect_master_to", host, port, f"--key={key}", f"--id={worker['client_id']}"])]
     commands += [line for line in data["service_commands"] if not line.startswith("cmd_api_start")]
     data.update(service_commands=tuple(commands), managed_interface=data["interface"], interface="none",
                 workflow_owner_url="http://" + address)

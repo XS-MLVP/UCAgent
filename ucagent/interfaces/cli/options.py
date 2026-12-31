@@ -194,11 +194,14 @@ def parse_launch_options(args) -> dict:
                 raise ValueError(f"{name} listener requires the service to be enabled")
             return None
         host, port = get(f"services.{name}.host", "127.0.0.1"), get(f"services.{name}.port", 0)
-        suffix = " --no-browser" if name == "cmd" else ""
+        argv = [command, host, str(port)]
+        if name == "cmd":
+            argv.append("--no-browser")
         password = credential(file) or os.environ.pop("UCAGENT_" + name.upper() + "_PASSWORD", "")
         if password:
-            suffix += " --passwd " + shlex.quote(password)
-        init_cmds.append(f"{command} {shlex.quote(host)} {port}{suffix}")
+            # Bind opaque values to their options even when they start with a dash.
+            argv.append(f"--passwd={password}")
+        init_cmds.append(shlex.join(argv))
         return f"{host}:{port}" + (" " + password if password else "")
     args.web_terminal = service("web_terminal", args.terminal_listen, "terminal_api_start")
     args.export_cmd_api = service("cmd", args.cmd_listen, "cmd_api_start")
@@ -238,15 +241,12 @@ def parse_launch_options(args) -> dict:
     for master_tokens in args.master:
         master_addr = master_tokens[0]
         access_key = master_tokens[1] if len(master_tokens) > 1 else ""
-        extra_client_opts = f" --key {shlex.quote(str(access_key))}" if access_key else ""
+        argv = ["connect_master_to", *master_addr.rsplit(":", 1)]
+        if access_key:
+            argv.append(f"--key={access_key}")
         if args.client_id:
-            extra_client_opts += f" --id {shlex.quote(str(args.client_id))}"
-        if ":" in master_addr:
-            m_host, m_port = master_addr.rsplit(":", 1)
-            master_cmd = f"connect_master_to {m_host} {m_port}{extra_client_opts}"
-        else:
-            master_cmd = f"connect_master_to {master_addr}{extra_client_opts}"
-        init_cmds += [master_cmd]
+            argv.append(f"--id={args.client_id}")
+        init_cmds.append(shlex.join(argv))
 
     service_command_count = len(init_cmds)
     init_cmds.append("logo_and_version")

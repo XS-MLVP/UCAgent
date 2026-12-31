@@ -104,6 +104,9 @@ def test_live_attempt_before_first_heartbeat():
     client.history.return_value = {"sub": dict(child, sub_attempt=1, status="failed")}
     older = views.sub_snapshot(parent, "sub", "run", live=False, attempt=1)
     assert not older["live_events"] and older["historical"]
+    client.sub_status.side_effect = RequestError(503, "parent cmd busy")
+    older_fallback = views.sub_snapshot(parent, "sub", "run", live=False, attempt=1)
+    assert not older_fallback["live_events"] and older_fallback["historical"]
 
 
 def test_file_preview_byte_limit(tmp_path):
@@ -127,6 +130,7 @@ def test_workbench_authorized_reads_and_rejections(endpoint):
     assert client.get("/api/session/artifact", params=artifact).status_code == 404
     session.agent_status.return_value.update(evidence_status="accepted")
     assert client.get("/api/session/artifact", params=dict(artifact, path="../notes")).status_code == 404
+    assert client.get("/api/session/artifact", params=dict(artifact, client_id="")).status_code == 400
     session.read_agent_artifact.assert_not_called()
     session.read_agent_artifact.return_value = {"content": "accepted"}
     assert client.get("/api/session/artifact", params=artifact).json()["content"] == "accepted"
@@ -190,6 +194,9 @@ def test_workflow_receipts_survive_session_restart(tmp_path):
             assert session.workflow_submission("launch") == receipt
             with pytest.raises(ValueError, match="Unknown launch profile"):
                 session.submit_workflow(dict(request, launch_profile="missing"), "form")
+            with pytest.raises(ValueError):
+                session.submit_workflow(dict(request, dut_name="missing-dut", source_workspace="/nonexistent/path"), "bad-dut")
+            assert session.workflow_submission("bad-dut") == {"status": "unknown"}
             with ThreadPoolExecutor(max_workers=3) as pool:
                 results = list(pool.map(lambda _: session.submit_workflow(request, "launch"), range(4)))
             assert all(r == results[0] for r in results) and len(master.rows) == 1
@@ -222,6 +229,9 @@ def test_workbench_queries_check_scope_and_bounds(endpoint):
     assert client.get("/api/session/related?request_id=../x").status_code == 400
     assert client.get("/api/session/tasks?filter_by=other").status_code == 422
     assert client.get("/api/session/tasks?after=a&before=b").status_code == 400
+    session.agent_status.side_effect = None
+    session.client.sub_status.side_effect = RequestError(404, "missing sub")
+    assert client.get("/api/session/actor", params=dict(params, sub_id="sub")).status_code == 404
 
 
 def test_related_tasks_check_visibility_without_sending_private_fields():

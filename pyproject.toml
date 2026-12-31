@@ -52,7 +52,7 @@ dependencies = [
 dynamic = ["version"]
 
 [project.optional-dependencies]
-desktop = ["uc-desktop-client==0.3.0"]
+desktop = ["uc-desktop-client>=0.3.0,<0.4; sys_platform == 'linux'"]
 
 [project.scripts]
 ucagent = "ucagent.launcher.entry:main"

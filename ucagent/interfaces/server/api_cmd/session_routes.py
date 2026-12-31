@@ -167,6 +167,8 @@ def register_session_routes(app, server):
                 live = False
             try:
                 return tasks.sub_snapshot(parent, sub_id, client_id or parent["client_id"], live=live, attempt=attempt)
+            except RequestError as error:
+                raise HTTPException(error.status_code, str(error)) from error
             except ValueError as error:
                 raise HTTPException(409, str(error)) from error
         if client_id and client_id != parent["client_id"]:
@@ -242,6 +244,7 @@ def register_session_routes(app, server):
     @router.get("/artifact")
     def artifact(task_id: str, client_id: str, path: str = Query(min_length=1, max_length=4096)):
         """Only read digest-checked artifacts of the selected execution."""
+        validate_actor(task_id, client_id)
         row = actor(task_id, client_id, live=False)
         if row.get("evidence_status") != "accepted" or path not in row.get("artifacts", {}):
             raise HTTPException(404, "Artifact not listed in the accepted execution")

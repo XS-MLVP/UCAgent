@@ -49,6 +49,8 @@ ucagent global --backend opencode --ui tui
 
 在终端中，启动时加 `--ui tui`，或在 Console 中输入 `tui`，即可打开[终端界面](../02_usage/04_tui.md)。
 
+使用 [Desktop 桌面工作台](00_installation.md#desktop)（Linux x64）时，在项目目录执行 `ucagent desktop`，用当前 UCAgent 启动 Global。可在同一窗口提交 Single 或 Multi 任务、切换 Super 和 Sub、审核产物。独立安装后，运行 `uc-desktop` 可选择项目和本地环境。使用 `uc-desktop --connect server-01` 可通过 SSH 接入服务器上已开启带密码 CMD API 的 Global，项目和工具留在服务器上。
+
 在浏览器中查看 single 任务，可以选择以下入口：
 
 - **Agent 仪表盘**：启动时加 `--cmd-api`，或在 Console/TUI 运行 `cmd_api_start`，即可查看进度、管理文件和审核阶段。默认地址是 `http://127.0.0.1:8765`，端口占用时可能顺延。按启动输出访问，或用 `cmd_api_status` 查 `endpoint.url`。
@@ -59,6 +61,6 @@ ucagent global --backend opencode --ui tui
 
 ## Master 模式
 
-在浏览器打开 [Web Master](../02_usage/07_web_master.md)（本机通常为 `http://127.0.0.1:8800`）。在 **Launch** 新建或续跑任务，在 **Tasks** 查看任务和历史。跨工作流编排请在终端启动 Global。
+在浏览器打开 [Web Master](../02_usage/07_web_master.md)（本机通常为 `http://127.0.0.1:8800`）。在 **Launch** 新建或续跑任务，在 **Tasks** 查看任务和历史。跨工作流编排可从终端或 Desktop 使用 Global。
 
 第一次使用，按[图文教程](04_master_mode.md)启动 Master 并打开任务。管理运行中的任务、查看日志或配置执行环境，见 [Web Master 使用指南](../02_usage/07_web_master.md)。

@@ -54,6 +54,8 @@ ucagent --version  # 显示版本号，检查命令是否安装成功
 
 新终端中先执行 `source ~/.venvs/ucagent/bin/activate`。升级使用 `python -m pip install --upgrade UCAgent`。
 
+**可选桌面工作台（Linux x64）**　普通安装不包含 Electron。使用配套构建的 `UCAgent[desktop]` 时，在项目目录运行 `ucagent desktop` 即可用当前 Python 启动并连接 Global。独立安装的 `uc-desktop` 默认使用配套后端，也可连接已有服务器。当前分支的选装命令见[安装指南](docs/content/01_start/00_installation.md)。
+
 ### 2. 准备 DUT
 
 在自己的项目目录中放好 RTL 和设计规格，例如：

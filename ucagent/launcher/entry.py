@@ -17,8 +17,32 @@ def info(*k, **w):
     print(*k, **w)
 
 
+def _exec_desktop(arguments) -> None:
+    """Hand off `ucagent desktop` to the client executable bound to this interpreter."""
+    import json
+    from pathlib import Path
+    import sysconfig
+    from ucagent.version import __version__
+
+    local = Path(sysconfig.get_path("scripts")) / "uc-desktop"
+    executable = str(local) if local.is_file() else "uc-desktop"
+    runtime = {"kind": "caller", "python": sys.executable,
+               "source": str(Path(__file__).resolve().parents[2]), "version": __version__}
+    env = dict(os.environ, UC_DESKTOP_RUNTIME=json.dumps(runtime))
+    try:
+        os.execvpe(executable, ["uc-desktop", *arguments], env)
+    except FileNotFoundError:
+        print("Install UCAgent[desktop] or put uc-desktop on PATH to use this command.", file=sys.stderr)
+        sys.exit(127)
+    except OSError as error:
+        sys.exit(f"Cannot start uc-desktop: {error}")
+
+
 def run(argv=None) -> bool | int | dict[str, Any] | None:
     """Submit tasks to Master and claim scheduled workers before execution."""
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if raw_argv[:1] == ["desktop"]:
+        _exec_desktop(raw_argv[1:])
     from ucagent.core.locales import RESUME_FAILURE
     from ucagent.launcher.plan import LaunchRequest
     from ucagent.runtime.transcript import failure_message
@@ -194,24 +218,7 @@ class _MasterDiagnosticPipe(io.FileIO):
 def main() -> None:
     """Main entry point with exception handling."""
     if sys.argv[1:2] == ["desktop"]:
-        # Bind the actual interpreter (including its venv) and already imported package.
-        import json
-        from pathlib import Path
-        import sysconfig
-        from ucagent.version import __version__
-
-        local = Path(sysconfig.get_path("scripts")) / "uc-desktop"
-        executable = str(local) if local.is_file() else "uc-desktop"
-        runtime = {"kind": "caller", "python": sys.executable,
-                   "source": str(Path(__file__).resolve().parents[2]), "version": __version__}
-        env = dict(os.environ, UC_DESKTOP_RUNTIME=json.dumps(runtime))
-        try:
-            os.execvpe(executable, ["uc-desktop", *sys.argv[2:]], env)
-        except FileNotFoundError:
-            print("Install UCAgent[desktop] or put uc-desktop on PATH to use this command.", file=sys.stderr)
-            sys.exit(127)
-        except OSError as error:
-            sys.exit(f"Cannot start uc-desktop: {error}")
+        _exec_desktop(sys.argv[2:])
     os.environ['PYTHONPYCACHEPREFIX'] = os.path.join(os.path.expanduser('~'), ".ucagent/__pycache__")
     from ucagent.runtime.automatic import completion_channel
     from ucagent.runtime.transcript import failure_message

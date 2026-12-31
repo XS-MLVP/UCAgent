@@ -54,7 +54,7 @@ python -m pip install -e .
 
 In each new terminal, run `source .venv/bin/activate` from the repository root. With an editable install, both `ucagent` and Make targets use the checkout directly. Python edits take effect the next time you run a command.
 
-### Optional desktop workbench (Linux x64)
+### Optional desktop workbench (Linux x64) {#desktop}
 
 The default installation excludes Electron. Install `UCAgent[desktop]` where the matching client wheel is available. For local UC-Desktop builds, use the generated requirements file to select the matching framework and client. Set `WHEELS` to the actual directory.
 

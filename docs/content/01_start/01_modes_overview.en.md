@@ -49,6 +49,8 @@ For OpenCode, [install the client and connect a model](00_installation.md#3-conf
 
 In a terminal, pass `--ui tui` at launch or enter `tui` in Console to open the [terminal UI](../02_usage/04_tui.md).
 
+With the [Desktop workbench](00_installation.md#desktop) on Linux x64, run `ucagent desktop` in the project to start Global with your current UCAgent. Submit Single or Multi tasks, switch between Super and Sub views, and review artifacts in one window. With a standalone installation, run `uc-desktop` to choose a project and local environment. Use `uc-desktop --connect server-01` to reach an existing Global with a password-protected CMD API over SSH. Projects and tools stay on the server.
+
 To monitor a single-mode task in a browser, choose one of these interfaces:
 
 - **Agent Dashboard**: Add `--cmd-api` at startup or run `cmd_api_start` in Console/TUI to monitor progress, manage files and review stages. The default address is `http://127.0.0.1:8765`. A busy port may cause the service to select another. Use the startup output or look up `endpoint.url` with `cmd_api_status`.
@@ -59,6 +61,6 @@ See [Parameter Description](../02_usage/03_option.md) for details on each parame
 
 ## Master Mode
 
-Open [Web Master](../02_usage/07_web_master.md) in a browser (usually `http://127.0.0.1:8800` locally). Use **Launch** to create or resume tasks and **Tasks** to inspect executions and history. Start Global in a terminal for cross-workflow orchestration.
+Open [Web Master](../02_usage/07_web_master.md) in a browser (usually `http://127.0.0.1:8800` locally). Use **Launch** to create or resume tasks and **Tasks** to inspect executions and history. Use Global from a terminal or Desktop for cross-workflow orchestration.
 
 Follow the [illustrated tutorial](04_master_mode.md) to start Master and open a task. To manage running tasks, inspect logs or configure the execution environment, see the [Web Master guide](../02_usage/07_web_master.md).

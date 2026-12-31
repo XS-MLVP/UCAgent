@@ -54,7 +54,7 @@ python -m pip install -e .
 
 每次新开终端时，在仓库根目录执行 `source .venv/bin/activate`。可编辑安装让 `ucagent` 和 Make 命令直接使用当前源码，修改 Python 代码后再次运行命令即可看到更新。
 
-### 选装桌面工作台（Linux x64）
+### 选装桌面工作台（Linux x64） {#desktop}
 
 常规安装不会安装 Electron。需要工作台时，在提供配套客户端 wheel 的环境中安装 `UCAgent[desktop]`。使用 UC-Desktop 本地构建产物时，以下命令会选中同次构建的框架和客户端。把 `WHEELS` 设为实际目录。
 

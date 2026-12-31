@@ -54,6 +54,8 @@ ucagent --version  # Print the version to check that the command is installed
 
 Run `source ~/.venvs/ucagent/bin/activate` in each new terminal. Upgrade with `python -m pip install --upgrade UCAgent`.
 
+**Optional desktop workbench (Linux x64)**  The default installation excludes Electron. With a matching `UCAgent[desktop]` build, run `ucagent desktop` in a project to start and connect to Global using the current Python environment. The standalone `uc-desktop` client defaults to its paired backend and can connect to an existing server. See the [installation guide](docs/content/01_start/00_installation.en.md) for this branch's install commands.
+
 ### 2. Prepare the DUT
 
 Place RTL and design requirements in your project directory, for example:

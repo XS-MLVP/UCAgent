@@ -12,11 +12,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def invoke(project, arguments):
-    """Use only the test command on PATH and import the current checkout."""
+def invoke(project, arguments, *, local_client=False):
+    """Isolate both client lookup locations and import the current checkout."""
     # An actual client alongside the test runner would take precedence over our PATH.
     env_dir = project / "caller"
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env_dir)], check=True)
+    if local_client:
+        client = env_dir / "bin/uc-desktop"
+        client.write_text("#!/bin/sh\nprintf 'local:%s' \"$1\"\n")
+        client.chmod(0o700)
     return subprocess.run([str(env_dir / "bin/python"), "-m", "ucagent", "desktop", *arguments], cwd=project,
                           env=dict(os.environ, HOME=str(project), PATH=str(project), PYTHONPATH=str(ROOT),
                                    PYTHONPYCACHEPREFIX=str(project / "caller-cache")),
@@ -46,6 +50,15 @@ def test_desktop_binds_current_interpreter_and_import_root(tmp_path):
     runtime = json.loads(result.stdout)
     assert runtime["kind"] == "caller" and runtime["version"]
     assert runtime["python"] == str(tmp_path / "caller/bin/python") and runtime["source"] == str(ROOT)
+
+
+def test_desktop_prefers_same_environment_to_other_client_on_path(tmp_path):
+    other = tmp_path / "uc-desktop"
+    other.write_text("#!/bin/sh\necho foreign\n")
+    other.chmod(0o700)
+    result = invoke(tmp_path, ["--help"], local_client=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "local:--help"
 
 
 def test_desktop_missing_on_path(tmp_path):
