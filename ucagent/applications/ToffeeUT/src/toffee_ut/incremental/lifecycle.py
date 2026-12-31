@@ -22,6 +22,7 @@ from ..workspace.testbench_analysis import weak_assertion_cases
 from .contracts import DiffReport, ImpactPlan, IncrementalAssessment
 from .diff_engine import EXTRA_SPEC_PATH, compute_diff_report
 from .guards import (
+    check_changed_rtl_line_coverage,
     check_contract_guard,
     check_env_guard,
     check_test_ast_guard,
@@ -36,8 +37,15 @@ INPUT_BUNDLES = {
 OPTIONAL_INPUTS = {
     EXTRA_SPEC_PATH: "Optional additional Markdown specification or verification supplement from any upstream workflow",
 }
-PORTABLE_TOP_FILES = ("conftest.py", "pytest.ini", "toffee.toml", "workspace.json", "ucv.json", "requirements.txt")
-PORTABLE_DIRS = ("docs/spec", "env", "tests", "testbenches", "tools")
+NON_PORTABLE_TOP_DIRS = frozenset({"dut", "results", ".pytest_cache", "__pycache__", ".ucagent"})
+NON_PORTABLE_FILES = frozenset({
+    ".bundle_manifest.json",
+    "docs/diff-report.json",
+    "docs/impact-plan.json",
+    "docs/incremental-assessment.json",
+    "docs/incremental-result.json",
+    "docs/cross-evidence.json",
+})
 
 
 class IncrementalPreparation(PreparationOptions):
@@ -51,9 +59,16 @@ class IncrementalPreparation(PreparationOptions):
         default_factory=list,
         description="Optional preprocessor macro overrides (NAME or NAME=VAL) passable to BuildToffeeDUT.",
     )
+    changed_rtl_line_coverage_min_pct: float = Field(
+        default=80.0,
+        ge=0.0,
+        le=100.0,
+        description="Minimum line coverage percentage required on newly added/modified RTL lines when RTL changes "
+                    "and native line coverage is collected (0 disables the changed-line gate).",
+    )
     export_cross_evidence: bool = Field(
         default=True,
-        description="Refresh ut_project/docs/cross-evidence.json at final publication alongside results/input_snapshot/.",
+        description="Refresh <OUT>/docs/cross-evidence.json at final publication alongside results/input_snapshot/.",
     )
 
 
@@ -100,23 +115,28 @@ def stage_incremental_sources(ctx):
         write_json(direct_path(ctx.workspace / ".ucagent/toffee-incremental.json"), ctx.options.model_dump())
 
 
-def _refresh_inventory(workspace: Path, dut: str) -> dict:
+def _refresh_inventory(workspace: Path, dut: str, project: str = PROJECT) -> dict:
     """Record current RTL and document digests using ToffeeUT's inspect_inputs so RunToffee agrees identically."""
-    proj_root = workspace / PROJECT
-    layout = project_layout(workspace, dut, PROJECT)
+    proj_root = local_path(workspace, project, allow_root=True)
+    layout = project_layout(workspace, dut, project)
     selectors = incremental_document_selectors(workspace, dut)
-    inventory = inspect_inputs(workspace, dut, PROJECT, documents=selectors or None, layout=layout)
+    inventory = inspect_inputs(workspace, dut, project, documents=selectors or None, layout=layout)
     write_json(proj_root / "results/input_inventory.json", inventory)
-    docs = capture_source_documents(workspace, dut, PROJECT, documents=selectors or None, inventory=inventory)
-    record_source_documents(workspace, dut, PROJECT, docs)
+    docs = capture_source_documents(workspace, dut, project, documents=selectors or None, inventory=inventory)
+    record_source_documents(workspace, dut, project, docs)
     return inventory
 
 
-def materialize_working_project(workspace: Path, dut: str) -> Path:
-    """Initialize writable ut_project/ from read-only inputs/baseline/ once, never copying old dut/ or results/."""
+def materialize_working_project(workspace: Path, dut: str, project: str = PROJECT) -> Path:
+    """Initialize writable <project>/ from read-only inputs/baseline/ using blacklist exclusion.
+
+    Preserves all ToffeeUT verification infrastructure (coverage.py, model/, agent/, env/, tests/,
+    testbenches/, docs/spec/, etc.) while excluding compiled dut/, historical results/, caches,
+    and prior incremental metadata.
+    """
     workspace = Path(workspace).resolve()
     baseline_root = direct_path(local_path(workspace, "inputs/baseline"))
-    proj_root = workspace / PROJECT
+    proj_root = local_path(workspace, project, allow_root=True)
     marker = proj_root / "results/.incremental_materialized"
     if marker.is_file():
         return proj_root
@@ -124,33 +144,29 @@ def materialize_working_project(workspace: Path, dut: str) -> Path:
     for folder in ("env", "dut", "tests", "docs", "results"):
         (proj_root / folder).mkdir(parents=True, exist_ok=True)
 
-    for fname in PORTABLE_TOP_FILES:
-        src = baseline_root / fname
-        if src.is_file() and not src.is_symlink():
-            dst = proj_root / fname
-            shutil.copyfile(src, dst)
-            dst.chmod(0o644)
-
-    for folder in PORTABLE_DIRS:
-        src_dir = baseline_root / folder
-        if not src_dir.is_dir():
+    for item in sorted(baseline_root.rglob("*")):
+        if not item.is_file() or item.is_symlink():
             continue
-        for item in sorted(src_dir.rglob("*")):
-            if not item.is_file() or item.is_symlink():
-                continue
-            rel = item.relative_to(baseline_root)
-            dst = proj_root / rel
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(item, dst)
-            dst.chmod(0o644)
+        rel = item.relative_to(baseline_root)
+        rel_posix = rel.as_posix()
+        if rel.parts[0] in NON_PORTABLE_TOP_DIRS:
+            continue
+        if "__pycache__" in rel.parts or item.suffix in (".pyc", ".pyo"):
+            continue
+        if rel_posix in NON_PORTABLE_FILES:
+            continue
+        dst = proj_root / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(item, dst)
+        dst.chmod(0o644)
 
     check_layout(proj_root)
-    _refresh_inventory(workspace, dut)
+    _refresh_inventory(workspace, dut, project=project)
     marker.write_text("ok\n", encoding="utf-8")
     return proj_root
 
 
-def _publish_diff_report(workspace: Path, dut: str) -> tuple[DiffReport, str]:
+def _publish_diff_report(workspace: Path, dut: str, project: str = PROJECT) -> tuple[DiffReport, str]:
     prep = _load_prep(workspace)
     report = compute_diff_report(
         workspace,
@@ -158,24 +174,30 @@ def _publish_diff_report(workspace: Path, dut: str) -> tuple[DiffReport, str]:
         parameter_overrides=prep.parameter_overrides,
         rtl_defines=prep.rtl_defines,
     )
-    path = direct_path(local_path(workspace, f"{PROJECT}/docs/diff-report.json"))
+    path = direct_path(local_path(workspace, f"{project}/docs/diff-report.json"))
     write_json(path, report.model_dump())
     return report, sha256(path.read_bytes()).hexdigest()
 
 
-def run_diff_and_impact(workspace: Path, dut: str, *, is_complete: bool = False) -> tuple[bool, dict]:
+def run_diff_and_impact(
+    workspace: Path,
+    dut: str,
+    *,
+    project: str = PROJECT,
+    is_complete: bool = False,
+) -> tuple[bool, dict]:
     """Stage 1: materialize working copy, compute diff-report.json, and validate impact-plan.json."""
     workspace = Path(workspace).resolve()
-    materialize_working_project(workspace, dut)
-    report, report_sha = _publish_diff_report(workspace, dut)
+    materialize_working_project(workspace, dut, project=project)
+    report, report_sha = _publish_diff_report(workspace, dut, project=project)
 
-    plan_path = workspace / PROJECT / "docs/impact-plan.json"
+    plan_path = local_path(workspace, f"{project}/docs/impact-plan.json")
     if not plan_path.is_file():
         return False, {
             "error_code": "UT_INCREMENTAL_IMPACT_PLAN_MISSING",
-            "error": "Published ut_project/docs/diff-report.json; write ut_project/docs/impact-plan.json before proceeding.",
-            "next_action": "Read ut_project/docs/diff-report.json and write ut_project/docs/impact-plan.json per guide_doc/ut_cross.md.",
-            "diff_report": f"{PROJECT}/docs/diff-report.json",
+            "error": f"Published {project}/docs/diff-report.json; write {project}/docs/impact-plan.json before proceeding.",
+            "next_action": f"Read {project}/docs/diff-report.json and write {project}/docs/impact-plan.json per guide_doc/ut_cross.md.",
+            "diff_report": f"{project}/docs/diff-report.json",
             "diff_report_sha256": report_sha,
             "has_any_change": report.has_any_change,
         }
@@ -191,7 +213,7 @@ def run_diff_and_impact(workspace: Path, dut: str, *, is_complete: bool = False)
     if report.has_any_change and not impact.planned_test_changes:
         raise ValueError("diff-report.json shows changes; declare at least one entry in planned_test_changes")
     return True, {
-        "artifact": f"{PROJECT}/docs/diff-report.json",
+        "artifact": f"{project}/docs/diff-report.json",
         "diff_report_sha256": report_sha,
         "has_rtl_changes": report.has_rtl_changes,
         "has_authoritative_doc_changes": report.has_authoritative_doc_changes,
@@ -200,41 +222,43 @@ def run_diff_and_impact(workspace: Path, dut: str, *, is_complete: bool = False)
     }
 
 
-def _load_diff_and_impact(workspace: Path, dut: str) -> tuple[DiffReport, str, ImpactPlan]:
-    report, report_sha = _publish_diff_report(workspace, dut)
+def _load_diff_and_impact(workspace: Path, dut: str, project: str = PROJECT) -> tuple[DiffReport, str, ImpactPlan]:
+    report, report_sha = _publish_diff_report(workspace, dut, project=project)
     impact = ImpactPlan.model_validate_json(
-        direct_path(local_path(workspace, f"{PROJECT}/docs/impact-plan.json")).read_bytes()
+        direct_path(local_path(workspace, f"{project}/docs/impact-plan.json")).read_bytes()
     )
     if impact.diff_report_sha256 != report_sha:
         raise ValueError("Inputs changed after impact-plan.json was written; re-run diff_and_impact.")
     return report, report_sha, impact
 
 
-def run_update_contracts(workspace: Path, dut: str) -> dict:
+def run_update_contracts(workspace: Path, dut: str, *, project: str = PROJECT) -> dict:
     """Stage 2: audit incremental docs/spec/ updates against read-only inputs/baseline/docs/spec/."""
     workspace = Path(workspace).resolve()
-    report, _, impact = _load_diff_and_impact(workspace, dut)
-    guard_summary = check_contract_guard(workspace, PROJECT, dut, report, impact)
+    report, _, impact = _load_diff_and_impact(workspace, dut, project=project)
+    guard_summary = check_contract_guard(workspace, project, dut, report, impact)
+    layout = project_layout(workspace, dut, project)
     return {
-        "artifact": f"{PROJECT}/docs/spec/design/{dut}.md",
+        "artifact": f"{project}/{layout['design_spec']}",
         **guard_summary,
     }
 
 
-def run_implement_and_verify(workspace: Path, dut: str) -> dict:
-    """Stage 3: verify build, AST test & env guards, weak assertions, full regression, and exact replay."""
+def run_implement_and_verify(workspace: Path, dut: str, *, project: str = PROJECT) -> dict:
+    """Stage 3: verify build, AST/helper & env guards, weak assertions, full+replay, and changed-RTL line coverage."""
     workspace = Path(workspace).resolve()
-    report, _, impact = _load_diff_and_impact(workspace, dut)
-    check_contract_guard(workspace, PROJECT, dut, report, impact)
-    env_delta = check_env_guard(workspace, PROJECT, dut, report, impact)
-    ast_delta = check_test_ast_guard(workspace, PROJECT, dut, report, impact)
+    prep = _load_prep(workspace)
+    report, _, impact = _load_diff_and_impact(workspace, dut, project=project)
+    check_contract_guard(workspace, project, dut, report, impact)
+    env_delta = check_env_guard(workspace, project, dut, report, impact)
+    ast_delta = check_test_ast_guard(workspace, project, dut, report, impact)
 
     if not report.has_any_change and impact.no_change_justified:
         return {"status": "no_change", "env_delta": env_delta, "ast_delta": ast_delta, "executed_target_nodes": []}
 
-    build = inspect_verified_build(workspace, PROJECT, dut)
-    full = current_run(workspace, PROJECT, dut, full=True, seed=report.baseline_seed)
-    replay = current_run(workspace, PROJECT, dut, seed=report.baseline_seed)
+    build = inspect_verified_build(workspace, project, dut)
+    full = current_run(workspace, project, dut, full=True, seed=report.baseline_seed)
+    replay = current_run(workspace, project, dut, seed=report.baseline_seed)
     full_cases = full["cases"]["cases"]
 
     baseline_pass_set = set(report.baseline_passing_nodes)
@@ -283,10 +307,10 @@ def run_implement_and_verify(workspace: Path, dut: str) -> dict:
     if sorted(replay_cases) != target_nodes:
         raise ValueError(f"Targeted replay must execute exactly {target_nodes!r}, got {sorted(replay_cases)!r}")
 
-    weak = weak_assertion_cases(workspace, PROJECT, target_nodes, blocking_only=True, include_selftest=False)
-    layout = project_layout(workspace, dut, PROJECT)
+    weak = weak_assertion_cases(workspace, project, target_nodes, blocking_only=True, include_selftest=False)
+    layout = project_layout(workspace, dut, project)
     wrapper = selected_wrapper(layout)
-    proj_root = workspace / PROJECT
+    proj_root = local_path(workspace, project, allow_root=True)
     runs_summary = []
     per_node_statuses: dict[str, list[str]] = {n: [] for n in target_nodes}
 
@@ -332,12 +356,21 @@ def run_implement_and_verify(workspace: Path, dut: str) -> dict:
     try:
         from ..simulation.native_coverage import coverage_data
 
-        cov = coverage_data(workspace, PROJECT, dut, full)
+        cov = coverage_data(workspace, project, dut, full)
         line_block = cov.get("line") if isinstance(cov, dict) else None
         if isinstance(line_block, dict) and isinstance(line_block.get("coverage"), (int, float)) and not isinstance(line_block.get("coverage"), bool):
             current_line_pct = round(float(line_block["coverage"]), 4)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError):
         pass
+
+    changed_rtl_cov = check_changed_rtl_line_coverage(
+        workspace,
+        project,
+        dut,
+        report,
+        full,
+        min_pct=prep.changed_rtl_line_coverage_min_pct,
+    )
 
     for art in (full.get("manifest") or {}).get("artifacts") or ():
         if not isinstance(art, dict) or not art.get("path"):
@@ -391,20 +424,21 @@ def run_implement_and_verify(workspace: Path, dut: str) -> dict:
             "baseline_functional_coverage_pct": report.baseline_functional_coverage_pct,
             "current_functional_coverage_pct": current_func_pct,
             "functional_coverage_delta_pct": func_delta,
+            "changed_rtl_line_coverage": changed_rtl_cov,
         },
         "runs": runs_summary,
     }
 
 
-def run_triage_and_publish(workspace: Path, dut: str) -> dict:
+def run_triage_and_publish(workspace: Path, dut: str, *, project: str = PROJECT) -> dict:
     """Stage 4: audit assessment, verify confirmed requirement & FST deviation, and publish new baseline."""
     workspace = Path(workspace).resolve()
-    report, report_sha, impact = _load_diff_and_impact(workspace, dut)
-    verified = run_implement_and_verify(workspace, dut)
-    proj_root = workspace / PROJECT
+    report, report_sha, impact = _load_diff_and_impact(workspace, dut, project=project)
+    verified = run_implement_and_verify(workspace, dut, project=project)
+    proj_root = local_path(workspace, project, allow_root=True)
 
     assessment = IncrementalAssessment.model_validate_json(
-        direct_path(local_path(workspace, f"{PROJECT}/docs/incremental-assessment.json")).read_bytes()
+        direct_path(local_path(workspace, f"{project}/docs/incremental-assessment.json")).read_bytes()
     )
     if assessment.diff_report_sha256 != report_sha:
         raise ValueError("incremental-assessment.json diff_report_sha256 disagrees with current diff-report.json")
@@ -423,10 +457,14 @@ def run_triage_and_publish(workspace: Path, dut: str) -> dict:
         any_target_fail = any(row["status"] != "PASS" for row in full_nodes.values())
         any_regression = bool(verified["pass_to_fail"])
         if not any_target_fail and not any_regression:
-            if assessment.verdict not in ("no_violation_observed", "candidate_rtl_fix", "inconclusive"):
+            if assessment.verdict not in ("no_violation_observed", "candidate_rtl_fix", "spec_ambiguity", "inconclusive"):
                 raise ValueError(f"All executed cases passed; verdict cannot be {assessment.verdict!r}")
             if assessment.verdict == "candidate_rtl_fix" and not verified["fail_to_pass"]:
                 raise ValueError("candidate_rtl_fix requires at least one baseline failing node turning PASS")
+            if assessment.verdict == "spec_ambiguity" and not assessment.remaining_questions:
+                raise ValueError(
+                    "spec_ambiguity on passing characterization tests requires non-empty remaining_questions explaining the ambiguity"
+                )
         else:
             if assessment.verdict in ("no_violation_observed", "no_change", "candidate_rtl_fix"):
                 raise ValueError("One or more tests failed; triage the failure honestly")
@@ -436,14 +474,19 @@ def run_triage_and_publish(workspace: Path, dut: str) -> dict:
             if unknown:
                 raise ValueError(f"item_verdicts[{item.ref!r}] references non-target node(s): {unknown}")
             item_any_fail = any(full_nodes[n]["status"] != "PASS" for n in item.nodes)
-            if not item_any_fail and item.verdict not in ("no_violation_observed", "candidate_rtl_fix", "inconclusive"):
-                raise ValueError(f"item_verdicts[{item.ref!r}]: all nodes passed; verdict cannot be {item.verdict!r}")
-            if item_any_fail and item.verdict in ("no_violation_observed", "candidate_rtl_fix"):
+            if not item_any_fail:
+                if item.verdict not in ("no_violation_observed", "candidate_rtl_fix", "spec_ambiguity", "inconclusive"):
+                    raise ValueError(f"item_verdicts[{item.ref!r}]: all nodes passed; verdict cannot be {item.verdict!r}")
+                if item.verdict == "spec_ambiguity" and not item.summary.strip():
+                    raise ValueError(
+                        f"item_verdicts[{item.ref!r}]: spec_ambiguity on passing characterization tests requires a non-empty summary"
+                    )
+            elif item.verdict in ("no_violation_observed", "candidate_rtl_fix"):
                 raise ValueError(f"item_verdicts[{item.ref!r}]: one or more nodes failed; verdict cannot be {item.verdict!r}")
 
         if assessment.verdict == "confirmed_rtl_defect":
             confirmed_req = verify_confirmed_requirement(
-                workspace, PROJECT, dut, assessment.independent_requirement, report
+                workspace, project, dut, assessment.independent_requirement, report
             )
         if assessment.first_deviation is not None:
             dev = assessment.first_deviation
@@ -455,12 +498,12 @@ def run_triage_and_publish(workspace: Path, dut: str) -> dict:
             verified_dev = verify_deviation_waveform(proj_root, valid_runs[dev.run][dev.nodeid]["waveforms"], dev)
 
     # Refresh self-contained input snapshot and optional cross-evidence so this workspace is a valid next baseline!
-    publish_input_snapshot(workspace, PROJECT, dut)
+    publish_input_snapshot(workspace, project, dut)
     prep = _load_prep(workspace)
     cross_ev_path = None
     if prep.export_cross_evidence and verified.get("runs"):
-        export_cross_evidence(workspace, PROJECT, dut, seed=report.baseline_seed)
-        cross_ev_path = f"{PROJECT}/docs/cross-evidence.json"
+        export_cross_evidence(workspace, project, dut, seed=report.baseline_seed)
+        cross_ev_path = f"{project}/docs/cross-evidence.json"
 
     extra_spec_sha256 = next(
         (d.current_sha256 for d in report.doc_diffs if d.path == EXTRA_SPEC_PATH),
@@ -469,6 +512,7 @@ def run_triage_and_publish(workspace: Path, dut: str) -> dict:
     result = {
         "schema_version": 3,
         "dut": dut,
+        "project": project,
         "diff_report_sha256": report_sha,
         "extra_spec_sha256": extra_spec_sha256,
         "seed": report.baseline_seed,
@@ -495,5 +539,5 @@ def run_triage_and_publish(workspace: Path, dut: str) -> dict:
         "cross_evidence_artifact": cross_ev_path,
         "configuration_reachability": "unresolved",
     }
-    write_json(direct_path(local_path(workspace, f"{PROJECT}/docs/incremental-result.json")), result)
+    write_json(direct_path(local_path(workspace, f"{project}/docs/incremental-result.json")), result)
     return result

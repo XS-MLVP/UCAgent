@@ -2,7 +2,7 @@ output: ut_project
 template: null
 manager_tools: [RunToffee]
 runtime_options:
-  ut_simulator: verilator
+  ut_simulator: null
   ut_timeout: 1200
   ut_workers: 1
   ut_waveform_readers: {}
@@ -41,7 +41,7 @@ stage:
     checker:
       - name: diff_gate
         clss: ToffeeUTLinkChecker
-        args: {phase: diff, dut: '{DUT}'}
+        args: {phase: diff, dut: '{DUT}', project: '{OUT}'}
   - name: update_contracts
     desc: Incrementally update Design and Verification Specs under Diff-scoped protection guards
     task:
@@ -52,27 +52,27 @@ stage:
     checker:
       - name: contract_gate
         clss: ToffeeUTLinkChecker
-        args: {phase: contracts, dut: '{DUT}'}
+        args: {phase: contracts, dut: '{DUT}', project: '{OUT}'}
   - name: implement_and_verify
     desc: Incrementally update env/tests, rebuild DUT, and pass regression, AST, and weak-assertion gates
     task:
-      - Call BuildToffeeDUT on the current RTL under {DUT}/ (passing any rtl_defines from diff-report.json; note BuildToffeeDUT takes rtl_defines macros rather than direct Verilog parameter overrides).
-      - Update {OUT}/env/ and {OUT}/tests/ strictly within {OUT}/docs/impact-plan.json (declare any env/ edits in planned_env_changes). When neither RTL nor authoritative specs changed, do not alter conftest.py or existing baseline PASS test functions.
-      - 'Run full regression: RunToffee(refresh=true, seed=BASELINE_SEED), then replay all added/modified target node(s): RunToffee(targets=[...], seed=BASELINE_SEED). Use CoverageInfo if needed to inspect coverage delta.'
-      - Run Check to verify build receipts, AST test guards, weak-assertion soundness, and full+replay consistency, then Complete.
+      - Call BuildToffeeDUT on the current RTL under {DUT}/ (matching baseline_simulator from diff-report.json unless overridden, and passing any rtl_defines; note BuildToffeeDUT takes rtl_defines macros rather than direct Verilog parameter overrides).
+      - Update {OUT}/ verification infrastructure and tests strictly within {OUT}/docs/impact-plan.json (declare any edits to env/, coverage.py, model/, or helper files in planned_env_changes). When neither RTL nor authoritative specs changed, do not alter conftest.py, existing test helpers, or existing baseline PASS test functions.
+      - 'Run full regression: RunToffee(refresh=true, seed=BASELINE_SEED), then replay all added/modified target node(s): RunToffee(targets=[...], seed=BASELINE_SEED). Use CoverageInfo to inspect coverage delta and ensure newly added/modified RTL lines meet the changed-line coverage threshold.'
+      - Run Check to verify build receipts, AST/helper & infrastructure guards, changed-RTL line coverage, weak-assertion soundness, and full+replay consistency, then Complete.
     reference_files: [guide_doc/ut_cross.md, guide_doc/ut_waveform.md, '{OUT}/docs/diff-report.json', '{OUT}/docs/impact-plan.json']
     checker:
       - name: verify_gate
         clss: ToffeeUTLinkChecker
-        args: {phase: verify, dut: '{DUT}'}
+        args: {phase: verify, dut: '{DUT}', project: '{OUT}'}
   - name: triage_and_publish
     desc: Triage new/changed failures against confirmed specs and raw FSTs, and publish refreshed baseline
     task:
       - Inspect any failing target or regressed test with WaveInfo (exact run, test_case_name, clock, bounded window).
-      - Write {OUT}/docs/incremental-assessment.json distinguishing confirmed_rtl_defect (requiring confirmed authoritative requirement + FST-verified first_deviation), candidate_rtl_fix, incremental_env_or_stimulus_issue, spec_ambiguity, and no_violation_observed. When covering multiple independent requirements, scenarios, or supplement items (e.g. XF-... IDs), also record per-item verdicts in item_verdicts ([{ref, nodes, verdict, summary}]) so passing and failing items remain cleanly separated.
+      - Write {OUT}/docs/incremental-assessment.json distinguishing confirmed_rtl_defect (requiring confirmed authoritative requirement + FST-verified first_deviation), candidate_rtl_fix, incremental_env_or_stimulus_issue, spec_ambiguity (also permitted on passing characterization tests when remaining_questions/summary documents the ambiguity), and no_violation_observed. When covering multiple independent requirements, scenarios, or supplement items (e.g. XF-... IDs), also record per-item verdicts in item_verdicts ([{ref, nodes, verdict, summary}]) so passing and failing items remain cleanly separated.
       - Run Check to publish {OUT}/docs/incremental-result.json and refresh results/input_snapshot/ (and cross-evidence.json) as a self-contained next baseline, then Complete.
     reference_files: [guide_doc/ut_cross.md, guide_doc/ut_waveform.md, '{OUT}/docs/diff-report.json']
     checker:
       - name: publish_gate
         clss: ToffeeUTLinkChecker
-        args: {phase: publish, dut: '{DUT}'}
+        args: {phase: publish, dut: '{DUT}', project: '{OUT}'}

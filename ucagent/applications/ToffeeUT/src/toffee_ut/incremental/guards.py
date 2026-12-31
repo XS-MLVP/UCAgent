@@ -100,25 +100,42 @@ def check_contract_guard(workspace: Path, project: str, dut: str, diff_report: D
     }
 
 
-def _collect_test_functions(project_root: Path, test_dirs: list[str]) -> dict[str, str]:
-    """Extract normalized AST dumps for every top-level test function across all declared test roots."""
+def _collect_test_functions(project_root: Path, test_dirs: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """Extract normalized AST dumps for test functions (top-level & class Test* methods) and test helpers."""
     funcs: dict[str, str] = {}
+    helpers: dict[str, str] = {}
     for rel_dir in test_dirs:
         tests_root = project_root / rel_dir
         if not tests_root.is_dir():
             continue
-        for path in sorted(tests_root.rglob("test_*.py")):
-            if not path.is_file() or path.is_symlink():
+        for path in sorted(tests_root.rglob("*.py")):
+            if not path.is_file() or path.is_symlink() or "__pycache__" in path.parts:
                 continue
             rel = path.relative_to(project_root).as_posix()
+            if not path.name.startswith("test_"):
+                helpers[f"file:{rel}"] = digest(path)
+                continue
             try:
                 tree = ast.parse(path.read_text(encoding="utf-8"))
             except SyntaxError as error:
                 raise ValueError(f"Syntax error in test file {rel}: {error}") from error
             for node in tree.body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
-                    funcs[f"{rel}::{node.name}"] = ast.dump(node, include_attributes=False)
-    return funcs
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    if node.name.startswith("test_"):
+                        funcs[f"{rel}::{node.name}"] = ast.dump(node, include_attributes=False)
+                    else:
+                        helpers[f"{rel}::{node.name}"] = ast.dump(node, include_attributes=False)
+                elif isinstance(node, ast.ClassDef):
+                    if node.name.startswith("Test"):
+                        for sub in node.body:
+                            if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                                if sub.name.startswith("test_"):
+                                    funcs[f"{rel}::{node.name}::{sub.name}"] = ast.dump(sub, include_attributes=False)
+                                else:
+                                    helpers[f"{rel}::{node.name}::{sub.name}"] = ast.dump(sub, include_attributes=False)
+                    else:
+                        helpers[f"{rel}::{node.name}"] = ast.dump(node, include_attributes=False)
+    return funcs, helpers
 
 
 def check_test_ast_guard(
@@ -128,16 +145,21 @@ def check_test_ast_guard(
     diff_report: DiffReport,
     impact_plan: ImpactPlan,
 ) -> dict:
-    """Compare baseline vs working test function ASTs (flat or grouped layout) and enforce Diff-scoped rules."""
+    """Compare baseline vs working test function ASTs (top-level, Test* classes, and test helpers)."""
     baseline_root = direct_path(local_path(workspace, "inputs/baseline"))
     layout = project_layout(workspace, dut, project)
     test_dirs = list(layout.get("tests") or ["tests"])
-    old_funcs = _collect_test_functions(baseline_root, test_dirs)
-    new_funcs = _collect_test_functions(workspace / project, test_dirs)
+    old_funcs, old_helpers = _collect_test_functions(baseline_root, test_dirs)
+    new_funcs, new_helpers = _collect_test_functions(workspace / project, test_dirs)
 
     added = sorted(set(new_funcs) - set(old_funcs))
     removed = sorted(set(old_funcs) - set(new_funcs))
     modified = sorted(k for k in set(old_funcs) & set(new_funcs) if old_funcs[k] != new_funcs[k])
+
+    added_helpers = sorted(set(new_helpers) - set(old_helpers))
+    removed_helpers = sorted(set(old_helpers) - set(new_helpers))
+    modified_helpers = sorted(k for k in set(old_helpers) & set(new_helpers) if old_helpers[k] != new_helpers[k])
+    changed_helpers = sorted(set(removed_helpers) | set(modified_helpers))
 
     baseline_passing_funcs = {node.split("[", 1)[0] for node in diff_report.baseline_passing_nodes}
     changed_passing = sorted((set(removed) | set(modified)) & baseline_passing_funcs)
@@ -168,35 +190,159 @@ def check_test_ast_guard(
                 f"Modified/removed baseline PASS test(s) not declared in impact-plan.json: {undeclared}"
             )
 
+    if changed_helpers:
+        if not diff_report.protection_policy.allow_modify_existing_passing_tests:
+            raise ValueError(
+                f"Existing test helper file(s)/function(s) were modified or removed without RTL/authoritative-spec changes: "
+                f"{changed_helpers}. Add new helper functions/files instead of modifying baseline helpers."
+            )
+        declared_text = " ".join(
+            [*impact_plan.planned_env_changes, *(i.target for i in impact_plan.planned_test_changes)]
+        )
+        undeclared_helpers = []
+        for h in changed_helpers:
+            raw = h.removeprefix("file:")
+            file_part = raw.split("::", 1)[0]
+            if raw not in declared_text and file_part not in declared_text and Path(file_part).name not in declared_text:
+                undeclared_helpers.append(h)
+        if undeclared_helpers:
+            raise ValueError(
+                f"Modified/removed test helper(s) not declared in impact-plan.json: {undeclared_helpers}"
+            )
+
     return {
         "added_test_functions": added,
         "modified_test_functions": modified,
         "removed_test_functions": removed,
+        "added_test_helpers": added_helpers,
+        "modified_test_helpers": modified_helpers,
+        "removed_test_helpers": removed_helpers,
     }
 
 
+_NON_INFRA_TOP_DIRS = frozenset({"dut", "results", "docs", ".ucagent", ".pytest_cache", "__pycache__"})
+
+
 def _collect_env_files(project_root: Path, layout: dict) -> dict[str, str]:
-    """Collect digests of conftest.py and env/testbench support Python files (excluding tests/)."""
+    """Collect digests of ALL verification-infrastructure Python files outside tests/, docs/, dut/, and results/."""
     files: dict[str, str] = {}
     test_prefixes = [Path(d) for d in (layout.get("tests") or ["tests"])]
-    conftest = project_root / "conftest.py"
-    if conftest.is_file() and not conftest.is_symlink():
-        files["conftest.py"] = digest(conftest)
-    candidates = [project_root / "env"]
-    bench = layout.get("bench")
-    if bench and bench != ".":
-        candidates.append(project_root / bench)
-    for folder in candidates:
-        if not folder.is_dir():
+    if not project_root.is_dir():
+        return files
+    for path in sorted(project_root.rglob("*.py")):
+        if not path.is_file() or path.is_symlink():
             continue
-        for path in sorted(folder.rglob("*.py")):
-            if not path.is_file() or path.is_symlink() or "__pycache__" in path.parts:
-                continue
-            rel_path = path.relative_to(project_root)
-            if any(rel_path.is_relative_to(tp) for tp in test_prefixes):
-                continue
-            files[rel_path.as_posix()] = digest(path)
+        rel_path = path.relative_to(project_root)
+        if "__pycache__" in rel_path.parts or any(part.startswith(".") for part in rel_path.parts):
+            continue
+        if rel_path.parts[0] in _NON_INFRA_TOP_DIRS:
+            continue
+        if any(rel_path.is_relative_to(tp) for tp in test_prefixes):
+            continue
+        files[rel_path.as_posix()] = digest(path)
     return files
+
+
+def check_changed_rtl_line_coverage(
+    workspace: Path,
+    project: str,
+    dut: str,
+    diff_report: DiffReport,
+    full_run: dict,
+    *,
+    min_pct: float = 80.0,
+) -> dict:
+    """Enforce native line coverage on newly added/modified RTL lines when RTL changed and coverage was collected."""
+    if not diff_report.has_rtl_changes:
+        return {
+            "applicable": False,
+            "reason": "no_rtl_changes",
+            "instrumented_lines": 0,
+            "hit_lines": 0,
+            "coverage_pct": None,
+            "min_pct": min_pct,
+            "uncovered_lines": [],
+        }
+
+    changed_by_path: dict[str, set[int]] = {}
+    changed_by_name: dict[str, list[tuple[str, set[int]]]] = {}
+    for fd in diff_report.rtl_diffs:
+        if fd.status in ("added", "modified") and fd.changed_line_numbers:
+            lines_set = set(fd.changed_line_numbers)
+            changed_by_path[fd.path] = lines_set
+            changed_by_name.setdefault(Path(fd.path).name, []).append((fd.path, lines_set))
+
+    if not changed_by_path:
+        return {
+            "applicable": False,
+            "reason": "no_added_or_modified_lines",
+            "instrumented_lines": 0,
+            "hit_lines": 0,
+            "coverage_pct": None,
+            "min_pct": min_pct,
+            "uncovered_lines": [],
+        }
+
+    try:
+        from ..simulation.native_coverage import native_points
+
+        points, _, _ = native_points(workspace, project, dut, full_run)
+        line_rows = points.get("line") or []
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        line_rows = []
+
+    if not line_rows:
+        return {
+            "applicable": False,
+            "reason": "line_coverage_not_collected",
+            "instrumented_lines": 0,
+            "hit_lines": 0,
+            "coverage_pct": None,
+            "min_pct": min_pct,
+            "uncovered_lines": [],
+        }
+
+    matched: dict[tuple[str, int], int] = {}
+    for row in line_rows:
+        src = str(row.get("source") or "").replace("\\", "/")
+        ln = int(row.get("line") or 0)
+        cnt = int(row.get("count") or 0)
+        if not src or ln <= 0:
+            continue
+        target_rel = None
+        for rel, lines_set in changed_by_path.items():
+            if src == rel or src.endswith("/" + rel):
+                if ln in lines_set:
+                    target_rel = rel
+                break
+        if target_rel is None:
+            cands = changed_by_name.get(Path(src).name, [])
+            if len(cands) == 1 and ln in cands[0][1]:
+                target_rel = cands[0][0]
+        if target_rel is not None:
+            key = (target_rel, ln)
+            matched[key] = max(matched.get(key, 0), cnt)
+
+    total = len(matched)
+    hit = sum(1 for c in matched.values() if c > 0)
+    uncovered = [{"path": rel, "line": ln} for (rel, ln), c in sorted(matched.items()) if c == 0]
+    pct = round(100.0 * hit / total, 4) if total > 0 else None
+
+    if total > 0 and min_pct > 0.0 and (pct is None or pct < min_pct):
+        sample = ", ".join(f"{u['path']}:{u['line']}" for u in uncovered[:12])
+        raise ValueError(
+            f"Changed/added RTL line coverage {pct:.2f}% ({hit}/{total}) is below minimum {min_pct:.1f}%. "
+            f"Cover the changed RTL lines before completing (uncovered: {sample})."
+        )
+
+    return {
+        "applicable": total > 0,
+        "instrumented_lines": total,
+        "hit_lines": hit,
+        "coverage_pct": pct,
+        "min_pct": min_pct,
+        "uncovered_lines": uncovered[:50],
+    }
 
 
 def check_env_guard(

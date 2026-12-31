@@ -32,6 +32,7 @@ class FileDiff(Contract):
     added_lines: int = Field(default=0, ge=0)
     removed_lines: int = Field(default=0, ge=0)
     hunks: list[DiffHunk] = Field(default_factory=list)
+    changed_line_numbers: list[int] = Field(default_factory=list)
     excerpt: str = Field(default="", max_length=2400)
 
 
@@ -61,6 +62,7 @@ class DiffReport(Contract):
     dut: Name
     baseline_run: str | None = None
     baseline_seed: int = Field(ge=1)
+    baseline_simulator: str | None = None
     baseline_passing_nodes: list[str] = Field(default_factory=list)
     baseline_failing_nodes: list[str] = Field(default_factory=list)
     baseline_line_coverage_pct: float | None = None

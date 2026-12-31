@@ -31,7 +31,12 @@ def get_workflow(root):
 
 
 def prepare_context(cfg, context):
-    """Keep incremental output fixed; RunToffee reads saved document_paths from input_inventory.json."""
-    if context["OUT"] != PROJECT:
-        raise ValueError("Incremental UT requires --output ut_project")
+    """Validate incremental output path without mutating frozen config; RunToffee reads saved input_inventory.json."""
+    from ..workspace.paths import local_path
+
+    out = str(context.get("OUT") or "").strip()
+    if not out or out in (".", "./"):
+        raise ValueError("Incremental UT requires a dedicated project output directory (e.g. --output ut_project)")
+    if context.get("WORKSPACE"):
+        local_path(context["WORKSPACE"], out, allow_root=False)
     return {}

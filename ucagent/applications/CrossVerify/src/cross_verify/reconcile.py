@@ -103,7 +103,7 @@ def _audit_incremental_result(
         raise ValueError(f"{side}: full/replay target node outcomes disagree with assessment.executed_target_nodes")
 
     any_fail = any(status != "PASS" for status in full_statuses.values())
-    if not any_fail and assessment.verdict not in ("no_violation_observed", "candidate_rtl_fix", "inconclusive"):
+    if not any_fail and assessment.verdict not in ("no_violation_observed", "candidate_rtl_fix", "spec_ambiguity", "inconclusive"):
         raise ValueError(f"{side}: all executed target cases passed; verdict {assessment.verdict!r} is inconsistent")
     if any_fail and assessment.verdict in ("no_violation_observed", "no_change", "candidate_rtl_fix"):
         raise ValueError(f"{side}: executed target cases failed; cannot report {assessment.verdict!r}")
@@ -114,7 +114,7 @@ def _audit_incremental_result(
         if missing_nodes:
             raise ValueError(f"{side}: item_verdicts[{iv.ref!r}] cites non-executed nodes {missing_nodes}")
         iv_any_fail = any(full_statuses[n] != "PASS" for n in iv.nodes)
-        if not iv_any_fail and iv.verdict not in ("no_violation_observed", "candidate_rtl_fix", "inconclusive"):
+        if not iv_any_fail and iv.verdict not in ("no_violation_observed", "candidate_rtl_fix", "spec_ambiguity", "inconclusive"):
             raise ValueError(f"{side}: item_verdicts[{iv.ref!r}] nodes all passed; verdict {iv.verdict!r} is inconsistent")
         if iv_any_fail and iv.verdict in ("no_violation_observed", "candidate_rtl_fix"):
             raise ValueError(f"{side}: item_verdicts[{iv.ref!r}] has failing nodes; cannot report {iv.verdict!r}")

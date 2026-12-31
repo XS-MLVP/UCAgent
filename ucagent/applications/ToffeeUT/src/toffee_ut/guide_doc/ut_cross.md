@@ -8,7 +8,7 @@
 - **`inputs/baseline`** (`input_bundles`, required, read-only `0o444`): Accepted `ut_project` snapshot from a prior `toffee-ut:ut` or `toffee-ut:incremental` execution (including `results/input_snapshot/`).
 - **`source_workspace`** (required, read-only `{DUT}/`): Current/latest DUT RTL and authoritative specification documents.
 - **`inputs/extra_spec.md`** (`optional_inputs`, optional, read-only `0o444`): Additional Markdown specification or verification supplement from any upstream workflow.
-- **`ut_project/`** (writable working copy): Materialized from `inputs/baseline/` without copying old binaries or old runs.
+- **`<OUT>/`** (default `ut_project/`, customizable via `--output`, writable working copy): Materialized from `inputs/baseline/` via blacklist exclusion (preserving `coverage.py`, `model/`, `agent/`, `env/`, `tests/`, `testbenches/`, `docs/spec/`, etc. while omitting `dut/` and historical `results/`).
 
 ## 2. Document Authority (`doc_role`)
 
@@ -38,12 +38,12 @@ A `verification_supplement` may add new `scenarios`, `hazards`, `channels`, or `
 
 ### Stage 3: `implement_and_verify`
 
-1. Call `BuildToffeeDUT` on current `{DUT}/` RTL (passing any `rtl_defines` recorded in `diff-report.json`; note `BuildToffeeDUT` accepts preprocessor `rtl_defines` macros rather than direct Verilog parameter overrides).
-2. Update `ut_project/env/` and `ut_project/tests/` strictly within `impact-plan.json` (declare any modified/removed `env/` files in `planned_env_changes`). When neither RTL nor authoritative specs changed, do not alter `conftest.py`, remove existing `env/` files, or alter/remove existing baseline `PASS` test functions.
-3. Run full regression (`RunToffee(refresh=true, seed=BASELINE_SEED)`) and exact targeted replay of all added/modified nodes (`RunToffee(targets=[...], seed=BASELINE_SEED)`). Optionally inspect `CoverageInfo` to check line/functional coverage on changed areas.
-4. Run `Check` to pass env diff, AST test, regression, and weak-assertion soundness checks, then `Complete`.
+1. Call `BuildToffeeDUT` on current `{DUT}/` RTL (matching `baseline_simulator` in `diff-report.json` unless overridden, and passing any `rtl_defines`; note `BuildToffeeDUT` accepts preprocessor `rtl_defines` macros rather than direct Verilog parameter overrides).
+2. Update verification infrastructure (`env/`, `coverage.py`, `model/`, etc.) and tests strictly within `impact-plan.json` (declare any modified/removed infrastructure files in `planned_env_changes`). When neither RTL nor authoritative specs changed, do not alter `conftest.py`, existing test helpers, or existing baseline `PASS` test functions (including `class Test*` methods).
+3. Run full regression (`RunToffee(refresh=true, seed=BASELINE_SEED)`) and exact targeted replay of all added/modified nodes (`RunToffee(targets=[...], seed=BASELINE_SEED)`). When RTL changed and native line coverage is collected, newly added/modified RTL lines must meet `changed_rtl_line_coverage_min_pct` (default `80%`).
+4. Run `Check` to pass infrastructure diff, AST/helper test, changed-RTL line coverage, regression, and weak-assertion soundness checks, then `Complete`.
 
 ### Stage 4: `triage_and_publish`
 
-1. Inspect any failing target or regressed test with `WaveInfo` and write `ut_project/docs/incremental-assessment.json` (`confirmed_rtl_defect`, `candidate_rtl_fix`, `incremental_env_or_stimulus_issue`, `spec_ambiguity`, `no_violation_observed`, `no_change`, or `inconclusive`). When one run covers multiple independent items/scenarios/findings, also populate `item_verdicts` (`[{"ref": "...", "nodes": [...], "verdict": "...", "summary": "..."}]`) so passing and failing items keep distinct verdicts.
-2. Run `Check` to audit confirmed authoritative requirements and FST `first_deviation`, publish `ut_project/docs/incremental-result.json`, and refresh `results/input_snapshot/` (and `cross-evidence.json`) as a self-contained next baseline.
+1. Inspect any failing target or regressed test with `WaveInfo` and write `<OUT>/docs/incremental-assessment.json` (`confirmed_rtl_defect`, `candidate_rtl_fix`, `incremental_env_or_stimulus_issue`, `spec_ambiguity`, `no_violation_observed`, `no_change`, or `inconclusive`). `spec_ambiguity` is also permitted on passing characterization tests when `remaining_questions` (or `item_verdicts[].summary`) documents the observed ambiguity. When one run covers multiple independent items/scenarios/findings, also populate `item_verdicts` (`[{"ref": "...", "nodes": [...], "verdict": "...", "summary": "..."}]`) so passing and failing items keep distinct verdicts.
+2. Run `Check` to audit confirmed authoritative requirements and FST `first_deviation`, publish `<OUT>/docs/incremental-result.json`, and refresh `results/input_snapshot/` (and `cross-evidence.json`) as a self-contained next baseline.

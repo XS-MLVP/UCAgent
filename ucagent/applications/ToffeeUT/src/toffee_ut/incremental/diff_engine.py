@@ -52,6 +52,7 @@ def _compute_text_diff(rel: str, old_path: Path | None, new_path: Path | None) -
             current_sha256=new_sha,
             added_lines=len(new_lines),
             hunks=[DiffHunk(old_start=0, old_count=0, new_start=1, new_count=len(new_lines))] if new_lines else [],
+            changed_line_numbers=list(range(1, len(new_lines) + 1)),
             excerpt=excerpt,
         )
     if new_sha is None:
@@ -70,6 +71,12 @@ def _compute_text_diff(rel: str, old_path: Path | None, new_path: Path | None) -
 
     old_lines = old_path.read_text(encoding="utf-8", errors="replace").splitlines()
     new_lines = new_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    changed_line_numbers: list[int] = []
+    matcher = difflib.SequenceMatcher(None, old_lines, new_lines)
+    for tag, _, _, j1, j2 in matcher.get_opcodes():
+        if tag in ("replace", "insert"):
+            changed_line_numbers.extend(range(j1 + 1, j2 + 1))
+
     udiff = list(difflib.unified_diff(old_lines, new_lines, fromfile=f"baseline/{rel}", tofile=f"current/{rel}", lineterm=""))
     hunks: list[DiffHunk] = []
     added = 0
@@ -95,23 +102,78 @@ def _compute_text_diff(rel: str, old_path: Path | None, new_path: Path | None) -
         added_lines=added,
         removed_lines=removed,
         hunks=hunks,
+        changed_line_numbers=changed_line_numbers,
         excerpt="\n".join(udiff[:80])[:2200],
     )
 
 
-def _extract_module_signatures(files: list[Path]) -> dict[str, tuple[dict[str, str], dict[str, str]]]:
-    """Use pyslang when available to extract exact module port and parameter signatures."""
+def _order_rtl_files_with_filelist(files: list[Path]) -> list[Path]:
+    """Honor filelist.txt ordering when present alongside RTL sources."""
+    by_resolved = {p.resolve(): p for p in files if p.is_file()}
+    if not by_resolved:
+        return []
+    parents = sorted({p.parent for p in by_resolved.values()})
+    ordered: list[Path] = []
+    seen: set[Path] = set()
+    for parent in parents:
+        fl = parent / "filelist.txt"
+        if not fl.is_file():
+            continue
+        for raw in fl.read_text(encoding="utf-8", errors="replace").splitlines():
+            token = raw.split("//", 1)[0].split("#", 1)[0].strip()
+            if not token or token.startswith(("-", "+")):
+                continue
+            cand = (parent / token).resolve()
+            if cand in by_resolved and cand not in seen:
+                ordered.append(by_resolved[cand])
+                seen.add(cand)
+    for res, orig in sorted(by_resolved.items(), key=lambda kv: str(kv[0])):
+        if res not in seen:
+            ordered.append(orig)
+            seen.add(res)
+    return ordered
+
+
+def _extract_module_signatures(
+    files: list[Path],
+    *,
+    include_dirs: list[Path] | None = None,
+    rtl_defines: list[str] | None = None,
+) -> dict[str, tuple[dict[str, str], dict[str, str]]]:
+    """Use pyslang (with include_dirs, rtl_defines, and filelist ordering) to extract module signatures."""
     try:
         import pyslang as sv
     except ImportError:
         return {}
-    if not files:
+    ordered = _order_rtl_files_with_filelist(files)
+    if not ordered:
         return {}
-    comp = sv.Compilation()
-    for path in files:
+
+    bag = sv.Bag()
+    pp_opts = sv.PreprocessorOptions()
+    if rtl_defines:
+        pp_opts.predefines = list(rtl_defines)
+    bag.preprocessorOptions = pp_opts
+
+    sm = sv.SourceManager()
+    inc_dirs: list[Path] = []
+    for p in ordered:
+        if p.parent not in inc_dirs:
+            inc_dirs.append(p.parent)
+    for d in include_dirs or ():
+        if d.is_dir() and d not in inc_dirs:
+            inc_dirs.append(d)
+    for d in inc_dirs:
+        try:
+            sm.addUserDirectories(str(d))
+        except Exception:
+            pass
+
+    comp = sv.Compilation(bag)
+    for path in ordered:
         if path.is_file() and path.suffix.lower() in {".v", ".sv"}:
             try:
-                comp.addSyntaxTree(sv.SyntaxTree.fromFile(str(path)))
+                comp.addSyntaxTree(sv.SyntaxTree.fromFile(str(path), sm, bag))
             except Exception:
                 continue
     sigs: dict[str, tuple[dict[str, str], dict[str, str]]] = {}
@@ -130,9 +192,17 @@ def _extract_module_signatures(files: list[Path]) -> dict[str, tuple[dict[str, s
     return sigs
 
 
-def _compute_interface_diffs(old_rtl: list[Path], new_rtl: list[Path]) -> list[PortSignatureDiff]:
-    old_sigs = _extract_module_signatures(old_rtl)
-    new_sigs = _extract_module_signatures(new_rtl)
+def _compute_interface_diffs(
+    old_rtl: list[Path],
+    new_rtl: list[Path],
+    *,
+    old_include_dirs: list[Path] | None = None,
+    new_include_dirs: list[Path] | None = None,
+    old_defines: list[str] | None = None,
+    new_defines: list[str] | None = None,
+) -> list[PortSignatureDiff]:
+    old_sigs = _extract_module_signatures(old_rtl, include_dirs=old_include_dirs, rtl_defines=old_defines)
+    new_sigs = _extract_module_signatures(new_rtl, include_dirs=new_include_dirs, rtl_defines=new_defines)
     diffs: list[PortSignatureDiff] = []
     for mod in sorted(set(old_sigs) | set(new_sigs)):
         old_ports, old_params = old_sigs.get(mod, ({}, {}))
@@ -204,15 +274,35 @@ def load_baseline_metadata(baseline_root: Path, dut: str) -> dict:
         if func_pct is None and isinstance(cov_prev.get("current_functional_coverage_pct"), (int, float)):
             func_pct = float(cov_prev["current_functional_coverage_pct"])
 
+    baseline_sim = None
+    if isinstance(delivery_data, dict):
+        prov = delivery_data.get("provenance")
+        if isinstance(prov, dict) and isinstance(prov.get("simulator"), str):
+            baseline_sim = prov["simulator"]
+    if baseline_sim is None and (baseline_root / "results").is_dir():
+        for rec_p in sorted((baseline_root / "results").glob("build-*/receipt.json")):
+            try:
+                rec = json.loads(rec_p.read_bytes())
+                sim = (rec.get("options") or {}).get("simulator")
+                if isinstance(sim, str) and sim:
+                    baseline_sim = sim
+                    break
+            except (OSError, ValueError):
+                pass
+
     cross_ev = baseline_root / "docs/cross-evidence.json"
     if cross_ev.is_file():
         data = json.loads(cross_ev.read_bytes())
+        build_info = data.get("build")
+        if isinstance(build_info, dict) and isinstance(build_info.get("simulator"), str):
+            baseline_sim = build_info["simulator"]
         return {
             "run": data.get("run"),
             "seed": int(data.get("seed") or 1),
+            "simulator": baseline_sim,
             "passing_nodes": list(data.get("passing_nodes") or []),
             "failing_nodes": list(data.get("failing_nodes") or []),
-            "build": data.get("build"),
+            "build": build_info,
             "line_coverage_pct": line_pct,
             "functional_coverage_pct": func_pct,
         }
@@ -223,6 +313,7 @@ def load_baseline_metadata(baseline_root: Path, dut: str) -> dict:
         return {
             "run": delivery_data.get("run"),
             "seed": int(delivery_data.get("requested_seed") or 1),
+            "simulator": baseline_sim,
             "passing_nodes": passing,
             "failing_nodes": failing,
             "build": None,
@@ -248,6 +339,7 @@ def load_baseline_metadata(baseline_root: Path, dut: str) -> dict:
             return {
                 "run": full["run"],
                 "seed": int(full.get("seed") or 1),
+                "simulator": baseline_sim,
                 "passing_nodes": passing,
                 "failing_nodes": failing,
                 "build": None,
@@ -255,7 +347,7 @@ def load_baseline_metadata(baseline_root: Path, dut: str) -> dict:
                 "functional_coverage_pct": func_pct,
             }
     return {
-        "run": None, "seed": 1, "passing_nodes": [], "failing_nodes": [],
+        "run": None, "seed": 1, "simulator": baseline_sim, "passing_nodes": [], "failing_nodes": [],
         "build": None, "line_coverage_pct": None, "functional_coverage_pct": None,
     }
 
@@ -346,7 +438,29 @@ def compute_diff_report(
             "otherwise record requires_macro_or_wrapper in incremental-assessment.json."
         )
 
-    iface_diffs = _compute_interface_diffs(list(old_rtl.values()), list(new_rtl.values())) if has_rtl else []
+    build_meta = meta.get("build") if isinstance(meta.get("build"), dict) else {}
+    old_defines = list(build_meta.get("rtl_defines") or [])
+    new_defines = defines if defines else old_defines
+    snap_root = baseline_root / "results/input_snapshot"
+    old_inc = [snap_root / d for d in (build_meta.get("include_dirs") or []) if (snap_root / d).is_dir()]
+    new_inc = [workspace / d for d in (build_meta.get("include_dirs") or []) if (workspace / d).is_dir()]
+    if (workspace / dut).is_dir():
+        new_inc.append(workspace / dut)
+    if (snap_root / dut).is_dir():
+        old_inc.append(snap_root / dut)
+
+    iface_diffs = (
+        _compute_interface_diffs(
+            list(old_rtl.values()),
+            list(new_rtl.values()),
+            old_include_dirs=old_inc,
+            new_include_dirs=new_inc,
+            old_defines=old_defines,
+            new_defines=new_defines,
+        )
+        if (has_rtl or bool(defines))
+        else []
+    )
     policy = ProtectionPolicy(
         allow_modify_existing_confirmed_reqs=has_auth_docs,
         allow_modify_existing_passing_tests=(has_rtl or has_auth_docs or has_params),
@@ -357,6 +471,7 @@ def compute_diff_report(
         dut=dut,
         baseline_run=meta["run"],
         baseline_seed=meta["seed"],
+        baseline_simulator=meta.get("simulator"),
         baseline_passing_nodes=meta["passing_nodes"],
         baseline_failing_nodes=meta["failing_nodes"],
         baseline_line_coverage_pct=meta["line_coverage_pct"],
