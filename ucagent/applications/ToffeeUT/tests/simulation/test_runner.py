@@ -659,3 +659,16 @@ def test_run_timeout_keeps_logs_but_no_current_receipt(project):
     assert (project / "ut_project" / result["run"] / "stdout.log").exists()
     assert not (project / "ut_project" / result["run"] / "_workers").exists()
     assert read_run_state(project, "ut_project", "Block")["full"] is None
+
+
+def test_incremental_full_runs_keep_previous_artifacts(project):
+    """A read-only investigation cannot retire an observation from an earlier phase."""
+    first = run_tests(project, "Block", preserve_runs=True)
+    path = project / "ut_project" / first["run"] / "receipt.json"
+    before = path.read_bytes()
+    for _ in range(2):
+        new = run_tests(project, "Block", preserve_runs=True)
+        assert new["ok"] and new["run"] != first["run"] and new["pruned_runs"] == 0
+    assert path.read_bytes() == before
+    with pytest.raises(ValueError, match="preserve_runs"):
+        run_tests(project, "Block", preserve_runs=1)

@@ -322,8 +322,10 @@ def check_run_build(workspace, layout, build_options):
 def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="", markers="",
               workers=1, timeout=1200, seed=1, cancelled=lambda: False, progress=lambda message: None,
               python_paths=(), waveforms=True, line_coverage_required=None, expected_sources=None,
-              coverage_batch=None, thresholds=None, simulator=None, build_options=None, lemma_catalog=None):
+              coverage_batch=None, thresholds=None, simulator=None, build_options=None, lemma_catalog=None, preserve_runs=False):
     """Execute selected real tests and retain partial logs on cancellation or timeout."""
+    if type(preserve_runs) is not bool:
+        raise ValueError("preserve_runs must be a boolean")
     root = local_path(workspace, project, allow_root=True)
     results = local_path(workspace, (Path(project) / "results").as_posix())
     from .native_coverage import COVERAGE_ARTIFACT_KINDS, REVISION_ARTIFACT_KINDS, coverage_artifact_revision
@@ -577,7 +579,7 @@ def run_tests(workspace, dut, project="ut_project", targets=None, *, keyword="",
                 "error": str(error), "next_action": next_action}
     if state["full_run"] == run:
         try:
-            state["pruned_runs"] = prune_runs(workspace, project, dut)
+            state["pruned_runs"] = 0 if preserve_runs else prune_runs(workspace, project, dut)
         except (OSError, ValueError) as cleanup_error:
             state["cleanup_error"] = str(cleanup_error)
     return run_result(root, checked, state, **({"coverage_batch": batch_report} if batch_report is not None else {}))
