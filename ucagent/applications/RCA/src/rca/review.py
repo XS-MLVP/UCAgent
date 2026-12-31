@@ -139,14 +139,19 @@ def check_refs(refs, lines, sources, axis, name, decisive):
     cited = set()
     for ref in refs:
         key = ref.path, ref.line
-        source = lines.get(ref.path, [])
-        if (
-            ref.path not in sources
-            or key in cited
-            or ref.line > len(source)
-            or source[ref.line - 1].strip() != ref.quote
-        ):
-            raise ValueError(f"{name}: {axis} needs distinct, exact, nonempty source lines")
+        # Master can pass diagnostics to retries. Only echo registered input coordinates.
+        if ref.path not in sources or ref.path not in lines:
+            raise ValueError(f"{name}: {axis} needs a path from the selected evidence")
+        source = lines[ref.path]
+        location = f"{name}: {axis} at {ref.path}:{ref.line}"
+        if key in cited:
+            raise ValueError(f"{location} is cited twice")
+        if ref.line > len(source):
+            raise ValueError(
+                f"{location} exceeds the file length ({len(source)}). Use the staged file's line number."
+            )
+        if source[ref.line - 1].strip() != ref.quote:
+            raise ValueError(f"{location} needs the exact trimmed line including any excerpt prefix")
         cited.add(key)
     if (axis == "driver" or decisive) and not any(sources[path] == kind for path, _ in cited):
         hint = " to anchor the review" if axis == "driver" else " or mark it unknown"

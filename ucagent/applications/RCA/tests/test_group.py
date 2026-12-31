@@ -215,3 +215,24 @@ def test_compilation_dependency_never_anchors_a_driver():
     reference = Citation(path=name, line=1, quote=text)
     with pytest.raises(ValueError, match="cite rtl"):
         check_refs([reference], {name: [text]}, {name: "dependency"}, "driver", "analyst", True)
+
+
+@pytest.mark.parametrize("mode", ["outside", "repeated", "unlisted", "mismatch"])
+def test_retry_explains_the_bad_coordinate_without_disclosing_an_opinion(mode):
+    from rca.review import Citation, check_refs
+
+    path = "evidence/source1.txt"
+    ref = Citation(path=path, line=1, quote="L42 exact line")
+    cases = {
+        "outside": ([ref.model_copy(update=dict(line=42))], "exceeds the file length"),
+        "repeated": ([ref, ref], "cited twice"),
+        "unlisted": ([ref.model_copy(update=dict(path="unregistered-private-input"))], "selected evidence"),
+        "mismatch": ([ref.model_copy(update=dict(quote="private-opinion"))], "excerpt prefix"),
+    }
+    refs, reason = cases[mode]
+    with pytest.raises(ValueError, match=reason) as failure:
+        check_refs(refs, {path: [ref.quote]}, {path: "rtl"}, "driver", "analyst", True)
+    assert "private" not in str(failure.value)
+    assert ref.quote not in str(failure.value)
+    if mode != "unlisted":
+        assert path in str(failure.value)
