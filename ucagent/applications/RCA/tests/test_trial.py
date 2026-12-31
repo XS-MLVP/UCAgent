@@ -35,7 +35,17 @@ def test_registered_workflows(tmp_path):
 
     plugin = get_plugin()
     workflows = {w.name for w in plugin.workflows}
-    assert {"review", "group", "extract", "trial", "propose", "challenge", "investigate"} <= workflows
+    assert {
+        "review",
+        "group",
+        "extract",
+        "trial",
+        "propose",
+        "challenge",
+        "investigate",
+        "analyze",
+        "audit",
+    } == workflows
     assert plugin.default_workflow_name == "review"
     checkers = {cls.__name__: cls for cls in plugin.checkers}
     for w in plugin.workflows:
@@ -98,6 +108,7 @@ def test_trial_stages_only_selected_sources_and_registers_recipe(source, tmp_pat
     setup = dict(DUT="Ready", OUT="ut_project", WORKSPACE=str(root))
     configure_trial(cfg, setup)
     assert cfg.get_value("runtime_options.ut_run_seed") == 7
+    assert cfg.get_value("runtime_options.ut_target_nodes") == [TARGET, OTHER, CONTROL]
     assert cfg.get_value("runtime_options.ut_native_build_recipe.source_file") == TOP
     assert cfg.get_value("runtime_options.ut_preserve_runs") is True
     assert cfg.get_value("runtime_options.ut_record_observations") is True
