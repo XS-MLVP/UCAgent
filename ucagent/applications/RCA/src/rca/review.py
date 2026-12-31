@@ -34,7 +34,7 @@ class Record(BaseModel):
 class Case(Record):
     dut: str
     claim: str
-    sources: dict[str, Literal["rtl", "requirement", "observation", "consumer", "context"]]
+    sources: dict[str, Literal["rtl", "requirement", "observation", "consumer", "context", "dependency"]]
 
 
 class Citation(Record):

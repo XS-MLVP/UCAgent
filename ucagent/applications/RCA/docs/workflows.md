@@ -37,7 +37,22 @@ ucagent run ./reports --root ./jobs --dut Block --app rca:investigate \
 ucagent run ./reports/D1 --root ./jobs --dut Block --app rca:extract --app rtl2spec --single
 ```
 
-主动调查目前支持通用的 Verilog 和 SystemVerilog 编译单元。单独提取要求 `.v` 或 `.sv` 文件的末级名称互异，索引式调查为去重后的文件分配 `.sv` 名称。这两种简化视图使用空的宏定义、参数覆盖和头文件目录。
+主动调查目前支持通用的 Verilog 和 SystemVerilog 编译单元。将待核查的顶层 `.v` 或 `.sv` 文件登记为 `rtl`。将它实例化的模块、包装模块和头文件登记为 `dependency`。这类支持文件不能单独充当驱动或规格证据。两个入口均保留末级文件名，要求名称互异，把 `.v` 和 `.sv` 列为编译单元。`.vh` 和 `.svh` 仅供包含，不单独编译。简化的编译视图使用空的宏定义、参数覆盖和额外头文件目录。缺少依赖时保留失败任务，补齐清单后创建新任务。
+
+例如，某个成员的 `case.json` 可以登记以下来源。
+
+```json
+{
+  "dut": "Block",
+  "claim": "A stalled request can trigger a response.",
+  "sources": {
+    "evidence/Block.sv": "rtl",
+    "evidence/Adapter.sv": "dependency",
+    "evidence/Constants.svh": "dependency",
+    "evidence/protocol.md": "requirement"
+  }
+}
+```
 
 调查角色先读索引，再按缺口选择 RTL2Spec 源码和端口事实，或读取同一根目录下可选的 `trial.json` 执行原生仿真。仿真顶层必须与索引中的 RTL 相同。必要时可查阅规格、覆盖率或适用的 CASE。提供方重新核对证据。至少需要一份有效源码映射或一套实测回归，单查目录无法通过验收。
 

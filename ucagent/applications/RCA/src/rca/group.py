@@ -89,8 +89,7 @@ def prepare_group(ctx):
                 alias = f"evidence/source{len(staged) + 1}.txt"
                 staged[digest] = alias
                 hashes[alias] = digest
-                if spec.shared_evidence:
-                    original_names[alias] = name
+                original_names[alias] = name
                 ctx.copy(source, ctx.workspace / alias)
             sources[staged[digest]] = kind
         reports[member] = case.model_copy(update=dict(sources=sources))
@@ -136,7 +135,7 @@ def configure_group(cfg, context, *, active=False):
     prompt = (
         "Read packet.json and catalog.json. Inspect shared source lines on demand. "
         "If present, original_names is descriptive. Open and cite the numbered evidence/source files. "
-        "Use their actual file line numbers, including for numbered excerpts. Context is supplementary only. "
+        "Use their actual file line numbers, including for numbered excerpts. Context and dependency files are supplementary. Use SearchText and small ReadTextFile start/count ranges for long records. "
         "Use only these top-level keys: role, packet (digest from packet.json), groups (array). "
         "Each group needs members (array of report IDs), counterexample (falsifiable alternative), "
         "and findings with exactly driver (rtl), obligation (requirement), trigger (observation), "

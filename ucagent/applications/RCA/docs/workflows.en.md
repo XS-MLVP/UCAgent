@@ -37,7 +37,24 @@ ucagent run ./reports --root ./jobs --dut Block --app rca:investigate \
 ucagent run ./reports/D1 --root ./jobs --dut Block --app rca:extract --app rtl2spec --single
 ```
 
-For active investigation, supply generic Verilog or SystemVerilog compilation units. The standalone extraction accepts distinct `.v` or `.sv` basenames. Indexed investigation stages the shared units as `.sv`. These simple compilation views use no extra defines, parameter overrides or include directories. The collector can use RTL2Spec to inspect source locations and ports. An optional trial packet at the same root enables native simulation. Its top RTL must be one of the indexed inputs. The collector may consult specifications, coverage or a compatible CASE when available. Source maps and native runs are checked by the provider that owns them. The checker requires at least one of these forms of evidence. A catalog lookup alone cannot pass.
+For active investigation, supply generic Verilog or SystemVerilog compilation units. Mark the top `.v` or `.sv` file as `rtl`. Mark instantiated modules, wrappers and headers as `dependency`. These support files cannot independently establish a driver or a requirement. Both workflows preserve distinct basenames. They compile `.v` and `.sv` units and stage `.vh` and `.svh` headers only for inclusion. The simple compilation views use no extra defines, parameter overrides or include directories. If a dependency is missing, preserve the failed task and select a complete input set for a new task.
+
+For example, one member can declare the following `case.json`.
+
+```json
+{
+  "dut": "Block",
+  "claim": "A stalled request can trigger a response.",
+  "sources": {
+    "evidence/Block.sv": "rtl",
+    "evidence/Adapter.sv": "dependency",
+    "evidence/Constants.svh": "dependency",
+    "evidence/protocol.md": "requirement"
+  }
+}
+```
+
+The collector can use RTL2Spec to inspect source locations and ports. An optional trial packet at the same root enables native simulation. Its top RTL must be one of the indexed inputs. The collector may consult specifications, coverage or a compatible CASE when available. Source maps and native runs are checked by the provider that owns them. The checker requires at least one of these forms of evidence. A catalog lookup alone cannot pass.
 
 The native Master then sends the verified `supplement.json` and original files to independent analyst and skeptic views. Both return a complete partition, reasons, alternative explanations and exact citations for each member. A candidate group requires identical membership, agreement on the driver, obligation, trigger and consumer, and a shared RTL line cited by both roles. The checker never infers a transitive merge. A missing consumer, split vote or missing requirement remains unresolved. Implementation evidence cannot supply the independent design obligation.
 

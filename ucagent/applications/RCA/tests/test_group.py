@@ -117,7 +117,7 @@ def test_inquiry_collects_once_and_isolates_comparison_inputs(tmp_path):
     prepare_inquiry(WorkspacePreparation(src, root, "Ready", None, lambda _: None, lambda: None, None))
     (unit,) = list((root / "inputs/Ready").glob("*.sv"))
     assert not unit.samefile(src / "one/evidence/Ready.sv")
-    assert unit.samefile(root / "evidence" / (unit.stem + ".txt"))
+    assert sum(unit.samefile(p) for p in (root / "evidence").iterdir()) == 1
     cfg = Config(
         dict(
             runtime_options=dict(agent_mode="multi"),
@@ -164,3 +164,54 @@ def test_shared_source_root_has_one_authoritative_copy(tmp_path):
     assert not (src / "raw/evidence").exists()
     rows = json.loads((root / "catalog.json").read_bytes())["reports"]
     assert rows["raw"]["sources"] == rows["symptom"]["sources"]
+
+
+def test_compilation_stages_registered_dependencies_without_promoting_headers(tmp_path):
+    from rca.inquiry import prepare_inquiry
+    from rca.extract import check_compilation, prepare_extract
+    from rca.review import snapshot, load_case
+
+    src = tmp_path / "src"
+    make_reports(src)
+    files = {
+        "Helper.sv": "module Helper; endmodule",
+        "Flags.svh": "`define ONE 1",
+        "Wire.v": "module Wire; endmodule",
+    }
+    for label in ["one", "two"]:
+        packet = src / label / "case.json"
+        case = json.loads(packet.read_bytes())
+        for name, body in files.items():
+            local = "evidence/" + name
+            (src / label / local).write_text(body)
+            case["sources"][local] = "dependency"
+        write(packet, case)
+    for hook, base, name in ((prepare_extract, src / "one", "single"), (prepare_inquiry, src, "group")):
+        root = tmp_path / name
+        hook(WorkspacePreparation(base, root, "Ready", None, lambda _: None, lambda: None, None))
+        staged = root / "inputs/Ready"
+        config = json.loads((staged / "rtl2spec.json").read_bytes())
+        assert config["files"] == ["Helper.sv", "Ready.sv", "Wire.v"]
+        assert (staged / "Flags.svh").read_text() == files["Flags.svh"]
+        case, version = load_case(src / "one", "Ready")
+        record, _ = snapshot(src / "one", case, version)
+        inputs = {name: "evidence/" + name for name in [*files, "Ready.sv"]}
+        check_compilation(root, "Ready", inputs, record["sha256"])
+        write(staged / "rtl2spec.json", dict(config, defines={"EXTRA": "1"}))
+        with pytest.raises(ValueError, match="options"):
+            check_compilation(root, "Ready", inputs, record["sha256"])
+    case = json.loads((src / "one/case.json").read_bytes())
+    case["sources"]["evidence/Ready.sv"] = "dependency"
+    write(src / "one/case.json", case)
+    with pytest.raises(ValueError, match="at least one RTL"):
+        load_case(src / "one", "Ready")
+
+
+def test_compilation_dependency_never_anchors_a_driver():
+    from rca.review import Citation, check_refs
+
+    name = "evidence/Adapter.sv"
+    text = "assign response = pending;"
+    reference = Citation(path=name, line=1, quote=text)
+    with pytest.raises(ValueError, match="cite rtl"):
+        check_refs([reference], {name: [text]}, {name: "dependency"}, "driver", "analyst", True)
