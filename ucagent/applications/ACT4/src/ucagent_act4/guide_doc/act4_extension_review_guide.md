@@ -207,6 +207,7 @@ F1 的 classification 可以是 confirmed_defect；调查若已确认目标配�
 但宏或共享 helper 仍未查清，则先用 suspected_defect/unverified，不抢先宣称确定缺失。
 原文已经明确预期行为时，后续 blocker 应描述配置/实现工作，不能写“缺少权威预期”。
 其中 I1 必须是本轮已验收独立 ISA 计划中相应的条目；后续才发现的义务写 `plan_items: []`。
+审查和复审时用 `findings` 关联实际涉及该义务的问题。生成流程的专家报告按义务 ID 保留修复前后的问题关联，以复审后的 `plan_items` 定位 ISA 原文。不要为填满报告而关联无关条款。
 每条 obligation 均须声明 plan_items，并逐项覆盖所有独立计划 ID。独立计划可能有误，
 用 not_applicable、reason 和规范引文解释纠正，不删除原 ID，也不因初稿提出某项就直接确认缺陷。
 关联独立计划的 obligation 判断须同时引用 isa-plan.yaml 和该条目的 isa-references 原文，

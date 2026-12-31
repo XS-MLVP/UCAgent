@@ -58,13 +58,13 @@ def publish_review_package(workspace: Path, output: str, suite: str, get_value) 
     validation = json.loads(safe_path(root, prefix + 'asset-validation/receipt.json').read_bytes())
     files = {'final.md': safe_path(root, 'final.md'), 'changes.patch': safe_path(root, 'changes.patch')}
     expected = {'changes.patch': accepted['patch_sha256'], prefix + 'review-results/final.md': accepted['report_sha256']}
-    drafts, issue_evidence = draft_series(workspace, output, suite, get_value, prepare=False)
+    drafts = draft_series(workspace, output, suite, get_value, prepare=False)
     expected.update(drafts)
-    for name in drafts.keys() | issue_evidence:
+    for name in drafts:
         files[name] = safe_path(root, name)
     files[prefix + 'review-results/changes.patch'] = files['changes.patch']
     expected[prefix + 'review-results/changes.patch'] = accepted['patch_sha256']
-    for name in ('review-results/final.md', 'review/final-accepted.json', 'asset-inputs/selection.yaml',
+    for name in ('review-results/final.md', 'asset-inputs/selection.yaml',
                  'asset-inputs/policies.md', 'asset-validation/checklist.md', 'asset-validation/receipt.json',
                  'native-validation/receipt.json', 'completion-validation/receipt.json', 'environment/summary.md'):
         files[prefix + name] = safe_path(root, prefix + name)
@@ -94,6 +94,8 @@ def publish_review_package(workspace: Path, output: str, suite: str, get_value) 
             expected[name] = facts['sha256']
 
     readme = (f'\n# {suite} expert review\n\nStart with [final.md](final.md) for scope, reproduction instructions and limitations. '
+              'Use [Expert review focus](final.md#expert-review-focus) for the first file to inspect in each patch, '
+              'the corresponding ISA Manual passages and proposed DUT checks. '
               f'Read the [finding-by-finding review]({prefix}review-results/final.md) for unresolved issues.\n\n'
               f'The [accepted review]({prefix}review/final-accepted.json) lists retained generator outputs and their SHA-256 hashes. '
               'Its coverage_delta records lost and gained hits on common bins, plus added and removed bin definitions, for each target. '

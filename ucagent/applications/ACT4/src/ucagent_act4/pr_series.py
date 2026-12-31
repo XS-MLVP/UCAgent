@@ -7,10 +7,11 @@ import tempfile
 from pathlib import Path
 
 from .attribution import SOURCE_MARKER
-from .generation_run import render_report_section
+from .generation_run import accepted_design, render_report_section
 from .mutation import verified_mutations
 from .pr_plan import build_prs
-from .xiangshan_bundle import safe_path
+from .review_focus import expert_review_focus
+from .xiangshan_bundle import safe_path, sha256
 
 
 def validation_summary(results):
@@ -34,7 +35,14 @@ def draft_series(workspace, output, suite, get_value, *, prepare):
     root = safe_path(workspace, output)
     prefix = f'intermediate/{suite}/'
     base = safe_path(root, prefix)
-    accepted = json.loads(safe_path(base, 'review/final-accepted.json').read_bytes())
+    review = safe_path(base, 'review/final-accepted.json').read_bytes()
+    review_digest = hashlib.sha256(review).hexdigest()
+    if review_digest != get_value(f'act4_review:{output}/{prefix}review:{suite}', {}).get('final_snapshot'):
+        raise ValueError('review/final-accepted.json changed; complete review_repair before preparing expert review')
+    accepted = json.loads(review)
+    design_digest = sha256(safe_path(base, 'review/isa-plan-accepted.json'))
+    design = accepted_design(workspace, output, suite, get_value)
+    requirements = {item['id']: item for item in design['plan']['requirements']}
     provenance = json.loads(safe_path(base, 'asset-inputs/receipt.json').read_bytes())['repositories']['act4']
     native = json.loads(safe_path(base, 'native-validation/receipt.json').read_bytes())
     drafts, marked_paths = build_prs(base, accepted, safe_path(workspace, provenance['baseline']), safe_path(root, 'changes.patch'))
@@ -49,12 +57,12 @@ def draft_series(workspace, output, suite, get_value, *, prepare):
         if not record['results'] or any(row['status'] not in {'passed', 'coverage_unavailable'} for row in record['results']):
             raise ValueError(f'{label}: incomplete native results; validate this split before publishing')
     section = ['## Reading guide', '', ('Start with [Executive conclusion](#executive-conclusion) for the target and result. '
+               'Use [Expert review focus](#expert-review-focus) to locate the critical edits, ISA Manual passages and DUT checks. '
                'Review each claim, patch and validation scope in the [PR index](#pr-index). Check [Mutation testing](#mutation-testing) '
                'for errors caught only by the new tests. Before citing results, check '
                '[Coverage scope](#coverage-scope), [Limitations and non-claims](#limitations-and-non-claims) and [Reproduction](#reproduction). '
                'A model pass is not a DUT pass, coverage readback is not coverage closure, and review readiness is not upstream approval.'),
-               '', '## PR index', '']
-    evidence_files = set()
+               '', *expert_review_focus(base, prefix, drafts, accepted, design, requirements), '## PR index', '']
     if drafts:
         section += [f'Each PR was checked separately on the same imported baseline (upstream `{provenance["upstream_head"]}`). '
                     'Numbers identify drafts, not prerequisites. The [aggregate diff](changes.patch) '
@@ -73,7 +81,6 @@ def draft_series(workspace, output, suite, get_value, *, prepare):
         section += ['Test changes: check the intended bin hits and runs on Sail and a second model. '
                     'Validated configurations: ' + ', '.join(f'`{config}`' for config in basis['validation_configs']) + '.', '']
         findings = {item['id']: item for item in accepted['findings']}
-        requirements = {}
         for draft in drafts:
             label, issues, size = draft['label'], draft['issues'], draft['size']
             patch_name, message_name = f'prs/{label}/changes.patch', f'prs/{label}/message.md'
@@ -88,13 +95,7 @@ def draft_series(workspace, output, suite, get_value, *, prepare):
                     source_link = prefix + 'review/final-accepted.json'
                 else:
                     source_link = prefix + 'review/isa-plan-accepted.json'
-                    if not requirements:
-                        design = json.loads(safe_path(root, source_link).read_bytes())
-                        requirements = {item['id']: item['requirement'] for item in design['plan']['requirements']}
-                    if issue not in requirements:
-                        raise ValueError(f'{label}: {issue} is neither a reviewed finding nor an accepted ISA requirement')
-                    evidence = requirements[issue]
-                evidence_files.add(source_link)
+                    evidence = requirements[issue]['requirement']
                 section += [f'[{issue} evidence]({source_link}): {" ".join(evidence.split())}', '']
             results = native['prs'][label]['results'] if len(drafts) > 1 else native['results']
             status = validation_summary(results)
@@ -167,9 +168,11 @@ def draft_series(workspace, output, suite, get_value, *, prepare):
     if expected_section not in report:
         raise ValueError('final.md: refresh the PR reading guide and evidence index before packaging')
     hashes[mutation_path] = digest
+    hashes[prefix + 'review/final-accepted.json'] = review_digest
+    hashes[prefix + 'review/isa-plan-accepted.json'] = design_digest
     if not prepare:
         hashes['final.md'] = hashlib.sha256(report_bytes).hexdigest()
-    return hashes, evidence_files
+    return hashes
 
 
 def sync_drafts(root, drafts, *, prepare):

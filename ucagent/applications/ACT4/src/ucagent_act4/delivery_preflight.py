@@ -56,7 +56,7 @@ class ACT4DeliveryPreflight(UCTool):
                 return None
 
         accepted = document(prefix + 'review/final-accepted.json', 'evidence', 'Finish review_repair; do not create a receipt.', structured=True)
-        for name in ('review-results/final.md', 'native-validation/receipt.json', 'mutation/receipt.json',
+        for name in ('review/isa-plan-accepted.json', 'review-results/final.md', 'native-validation/receipt.json', 'mutation/receipt.json',
                      'completion-validation/receipt.json', 'asset-validation/receipt.json'):
             if not safe_path(root, prefix + name).is_file():
                 issue('evidence', prefix + name, 'Finish the corresponding evidence stage; do not fabricate this file.')
@@ -109,5 +109,5 @@ class ACT4DeliveryPreflight(UCTool):
         return {'ready_for_check': not issues, 'issues': issues, 'next_action': issues[0]['next_action'] if issues else 'Run Check.',
                 'generated_by_check': [{'path': 'changes.patch', 'present': safe_path(root, 'changes.patch').is_file()}],
                 'hash_after_render': ['final.md', 'changes.patch', *drafts],
-                'after_authoring': ['Run Check to render report sections and changes.patch and verify the native drafts and mutation evidence.',
+                'after_authoring': ['Run Check to render Expert review focus and changes.patch and verify the native drafts and mutation evidence.',
                                     'Once report and patches are stable, record their final hashes in the manifest where required; rerun Check, then Complete.']}

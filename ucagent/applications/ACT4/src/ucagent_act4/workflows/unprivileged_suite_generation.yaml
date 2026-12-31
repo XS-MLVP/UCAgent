@@ -324,6 +324,7 @@ stage:
     task:
       - "除仅修复共享 repair_only 资产外，每份 PR 都要在 validation_configs 中选用可运行本套件的原生 Spike 配置，供后续变异验证。验证成功后检查 {OUT}/prs/ 下生成的草案。"
       - "有源码改动时，先按 guide_doc/act4_checker_guide/act4_review_package_checker.md 编写 {OUT}/intermediate/{DUT}/pr-series/plan.yaml。每个 PR 从同一导入基线出发，包含完整实现、调用和回归，不依赖其他 PR。同文件独立改动给各自基线补丁。无改动不建 PR。"
+      - "为每份 PR 写 review_focus：path 选本补丁最值得先看的文件，check 指出要核对的用例或逻辑及误判风险，dut 写适用配置、触发条件、应查的架构状态与预期结果。不推测 RTL 名称或 DUT 实测结论。"
       - "validate 会检查整组和各 PR 的原生结果。单份失败查 native-validation/PR-NN/ 日志，把相关表项、生成逻辑、覆盖点和受跟踪的生成结果归入同一份，重新 validate，不留给专家拼补丁。"
       - "测试改动优先选适用的 Sail 和另一模型配置，核对每份目标 bin。bin_checks 不设整套覆盖率门槛；区分未测、未命中与真实失败，说明限制。"
       - "若发现已审源码需要修改，返回 review_repair 更新复验，再从 verify_completed_capabilities 继续。"
@@ -345,7 +346,7 @@ stage:
   - name: generate_final_human_report
     desc: 输出可读摘要和可贡献的 patch
     task:
-      - '先调用 ACT4DeliveryPreflight()，按 evidence、author 处理缺项，再普通 Check 核对草案和自动生成的 Mutation testing 总结。专家审核行保留 [TO FILL]，不得代填。报告与补丁稳定后才登记摘要；预检不替代验收。'
+      - '先调用 ACT4DeliveryPreflight()，按 evidence、author 处理缺项，再普通 Check 核对草案和 Mutation testing 总结。逐份检查 Expert review focus 的补丁位置、ISA Manual 原文范围及 DUT 检查建议。缺少规范关联时明示限制，不猜章节。专家审核行保留 [TO FILL]，不得代填。报告与补丁稳定后才登记摘要；预检不替代验收。'
       - "报告标题后单独放 <!-- ACT4 pr_series --> 和 <!-- /ACT4 pr_series --> 两行。按 guide_doc/act4_checker_guide/act4_review_package_checker.md 核对 PR index 中每份补丁、带共同作者的英文说明、单份及整组验证结果和署名。改动拆分须返回 validate_native_contribution 复验；确认后再记报告哈希。不自动提交或推送。"
       - "在 final.md 摘要后为 checklist、policies、scope_completion、generation_result 分别预留独立标记行，例如 <!-- ACT4 checklist --> 与 <!-- /ACT4 checklist -->。普通 Check 从当前验收收据填入四段内容。填好后记录 final.md 的最终 SHA-256。"
       - "分别报告运行结束、已修复、本地未完成、外部待验证、各配置实跑数和实测覆盖；写出当前验收的 Finding scope 汇总行。"

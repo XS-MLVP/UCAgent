@@ -37,9 +37,9 @@ def plan_entries(base, accepted):
     for number, entry in enumerate(plan['prs'], 1):
         label = f'PR-{number:02d}'
         context = f'{label} in pr-series/plan.yaml'
-        fields = {'issues', 'title', 'body', 'paths'}
+        fields = {'issues', 'title', 'body', 'paths', 'review_focus'}
         if not isinstance(entry, dict) or not fields <= entry.keys() or entry.keys() - fields - {'partial'}:
-            raise ValueError(f'{context}: require issues, title, body and paths; optional partial')
+            raise ValueError(f'{context}: require issues, title, body, paths and review_focus; optional partial')
         message = render_pr_message(entry['title'], entry['body'], context)
         title = entry['title'].strip().casefold()
         if title in titles:
@@ -54,6 +54,16 @@ def plan_entries(base, accepted):
         issues = entry['issues']
         if not paths <= set().union(*(scopes[issue] for issue in issues)) or any(not paths & scopes[issue] for issue in issues):
             raise ValueError(f'{context}: match issues and paths to review/final-accepted.json source_changes')
+        focus = entry['review_focus']
+        if not isinstance(focus, dict) or set(focus) != {'path', 'check', 'dut'} or focus['path'] not in entry['paths']:
+            raise ValueError(f'{context}: review_focus needs path (one of this PR’s paths), check and dut')
+        for field in ('check', 'dut'):
+            text = focus[field]
+            if (not isinstance(text, str) or not text.strip() or len(text.splitlines()) != 1
+                    or text.strip().casefold() in {'todo', 'tbd', 'n/a', '[to fill]'}):
+                raise ValueError(f'{context}: write one concrete review question in review_focus.{field}')
+        if focus['check'].strip().casefold() == focus['dut'].strip().casefold():
+            raise ValueError(f'{context}: distinguish the patch check from the DUT behavior in review_focus.dut')
         for issue in issues:
             addressed.setdefault(issue, set()).update(paths & scopes[issue])
         partial = entry.get('partial', False)
@@ -65,7 +75,7 @@ def plan_entries(base, accepted):
                                  'or supply independent partial patches for every owner of this file')
             owners[name] = (label, partial)
         drafts.append({'label': label, 'issues': issues, 'paths': entry['paths'], 'title': entry['title'].strip(),
-                       'message': message.encode(), 'partial': partial})
+                       'message': message.encode(), 'partial': partial, 'review_focus': focus})
     if required - addressed.keys():
         raise ValueError(f'pr-series/plan.yaml: assign remaining fixed source findings to focused PRs: {sorted(required - addressed.keys())}')
     for change in accepted['source_changes']:

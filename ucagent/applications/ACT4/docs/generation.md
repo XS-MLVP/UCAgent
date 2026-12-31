@@ -96,7 +96,11 @@ act4-run run.yaml
 
 ### 专家如何审核
 
-以需求二为例，发送编号任务目录下的 `act4_assets/Zicfiss-expert-review.zip`。解压后可运行 `sha256sum -c SHA256SUMS` 核对文件完整性。打开 `final.md`，先读结论、资产清单和限制，再到 **PR index** 按标题选一份草案。无需先审或应用其他编号的补丁。
+以需求二为例，发送编号任务目录下的 `act4_assets/Zicfiss-expert-review.zip`。解压后可运行 `sha256sum -c SHA256SUMS` 核对文件完整性。打开 `final.md`，先读结论、资产清单和限制，再按 **Expert review focus** 选择要核对的 PR。无需先审或应用其他编号的补丁。
+
+**Review first** 标出该补丁中建议先看的文件、关键逻辑和误判风险。**ISA Manual** 列出对应需求、可识别的章节标题和原文行号；离线可在 `intermediate/<Suite>/review/isa-plan-accepted.json` 按需求 ID 查 `basis` 引文，完整手册留在工作区。未关联条款时需另行确认，不能据此判定 ISA 违规。对照 **Final review** 的复审结论和目标配置，再按 **DUT focus** 与 **DUT scenario** 核对激励、架构状态及预期结果。它们是核查建议，不代表 DUT 已经实测。未解决的问题见 **Open finding**。
+
+选定 PR 后，到 **PR index** 按同一编号核对证据：
 
 | 审查步骤 | 打开索引中的链接 | 要确认的问题 |
 | --- | --- | --- |

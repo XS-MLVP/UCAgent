@@ -197,7 +197,12 @@ def test_final_retains_isa_comparison_and_reports_limitations(isa_review, local_
         harness.source.rename(local)
         harness.source = local
     assert harness.checker("plan").do_check(is_complete=True)[0]
-    harness.audit()
+    review = harness.audit()
+    review['obligations'][0]['findings'] = ['F1']
+    judgment = next(item for item in review['semantic_review']['judgments'] if 'obligation:O1' in item['tasks'])
+    judgment['findings'] = ['F1']
+    harness.write('review.yaml', review)
+    assert harness.checker('audit').do_check(is_complete=True)[0]
     assert harness.checker("repair").do_check()[0]
     (harness.output / "candidate/generators/H.py").write_text('"""Native H generator fixture."""\nVALUE = 2\n')
     assert harness.checker("repair").do_check(run_commands=True)[0]
@@ -209,6 +214,9 @@ def test_final_retains_isa_comparison_and_reports_limitations(isa_review, local_
     assert passed, result
     text = (harness.results / "final.md").read_text()
     assert "Independent ISA plan comparison" in text and "| I1 | O1 |" in text
+    accepted = json.loads((harness.output / 'final-accepted.json').read_bytes())
+    assert accepted['review_obligations'][0]['plan_items'] == ['I1']
+    assert accepted['review_obligations'][0]['findings'] == ['F1'] and not final['obligations'][0]['findings']
     assert "Synthetic rule" in text
     final["obligations"][0]["plan_items"] = []
     harness.write("final.yaml", final)

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 import yaml
 from ucagent_act4.attribution import PR_COAUTHOR, SOURCE_COMMENT
+from ucagent_act4.checkers.act4_review_checker import digest as review_digest
 from ucagent_act4.checkers.act4_review_package_checker import ACT4ReviewPackageChecker
 from ucagent_act4.delivery_preflight import ACT4DeliveryPreflight
 from ucagent_act4.mutation import mutation_basis
@@ -35,8 +36,16 @@ def prepare_checker(checker):
     return prepared.set_stage_manager(checker.stage_manager)
 
 
+def bind_review(base, checker):
+    """Bind the fixture to the accepted review and independent ISA snapshot."""
+    checker.smanager_set_value('act4_review:runs/assets/intermediate/H/review:H', {
+        'final_snapshot': hashlib.sha256((base / 'review/final-accepted.json').read_bytes()).hexdigest(),
+        'isa_plan': review_digest(json.loads((base / 'review/isa-plan-accepted.json').read_bytes()))})
+
+
 def bind_drafts(root, base, checker):
     """Attach synthetic validation records to the exact draft bytes in this packaging fixture."""
+    bind_review(base, checker)
     accepted = json.loads((base / 'review/final-accepted.json').read_bytes())
     drafts, _ = build_prs(base, accepted, root.parent.parent / 'act4-inputs', root / 'changes.patch')
     receipt = base / 'native-validation/receipt.json'
@@ -97,22 +106,36 @@ def inputs(tmp_path):
         'report_sha256': hashlib.sha256(b'review-results/final.md').hexdigest(),
         'findings': [{'id': 'F1', 'status': 'fixed', 'problem': 'Stale generator input',
                       'reason': 'Obsolete input removed', 'location': 'generator.py'}],
+        'review_obligations': [{'id': 'O2', 'plan_items': ['I2'], 'findings': [], 'targets': ['rv64'],
+                                'status': 'unverified', 'reason': 'No hardware trace.',
+                                'requirement': 'Confirm the destination value on this profile.'}],
         'source_changes': [{'issues': ['F1'], 'paths': ['gone.S'], 'action': 'Drop old input'},
                            {'issues': ['I2'], 'paths': ['generator.py'], 'action': 'Check generated values'}],
         'changed_paths': ['generator.py', 'gone.S']}))
-    (base / 'review/isa-plan-accepted.json').write_text(json.dumps({'plan': {'requirements': [
-        {'id': 'I2', 'requirement': 'Check generated values'}]}}))
+    source = base / 'review/isa-references/manual.adoc'
+    source.parent.mkdir()
+    source.write_text('= Synthetic ISA\n== Register writes\n----\n=== Not a section\n----\nWrite the result to Y.\n')
+    (base / 'review/isa-plan-accepted.json').write_text(json.dumps({
+        'inputs': {'references': {'manual.adoc': {'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}}},
+        'plan': {'requirements': [{'id': 'I2', 'requirement': 'Check generated values',
+            'applicability': 'RV64 with feature X.', 'stimulus': 'Set Y to zero and execute X.',
+            'observation': 'Y must contain the result.', 'basis': [{'path': 'isa-references/manual.adoc',
+                'lines': [6, 6], 'quote': 'Write the result to Y.', 'observation': 'X writes Y.'}]}]}}))
     (base / 'asset-inputs/receipt.json').write_text(json.dumps({'repositories': {'act4': {
         'baseline': 'act4-inputs', 'upstream_head': 'a' * 40}}}))
     (base / 'pr-series').mkdir()
     (base / 'pr-series/plan.yaml').write_text(yaml.safe_dump({'prs': [
         {'issues': ['F1'], 'title': 'testgen: Drop obsolete generator input',
+         'review_focus': {'path': 'gone.S', 'check': 'Does the replacement retain the retired case?',
+                          'dut': 'Compare the old and new signatures for the same input.'},
          'body': {'problem': 'ACT4 still includes the retired gone.S test source.', 'cause': 'gone.S:1 contains the removed test case.',
                   'changes': ['Remove the retired test source.', 'Keep the generator input unchanged.', 'Recheck the changed source set.'],
                   'impact': 'Input selection only; emitted values are unchanged.', 'reproduce': 'make spike EXTENSIONS=H',
                   'conflicts': 'Open PRs not checked; compare generator input changes before submitting.'},
          'paths': ['gone.S']},
         {'issues': ['I2'], 'title': 'testgen: Check generated values', 'body': VALUE_BODY,
+         'review_focus': {'path': 'generator.py', 'check': 'Can stale Y mask the missing write?',
+                          'dut': 'Check the write enable and destination Y at retirement.'},
          'paths': ['generator.py']},
     ]}))
     (base / 'native-validation/receipt.json').write_text(json.dumps({'basis': {
@@ -143,6 +166,7 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
         members = set(archive.namelist())
         assert archive.testzip() is None
         assert 'LINKS.md' in archive.read('README.md').decode()
+        assert 'final.md#expert-review-focus' in archive.read('README.md').decode()
         assert 'Offline: [prs/PR-01/message.md]' in archive.read('LINKS.md').decode()
         assert {'sources/generator.py', 'dependency-patches/model.patch', 'final.md', 'changes.patch',
                 'intermediate/H/review-results/final.md', 'intermediate/H/reports/design_review.md'} <= members
@@ -150,6 +174,17 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
         assert archive.read('intermediate/H/review-results/changes.patch') == archive.read('changes.patch') == AGGREGATE
         report = archive.read('final.md').decode()
         assert report.index('## Reading guide') < report.index('## PR index') < report.index('## Executive conclusion')
+        focus = report.split('## Expert review focus\n')[1].split('## PR index')[0]
+        first, second = focus.split('### PR-02 · I2')
+        assert '### PR-01 · F1' in first and '`gone.S`' in first and 'No linked ISA requirement' in first
+        assert 'Register writes' not in first and 'Not a section' not in focus
+        assert '`generator.py`' in second and 'Can stale Y mask the missing write?' in second
+        assert 'Register writes — `isa-references/manual.adoc:6-6`' in second
+        assert 'Check the write enable and destination Y at retirement.' in second
+        assert 'RV64 with feature X.' in second and 'Set Y to zero and execute X.' in second and 'Y must contain the result.' in second
+        assert 'Final review · O2** (unverified, rv64) · I2:' in second and 'not DUT results' in focus
+        assert 'intermediate/H/review/isa-references/manual.adoc' not in members
+        assert 'Can stale Y' not in archive.read('prs/PR-02/message.md').decode()
         assert 'Stale generator input' in report and 'Check generated values' in report and 'coverage_0: coverage_unavailable' in report
         assert report.count('coverage_1: passed (bin comparison: H: limited)') == 3
         assert report.count('(same-bin gains: H: +2)') == 3
@@ -201,6 +236,113 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
     ok, result = checker.do_check(is_complete=True)
     assert ok, result
     assert package.read_bytes() == snapshot
+
+
+def test_finding_only_draft_uses_reviewed_isa_links_and_all_passages(inputs):
+    """Recover linked requirements even when none is a direct PR issue, without bundling raw manuals."""
+    root, base, _, checker = inputs
+    accepted = base / 'review/final-accepted.json'
+    data = json.loads(accepted.read_bytes())
+    data['source_changes'][1]['issues'] = ['F1']
+    data['review_obligations'][0].update(findings=['F1'], status='not_applicable', reason='Feature X is absent.')
+    accepted.write_text(json.dumps(data))
+    plan = base / 'pr-series/plan.yaml'
+    entries = yaml.safe_load(plan.read_bytes())['prs']
+    entries[1]['issues'] = ['F1']
+    plan.write_text(yaml.safe_dump({'prs': entries}))
+    design = base / 'review/isa-plan-accepted.json'
+    document = json.loads(design.read_bytes())
+    source = base / 'review/isa-references/other.md'
+    source.write_text('The destination may be absent.\n')
+    document['inputs']['references']['other.md'] = {'sha256': hashlib.sha256(source.read_bytes()).hexdigest()}
+    document['plan']['requirements'][0]['basis'].append({'path': 'isa-references/other.md', 'lines': [1, 1],
+        'quote': source.read_text().strip(), 'observation': 'The destination is optional.'})
+    design.write_text(json.dumps(document))
+    bind_drafts(root, base, checker)
+    assert prepare_checker(checker).do_check()[0]
+    ok, result = checker.do_check(is_complete=True)
+    assert ok, result
+    with zipfile.ZipFile(result['archive']) as archive:
+        report = archive.read('final.md').decode()
+        assert report.count('ISA Manual · I2** (via F1 → O2)') == 2
+        assert 'Register writes — `isa-references/manual.adoc:6-6`; `isa-references/other.md:1-1`' in report
+        assert 'not_applicable, rv64' in report and 'Feature X is absent.' in report
+        assert archive.read('intermediate/H/review/isa-plan-accepted.json') == design.read_bytes()
+        assert 'No linked ISA requirement' not in report
+
+
+def test_mixed_issues_show_each_rule_once_and_label_the_final_decision(inputs):
+    """Keep the final assessment tied to the correct rule when one draft addresses several issues."""
+    root, base, _, checker = inputs
+    accepted = base / 'review/final-accepted.json'
+    data = json.loads(accepted.read_bytes())
+    data['review_obligations'][0]['findings'] = ['F1']
+    data['review_obligations'].append({**data['review_obligations'][0], 'id': 'O3', 'plan_items': ['I3'],
+                                       'requirement': 'Check input ordering.', 'targets': ['rv32']})
+    accepted.write_text(json.dumps(data))
+    design = base / 'review/isa-plan-accepted.json'
+    document = json.loads(design.read_bytes())
+    rules = document['plan']['requirements']
+    rules.append({**rules[0], 'id': 'I3', 'requirement': 'Inputs must be ordered.'})
+    design.write_text(json.dumps(document))
+    plan = base / 'pr-series/plan.yaml'
+    entry = yaml.safe_load(plan.read_bytes())['prs'][1]
+    entry.update(issues=['I2', 'F1'], paths=['generator.py', 'gone.S'])
+    plan.write_text(yaml.safe_dump({'prs': [entry]}))
+    bind_drafts(root, base, checker)
+    assert prepare_checker(checker).do_check()[0]
+    report = (root / 'final.md').read_text()
+    assert report.count('ISA Manual · I2') == 1 and report.count('ISA Manual · I3') == 1
+    assert 'O2** (unverified, rv64) · I2: Confirm the destination' in report
+    assert 'O3** (unverified, rv32) · I3: Check input ordering.' in report
+
+
+def test_open_finding_without_manual_or_pr_has_an_explicit_limitation(inputs):
+    """Show a useful follow-up even when there is neither a proposed patch nor a manual citation."""
+    root, base, _, checker = inputs
+    accepted = base / 'review/final-accepted.json'
+    data = json.loads(accepted.read_bytes())
+    data['findings'][0].update(status='deferred', next_action='Check the feature flag in the DUT configuration.')
+    data.update(changed_paths=[], source_changes=[], review_obligations=[], patch_sha256=hashlib.sha256(b'').hexdigest())
+    accepted.write_text(json.dumps(data))
+    (base / 'review/isa-plan-accepted.json').write_text(json.dumps({'inputs': {'references': {}},
+        'plan': {'requirements': [], 'limitations': ['No ISA source selected.']}}))
+    (root / 'changes.patch').write_bytes(b'')
+    (base / 'pr-series/plan.yaml').unlink()
+    bind_drafts(root, base, checker)
+    assert prepare_checker(checker).do_check()[0]
+    report = (root / 'final.md').read_text()
+    assert 'Open finding · F1' in report and 'No ISA source selected.' in report
+    assert 'No linked ISA requirement' in report and 'Check the feature flag in the DUT configuration.' in report
+    assert 'Register writes' not in report and 'DUT scenario' not in report
+
+
+@pytest.mark.parametrize('artifact', ['review/final-accepted.json', 'review/isa-plan-accepted.json', 'review/isa-references/manual.adoc'])
+def test_review_focus_rejects_changed_evidence(inputs, artifact):
+    """Do not refresh the report from a replaced snapshot or a different version of a cited manual."""
+    root, base, _, checker = inputs
+    previous = (root / 'final.md').read_bytes()
+    path = base / artifact
+    path.write_text('{}' if artifact.endswith('.json') else '== Wrong section\n')
+    ok, error = prepare_checker(checker).do_check()
+    assert not ok and error['next_action'] and (root / 'final.md').read_bytes() == previous
+
+
+@pytest.mark.parametrize('overrides', [{'path': 'gone.S'}, {'check': 'TBD'}, {'dut': ''}, {'dut': 'First\nSecond'},
+                                       {'check': 'Same question', 'dut': 'Same question'}, {'section': 'Invented'}])
+def test_review_focus_requires_local_path_and_distinct_actionable_checks(inputs, overrides):
+    """Keep questions tied to this standalone patch and manual references out of free-form metadata."""
+    root, base, _, checker = inputs
+    plan_path = base / 'pr-series/plan.yaml'
+    plan = yaml.safe_load(plan_path.read_bytes())
+    plan['prs'][1]['review_focus'].update(overrides)
+    plan_path.write_text(yaml.safe_dump(plan))
+    before = (root / 'final.md').read_bytes()
+    ok, error = prepare_checker(checker).do_check()
+    assert not ok and 'PR-02' in error['error'] and 'review_focus' in error['error']
+    preflight = ACT4DeliveryPreflight(workspace=checker.workspace, output='runs/assets', suite='H', privileged=False).invoke({})
+    assert not preflight['ready_for_check'] and 'review_focus' in preflight['next_action']
+    assert (root / 'final.md').read_bytes() == before
 
 
 def test_link_index_distinguishes_retained_files_and_rejects_broken_core_links(inputs):
@@ -344,6 +486,7 @@ def test_review_package_empty_contribution(inputs, dependency_only):
         assert not any(name.startswith(('prs/', 'sources/')) for name in archive.namelist())
         assert ('dependency-patches/model.patch' in archive.namelist()) == dependency_only
         assert b'no upstream PR' in archive.read('final.md')
+        assert b'No ACT4 PR or open finding' in archive.read('final.md')
         assert b'Not applicable: no ACT4 PR' in archive.read('final.md')
         assert b'no attribution choice is needed' in archive.read('final.md')
 
@@ -360,6 +503,7 @@ def test_invalid_inputs_do_not_publish_or_replace_archive(inputs, problem):
     if problem == 'traversal':
         target = base / 'review/final-accepted.json'
         target.write_text(json.dumps({**json.loads(target.read_bytes()), 'changed_paths': ['../outside']}))
+        bind_review(base, checker)
         expected = '../outside'
     else:
         path = {'source': checkout / 'generator.py', 'patch': root / 'changes.patch',
@@ -415,6 +559,7 @@ def test_bad_pr_plans_cannot_replace_a_verified_handoff(inputs, problem, expecte
         data['findings'].append({**data['findings'][0], 'id': 'F2'})
         data['source_changes'].append({'issues': ['F2'], 'paths': ['generator.py'], 'action': 'Fix one more issue'})
         accepted.write_text(json.dumps(data))
+        bind_review(base, checker)
     elif problem == 'wrong_members':
         first['paths'] = ['extra.py']
     elif problem == 'no_message':
@@ -491,6 +636,7 @@ def test_single_issue_creates_one_draft_including_new_and_executable_files(input
     (root / 'changes.patch').write_bytes(change)
     plan = base / 'pr-series/plan.yaml'
     entry = yaml.safe_load(plan.read_bytes())['prs'][0]
+    entry['review_focus']['path'] = 'new.S'
     plan.write_text(yaml.safe_dump({'prs': [{**entry, 'paths': paths}]}))
     bind_drafts(root, base, checker)
     prepared = prepare_checker(checker)
@@ -547,6 +693,7 @@ def test_independent_hunks_can_share_a_source_but_not_a_predecessor(inputs):
     plan = yaml.safe_load(plan_path.read_bytes())
     for entry in plan['prs']:
         entry.update(partial=True, paths=['generator.py'])
+        entry['review_focus']['path'] = 'generator.py'
     plan_path.write_text(yaml.safe_dump(plan))
     first, second = base / 'pr-series/PR-01.patch', base / 'pr-series/PR-02.patch'
     first.write_bytes(diff(original, ['current\n', *original[1:]]))
@@ -577,7 +724,7 @@ def test_feature_only_generation_cannot_hide_an_independent_requirement(inputs):
     accepted.write_text(json.dumps(data))
     design = base / 'review/isa-plan-accepted.json'
     data = json.loads(design.read_bytes())
-    data['plan']['requirements'].append({'id': 'I1', 'requirement': 'Use the current input source'})
+    data['plan']['requirements'].append({**data['plan']['requirements'][0], 'id': 'I1', 'requirement': 'Use the current input source'})
     design.write_text(json.dumps(data))
     plan_path = base / 'pr-series/plan.yaml'
     plan = yaml.safe_load(plan_path.read_bytes())

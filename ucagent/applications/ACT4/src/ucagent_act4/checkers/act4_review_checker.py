@@ -2404,10 +2404,17 @@ class ACT4ReviewChecker(Checker):
                 source_changes.append({'issues': change['findings'] or change['requirements'],
                                        'paths': sorted(paths), 'action': change['action']})
         originals = {item['id']: item for item in review['findings']}
+        original_links = {item['id']: item['findings'] for item in review['obligations']}
+        review_obligations = [
+            {**{key: item[key] for key in ('id', 'plan_items', 'targets', 'requirement', 'status', 'reason')},
+             'findings': sorted(set(original_links.get(item['id'], [])) | set(item['findings']))}
+            for item in final['obligations']
+        ]
         self._write("final-accepted.json", {"summary": final["summary"],
                                           **({'audit_snapshot': state['audit_snapshot']} if self.generation_root else {}),
                                           "findings": [{**item, **{key: value for key, value in originals[item['id']].items()
-                                                                  if key in {'problem', 'root_cause_key'}}} for item in results],
+                                                                  if key in {'problem', 'root_cause_key', 'location'}}} for item in results],
+                                          "review_obligations": review_obligations,
                                           "source_changes": source_changes,
                                           "coverage_delta": evidence['coverage_delta'],
                                           "coverage_closure": evidence['coverage_closure'],

@@ -759,7 +759,9 @@ def test_each_pr_uses_a_fresh_import_and_separate_native_evidence(runner, monkey
             before.splitlines(keepends=True), after.splitlines(keepends=True), f'a/{name}', f'b/{name}')])
         change = {'paths': [name], 'issues': [f'I{index}']}
         changes.append(change)
-        entries.append({**change, 'title': f'Example: Update {name}', 'body': {
+        entries.append({**change, 'title': f'Example: Update {name}',
+            'review_focus': {'path': name, 'check': 'Does the new entry match the source?',
+                             'dut': 'Verify the selected register width on the target.'}, 'body': {
             'problem': f'Missing entry in {name}.', 'cause': f'{name}:1 lacks the record.',
             'changes': ['Select the input.', 'Add a record.', 'Verify the output.'], 'impact': 'Example only.',
             'reproduce': 'make tests', 'conflicts': 'Open PRs not checked.'}})
@@ -922,7 +924,9 @@ def test_protected_import_through_query_and_report(runner, monkeypatch, tmp_path
             'audit_snapshot': state['audit_snapshot'], 'patch_sha256': hashlib.sha256(patch).hexdigest(),
             'changed_paths': [parameter_file], 'source_changes': [change], 'findings': [{'id': 'F1', 'status': 'fixed'}]}))
         write(assets.workspace, 'out/intermediate/Example/pr-series/plan.yaml', yaml.safe_dump({'prs': [{
-            **change, 'title': 'Example: Clarify the width parameter', 'body': {
+            **change, 'title': 'Example: Clarify the width parameter',
+            'review_focus': {'path': parameter_file, 'check': 'Does the description preserve MXLEN?',
+                             'dut': 'Match MXLEN to the configured machine register width.'}, 'body': {
                 'problem': 'The width effect is unclear.', 'cause': 'Example.yaml:1 omits the scope.',
                 'changes': ['Clarify the width.', 'Retain MXLEN.', 'Keep the same tests.'], 'impact': 'Parameter text only.',
                 'reproduce': 'make tests', 'conflicts': 'Open PRs not checked.'}}]}))

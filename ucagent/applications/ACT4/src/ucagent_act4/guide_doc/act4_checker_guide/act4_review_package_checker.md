@@ -21,6 +21,10 @@
 prs:
   - issues: [F1, I2]
     title: "H: Add the guest trap witness and its regression case"
+    review_focus:
+      path: generators/H.py
+      check: "Does the disabled-path case capture the guest trap cause before the handler overwrites it?"
+      dut: "With guest access disabled, check trap routing and compare the cause CSR at trap entry with the saved signature."
     body:
       problem: "H.py omits the guest trap cause, and the regression plan has no disabled-path case."
       cause: "H.py:42 skips the cause store; H.yaml does not list the disabled guest path."
@@ -34,6 +38,10 @@ prs:
     paths: [generators/H.py, testplans/H.yaml]
   - issues: [I3]
     title: "H: Check guest privilege after a trap return"
+    review_focus:
+      path: generators/guest_return.py
+      check: "Would the post-return probe distinguish a wrong privilege level from an unrelated trap?"
+      dut: "For the selected guest profile, check the restored privilege at return and the cause of the first privilege-sensitive probe."
     body:
       problem: "The guest return test cannot detect a return to the wrong privilege mode."
       cause: "guest_return.py:76 does not check the privilege after the return."
@@ -47,7 +55,13 @@ prs:
     paths: [generators/guest_return.py, coverpoints/H_coverage.svh]
 ```
 
-每项必填 `issues`、`title`、`body`、`paths`。从 `review/final-accepted.json` 的 `source_changes` 选问题与对应路径，覆盖每组改动及所有涉及源码的已修复 finding。新增功能引用已验收的 ISA requirement，不编造缺陷。保留未解决项时如实说明。默认从总补丁提取所列文件的完整差异，编号只是索引。
+每项必填 `issues`、`title`、`body`、`paths`、`review_focus`。从 `review/final-accepted.json` 的 `source_changes` 选问题与对应路径，覆盖每组改动及所有涉及源码的已修复 finding。新增功能引用已验收的 ISA requirement，不编造缺陷。保留未解决项时如实说明。默认从总补丁提取所列文件的完整差异，编号只是索引。
+
+`review_focus` 只供专家在 `final.md` 中阅读，不写进上游 `message.md`。每份 PR 都要填写，包括免做变异的共享资产修复：
+
+- `path`：从本 PR 的 `paths` 选择专家应先看的文件。即使文件被删除或跨 PR 修改，也以当份补丁为准。
+- `check`：用一行指出具体函数、用例、规则或签名槽，以及哪种错误可能漏检或误报。不要只重复标题。
+- `dut`：另用一行说明在什么配置和刺激下，应检查哪条执行路径、寄存器、异常、访存或其他可见状态，以及如何判断结果。只有共享资产变化时，说明要核对的配置或消费者及预期影响。没有 RTL 证据就不要猜测模块或信号名，不能把模型结果写成 DUT 结论。
 
 若同一文件的不同改动确实独立，在每个涉及该文件的条目加 `partial: true`。分别在临时副本重建同一导入基线（含选定本地输入），用 `git add -A`、`git write-tree` 记下基线树。只暂存当前问题的完整改动，用 `git diff --cached --binary <基线树>` 导出到 `pr-series/PR-01.patch` 等相应编号文件。不要应用其他 PR。各份必须能单独应用，合起来正反两种顺序都要与总补丁一致。上下文冲突、缺少调用所需的定义或对应测试时，重新划分或合并关联问题，不改验收补丁和收据。
 
@@ -74,6 +88,8 @@ and Reviewed by Expert [TO FILL]
 ```
 
 ## 专家收到什么
+
+先核对 `final.md` 的 **Expert review focus**。每份 PR 的 **Review first** 指向本补丁的首查文件，**DUT focus** 给出待核对的问题。**ISA Manual** 直接使用 `I` 需求，或经 `review/final-accepted.json` 的 `review_obligations` 从 `F` 经 `O` 关联到 `I`。按 `review/isa-plan-accepted.json` 的 `basis` 核对引文、文件行号及可识别的章节标题。**DUT scenario** 是初始计划的适用条件、刺激和预期观察，须与 **Final review** 的最新要求、状态和目标配置对照，不能把初稿当成最终结论。没有关联时不得猜章节或声称违反 ISA。另查 **Open finding** 的原位置和后续动作。
 
 普通 `Check` 在 `final.md` 的 **PR index** 列出问题、依据、单份验证结果以及 `prs/PR-01/changes.patch` 和 `prs/PR-01/message.md` 等链接。对照 **Combined contribution** 查看整组结果。只验证选定配置；覆盖采集 `passed` 仍可伴随 `limited` 或 `unverified` 的对照提示。若投稿基线或补丁变化，必须复验。
 

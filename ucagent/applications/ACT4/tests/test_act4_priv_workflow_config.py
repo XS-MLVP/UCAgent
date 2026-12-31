@@ -296,9 +296,12 @@ def test_native_inputs_and_validation_are_gated():
     assert _checker(stages[-4], "act4_native_contribution_assets")["args"]["kind"] == "privileged"
     for name in ('privileged_suite_generation.yaml', 'unprivileged_suite_generation.yaml'):
         workflow_file = WORKFLOW.with_name(name)
-        assert [stage['name'] for stage in read_workflow(workflow_file)['stage'][-6:]] == [
+        generation = read_workflow(workflow_file)['stage']
+        assert [stage['name'] for stage in generation[-6:]] == [
             'review_repair', 'verify_completed_capabilities', 'prepare_to_contribute', 'validate_native_contribution',
             'validate_pr_mutations', 'generate_final_human_report']
+        assert 'review_focus' in '\n'.join(generation[-3]['task'])
+        assert 'Expert review focus' in '\n'.join(generation[-1]['task'])
     for stage in stages:
         for reference in stage["reference_files"]:
             assert not any(token in reference for token in ("http://", "https://", "..", "*", "{OUT}", "{DUT}"))
