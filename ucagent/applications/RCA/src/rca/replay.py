@@ -8,12 +8,16 @@ from pathlib import Path
 from .group import assess_group
 from .extract import assess_extract
 from .trial import assess_trial
+from .proposal import assess_proposal
+from .challenge import assess_challenge
 from .history import history
 from .review import _unique, file, publish
 from .series import replay_review
 
 
 VERIFIERS = {
+    "challenge": assess_challenge,
+    "propose": assess_proposal,
     "trial": assess_trial,
     "extract": assess_extract,
     "group": assess_group,

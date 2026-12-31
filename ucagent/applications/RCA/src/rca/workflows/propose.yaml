@@ -1,0 +1,34 @@
+output: rca_output
+template: null
+manager_tools: []
+write_dirs: ['{OUT}']
+un_write_dirs: [brief.json, packet.json, design.sv, specification.md, target.py, frozen.json]
+guide_doc: {enable: false}
+tools:
+  selected_tools: [CurrentTips, ReadTextFile, SearchText, GetFileInfo, EditTextFile]
+mission:
+  name: '{DUT} RCA competing hypotheses'
+  prompt:
+    system: |
+      Use only independent file tasks. Never edit the original design, test or forecast.
+      Each stage uses a new SubAgentTool plan with scope=task. Match contracts and profiles exactly.
+      Omit inputs and depends_on. The workflow supplies the relevant files. Finish each task with SubmitTaskResult.
+stage:
+  - name: predict
+    desc: Register hypotheses, sites, expected observations and disproof before editing.
+    task:
+      - Delegate one file task with profile and contract plan. Its sole output is rca_output/plan.json.
+    checker:
+      - name: freeze_forecast
+        clss: ForecastChecker
+        args: {dut: "{DUT}"}
+    output_files: ['{OUT}/plan.json']
+  - name: edit
+    desc: Have separate editors implement the respective frozen probes.
+    task:
+      - Delegate two independent file tasks with contracts and profiles edit_a and edit_b. Each submits its own .sv statement.
+    checker:
+      - name: exact_edits
+        clss: ProposalChecker
+        args: {dut: "{DUT}"}
+    output_files: ['{OUT}/edit_a.sv', '{OUT}/edit_b.sv']

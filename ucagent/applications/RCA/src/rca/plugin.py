@@ -7,6 +7,8 @@ from ucagent import Plugin, PluginWorkflow, WorkspacePreparation
 from .group import GroupChecker, prepare_group, configure_group
 from .extract import ExtractionChecker, prepare_extract
 from .trial import TrialChecker, prepare_trial, configure_trial
+from .proposal import ForecastChecker, ProposalChecker, prepare_proposal, configure_proposal
+from .challenge import ChallengeChecker, prepare_challenge, configure_challenge
 from .tasks import Task, install, require_multi
 from .series import role_names, rounds
 from ._distribution import REQUIRES_UCAGENT, __version__
@@ -72,6 +74,9 @@ def get_plugin():
         default_workflow="review",
         checkers=(
             ReviewChecker,
+            ChallengeChecker,
+            ForecastChecker,
+            ProposalChecker,
             TrialChecker,
             ExtractionChecker,
             GroupChecker,
@@ -107,6 +112,22 @@ def get_plugin():
                 prepare_workspace=prepare_trial,
                 template_context_factory=configure_trial,
                 launch_source_help="Select an isolated trial packet and enable --app toffee-ut.",
+            ),
+            PluginWorkflow(
+                name="propose",
+                config_file=root / "workflows/propose.yaml",
+                purpose="Freeze competing predictions before native editors submit independent one-line changes.",
+                prepare_workspace=prepare_proposal,
+                template_context_factory=configure_proposal,
+                launch_source_help="Select the read-only plan export from rca.handoff. Use --multi.",
+            ),
+            PluginWorkflow(
+                name="challenge",
+                config_file=root / "workflows/challenge.yaml",
+                purpose="Independently challenge two measured interventions.",
+                prepare_workspace=prepare_challenge,
+                template_context_factory=configure_challenge,
+                launch_source_help="Select a comparison export from rca.handoff. Use --multi.",
             ),
         ),
     )
