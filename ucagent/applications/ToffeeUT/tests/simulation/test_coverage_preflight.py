@@ -819,3 +819,19 @@ def test_scoped_run_binds_selected_project_without_changing_manager(launch_gate,
     tool.bind_workspace(manager, view)
     assert tool.workspace == str(view.workspace) and tool.project == "ut_project" and tool.stage_cfg is cfg
     assert manager.workspace == str(tmp_path) and not calls
+
+
+@pytest.mark.parametrize("query", [{}, {"targets": [NODE]}])
+def test_requested_waveforms_are_required_before_full_or_targeted_execution(launch_gate, query):
+    tool, calls, *_ = launch_gate
+    tool.manager.cfg.set_value("runtime_options.ut_require_waveforms", True)
+    response = tool.invoke(dict(query, waveforms=False))
+    assert not response["ok"] and "waveforms=true" in response["error"]
+    assert not calls
+
+
+def test_waveform_policy_has_no_implicit_coercion(launch_gate):
+    tool, calls, *_ = launch_gate
+    tool.manager.cfg.set_value("runtime_options.ut_require_waveforms", "false")
+    result = tool.invoke({"waveforms": True})
+    assert not result["ok"] and "ut_require_waveforms must be a boolean" in result["error"] and not calls

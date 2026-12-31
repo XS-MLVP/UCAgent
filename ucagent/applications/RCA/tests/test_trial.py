@@ -111,6 +111,7 @@ def test_trial_stages_only_selected_sources_and_registers_recipe(source, tmp_pat
     assert cfg.get_value("runtime_options.ut_target_nodes") == [TARGET, OTHER, CONTROL]
     assert cfg.get_value("runtime_options.ut_native_build_recipe.source_file") == TOP
     assert cfg.get_value("runtime_options.ut_preserve_runs") is True
+    assert cfg.get_value("runtime_options.ut_require_waveforms") is True
     assert cfg.get_value("runtime_options.ut_record_observations") is True
     with pytest.raises(ValueError, match="Conflicting"):
         configure_trial(Config(dict(runtime_options=dict(ut_run_seed=8))), setup)

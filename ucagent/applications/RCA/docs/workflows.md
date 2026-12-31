@@ -122,6 +122,8 @@ ucagent run ./reports/D1 --root ./jobs --dut Block --app rca:extract --app rtl2s
 ucagent run ./source --root ./jobs --dut Block --single --app rca:trial --app toffee-ut
 ```
 
+全量和定向都要求 `waveforms=true`。如果全量缺少录制，重新执行全量后必须再次运行登记的定向节点并采样。先前的回执仍留在原位。
+
 每次使用全新的测试工程，不带入既有结果或编译包。默认使用 Verilator 和单个编译作业。可在 `trial.json` 中用 `jobs` 指定 1 至 32 个编译作业，原版与候选共用这一配方。模型通过 UTProject 盘点、BuildToffeeDUT 构建，先调用 RunToffee 全量执行，再执行登记的定向节点，最后用 WaveInfo 取得带 `at_time` 的波形窗口。ToffeeUT 检查当前构建与运行环境、原生包、登记种子、用例阶段、首个断言、波形及采样点。全量与定向的重叠节点必须具有相同结果和上升沿轨迹。辅助测试可以发现退化，不能用作目标或对照。成功录制的断言失败可以作为观察结果。
 
 需要时在 `trial.json` 合并下列可选字段，按实际录制和规格填写。头文件另列入 `headers` 和 `files`。同时提供 `stimulus` 和 `cursor` 时，工作区生成 `window.json` 供模型选取准确的定向节点与 WaveInfo 查询。

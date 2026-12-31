@@ -219,6 +219,7 @@ def configure_trial(cfg, context):
             ut_target_nodes=trial.targets,
             ut_preserve_runs=True,
             ut_record_observations=True,
+            ut_require_waveforms=True,
         ).items():
             key = f"runtime_options.{key}"
             configured = cfg.get_value(key, None)

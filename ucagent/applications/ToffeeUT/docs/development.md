@@ -229,6 +229,8 @@ report = verify_native_regression(
 
 `from toffee_ut import has_native_run` 用于按需取证。`has_native_run(workspace, dut)` 只表明该工程曾尝试运行。失败或中断的尝试也要继续校验。索引无效时会抛出异常，调用方不能将其视为没有运行。
 
+工作流可显式设置 `runtime_options.ut_require_waveforms: true`，在任何运行开始前拒绝 `waveforms=false`。该选项默认关闭，与保留既有运行和保存 WaveInfo 观察的选项彼此独立。发起录制后，仍须通过公开证据接口核对实际录制。
+
 可用 `runtime_options.ut_target_nodes` 预先登记按顺序排列的精确节点列表。启用时仍能执行全量，定向选择必须完整匹配，否则在启动前退回。未设置时保持原有选择规则。更正定向运行后，校验只接受当前全量之后最近一次完整且完全匹配的定向执行。更早的回执保留供排查。
 
 以下参数供需要逐沿比较的应用按需启用。

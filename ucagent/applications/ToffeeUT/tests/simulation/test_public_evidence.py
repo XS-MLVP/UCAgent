@@ -211,3 +211,26 @@ def test_qualification_is_explicit_and_never_changes_raw_counts():
     ):
         with pytest.raises(ValueError):
             record("0", "1", "1", opts)
+
+
+def test_missing_recording_names_the_failed_selection_and_recovery(monkeypatch, tmp_path):
+    def missing(*args):
+        raise ValueError("No waveforms")
+
+    monkeypatch.setattr(evidence, "_selected_waveform", missing)
+    with pytest.raises(ValueError, match="results/full.*waveforms=true.*targeted.*WaveInfo.*test_x"):
+        evidence._trace(
+            tmp_path,
+            "ut_project",
+            "Block",
+            {"record": {"run": "results/full"}},
+            "tests/t.py::test_x",
+            "TOP.Block",
+            "clk",
+            "out",
+            "pending",
+            1,
+            None,
+            [],
+            False,
+        )

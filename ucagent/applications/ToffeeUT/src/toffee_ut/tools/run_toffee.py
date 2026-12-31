@@ -94,6 +94,12 @@ class RunToffee(ManagerTool):
             root = local_path(self.workspace, self.project, allow_root=True)
             cfg = self.stage_cfg if self.stage_cfg is not None else self.manager.cfg
             require_writable(self.workspace, cfg, [root / "results"], tree=True)
+            require_waves = cfg.get_value("runtime_options.ut_require_waveforms", False)
+            if type(require_waves) is not bool:
+                raise ValueError("ut_require_waveforms must be a boolean")
+            if require_waves and not args.waveforms:
+                raise ValueError("This workflow requires recordings. Use RunToffee(waveforms=true) "
+                                 "for both full and targeted runs.")
             preserve_runs = cfg.get_value("runtime_options.ut_preserve_runs", False)
             if type(preserve_runs) is not bool:
                 raise ValueError("ut_preserve_runs must be a boolean")

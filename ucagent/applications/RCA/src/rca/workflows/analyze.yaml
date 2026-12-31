@@ -10,6 +10,7 @@ runtime_options:
   ut_native_build_recipe: null
   ut_preserve_runs: true
   ut_record_observations: true
+  ut_require_waveforms: true
   ut_waveform_readers: {}
   ut_native_coverage_thresholds: default
   ut_case_followup: reproduce

@@ -203,7 +203,7 @@ def configure_analysis(cfg, context):
 REGRESSION = (
     " Read trial.json. If window.json is provided, use its targets and copy its query exactly into WaveInfo "
     "adding run from the targeted result. For measured evidence use UTProject inspect, BuildToffeeDUT with NO arguments, "
-    "RunToffee full then targeted on the exact targets in window.json. If there is no window file, "
+    "RunToffee full then targeted using waveforms=true for BOTH runs and the exact targets in window.json. If there is no window file, "
     "use target then related then controls, omitting related only for protocol.focused. Keep all failures. "
     "Call WaveInfo on the targeted run and exact target. Use at_time at the registered cursor with a small "
     "window and signal_groups (clocks, inputs including reset if present, outputs including signal, internal "

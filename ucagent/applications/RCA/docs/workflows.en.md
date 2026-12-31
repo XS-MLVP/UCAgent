@@ -122,6 +122,8 @@ Use exact node IDs and a single top scope with recorded input/output directions.
 ucagent run ./source --root ./jobs --dut Block --single --app rca:trial --app toffee-ut
 ```
 
+The workflow requires `waveforms=true` for both runs. If the full run lacks a recording, acquire a new full run, then repeat the targeted selection and WaveInfo. Earlier runs remain in place.
+
 The task stages a fresh testbench without previous results or build products. The registered recipe defaults to Verilator and one build job. Set `jobs` in `trial.json` to select between 1 and 32 build jobs for both the original and the candidates. The agent uses UTProject inspection, BuildToffeeDUT, a full RunToffee followed by the exact targeted selection, then a WaveInfo window with `at_time`. ToffeeUT verifies the current build and runtime, seed, package identity, phases, first assertion, registered waveform and selected cursor. Overlapping nodes must agree on full and targeted outcomes and rising-edge traces. Self-tests can expose regressions but cannot supply a target or control. Supported evidence requires digital recordings with explicit port directions and an unambiguous DUT instance. A successfully recorded failing assertion is a valid observation.
 
 Merge these optional fields into `trial.json` using real signal names, recording times and requirements. List include files in both `headers` and `files`. With `stimulus` and `cursor` the workspace provides `window.json` for the exact target selection and WaveInfo query.

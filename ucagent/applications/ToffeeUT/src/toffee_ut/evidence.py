@@ -148,7 +148,14 @@ def _trace(
     allow_static=False,
 ):
     """Use the same decoder and cycle origin as WaveInfo. Require complete digital I/O directions."""
-    relative = _selected_waveform(workspace, project, dut, checked, WaveArgs(test_case_name=node))
+    try:
+        relative = _selected_waveform(workspace, project, dut, checked, WaveArgs(test_case_name=node))
+    except ValueError as exc:
+        run = checked["record"]["run"]
+        raise ValueError(
+            f"No unique recording in {run}. Rerun that selection with waveforms=true. "
+            f"After replacing a full run, repeat the exact targeted run and WaveInfo. Check node {node}"
+        ) from exc
     root = local_path(workspace, project)
     path, revision = waveform_revision(root, checked["record"], relative)
     traces, inputs, outputs = {}, set(), set()
