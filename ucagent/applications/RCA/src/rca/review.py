@@ -51,7 +51,7 @@ class Finding(Record):
 
 class Opinion(Record):
     packet: str
-    role: Literal["design", "test", "counter"]
+    role: str = Field(pattern=r"^(?:r[123]_)?(?:design|test|counter)$")
     findings: dict[str, Finding]
     counterexample: str
 
@@ -134,14 +134,33 @@ def publish(path, data):
                 raise ValueError(f"Preserve {path.name} and start a new task for revised evidence")
 
 
-def assess(root, dut):
+def check_refs(refs, lines, sources, axis, name, decisive):
+    kind = AXES[axis][0]
+    cited = set()
+    for ref in refs:
+        key = ref.path, ref.line
+        source = lines.get(ref.path, [])
+        if (
+            ref.path not in sources
+            or key in cited
+            or ref.line > len(source)
+            or source[ref.line - 1].strip() != ref.quote
+        ):
+            raise ValueError(f"{name}: {axis} needs distinct, exact, nonempty source lines")
+        cited.add(key)
+    if (axis == "driver" or decisive) and not any(sources[path] == kind for path, _ in cited):
+        hint = " to anchor the review" if axis == "driver" else " or mark it unknown"
+        raise ValueError(f"{name}: cite {kind} for {axis}{hint}")
+
+
+def assess(root, dut, *, roles=ROLES):
     case, version = load_case(root, dut)
     index, lines = snapshot(root, case, version)
     if json.loads(file(root, "packet.json").read_bytes(), object_pairs_hook=_unique) != index:
         raise ValueError("Input packet changed. Prepare a fresh task.")
     states = {axis: Counter() for axis in AXES}
     hashes = {}
-    for role in ROLES:
+    for role in roles:
         name = f"rca_output/{role}.json"
         opinion, hashes[role] = read(root, name, Opinion)
         if (
@@ -150,22 +169,11 @@ def assess(root, dut):
             or opinion.findings.keys() != AXES.keys()
         ):
             raise ValueError(f"{name}: check role, packet and the four required axes")
-        for axis, (kind, supports, refutes) in AXES.items():
+        for axis, (_, supports, refutes) in AXES.items():
             finding = opinion.findings[axis]
             if finding.state not in (supports, refutes, "unknown"):
                 raise ValueError(f"{name}: {axis} requires {supports}, {refutes} or unknown")
-            cited = set()
-            for ref in finding.refs:
-                key = ref.path, ref.line
-                source = lines.get(ref.path, [])
-                if key in cited or ref.line > len(source) or source[ref.line - 1].strip() != ref.quote:
-                    raise ValueError(f"{name}: {axis} needs distinct, exact, nonempty source lines")
-                cited.add(key)
-            if (axis == "driver" or finding.state != "unknown") and not any(
-                case.sources[path] == kind for path, _ in cited
-            ):
-                hint = " to anchor the review" if axis == "driver" else " or mark it unknown"
-                raise ValueError(f"{name}: cite {kind} for {axis}{hint}")
+            check_refs(finding.refs, lines, case.sources, axis, name, finding.state != "unknown")
             states[axis][finding.state] += 1
     agreement = {
         axis: next(iter(counts)) if len(counts) == 1 else "disputed" for axis, counts in states.items()
@@ -190,15 +198,18 @@ def assess(root, dut):
 class ReviewChecker(Checker):
     """Accept only complete, source-bound opinions after Master finishes collecting them."""
 
-    def __init__(self, dut, **kwargs):
+    def __init__(self, dut, cfg=None, **kwargs):
         super().__init__()
         self.dut_name = dut
+        self.count = cfg.get_value("runtime_options.rca_rounds", 1) if cfg is not None else 1
 
     def do_check(self, is_complete=False, **kwargs):
-        """Check all three opinions against the original packet and summarize agreement by axis."""
+        """Check each complete panel against the original packet and compare independent rounds."""
         try:
             root = Path(self.workspace).resolve()
-            result = assess(root, self.dut_name)
+            from .series import study
+
+            result = study(root, self.dut_name, self.count)
             if is_complete:
                 publish(root / "rca_output/summary.json", result)
             return True, result

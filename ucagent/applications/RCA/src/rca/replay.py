@@ -1,0 +1,42 @@
+"""Recheck public RCA artifacts without running agents, simulators or provider commands."""
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+
+from .history import history
+from .review import file, publish
+from .series import replay_review
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("workspace", type=Path)
+    parser.add_argument("--kind", choices=["review", "history"], default="review")
+    parser.add_argument("--rounds", choices=[1, 3], type=int)
+    parser.add_argument("--expect", help="Pin an independently retained summary SHA256")
+    parser.add_argument("--output", type=Path, help="New receipt outside the reviewed workspace")
+    args = parser.parse_args()
+    root = args.workspace.resolve(strict=True)
+    summary = root if args.kind == "history" else file(root, "rca_output/summary.json")
+    version = sha256(summary.read_bytes()).hexdigest()
+    if args.expect is not None and args.expect != version:
+        parser.error("Summary digest differs from the external reference")
+    if args.kind == "history":
+        result = history(root, args.expect, args.rounds)
+    else:
+        result = replay_review(root, expected_rounds=args.rounds)
+    if sha256(summary.read_bytes()).hexdigest() != version:
+        parser.error("Summary changed during replay")
+    receipt = dict(artifact=version, result=result, externally_pinned=args.expect is not None)
+    if args.output:
+        dest = args.output.absolute()
+        if dest.resolve().is_relative_to(root):
+            parser.error("Use an independent output directory")
+        publish(dest, receipt)
+    print(json.dumps(receipt, ensure_ascii=False, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()
