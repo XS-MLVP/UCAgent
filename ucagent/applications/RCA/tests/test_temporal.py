@@ -245,3 +245,67 @@ def test_skip_inactive_and_multiline_reset_context():
     )
     with pytest.raises(ValueError, match="commented"):
         statement(source, replacement)
+
+
+@pytest.mark.parametrize(
+    "valid,updated,expected",
+    [
+        ("010", "010", "mechanism_supported"),
+        ("011", "011", "inconclusive"),
+        ("011", "010", "symptom_masked"),
+        ("010", "000", "symptom_masked"),
+        ("010", "0x0", "inconclusive"),
+        ("01x", "01x", "inconclusive"),
+        ("010", "011", "inconclusive"),
+    ],
+)
+def test_payload_change_compares_the_registered_valid_bit(measured, valid, updated, expected):
+    data = read_json(measured[0], "comparison.json")
+    data["brief"]["survey"] = dict(qualifiers={"response": "out_valid"})
+    item = data["variants"]["A"]
+    item["survey"] = dict(input_changes=[], output_changes={})
+    left, right = (part["waves"][TARGET] for part in (data, item))
+    left["pins"] = {"out_valid": {"post_edge": list(valid)}}
+    right["pins"] = {"out_valid": {"post_edge": list(updated)}}
+    right["response"] = "000"
+    row = compare(data, "A")
+    assert row["measured"] == expected
+    if valid == updated == "010":
+        assert row["payload"]["inactive"] == [2] and row["lost_responses"] == []
+        item["cases"][OTHER]["first"] = "changed"
+        row = compare(data, "A")
+        assert row["first_failures"] == {OTHER: "same_location"} and row["measured"] == "inconclusive"
+        item["cases"][OTHER]["location"] = ["b.py", "83"]
+        assert compare(data, "A")["first_failures"] == {OTHER: "moved"}
+    if updated == "000":
+        assert row["lost_responses"] == [1]
+
+
+def test_payload_qualification_rejects_invalid_baseline_and_missing_samples(measured):
+    data = read_json(measured[0], "comparison.json")
+    data["brief"]["survey"] = dict(qualifiers={"response": "out_valid"})
+    item = data["variants"]["A"]
+    item["survey"] = dict(input_changes=[], output_changes={})
+    with pytest.raises(ValueError, match="Missing settled"):
+        compare(data, "A")
+    for part in [data, item]:
+        part["waves"][TARGET]["pins"] = {"out_valid": {"post_edge": list("000")}}
+    with pytest.raises(ValueError, match="originally valid"):
+        compare(data, "A")
+
+
+def test_registered_payload_qualifier_is_included_in_the_cursor(source):
+    from rca.trial import inventory
+
+    trial = read_json(source, "trial.json")
+    trial.update(survey=dict(qualifiers={"response": "response_valid"}), stimulus=["valid"], cursor=3)
+    write(source / "trial.json", trial)
+    contract, _ = inventory(source, "Ready")
+    assert contract.window()["query"]["signal_groups"]["outputs"] == [
+        contract.scope + ".response",
+        contract.scope + ".response_valid",
+    ]
+    trial["survey"]["qualifiers"]["response"] = "response"
+    write(source / "trial.json", trial)
+    with pytest.raises(ValueError, match="separate output"):
+        inventory(source, "Ready")

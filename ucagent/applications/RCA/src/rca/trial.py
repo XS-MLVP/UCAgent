@@ -43,6 +43,10 @@ class Trial(Record):
         others = [] if self.protocol and self.protocol.focused else self.related
         return [self.target, *others, *self.controls]
 
+    @property
+    def qualifier(self):
+        return self.survey.qualifiers.get(self.signal) if self.survey else None
+
     def window(self):
         if not self.stimulus or self.cursor is None:
             return None
@@ -60,7 +64,7 @@ class Trial(Record):
                 signal_groups=dict(
                     clocks=qualify([self.clock]),
                     inputs=qualify(self.stimulus),
-                    outputs=qualify([self.signal]),
+                    outputs=qualify([self.signal, self.qualifier] if self.qualifier else [self.signal]),
                     internal=qualify([self.witness]),
                 ),
             ),
@@ -96,6 +100,8 @@ def inventory(root, dut):
     ):
         raise ValueError("Use distinct exact node IDs and signals from the selected DUT")
     hdl = [trial.source, *trial.dependencies]
+    if trial.qualifier in (trial.signal, trial.witness, trial.clock):
+        raise ValueError("Register a separate output bit as the payload qualifier")
     if trial.protocol:
         allowed = {trial.signal, trial.witness, *trial.protocol.additional_pins}
         if set(trial.protocol.pins()) - allowed:
@@ -237,6 +243,11 @@ def assess_trial(root, dut, *, index="packet.json", handshake=None):
     trial, hashes = staged_inventory(root, dut, inquiry=index == "trial-inputs.json")
     if json.loads(file(root, index).read_bytes(), object_pairs_hook=_unique) != hashes:
         raise ValueError("Trial inputs differ from the staged packet")
+    pins = set(trial.protocol.pins()) if trial.protocol else set()
+    if trial.qualifier:
+        if handshake:
+            raise ValueError("A payload cannot also be the handshake response-valid indicator")
+        pins.add(trial.qualifier)
     result = verify_native_regression(
         root,
         dut,
@@ -244,7 +255,7 @@ def assess_trial(root, dut, *, index="packet.json", handshake=None):
         seed=trial.seed,
         targets=trial.targets,
         diagnostic_nodes=trial.related if trial.protocol and trial.protocol.focused else (),
-        pins=trial.protocol.pins() if trial.protocol else (),
+        pins=sorted(pins),
         edge_signatures=bool(trial.protocol and trial.protocol.allow_extension),
         survey=trial.survey.model_dump() if trial.survey is not None else None,
         scope=trial.scope,

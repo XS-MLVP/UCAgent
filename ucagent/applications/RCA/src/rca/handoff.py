@@ -10,7 +10,7 @@ from .group import assess_group, inventory as group_inventory
 from .inquiry import assess_inquiry
 from .proposal import Plan, assess_proposal, materialize, read_json
 from .review import file, read, write_once
-from .temporal import compare_recordings, losses
+from .temporal import compare_recordings, losses, valid_samples
 from .trial import assess_trial, digest, inventory
 
 
@@ -88,6 +88,8 @@ def baseline(root, handshake, *, collected=False):
     )
     if trial.survey is not None:
         brief["survey"] = trial.survey.model_dump()
+        if trial.qualifier and valid_samples(observed, trial.qualifier)[trial.cycle] != "1":
+            raise ValueError("Select a baseline edge where the registered payload is valid")
     if trial.protocol:
         if losses(trial.protocol, observed):
             raise ValueError("Baseline does not reproduce the registered protected states")

@@ -148,6 +148,21 @@ Merge these optional fields into `trial.json` using real signal names, recording
 
 For a whole-suite waveform comparison, add `"survey": {}` to `trial.json`. Optionally set `"survey": {"reset":"reset", "qualifiers":{"payload":"payload_valid"}}` with actual names. Each native full-run case needs its own recording. The report separates static recordings, changed input signatures, output changes confined to active-high reset or invalid payloads, and other differences. Qualifiers aid diagnosis only. They cannot erase a raw mismatch. The extra verification cost grows with the number and length of traces.
 
+### Distinguish response events from payload bits
+
+By default `signal` is the response event bit. A settled transition from 1 to 0 can indicate a lost response. For a payload bit such as an exception flag, register the associated output valid pin in `survey.qualifiers` before the run. Merge these fields into `trial.json` with actual signal names.
+
+```json
+{
+  "signal": "response_error",
+  "survey": {"qualifiers": {"response_error": "response_valid"}}
+}
+```
+
+The original valid pin must be high after the target edge. The checker adds it to the sampling window and compares the settled values at each edge. A payload difference with both valid pins low appears in `payload.inactive`. Suppressing valid drops a response. Other active payload changes and uncertain qualification retain uncertainty. Independent `protected` obligations stay binding. The payload rule and `handshake` describe separate obligations and cannot apply to the same target.
+
+With a survey, `first_failures` distinguishes location changes from changed failure details at the same location. Both block local support. Inactive payload classification also retains the original non-target differences.
+
 ## Freeze, intervene and challenge
 
 Set `BASE`, `PLAN`, `A`, `B` and `CHALLENGE` to the actual successful task directories as they become available. The handoff command checks public artifacts and exports files only. It never launches jobs or executes model-generated commands.

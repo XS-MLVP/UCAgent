@@ -4,7 +4,7 @@ from typing import Literal
 
 from .proposal import Candidate, check_packet, copy_inputs
 from .review import Citation, Record, check_refs, file, read
-from .temporal import Protocol, losses, prefix
+from .temporal import Protocol, losses, prefix, payload_effects, payload_valid
 from .tasks import ArtifactChecker, Task, install, require_multi
 from .trial import digest
 
@@ -46,7 +46,9 @@ def challenge_tasks():
         "Read packet.json, comparison.json, the two patches and specification.md. Treat a PASS as a test result only. "
         "Compare cases and their first failure hashes, control traces, target sample, output response and internal "
         "witness. Inspect non-target survey effects if provided, including static cases and inactive payloads. "
-        "Distinguish symptom masking from a repaired mechanism. "
+        "If brief.survey.qualifiers maps the selected output, compare its settled valid pin. A change "
+        "while valid is low in both runs is an inactive payload difference. Compare first failure locations "
+        "as well as digests. Distinguish symptom masking from a repaired mechanism. "
         "Write only role, packet (digest from packet.json), findings (object with keys A and B). Each finding "
         "needs decision (support the mechanism, challenge it, or unknown, using support/challenge/unknown), "
         "reason, alternative (competing explanation), next_check, output and internal (observed target sample "
@@ -134,15 +136,30 @@ def compare(bundle, key):
         ]
         if len(expected) != len(old_response):
             raise ValueError("Incomplete handshake evidence")
-    lost = []
-    extra = []
-    for i, (a, b) in enumerate(zip(old_response, response)):
-        if i == brief["cycle"] or a == b:
-            continue
-        if a == "1" and (expected is None or expected[i] != "0"):
-            lost.append(i)
-        if a == "0" and (expected is None or expected[i] != "1"):
-            extra.append(i)
+    details = {}
+    uncertain_payload = False
+    if payload_valid(brief):
+        if expected is not None:
+            raise ValueError("Select either handshake response or qualified payload evidence")
+        lost, extra, payload = payload_effects(brief, old[target], new[target])
+        details["payload"] = payload
+        uncertain_payload = bool(payload["active"] or payload["unknown"])
+    else:
+        lost = []
+        extra = []
+        for i, (a, b) in enumerate(zip(old_response, response)):
+            if i == brief["cycle"] or a == b:
+                continue
+            if a == "1" and (expected is None or expected[i] != "0"):
+                lost.append(i)
+            if a == "0" and (expected is None or expected[i] != "1"):
+                extra.append(i)
+    if survey is not None:
+        details["first_failures"] = {
+            n: "same_location" if before[n].get("location") == after[n].get("location") else "moved"
+            for n, status in changes.items()
+            if status == "first_failure_changed"
+        }
     recovered = {n for n, change in changes.items() if change == "recovered"}
     wrong_witness = (
         internal == brief["before"][brief["witness"]]
@@ -161,6 +178,7 @@ def compare(bundle, key):
         protocol.witness_policy == "contrast"
         or controls
         or collateral
+        or uncertain_payload
         or extra
         or "diagnostic_changed" in changes.values()
         or "first_failure_changed" in changes.values()
@@ -174,6 +192,7 @@ def compare(bundle, key):
         status = "inconclusive"
     return dict(
         measured=status,
+        **details,
         **(dict(survey=survey) if survey is not None else {}),
         **(
             dict(

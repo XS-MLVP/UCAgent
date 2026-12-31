@@ -95,6 +95,8 @@ def intake(root, dut):
             raise ValueError("The trial must compile the same top as the report collection")
         if not set(spec.nodes.values()) <= set([trial.target, *trial.related]):
             raise ValueError("Report links must identify registered failure nodes")
+        if spec.handshake and trial.qualifier:
+            raise ValueError("Select either handshake response or qualified payload evidence")
         if spec.probe and trial.target not in spec.nodes.values():
             raise ValueError("Link the target to an original report before requesting an intervention")
         hashes.update(tests)

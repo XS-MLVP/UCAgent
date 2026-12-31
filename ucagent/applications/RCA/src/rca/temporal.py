@@ -50,6 +50,39 @@ def compare_recordings(before, after, target):
     return dict(native_cases=len(selected), static=static, input_changes=inputs, output_changes=outputs)
 
 
+def payload_valid(brief):
+    """Only an explicitly registered output qualifier can identify a payload."""
+    return brief.get("survey", {}).get("qualifiers", {}).get(brief["signal"])
+
+
+def valid_samples(wave, name):
+    values = wave.get("pins", {}).get(name, {}).get("post_edge", [])
+    if not values or len(values) != len(wave["response"]):
+        raise ValueError("Missing settled samples of the registered payload qualifier")
+    return values
+
+
+def payload_effects(brief, left, right):
+    """A settled payload change is not by itself a dropped transaction."""
+    name = payload_valid(brief)
+    original, updated = (valid_samples(wave, name) for wave in (left, right))
+    cycle = brief["cycle"]
+    if cycle >= min(len(original), len(updated)) or original[cycle] != "1":
+        raise ValueError("Only an originally valid payload can be tested at the registered edge")
+    lost, extra = [], []
+    changes = dict(qualifier=name, inactive=[], active=[], unknown=[])
+    for i, (a, b) in enumerate(zip(original, updated)):
+        changed = left["response"][i] != right["response"][i]
+        if {a, b} - {"0", "1"}:
+            if changed or a != b or i == cycle:
+                changes["unknown"].append(i)
+        elif a != b:
+            (lost if a == "1" else extra).append(i)
+        elif i != cycle and changed:
+            changes["active" if a == "1" else "inactive"].append(i)
+    return lost, extra, changes
+
+
 class Protected(Record):
     signal: str
     cycle: int = Field(ge=0)
