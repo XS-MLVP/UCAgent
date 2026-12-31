@@ -114,6 +114,35 @@ def transaction_summary(transaction: Transaction) -> str:
     )
 
 
+def csr_appendix(model):
+    """Project CSR numbers, not memory offsets, with one link per field to the plan."""
+    if not model.csr_views:
+        return ''
+    _, _, plan, trace = model_files(model.module)
+    ordered = sorted(model.csr_views.items(), key=lambda pair: (pair[1].number, pair[0]))
+    rows = [
+        '<!-- dvspec-csr:start -->', '',
+        'CSR 编号是指令中的选择码，不是字节偏移。点击寄存器名查看字段，点击字段名查看验证目标或排除理由。', '',
+        '| CSR 编号 | 访问视图 | 位宽 | 选择信号 | 权限、条件与别名 | 译码依据 |',
+        '| --- | --- | --- | --- | --- | --- |',
+    ]
+    for name, view in ordered:
+        rows.append(f'| 0x{view.number:03X} | {link("csr-" + name, label=name)} | {view.width} | '
+                    f'{text(view.selector)} | {text(view.condition)} | {link(view.decode, trace)} |')
+    for name, view in ordered:
+        rows += ['', f'{marker("csr-" + name)}**{text(name)} · 0x{view.number:03X}**', '',
+                 '| 位段 | 字段 | 位宽 | 访问 | 复位 | 读返回及副作用 | 写条件及效果 | 硬件更新 | 依据 |',
+                 '| --- | --- | --- | --- | --- | --- | --- | --- | --- |']
+        for slot, field in sorted(view.fields.items(), key=lambda pair: -pair[1].low):
+            bits = str(field.low) if field.low == field.high else f'{field.high}:{field.low}'
+            reset = {'no_storage': '无存储', 'no_reset': '无复位'}.get(field.reset, field.reset)
+            access = '保留' if field.access == 'reserved' else field.access
+            rows.append(f'| {bits} | {link(f"csr-{name}-{slot}", plan, slot)} | {field.high - field.low + 1} | '
+                        f'{access} | {reset} | {text(field.read)} | {text(field.write)} | {text(field.update)} | '
+                        f'{link(field.source, trace)} |')
+    return '\n'.join([*rows, '', '<!-- dvspec-csr:end -->'])
+
+
 def design_view(model, record, plan, trace):
     """Tell the integration story without repeating the verification inventory."""
 
@@ -252,6 +281,8 @@ def design_view(model, record, plan, trace):
         ),
         "",
     ]
+    if model.csr_views:
+        doc += ['## 寄存器明细', '', csr_appendix(model), '']
     return doc
 
 
@@ -915,6 +946,30 @@ def render_views(model: VerificationModel, raw: str, *, preview: bool = True) ->
                 test += [marker(f"reviews-{source_id}") + f"{link(source_id, trace)} 的候选：", ""]
                 test += ["- " + link(review_anchor(item), label=f"{item.subject} · {item.pair}") for item in reviews]
                 test.append("")
+    if model.csr_views:
+        test += ['## CSR 字段与验证目标', '', '| 视图 | 字段 | 检查与目标 / 排除理由 |', '| --- | --- | --- |']
+        for name, view in sorted(model.csr_views.items(), key=lambda pair: (pair[1].number, pair[0])):
+            location = link('csr-' + name, design, f'0x{view.number:03X} {name}')
+            source_refs[view.decode].append(location)
+            entry('csr-' + name, ('csr_views', name), location, link('csr-' + name, plan, name))
+            first = marker('csr-' + name)
+            for slot, field in view.fields.items():
+                anchor = f'csr-{name}-{slot}'
+                source_refs[field.source].append(link(anchor, plan, f'{name}.{slot}'))
+                label = record(slot, 'csr_views', name, 'fields', slot)
+                result = '；'.join(f'{link(check, trace)} → {targets(check)}' for check in field.checks)
+                if field.exclusion:
+                    result = '排除：' + text(field.exclusion)
+                test.append(f'| {first}{location} | {marker(anchor)}{label} | {result} |')
+                first = ''
+        test.append('')
+    if model.csr_exclusions:
+        test += [marker('csr-exclusions'), '', '## 排除的 CSR 译码候选', '']
+        for position, item in enumerate(model.csr_exclusions):
+            reason = record(item.reason, 'csr_exclusions', position, 'reason')
+            test.append(f'- {text(item.selector)} 0x{item.number:03X}：{reason}（{link(item.decode, trace)}）')
+            source_refs[item.decode].append(link('csr-exclusions', plan, '译码排除'))
+        test.append('')
     index += [
         "",
         marker("sources"),

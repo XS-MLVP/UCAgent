@@ -447,6 +447,149 @@ $defs:
     - combinations
     title: CrossBin
     type: object
+  CsrExclusion:
+    additionalProperties: false
+    properties:
+      selector:
+        minLength: 1
+        title: Selector
+        type: string
+      number:
+        maximum: 4095
+        minimum: 0
+        title: Number
+        type: integer
+      decode:
+        minLength: 1
+        pattern: ^SRC-[A-Z0-9]+(-[A-Z0-9]+)*$
+        title: Decode
+        type: string
+      reason:
+        minLength: 1
+        title: Reason
+        type: string
+    required:
+    - selector
+    - number
+    - decode
+    - reason
+    title: CsrExclusion
+    type: object
+  CsrField:
+    additionalProperties: false
+    properties:
+      high:
+        minimum: 0
+        title: High
+        type: integer
+      low:
+        minimum: 0
+        title: Low
+        type: integer
+      access:
+        enum:
+        - RO
+        - WO
+        - RW
+        - reserved
+        title: Access
+        type: string
+      reset:
+        anyOf:
+        - type: integer
+        - enum:
+          - no_storage
+          - no_reset
+          type: string
+        - minLength: 1
+          pattern: ^OPEN-[A-Z0-9]+(-[A-Z0-9]+)*$
+          type: string
+        title: Reset
+      read:
+        minLength: 1
+        title: Read
+        type: string
+      write:
+        minLength: 1
+        title: Write
+        type: string
+      update:
+        minLength: 1
+        title: Update
+        type: string
+      source:
+        minLength: 1
+        pattern: ^SRC-[A-Z0-9]+(-[A-Z0-9]+)*$
+        title: Source
+        type: string
+      checks:
+        items:
+          minLength: 1
+          pattern: ^BEH-[A-Z0-9]+(-[A-Z0-9]+)*\.[a-z][a-z0-9_]*$
+          type: string
+        title: Checks
+        type: array
+      exclusion:
+        anyOf:
+        - minLength: 1
+          type: string
+        - type: 'null'
+        default: null
+        title: Exclusion
+    required:
+    - high
+    - low
+    - access
+    - reset
+    - read
+    - write
+    - update
+    - source
+    title: CsrField
+    type: object
+  CsrView:
+    additionalProperties: false
+    properties:
+      selector:
+        minLength: 1
+        title: Selector
+        type: string
+      number:
+        maximum: 4095
+        minimum: 0
+        title: Number
+        type: integer
+      decode:
+        minLength: 1
+        pattern: ^SRC-[A-Z0-9]+(-[A-Z0-9]+)*$
+        title: Decode
+        type: string
+      width:
+        exclusiveMinimum: 0
+        title: Width
+        type: integer
+      condition:
+        minLength: 1
+        title: Condition
+        type: string
+      fields:
+        minProperties: 1
+        patternProperties:
+          ^[a-z][a-z0-9_]*$:
+            $ref: '#/$defs/CsrField'
+        propertyNames:
+          minLength: 1
+        title: Fields
+        type: object
+    required:
+    - selector
+    - number
+    - decode
+    - width
+    - condition
+    - fields
+    title: CsrView
+    type: object
   Default:
     additionalProperties: false
     properties:
@@ -1160,6 +1303,19 @@ properties:
     items:
       $ref: '#/$defs/ScopeExclusion'
     title: Scope Exclusions
+    type: array
+  csr_views:
+    patternProperties:
+      ^[a-z][a-z0-9_]*$:
+        $ref: '#/$defs/CsrView'
+    propertyNames:
+      minLength: 1
+    title: Csr Views
+    type: object
+  csr_exclusions:
+    items:
+      $ref: '#/$defs/CsrExclusion'
+    title: Csr Exclusions
     type: array
   behaviors:
     minProperties: 1

@@ -114,6 +114,13 @@ def _dependencies(model: VerificationModel, target: str) -> set[tuple[str, str]]
     """Walk a TP's design and coverage references, including parent features and cross members."""
     refs = {('testpoints', target)}
     behaviors, points, issues = set(), set(), set()
+    checks = {row.check for row in model.testpoints[target].bindings}
+    for name, view in model.csr_views.items():
+        for field in view.fields.values():
+            if checks.intersection(field.checks):
+                refs.update({('csr_views', name), ('sources', view.decode), ('sources', field.source)})
+                if field.reset in model.issues:
+                    issues.add(field.reset)
     for row in model.testpoints[target].bindings:
         behaviors.add(row.behavior_id)
         if row.scenario:

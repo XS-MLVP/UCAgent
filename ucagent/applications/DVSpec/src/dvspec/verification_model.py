@@ -582,6 +582,35 @@ class Issue(Record):
         return self
 
 
+class CsrField(Record):
+    high: int = Field(ge=0)
+    low: int = Field(ge=0)
+    access: Literal['RO', 'WO', 'RW', 'reserved']
+    reset: int | Literal['no_storage', 'no_reset'] | IssueId
+    read: str
+    write: str
+    update: str
+    source: SourceId
+    checks: list[CheckRef] = Field(default_factory=list)
+    exclusion: str | None = None
+
+
+class CsrExclusion(Record):
+    selector: str
+    number: int = Field(ge=0, le=4095)
+    decode: SourceId
+    reason: str
+
+
+class CsrView(Record):
+    selector: str
+    number: int = Field(ge=0, le=4095)
+    decode: SourceId
+    width: int = Field(gt=0)
+    condition: str
+    fields: dict[Slot, CsrField] = Field(min_length=1)
+
+
 class VerificationModel(Record):
     version: Literal[MODEL_VERSION]
     module: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -598,6 +627,8 @@ class VerificationModel(Record):
     ports: dict[str, Port]
     sources: dict[SourceId, Source] = Field(min_length=1)
     scope_exclusions: list[ScopeExclusion] = Field(default_factory=list)
+    csr_views: dict[Slot, CsrView] = Field(default_factory=dict)
+    csr_exclusions: list[CsrExclusion] = Field(default_factory=list)
     behaviors: dict[BehaviorId, Behavior] = Field(min_length=1)
     scenarios: dict[ScenarioId, Scenario]
     scenario_reviews: list[ScenarioReview]
@@ -689,7 +720,9 @@ class VerificationModel(Record):
         return paths
 
     def accounted_sources(self) -> set[str]:
-        return {
+        return {view.decode for view in self.csr_views.values()} | {
+            field.source for view in self.csr_views.values() for field in view.fields.values()
+        } | {item.decode for item in self.csr_exclusions} | {
             ref
             for records in (
                 self.behaviors.values(),
@@ -699,6 +732,46 @@ class VerificationModel(Record):
             for item in records
             for ref in item.sources
         }
+
+    def check_csrs(self, require):
+        planned = {row.check for _, row in self.obligations()}
+        seen = set()
+        excluded = set()
+        for item in self.csr_exclusions:
+            key = item.selector, item.number
+            if key in excluded:
+                raise ValueError(f'csr_exclusions: 重复排除 {key}')
+            excluded.add(key)
+            require('csr_exclusions', [item.decode], self.sources)
+            if self.sources[item.decode].kind == 'reference':
+                raise ValueError('csr_exclusions: 排除不能只引用背景资料')
+        for name, view in self.csr_views.items():
+            key = view.selector, view.number
+            if key in excluded or (*key, view.condition) in seen:
+                raise ValueError(f'csr_views.{name}: 编号已排除或同一条件下重复定义 {key}')
+            seen.add((*key, view.condition))
+            require(name, [view.decode], self.sources)
+            if self.sources[view.decode].kind == 'reference':
+                raise ValueError(f'{name}: 译码不能只引用背景资料')
+            cursor = 0
+            for slot, field in sorted(view.fields.items(), key=lambda item: item[1].low):
+                owner = f'csr_views.{name}.{slot}'
+                if field.low != cursor or not field.low <= field.high < view.width:
+                    raise ValueError(f'{owner}: 位段重叠、遗漏或越界，应从 bit {cursor} 开始，保留位也须列出')
+                cursor = field.high + 1
+                if isinstance(field.reset, int):
+                    if field.reset < 0 or field.reset.bit_length() > cursor - field.low:
+                        raise ValueError(f'{owner}: 复位值超出字段位宽')
+                elif field.reset.startswith('OPEN-'):
+                    require(owner, [field.reset], self.issues)
+                require(owner, [field.source], self.sources)
+                if self.sources[field.source].kind == 'reference':
+                    raise ValueError(f'{owner}: 字段不能只引用背景资料')
+                if bool(field.checks) == bool(field.exclusion):
+                    raise ValueError(f'{owner}: 给出已绑定 TP 的 checks 或具体的 exclusion 理由，二选一')
+                require(owner, field.checks, planned)
+            if cursor != view.width:
+                raise ValueError(f'csr_views.{name}: 遗漏位段 {view.width - 1}:{cursor}')
 
     def check_scenario_reviews(self, require):
         planned = {
@@ -875,6 +948,7 @@ class VerificationModel(Record):
                     f"{name}: 没有验证目标，补正确性检查和目标或登记 OPEN 未决原因"
                 )
         planned = {row.scenario for _, row in self.obligations()}
+        self.check_csrs(require)
         covered = {port for rule in self.behaviors.values() for port in rule.ports}
         for name, issue in self.issues.items():
             require(name, issue.sources, self.sources)
@@ -989,6 +1063,8 @@ def draft_model(
             }
         },
         "scope_exclusions": [],
+        "csr_views": {},
+        "csr_exclusions": [],
         "behaviors": {},
         "scenarios": {},
         "scenario_reviews": [],

@@ -47,6 +47,10 @@
 
 ## 2. 采证清单与端口
 
+按编号访问的 [CSR 视图](../Model/README.md#yaml-csr-view)使用 `csr-视图名` 定位设计和计划，`csr-视图名-字段名` 定位计划中的字段，`csr-exclusions` 列出被排除的比较。`dvspec-csr:start/end` 标记设计附录中与模型逐字同步的区段。`reserved` 表示有依据的保留位。
+
+生成 RTL 的清单含 `csr_sha256` 时，表示 `evidence/<DUT>.csr.sv` 的 SHA-256；该文件合并本配置的顶层、译码和读回实现，引用它时按合并后的行号定位。此时清单以 `signature` 绑定采证内容，与是否交付完整实例树无关。
+
 `evidence/manifest.json` 的 `schema_version` 为整数：`2` 生成的顶层 RTL，`3` 用户提供的 RTL，`4` 带层次的生成 RTL。以下公共字段除注明外都应提供。
 
 | 字段 | 含义与类型 |
@@ -109,6 +113,7 @@
 | --- | --- |
 | `extraction` | `view` 为预处理视图，`status` 取 `matched` 有候选、`no_match` 未匹配、`partial` 部分输出跳过、`failed` 提取失败。`assignment_count` 为支持的局部赋值条数，`candidate_count` 为候选数。失败时两者为 `null` 并给 `reason`；成功扫描时 `skipped_count` 及 `first_skipped` 为跳过数和前五个输出 |
 | `extraction.instance_outputs` | 扫描成功时，`resolved` 和 `unresolved` 分别统计能定位到子模块局部输出赋值、以及追踪中断的连接路径。仅含一层显式命名直连或经一次简单连线的顶层输出，按路径计而非端口去重。未定位方向时不认定为驱动；未出现的路径不表示不存在 |
+| `extraction.csr` | 识别到编号候选时提供。`candidates` 为选择信号与编号的组合数；`views` 是访问视图数；`excluded` 是排除的编号数；`fields` 是字段总数；`unchecked_fields` 是有理由不单独检查的字段数。计数不是实测覆盖率 |
 | `specification_review`（可选） | `files` 按 `text/empty/unreadable` 计输入文件数；`sources` 按 `spec/standard/reference` 计初始 SRC 数；`issues` 按 `question/conflict/unspecified` 计未决问题数，包括引用初始资料的疑问、全部规格冲突和全部规格未说明项。计数均为非负整数，不代表符合性或覆盖率 |
 | `planning.status` | `partial` 表示有未比较输出、行为级缺口、未确定前提、未决问题或无检查行为；`accounted` 表示这些盘点项已交代，不证明设计完整或覆盖达标 |
 | `planning.ports`、`related_ports`、`excluded_ports`、`issue_only_ports` | 全部顶层端口数、关联行为的端口数、有理由排除的端口数、仅关联问题的端口统计。全部按精确端口名去重 |

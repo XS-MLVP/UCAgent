@@ -9,7 +9,7 @@ from urllib.parse import unquote
 
 from markdown_it import MarkdownIt
 
-from .model_views import is_generated, model_files, render_views, seal_document
+from .model_views import csr_appendix, is_generated, model_files, render_views, seal_document
 from .verification_model import VerificationModel, parse_model
 
 
@@ -94,6 +94,8 @@ def validate_package(files: dict[str, bytes], module: str, config: str | None = 
             raise ValueError(f'{name}: regenerate this projection from {source}')
     if not preview:
         body = authored_body(design)
+        if model.csr_views and body.count(csr_appendix(model)) != 1:
+            raise ValueError(f'{design_name}: refresh the CSR appendix from {source}')
         if seal_document(body, module, raw) != design:
             raise ValueError(f'{design_name}: review the edited design against {source} and refresh its binding')
         if any(f']({name})' not in body for name in (source, trace)):

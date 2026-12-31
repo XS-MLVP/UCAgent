@@ -7,6 +7,8 @@
 
 模板的 `header` 标明模块、配置和配套文档，`features` 按功能列出行为与场景的评审结论，`targets` 按目标列出各项关联，`details` 展开场景步骤、判据、覆盖和未决问题。这四处是展示位置，不是 YAML 字段。
 
+对有 [CSR 访问视图](../Model/README.md#yaml-csr-view)的模块，在计划明细中从每个字段反查 `BEH.CHK` 和绑定它的 `TP`，或给出不单独检查的原因。一个检查可比较整个字，但必须能发现所关联字段的错误。排除的编号比较另列，不能算作已覆盖。
+
 以下用一个寄存器说明从设计到计划的过程。各步只摘录相关字段，合在一起的完整文件见 [YAML 示例](../Model/example/GenericBlock_model.yaml)。
 
 <a id="example"></a>

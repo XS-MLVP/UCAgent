@@ -58,7 +58,7 @@ testpoints["TP-RESET"].bindings[1]
 
 ## 2　根对象：模块身份、设计说明与计划入口
 
-顶层共 23 个字段。只有 `terms`、`scope_exclusions`、`reviews` 有默认值。`features`、`sources`、`behaviors` 必须非空；其他集合能否为空还要看引用和证据要求。
+`features`、`sources`、`behaviors` 必须非空；其他集合能否为空还要看引用和证据要求。没有 CSR 访问视图的模块不需要填写 CSR 两项。
 
 | 字段 | 类型 | 要求 / 默认值 | 含义与取值 |
 | --- | --- | --- | --- |
@@ -77,6 +77,8 @@ testpoints["TP-RESET"].bindings[1]
 | `ports` | 端口名 → 对象 | 必填 | 本配置的全部[顶层端口](#yaml-port)，键使用真实 RTL 名称 |
 | `sources` | SRC → 对象 | 必填 | 至少一个[来源](#yaml-source)。其他对象里的同名字段是引用数组 |
 | `scope_exclusions` | 对象数组 | 可选，`[]` | [本次范围外的资料、逻辑或端口](#yaml-scope-exclusion)及其依据 |
+| `csr_views` | 局部名 → 对象 | 可选，`{}` | 当前配置下按 12 位编号访问的[控制与状态寄存器视图](#yaml-csr-view)，不是内存映射字节偏移 |
+| `csr_exclusions` | 对象数组 | 可选，`[]` | [不能形成访问视图的编号比较](#yaml-csr-exclusion)，须逐项说明依据 |
 | `behaviors` | BEH → 对象 | 必填 | 至少一条[预期行为](#yaml-behavior)，内含检查定义 |
 | `scenarios` | SCN → 对象 | 必填 | [场景](#yaml-scenario)定义。没有场景时写 `{}` |
 | `scenario_reviews` | 对象数组 | 必填 | [具体行为与场景的适用性](#yaml-scenario-review)。没有需评审的组合时写 `[]` |
@@ -98,6 +100,49 @@ testpoints["TP-RESET"].bindings[1]
 | `description` | 文本 | 必填 | 信号含义、驱动方、有效时机等使用约束 |
 
 每个端口至少要被行为、带来源的未决问题或范围排除项引用。行为与问题可以同时引用同一端口；已被它们引用的端口不能再排除。
+
+<a id="yaml-csr-view"></a>
+
+### CSR 访问视图 `csr_views[视图名]`
+
+视图是软件在指定条件下能访问的内容，不等于物理存储。例如 `fflags` 和 `frm` 可与 `fcsr` 共享字段，仍按各自编号列出。视图和字段键沿用局部名格式，如 `mstatus.fields.mie`。同一选择信号、编号和条件只定义一次；同号不同模式分别写明互斥条件。
+
+| 字段 | 类型 | 要求 | 含义与取值 |
+| --- | --- | --- | --- |
+| `selector` | 文本 | 必填 | 本次配置中选择编号的信号，含实例路径，如 `CSR.csrMod.io_in_bits_addr` |
+| `number` | 整数 | 必填 | 0–4095，十进制，如 `768` 表示编号 `0x300`；不乘以字节数 |
+| `decode` | SRC | 必填 | 编号译码依据；不能只引用背景资料 |
+| `width` | 正整数 | 必填 | 整个访问视图的位宽，含保留位，不是选择信号的位宽 |
+| `condition` | 文本 | 必填 | 存在条件、所需权限、模式映射、别名及共享关系 |
+| `fields` | 局部名 → 对象 | 必填 | [字段](#yaml-csr-field)覆盖 `[width-1:0]`，不留空洞、不重叠；不能把未分析位当保留位 |
+
+<a id="yaml-csr-field"></a>
+
+### 字段 `csr_views[视图名].fields[字段名]`
+
+| 字段 | 类型 | 要求 / 默认值 | 含义与取值 |
+| --- | --- | --- | --- |
+| `high` | 整数 | 必填 | 最高位，满足 `low ≤ high < width` |
+| `low` | 整数 | 必填 | 最低位，从 0 开始，单个位的高低位相等 |
+| `access` | 枚举 | 必填 | `RO` 只读、`WO` 只写、`RW` 可读写、`reserved` 保留；写限制在 `write` 说明 |
+| `reset` | 整数或文本 | 必填 | 字段内无符号复位值，或 `no_storage` 无存储、`no_reset` 无复位；无法确定时引用已登记的 OPEN |
+| `read` | 文本 | 必填 | 返回值、读副作用或禁止读取时的结果 |
+| `write` | 文本 | 必填 | 生效条件、可写掩码、非法值处理与写副作用 |
+| `update` | 文本 | 必填 | 硬件更新事件及与软件写的优先级；无更新也要说明 |
+| `source` | SRC | 必填 | 字段的实现或规范依据，不能只引用背景资料 |
+| `checks` | BEH.CHK[] | 可选，`[]` | 验证该字段的具体检查，必须由至少一个 TP 实际绑定；允许多个字段复用同一项检查 |
+| `exclusion` | 文本 | 可选，`null` | 不单独检查该字段的具体理由。排除与非空 `checks` 二选一，排除不计作已检查 |
+
+<a id="yaml-csr-exclusion"></a>
+
+### 编号候选排除 `csr_exclusions[]`
+
+| 字段 | 类型 | 要求 | 含义与取值 |
+| --- | --- | --- | --- |
+| `selector` | 文本 | 必填 | 同 `csr_views` 的选择信号 |
+| `number` | 整数 | 必填 | 0–4095，与 `selector` 一起定位候选，不重复、不与视图冲突 |
+| `decode` | SRC | 必填 | 比较位置及判定依据，不能只引用背景资料 |
+| `reason` | 文本 | 必填 | 例如只作非法访问过滤且无实际读写路径。不能以尚未分析或未测试为由排除 |
 
 <a id="yaml-feature"></a>
 
