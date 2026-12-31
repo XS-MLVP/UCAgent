@@ -637,3 +637,40 @@ def test_scoped_directory_replacement_keeps_parent_and_sibling_private(tmp_path)
         assert seen
     finally:
         agent._startup_cleanup.close()
+
+
+@pytest.mark.parametrize(
+    "writes,exclusions",
+    [
+        (["jobs"], []),
+        (["jobs"], ["jobs/selected/locked"]),
+        (["jobs/selected"], ["jobs"]),
+        (["jobs"], ["jobs/selected"]),
+        (["jobs/selected"], ["jobs/selected"]),
+        (["jobs/selected/out"], ["jobs"]),
+        (["jobs", "jobs/selected/locked/review"], ["jobs/selected/locked"]),
+        (["jobs"], [r"jobs\selected\locked"]),
+    ],
+)
+def test_scoped_permissions_preserve_parent_decisions_at_each_depth(writes, exclusions):
+    from ucagent.core.multi_agent.super_agent.sub import scoped_paths
+    from ucagent.util.config import Config
+    from ucagent.util.file_policy import is_file_writeable
+
+    cfg = Config(dict(write_dirs=writes, un_write_dirs=exclusions))
+    scoped_paths(cfg, "jobs/selected")
+    for name in ["new", "out/new", "locked", "locked/new", "locked/review/result"]:
+        expected = is_file_writeable("jobs/selected/" + name, exclusions, writes)[0]
+        assert is_file_writeable(name, cfg.un_write_dirs, cfg.write_dirs)[0] == expected
+    assert not is_file_writeable(".ucagent/task", cfg.un_write_dirs, cfg.write_dirs)[0]
+
+
+def test_unsupported_scoped_policy_does_not_partially_change_config():
+    from ucagent.core.multi_agent.super_agent.sub import scoped_paths
+    from ucagent.util.config import Config
+
+    cfg = Config(dict(write_dirs=["jobs"], un_write_dirs=["jobs/*/raw"]))
+    before = cfg.as_dict()
+    with pytest.raises(ValueError, match="literal"):
+        scoped_paths(cfg, "jobs/selected")
+    assert cfg.as_dict() == before

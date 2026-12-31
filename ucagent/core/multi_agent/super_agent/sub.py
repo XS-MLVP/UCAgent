@@ -129,25 +129,30 @@ class BoundTool(UCTool):
 
 
 def scoped_paths(cfg, directory):
-    """Project explicit parent write grants and exclusions into a smaller tool root."""
+    """Project literal parent paths and preserve the effective permission at the new root."""
+    from ucagent.util.file_policy import is_file_writeable, normalize_relative_path, write_entry_has_wildcards
+
     root = Path(directory)
-    for key in ("write_dirs", "un_write_dirs"):
-        selected = []
-        for entry in cfg.get_value(key, []):
-            path = Path(entry)
-            if path.is_absolute() or ".." in path.parts or any(c in entry for c in "*?[]"):
+    policy = {k: list(cfg.get_value(k, [])) for k in ("write_dirs", "un_write_dirs")}
+    projected = {k: [] for k in policy}
+    for key, entries in policy.items():
+        for entry in entries:
+            if (not isinstance(entry, str) or write_entry_has_wildcards(entry)
+                    or ".." in Path(entry.replace("\\", "/")).parts):
                 raise ValueError("Scoped stages require literal workspace permission paths")
-            if path.is_relative_to(root):
-                selected.append(path.relative_to(root).as_posix())
-            elif root.is_relative_to(path):
-                selected.append(".")
-        cfg.set_value(key, selected)
+            path = Path(normalize_relative_path(entry))
+            if path != root and path.is_relative_to(root):
+                projected[key].append(path.relative_to(root).as_posix())
+    # The file policy rejects "." as a grant. Resolve ancestors before dropping the prefix.
+    # A local exclusion at depth one still wins over the inherited default at equal depth.
+    if is_file_writeable(directory, **policy)[0]:
+        projected["write_dirs"].append("**")
+    for key, entries in projected.items():
+        cfg.set_value(key, entries)
 
 
 class SubSession:
     """Own only execution state; reuse prepared resources without initializing an Agent."""
-
-    scope = None
 
     def __init__(self, service, record):
         """Create fresh mutable tools and backend state for one task attempt."""
@@ -325,6 +330,7 @@ class SubSession:
         from ucagent.core.plugins import PluginContext, create_plugin_tools
         from ucagent.core.stage.vmanager import ArgsDoCheck
         r = self.record
+        scoped = getattr(self, "scope", None) is not None
         policy = self.file_access_policy()
         writes, readonly = policy["write_dirs"], policy["un_write_dirs"]
         tools = []
@@ -350,14 +356,14 @@ class SubSession:
             tool = cls(self.workspace, **kwargs)
             tool.protected_artifacts = dict(self.parent.managed_artifacts)
             if name == "ReadTextFile":
-                if not self.isolated and not self.scope:
+                if not self.isolated and not scoped:
                     for stage in self.stage_manager.stages:
                         tool.append_callback(stage.on_file_read)
                 self.tool_read_text = tool
             tools.append(tool)
         if not r.split:
             if allowed - file_names:
-                task_root = self.service.workspace if self.scope else None
+                task_root = self.service.workspace if scoped else None
                 context = PluginContext(
                     workspace=Path(self.workspace), output_dir=os.path.relpath(self.parent.output_dir, task_root or self.workspace),
                     write_dirs=tuple(writes), un_write_dirs=tuple(readonly), cfg=self.cfg,
@@ -368,7 +374,7 @@ class SubSession:
                 for name in self.cfg.get_value("manager_tools", []):
                     if name in allowed:
                         tool = self.stage_manager.manager_tool_registry[name]()
-                        tools.append(tool.bind_workspace(self.stage_manager, context) if self.scope
+                        tools.append(tool.bind_workspace(self.stage_manager, context) if scoped
                                      else tool.bind(self.stage_manager))
             if skills_enabled(self.cfg):
                 from ucagent.core.tools.skill import ListSkill, RunSkillScript
@@ -376,7 +382,7 @@ class SubSession:
                 if "RunSkillScript" in allowed and "RunSkillScript" in parent_names:
                     tools.append(RunSkillScript(self.workspace).bind(self))
             for tool in self.stage_manager.new_tools():
-                if self.scope and tool.name in {"StageJournal", "AllStageJournal"}:
+                if scoped and tool.name in {"StageJournal", "AllStageJournal"}:
                     continue
                 if tool.name in {"SetCurrentStageJournal", "SetSkillUsage", "StageJournal", "AllStageJournal"}:
                     tools.append(tool)
