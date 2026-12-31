@@ -92,6 +92,47 @@ def baseline(root, handshake):
     return trial, hashes, run, brief, selected
 
 
+def transactions(wave):
+    """Audit every registered one-edge obligation, including residual errors outside the target."""
+    pins = wave["handshake"]
+    missing, unexpected, unknown = [], [], []
+    accepted = 0
+    for index, (valid, ready, response) in enumerate(
+        zip(pins["valid"], pins["ready"], wave["response"], strict=True)
+    ):
+        if {valid, ready, response} - {"0", "1"}:
+            unknown.append(index)
+            continue
+        if valid == ready == "1":
+            accepted += 1
+            if response == "0":
+                missing.append(index)
+        elif response == "1":
+            unexpected.append(index)
+    return dict(
+        edges=len(wave["response"]),
+        accepted=accepted,
+        responses=wave["response"].count("1"),
+        missing=missing,
+        unexpected=unexpected,
+        unknown=unknown,
+    )
+
+
+def reconcile(report, run, variants, target):
+    """Only the original recordings can support a final cross-cycle decision."""
+    counts = {"baseline": transactions(run["waves"][target])}
+    resolved = {}
+    for key, item in report["variants"].items():
+        row = transactions(variants[key]["waves"][target])
+        counts[key] = row
+        decision = item["disposition"]
+        if decision == "mechanism_supported" and any(row[k] for k in ("missing", "unexpected", "unknown")):
+            decision = "inconclusive"
+        resolved[key] = dict(item, disposition=decision)
+    return dict(report, variants=resolved, transactions=counts)
+
+
 def feedback(job, trial, hashes, report, mapping):
     """Link the measured outcomes to source IDs after independent review. Never count aliases as trials."""
     assess = assess_inquiry if (job / "supplement.json").exists() else assess_group
@@ -235,6 +276,8 @@ def export(
         report, version = verified(challenge, assess_challenge, trial.dut)
         if report["packet"] != digest(dest / "comparison.json"):
             raise ValueError("Challenge used a different set of observations")
+        if handshake:
+            report = reconcile(report, run, variants, trial.target)
         result = dict(report, challenge=version, scope="local_counterfactual_only")
         if group:
             failures = {n for n, c in run["full"]["cases"].items() if c["status"] == "FAIL"}

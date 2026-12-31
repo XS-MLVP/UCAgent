@@ -474,3 +474,29 @@ def test_closure_replays_all_producers_and_does_not_grant_engineering_approval(
         export(source, tmp_path / "forged", proposal=plan, after=after, challenge=challenge)
     assert not (tmp_path / "forged/closure.json").exists()
     assert digest(dest / "closure.json") == previous
+
+
+def test_final_reconciliation_rechecks_even_unchanged_bad_cycles():
+    from rca.handoff import reconcile
+
+    def run(bits):
+        return dict(waves={TARGET: dict(response=bits, handshake=dict(valid="1111", ready="0100"))})
+
+    roles = {"variants": {k: dict(disposition="mechanism_supported") for k in "ABCD"}}
+    report = reconcile(
+        roles, run("0111"), dict(A=run("0100"), B=run("0101"), C=run("0000"), D=run("01x0")), TARGET
+    )
+    assert report["transactions"]["baseline"]["unexpected"] == [2, 3]
+    assert report["transactions"]["A"]["accepted"] == 1
+    assert report["transactions"]["B"]["unexpected"] == [3]
+    assert report["transactions"]["C"]["missing"] == [1]
+    assert report["transactions"]["D"]["unknown"] == [2]
+    assert report["variants"]["A"]["disposition"] == "mechanism_supported"
+    assert all(report["variants"][k]["disposition"] == "inconclusive" for k in "BCD")
+    assert roles["variants"]["B"]["disposition"] == "mechanism_supported"
+
+
+def test_no_relabeling_rtl_as_a_requirement(source, tmp_path):
+    (source / "specification.md").write_text(TEXT)
+    with pytest.raises(ValueError, match="obligation"):
+        prepare_trial(context(source, tmp_path / "no-spec"))

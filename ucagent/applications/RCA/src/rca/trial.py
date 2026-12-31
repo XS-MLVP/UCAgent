@@ -100,6 +100,8 @@ def inventory(root, dut):
         if not allowed:
             raise ValueError("Do not import previous results, binaries or unrelated project files")
         hashes[name] = digest(file(root, name))
+    if hashes["specification.md"] in {hashes[name] for name in hdl}:
+        raise ValueError("An RTL file cannot supply its own design obligation")
     return trial, hashes
 
 
