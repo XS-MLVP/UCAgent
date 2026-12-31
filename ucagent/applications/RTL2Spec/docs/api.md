@@ -1,10 +1,11 @@
 
 # RTL2Spec 接口、工具与 Checker
 
-**下游应用通常只需从 `rtl2spec` 导入以下三个函数。** 只读验证计划、反查引用或核对两版交付物时，直接用 [DVSpec 接口](../../DVSpec/docs/api.md)，不需要原始工程。
+**下游应用通常只需从 `rtl2spec` 导入以下四个函数。** 只读验证计划、反查引用或核对两版交付物时，直接用 [DVSpec 接口](../../DVSpec/docs/api.md)，不需要原始工程。
 
 | Python 接口 | 何时调用、需要什么 | 结果与副作用 |
 | --- | --- | --- |
+| [`validate_generic_evidence()`](#checkers) | 需要复核通用 RTL 的来源、端口和源码映射时，提供采证工作区及顶层。 | 只读重算并返回清单与端口，失败时抛出异常。 |
 | [`generate_documents()`](#generate) | 首次生成：启动 YAML、RTL 工程、可选初始规格。复用：启动 YAML 和已有正式目录。 | 返回文档目录的绝对 `Path`。`run` 启动文档任务；`reuse` 只检查并导出。 |
 | [`revise_documents()`](#revision) | 任意阶段发现问题：提交旧包、[DVSpec 修订请求](../../DVSpec/docs/api.md#revision)、原始输入和反馈证据。 | 启动独立任务，返回待审结果、差异和受影响的 TP。默认不发布，显式批准后才写入新目录。 |
 | [`publish_revision()`](#publish) | 已复核待审结果：提交同一旧包、请求、完整待审结果、新目录和复核意见。 | 重新核验后发布新版和 `revision.yaml`，返回 `delivery.status=published`。不重跑 Agent，不覆盖旧包。 |
