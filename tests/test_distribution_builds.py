@@ -103,7 +103,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
                     assert member in names, f"Runtime resource missing from {wheel.name}: {member}"
                     assert archive.read(member) == file.read_bytes(), member
             assert not any(name.startswith("ucagent/applications/" + plugin + "/") for name in names
-                           for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4"))
+                           for plugin in ("Formal", "DesignWithPPA", "RTL2Spec", "ACT4", "UniUVM"))
             assert not any(name.startswith("ucagent/applications/ToffeeUT/tests/") for name in names)
             assert not any(name.startswith("ucagent/applications/DVSpec/tests/") for name in names)
             for document in ("ucagent-plugin.toml", "README.md", "docs/integration.md", "docs/api.md"):
@@ -183,18 +183,6 @@ def copy_plugin_project(tmp_path, name):
     return project
 
 
-def build_ucuvmgen_dependency(tmp_path):
-    """Install the generator separately from the host-pinned application wheels."""
-    source = ROOT / "ucagent/applications/UniUVM/packages/ucuvmgen"
-    project = tmp_path / "ucuvmgen"
-    shutil.copytree(source, project, ignore=shutil.ignore_patterns(
-        "__pycache__", ".venv", "build", "dist", "*.egg-info", "output"))
-    dependencies = tmp_path / "dependencies"
-    with zipfile.ZipFile(build_artifact(project, "wheel")) as archive:
-        archive.extractall(dependencies)
-    return dependencies
-
-
 @pytest.mark.parametrize("name", ["Formal", "ToffeeUT", "Lemmas", "ACT4", "RTL2Spec", "DesignWithPPA", "UniUVM"])
 def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
     """The standard application wheel and its plugin must declare the same host range."""
@@ -220,7 +208,7 @@ host, = (req for req in map(Requirement, distribution.requires) if req.name.lowe
 minimum = {
     'ucagent-toffee-ut': '2.8.0',
     'ucagent-lemmas': '2.8.0',
-    'uniuvm': '2.10.0',
+    'ucagent-uniuvm': '2.10.0',
 }.get(distribution.name, '2.6.0')
 assert host == Requirement(f'UCAgent>={minimum},<4.0.0'), host
 entry, = (ep for ep in distribution.entry_points if ep.group == 'ucagent.plugins')
@@ -231,13 +219,16 @@ assert host == Requirement('UCAgent' + plugin.requires_ucagent)
 """
     roots = [str(installed), str(ROOT)]
     if name == "UniUVM":
-        roots.append(str(build_ucuvmgen_dependency(tmp_path)))
+        dependencies = tmp_path / "dependencies"
+        with zipfile.ZipFile(build_artifact(project / "packages/ucuvmgen", "wheel")) as archive:
+            archive.extractall(dependencies)
+        roots.append(str(dependencies))
     result = subprocess.run([sys.executable, "-I", "-B", "-c", script, *roots],
                             cwd=tmp_path, capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("name", ["RTL2Spec", "DesignWithPPA", "ACT4"])
+@pytest.mark.parametrize("name", ["RTL2Spec", "DesignWithPPA", "ACT4", "UniUVM"])
 def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, name):
     """License roots survive both source-checkout and published-sdist build layouts."""
     project = copy_plugin_project(tmp_path, name)
@@ -248,6 +239,12 @@ def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, nam
     with tarfile.open(sdist) as archive:
         archive.extractall(unpacked, filter="data")
     standalone = next(unpacked.iterdir())
+    if name == "UniUVM":
+        for asset in ("ucagent-plugin.toml", "tests/test_simulators.py", "examples/adder/rtl/Adder.v",
+                      "src/uniuvm/workflows/verify.yaml", "src/uniuvm/guide_doc/uvm-run.md",
+                      "packages/ucuvmgen/examples/adder/testbench.yaml"):
+            assert (standalone / asset).read_bytes() == (project / asset).read_bytes()
+        assert not (standalone / "packages/ucuvmgen/src").exists()
     build_artifact(standalone, "wheel")
     for policy in ("LICENSE", "NOTICE.md"):
         assert (standalone / policy).read_bytes() == (ROOT / policy).read_bytes()
@@ -281,8 +278,18 @@ host = Version(packages.pop('ucagent').version)
 assert host.local.startswith('src.') and str(host) == ucagent.__version__
 assert set(packages) == {
     'ucagent-formal', 'ucagent-rtl2spec', 'ucagent-act4',
-    'ucagent-design-with-ppa', 'ucagent-toffee-ut', 'uniuvm',
+    'ucagent-design-with-ppa', 'ucagent-toffee-ut', 'ucagent-uniuvm', 'ucuvmgen',
 }, sorted(packages)
+generator = packages.pop("ucuvmgen")
+assert Version(generator.version).local == host.local
+assert not any(Requirement(raw).name.lower() == "ucagent" for raw in generator.requires)
+app = packages["ucagent-uniuvm"]
+assert Requirement("ucuvmgen==" + generator.version) in list(map(Requirement, app.requires))
+import ucuvmgen
+assert Path(ucuvmgen.__file__).is_relative_to(installed)
+for dist in (app, generator, packages["ucagent-rtl2spec"]):
+    slang, = (req for req in map(Requirement, dist.requires) if req.name.lower() == "pyslang")
+    assert "9.1.0" in slang.specifier, slang
 other = host.public + '+src.other'
 for dist in packages.values():
     assert Version(dist.version).local == host.local
@@ -302,8 +309,7 @@ for dist in packages.values():
     finally:
         plugins.__version__ = str(host)
 """
-    dependencies = build_ucuvmgen_dependency(tmp_path)
-    result = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(installed), str(dependencies)],
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", script, str(installed)],
                             cwd=tmp_path, capture_output=True, text=True, timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
     existing = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, timeout=15)

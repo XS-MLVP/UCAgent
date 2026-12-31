@@ -22,10 +22,10 @@ These rules define the component hierarchy, naming, interface connections, and i
 
 ## Installation and dependencies
 
-Use Python 3.11 or later. From the repository root, enter `packages/ucuvmgen/` and install the generator there. PyYAML loads YAML, and pyslang reads DUT port declarations from SystemVerilog.
+Use Python 3.11 or later. From the repository root, enter `ucagent/applications/UniUVM/packages/ucuvmgen/` and install the generator there. PyYAML loads YAML, and pyslang reads DUT port declarations from SystemVerilog.
 
 ```bash
-cd packages/ucuvmgen
+cd ucagent/applications/UniUVM/packages/ucuvmgen
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e .
@@ -52,8 +52,6 @@ ucuvmgen testbench generate examples/adder/testbench.yaml \
 
 The output includes Agent, Env, DUT wiring, Coverage, Scoreboard, tests, and the RTL file list. For VCS commands and expected results, see the [Adder example](examples/adder/README.md).
 
-For a multi-interface testbench with three instances of a shared input Agent, see the [MCDF example](examples/mcdf/README.md). It includes a script that generates the testbench and runs five tests with VCS.
-
 [Build a complete Adder testbench step by step](docs/TUTORIAL.md) · [简体中文](docs/TUTORIAL.zh-CN.md)
 
 The [YAML format reference](docs/YAML.md) lists the fields supported in `agent.yaml`, `testbench.yaml`, and `testplan.yaml`.
@@ -62,7 +60,7 @@ The generated testbench is in `tb/`. Project fills live in `fills/`, local Agent
 
 ## Command reference
 
-`ucuvmgen agent` manages a reusable definition in `agent.yaml`. `ucuvmgen testbench agent` manages instances in `testbench.yaml`. For example, MCDF uses one channel definition for three independent instances, `ch0_input`, `ch1_input`, and `ch2_input`.
+`ucuvmgen agent` manages a reusable definition in `agent.yaml`. `ucuvmgen testbench agent` manages instances in `testbench.yaml`. For example, one channel definition can serve three independent instances, `ch0_input`, `ch1_input`, and `ch2_input`.
 
 | Command | Purpose |
 | --- | --- |

@@ -51,7 +51,11 @@ In the [Adder reference testbench](https://github.com/XS-MLVP/UCAgent/blob/main/
 
 ## 2. Installation and environment setup
 
+The examples use the `ucagent-uniuvm` distribution. The Python module and application ID are both `uniuvm`. The application requires `UCAgent>=2.10.0,<4.0.0`.
+
 Run the commands below from the **UCAgent repository root** with Python 3.11 or later. If you already have a virtual environment, activate it and skip the first two lines.
+
+If this environment still has the old `uniuvm` distribution installed, run `python -m pip uninstall uniuvm` before installing `ucagent-uniuvm`. Both distributions register the same plugin.
 
 ```bash
 python3 -m venv .venv
@@ -66,6 +70,8 @@ ucagent plugin validate uniuvm
 - **Model backend.** This guide uses OpenCode. Follow [Installation and environment checks](../01_start/00_installation.md) and confirm that OpenCode can get a response from the model.
 - **Verilator.** Check that `verilator`, `verilator_coverage`, Make, and a C++ compiler are available in the current shell.
 - **VCS.** If you use VCS, load its environment and check that `vcs` and `urg` are available and licensed.
+
+Tested simulator versions are **Verilator 5.054** and **VCS W-2024.09-SP1**. These are reference versions. The minimum supported versions have not been established. For other Verilator releases, check `verilator --version` and verify support for `--timing`, `--coverage-expr`, and `--coverage-fsm` before running.
 
 You need only one simulator. See section 6 if the tools require a setup script or custom executable paths.
 

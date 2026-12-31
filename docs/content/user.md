@@ -24,6 +24,7 @@
 
 - 设计与文档：[根据源码生成设计说明](04_case/00_rtl2spec.md) · [实现和优化设计](04_case/design_with_ppa.md)
 - [ToffeeUT 单元验证](04_case/toffee_ut/overview.md)：[验证自己的电路](01_start/02_normal_mode.md) · [接手已有工程](04_case/toffee_ut/adopt.md) · [核对交付报告](01_start/06_summary.md) · [排查失败](04_case/toffee_ut/failures.md)
+- [UniUVM 功能验证](04_case/uniuvm.md) · 规划用例、生成 UVM 测试平台、运行回归和定向补测
 - 其他测试与分析：[形式化验证](04_case/formal.md) · [RISC-V 架构测试](04_case/act4.md)
 
 了解平台、应用和工作流之间的关系，见[认识 UCAgent](01_start/05_architecture.md)。要定义自己的工作流，请转到[开发者手册](03_develop/00_index.md)。

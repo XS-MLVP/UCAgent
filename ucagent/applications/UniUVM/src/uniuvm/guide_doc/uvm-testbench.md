@@ -83,15 +83,15 @@ tests:
   hierarchical_sequences: .uniuvm/fills/tests/hierarchical_sequences.svh
 ```
 
-## MCDF 端口映射示例
+## 多通道端口映射示例
 
 下面摘录两个输入通道和寄存器总线的配置。输入通道复用同一份 Agent 定义，每个实例保有自己的数据和握手信号。各 Agent 的 `clk` 和 `rstn` 都接到模板驱动的公共时钟和复位。完整配置中，第三个输入通道和 Formatter 也需要登记各自的接口端点。
 
 ```yaml
 tb:
   dut:
-    module: mcdf
-    filelist: ../MCDF/rtl/mcdf.f
+    module: packet_router
+    filelist: ../packet_router/rtl/packet_router.f
     clock: {port: clk_i, period_ns: 10}
     reset: {port: rstn_i, active_low: true, cycles: 4}
     ports:

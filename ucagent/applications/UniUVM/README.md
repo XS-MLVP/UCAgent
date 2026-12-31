@@ -60,7 +60,9 @@ AI 智能体在预留的 SystemVerilog 文件中实现协议驱动、事务监�
 
 ### 1. 安装
 
-需要 Python 3.11 或更高版本。以下命令在 **UCAgent 仓库根目录** 执行，安装框架、测试平台生成器和 UniUVM 应用。生成器已包含 UVM 1.2 源码。
+发行包 `ucagent-uniuvm` 要求 Python 3.11 或更高版本及 `UCAgent>=2.10.0,<4.0.0`，应用标识为 `uniuvm`。以下命令在 **UCAgent 仓库根目录** 执行，安装框架、测试平台生成器和 UniUVM 应用。生成器已包含 UVM 1.2 源码。
+
+若当前环境安装过旧发行包 `uniuvm`，请先执行 `python -m pip uninstall uniuvm`，再安装 `ucagent-uniuvm`，避免重复注册同一个插件。
 
 ```bash
 python3 -m venv .venv
@@ -71,6 +73,8 @@ ucagent plugin validate uniuvm
 ```
 
 ### 2. 运行 Adder
+
+已验证的仿真器版本为 **Verilator 5.054** 和 **VCS W-2024.09-SP1**，最低支持版本尚未确定。若使用其他 Verilator 版本，先运行 `verilator --version`，确认支持 `--timing`、`--coverage-expr` 和 `--coverage-fsm`。
 
 以下命令从 [Adder 的规格和 RTL](examples/adder/) 开始生成验证计划与测试平台。上文引用的是生成器的参考实现，实际生成的用例名称和数量可能不同。以下示例使用 OpenCode 和 Verilator。启动前，请确认 [OpenCode 已能连接模型](../../../docs/content/01_start/00_installation.md)，并且当前终端可以运行 `verilator`、`verilator_coverage`、Make 和 C++ 编译器。
 
@@ -104,4 +108,4 @@ ucagent run ucagent/applications/UniUVM/examples/adder \
 
 ## 许可证
 
-UniUVM 沿用 UCAgent 的 [Apache License 2.0](../../../LICENSE) 和[版权声明](../../../NOTICE.md)。`ucuvmgen` 随附的 Accellera UVM 1.2 源码保留[原许可文件](packages/ucuvmgen/src/ucuvmgen/_vendor/accellera_uvm_1_2/LICENSE.txt)。
+UniUVM 沿用 UCAgent 的 [Apache License 2.0](../../../LICENSE) 和[版权声明](../../../NOTICE.md)。`ucuvmgen` 随附的 Accellera UVM 1.2 源码保留[原许可文件](packages/ucuvmgen/src/ucuvmgen/_vendor/accellera_uvm_1_2/LICENSE.txt)和[第三方归属声明](packages/ucuvmgen/src/ucuvmgen/_vendor/accellera_uvm_1_2/NOTICE.txt)。

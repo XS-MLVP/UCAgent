@@ -86,7 +86,7 @@ constraint address_c {
 
 在 YAML 中，`transaction.definition` 和 `response_transaction.definition` 都填写相对路径。引用外部类型时将字段写成 `item_type: "bus_pkg::request_t"`，或在 `response_transaction` 下填写 `item_type: "bus_pkg::response_t"`。同一事务的本地定义和外部引用二选一。
 
-## MCDF 单路 Channel 示例
+## 单路 Channel 示例
 
 这份 Agent 接收一个时钟和低有效复位，Driver 驱动 `data`、`valid`，Monitor 可以观察 `ready`。示例只展示 `agent.yaml` 的接口和事务部分，Agent 的 Driver 与 Monitor 路径仍按该 Agent 的现有配置保留。
 

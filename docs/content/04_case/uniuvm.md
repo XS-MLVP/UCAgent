@@ -51,7 +51,11 @@ UniUVM 是 UnityChip 为 AI 验证智能体打造的 UVM 解决方案。它将�
 
 ## 2. 安装与环境配置
 
+UniUVM 的发行包名为 `ucagent-uniuvm`，Python 模块名和应用标识均为 `uniuvm`，要求 `UCAgent>=2.10.0,<4.0.0`。
+
 以下命令在 **UCAgent 仓库根目录** 执行。使用 Python 3.11 或更高版本。已有虚拟环境时，激活该环境并跳过前两行。
+
+若当前环境安装过旧发行包 `uniuvm`，请先执行 `python -m pip uninstall uniuvm`，再安装 `ucagent-uniuvm`，避免重复注册同一个插件。
 
 ```bash
 python3 -m venv .venv
@@ -66,6 +70,8 @@ ucagent plugin validate uniuvm
 - 本例使用 **OpenCode**。先按[安装与环境自检](../01_start/00_installation.md)配置模型，确认 OpenCode 可以收到回复。
 - **Verilator** 需要在当前终端中提供 `verilator`、`verilator_coverage`、Make 和 C++ 编译器。
 - **VCS** 需要先加载工具环境，确认 `vcs` 和 `urg` 可用并具备有效授权。
+
+已验证的仿真器版本为 **Verilator 5.054** 和 **VCS W-2024.09-SP1**，最低支持版本尚未确定。若通过系统包管理器安装 Verilator，请先运行 `verilator --version`，核实该版本支持 `--timing`、`--coverage-expr` 和 `--coverage-fsm`。
 
 两种仿真器任选其一。若工具依赖特定安装路径或初始化脚本，见第 6 节。
 

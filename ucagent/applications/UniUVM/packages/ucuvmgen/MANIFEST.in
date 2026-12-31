@@ -1,0 +1,6 @@
+include README.zh-CN.md
+recursive-include docs *.md
+recursive-include examples/adder *.md *.v *.f *.yaml *.svh
+recursive-include tests *.py
+global-exclude *.py[cod]
+global-exclude __pycache__

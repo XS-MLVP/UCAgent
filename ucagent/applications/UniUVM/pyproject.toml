@@ -3,17 +3,25 @@ requires = ["setuptools>=80"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "uniuvm"
+name = "ucagent-uniuvm"
 version = "0.1.0"
+authors = [{name = "XS-MLVP", email = "unitychip@bosc.ac.cn"}]
 description = "UniUVM verification workflows for UCAgent"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE.md"]
 requires-python = ">=3.11"
-dependencies = ["UCAgent>=2.10.0,<4.0.0", "ucuvmgen==0.1.0", "PyYAML>=6,<7", "pyslang==10.0.0", "wavekit>=0.7.0,<0.8"]
+dependencies = ["UCAgent>=2.10.0,<4.0.0", "ucuvmgen==0.1.0", "PyYAML>=6,<7", "pyslang>=9.1,<11", "wavekit>=0.7.0,<0.8"]
+
+[project.urls]
+Homepage = "https://github.com/XS-MLVP/UCAgent/tree/main/ucagent/applications/UniUVM"
+Issues = "https://github.com/XS-MLVP/UCAgent/issues"
 
 [project.entry-points."ucagent.plugins"]
 uniuvm = "uniuvm.plugin:get_plugin"
+
+[tool.setuptools]
+include-package-data = false
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -36,6 +36,6 @@ DUT  → Monitor → Scoreboard、Coverage
 ## 复用和场景边界
 
 - 复用 Agent 时，可以一并复用事务类型及直接产生该事务的 Flat Sequence。每次使用仍需核对当前 Agent 的协议角色、接口和事务类型。
-- Hierarchical Sequence 适合在同一底层 Sequencer 上组合可复用的多步操作。Virtual Sequence 负责协调一个具体场景所需的接口，例如先配置 MCDF 寄存器，再向 Channel 送数据，最后安排 Formatter 授权。
+- Hierarchical Sequence 适合在同一底层 Sequencer 上组合可复用的多步操作。Virtual Sequence 负责协调一个具体场景所需的接口，例如先配置寄存器，再向 Channel 送数据，最后安排 Formatter 授权。
 - Scoreboard 从规格与观察到的输入计算预期结果，处理跨周期或跨接口的匹配。Coverage 记录已经发生的采样条件。只有测试实际触发了计划里的行为，相关观察和检查才有证据。
 - 按 `testplan.yaml` 的 `stimulus`、`check` 和覆盖目标追踪每个场景。先确定激励由谁发、结果在哪里观察、由谁判定，再把代码写到对应的 fill。

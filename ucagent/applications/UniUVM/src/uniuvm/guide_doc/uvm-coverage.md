@@ -56,7 +56,7 @@ Monitor.publish(item) -> write_<Agent>() -> sample_all(observed)
 
 ### 组合采样示例
 
-下面假设计划中 `access_ctrl0` 要覆盖地址 `0x00` 的读和写。MCDF 的 `regbus` Monitor 在一条事务中提供 2 位命令和 8 位地址，拼成 10 位值后用普通 bin 表达联合条件。
+下面假设计划中 `access_ctrl0` 要覆盖地址 `0x00` 的读和写。示例中的 `regbus` Monitor 在一条事务中提供 2 位命令和 8 位地址，拼成 10 位值后用普通 bin 表达联合条件。
 
 ```systemverilog
 cp_access_ctrl0: coverpoint (

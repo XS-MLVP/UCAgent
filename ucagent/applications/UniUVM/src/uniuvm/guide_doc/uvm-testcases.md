@@ -91,7 +91,7 @@ seq.start(p_sequencer.agent_seqr, this);
 
 当 Driver 明确为某类请求返回响应时，在发起请求的 Sequence 中调用 `get_response(rsp)`。请求与响应类型以该 Agent 的 `item_t` 和 `response_t` 为准。生成基类会为 Driver 返回的响应关联请求 ID。发送多笔带响应的请求时及时消费响应。存在多个未完成请求时，按照协议和响应 ID 关联结果。
 
-例如，MCDF 寄存器 Agent 的 Driver 对读命令返回读回数据。下例放在该 Agent 的 Flat Sequence fill 中。`readback` 供调用方检查此次操作的结果，共用的寄存器功能检查仍由 Scoreboard 根据 Monitor 的观测完成。
+例如，寄存器 Agent 的 Driver 对读命令返回读回数据。下例放在该 Agent 的 Flat Sequence fill 中。`readback` 供调用方检查此次操作的结果，共用的寄存器功能检查仍由 Scoreboard 根据 Monitor 的观测完成。
 
 ```systemverilog
 logic [7:0] addr;
@@ -119,7 +119,7 @@ endtask
 - **给等待明确的边界。** 等待响应或完成事件时，按规格设置有限拍数或时间上限。超时消息包含等待的事件、接口与当前观测。要验证静默时，检查整个规定窗口。并发分支在正常结束时应结束各自的操作，失败收尾要保持 Driver 与 Sequencer 的请求交接一致。
 - **对齐复位和 phase 生命周期。** 配置 `tb.dut.reset` 时，生成的 Test 先应用复位再启动场景。需要运行中复位时可使用 `p_sequencer.clk_rst_vif.apply_reset()`。复位由项目自定义顶层控制时，沿用该入口。生成的 Test 在 Virtual Sequence 运行期间持有 objection，`body()` 返回前应等到场景所需的检查完成。时序和线程写法见 [SystemVerilog 验证编写指南](sv-verification.md)。
 
-在 MCDF 整包场景中，可先由寄存器接口写包长配置，再启动通道发送和 Formatter 应答。输入发送完成后，用例继续等待输出侧的包结束。如果 Scoreboard 异步处理 Monitor 事务，等待相应检查完成，或核对已完成的比较计数，再结束用例。
+在整包场景中，可先由寄存器接口写包长配置，再启动通道发送和 Formatter 应答。输入发送完成后，用例继续等待输出侧的包结束。如果 Scoreboard 异步处理 Monitor 事务，等待相应检查完成，或核对已完成的比较计数，再结束用例。
 
 ## Adder 用例示例
 

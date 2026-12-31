@@ -82,7 +82,7 @@ def get_plugin():
         description="UniUVM: plan, build and run SystemVerilog UVM verification",
         root=root,
         requires_ucagent=REQUIRES_UCAGENT,
-        python_requirements=("ucuvmgen==0.1.0", "PyYAML>=6,<7", "pyslang==10.0.0", "wavekit>=0.7.0,<0.8"),
+        python_requirements=("ucuvmgen==0.1.0", "PyYAML>=6,<7", "pyslang>=9.1,<11", "wavekit>=0.7.0,<0.8"),
         checkers=(
             CovergroupsChecker, DutBehaviorsChecker, TestpointsChecker,
             TestbenchStructureChecker, ReferencedAgentChecker, DutPortMappingChecker,

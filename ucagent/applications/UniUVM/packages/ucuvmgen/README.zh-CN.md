@@ -22,10 +22,10 @@
 
 ## 安装与依赖
 
-使用 Python 3.11 或更新版本。从仓库根目录进入 `packages/ucuvmgen/` 并安装生成器。PyYAML 用于读取 YAML，pyslang 用于从 SystemVerilog 解析 DUT 端口。
+使用 Python 3.11 或更新版本。从仓库根目录进入 `ucagent/applications/UniUVM/packages/ucuvmgen/` 并安装生成器。PyYAML 用于读取 YAML，pyslang 用于从 SystemVerilog 解析 DUT 端口。
 
 ```bash
-cd packages/ucuvmgen
+cd ucagent/applications/UniUVM/packages/ucuvmgen
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e .
@@ -52,8 +52,6 @@ ucuvmgen testbench generate examples/adder/testbench.yaml \
 
 产物包含 Agent、Env、DUT 连线、Coverage、Scoreboard、Test 和 RTL 文件清单。VCS 命令及预期结果见 [Adder 示例](examples/adder/README.md)。
 
-[MCDF 示例](examples/mcdf/README.md) 展示多接口环境和同一份输入 Agent 的多实例复用，并提供直接生成环境和用 VCS 运行五条用例的脚本。
-
 [从零构建 Adder 验证环境](docs/TUTORIAL.zh-CN.md) · [English](docs/TUTORIAL.md)
 
 `agent.yaml`、`testbench.yaml` 和 `testplan.yaml` 的字段与示例见 [YAML 格式说明](docs/YAML.zh-CN.md)。
@@ -62,7 +60,7 @@ ucuvmgen testbench generate examples/adder/testbench.yaml \
 
 ## 命令参考
 
-`ucuvmgen agent` 管理 `agent.yaml` 中的可复用定义，`ucuvmgen testbench agent` 管理 `testbench.yaml` 中的实例。例如，MCDF 的三个独立通道实例 `ch0_input`、`ch1_input` 和 `ch2_input` 共用一份通道 Agent 定义。
+`ucuvmgen agent` 管理 `agent.yaml` 中的可复用定义，`ucuvmgen testbench agent` 管理 `testbench.yaml` 中的实例。例如，三个独立通道实例 `ch0_input`、`ch1_input` 和 `ch2_input` 共用一份通道 Agent 定义。
 
 | 命令 | 用途 |
 | --- | --- |

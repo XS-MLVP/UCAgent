@@ -21,7 +21,7 @@ def test_instances_share_agent_and_flat_sequence(tmp_path):
         assert tool.name == name
         return tool._run(**tool.args_schema.model_validate(kwargs).model_dump())
 
-    assert "testbench.yaml" in run("InitUvmTestbench", project_name="mcdf")
+    assert "testbench.yaml" in run("InitUvmTestbench", project_name="router")
     spec = ".uniuvm/agents/channel_agent/agent.yaml"
     assert spec in run("InitUvmAgent", agent_name="channel")
     for instance in ("ch0_input", "ch1_input"):

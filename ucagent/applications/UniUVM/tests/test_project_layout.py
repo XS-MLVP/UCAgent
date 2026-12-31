@@ -74,7 +74,7 @@ def test_runner_compiles_filelist_and_tracks_inputs(tmp_path):
     from uniuvm.utils.compile_inputs import _compile_input_files, fingerprint_compile_inputs
     from uniuvm.utils.runner import _prepare_compile, _settings
 
-    project = copytree(Path(__file__).resolve().parents[1] / "packages/ucuvmgen/examples/mcdf", tmp_path / "project")
+    project = copytree(Path(__file__).resolve().parents[1] / "packages/ucuvmgen/examples/adder", tmp_path / "project")
     config = _settings({"simulator": "vcs"}, project)
 
     def prepare(build):
@@ -85,12 +85,12 @@ def test_runner_compiles_filelist_and_tracks_inputs(tmp_path):
         inputs = _compile_input_files(argv, build)
         assert filelist in inputs
         assert build / "tb/tb_top.sv" in inputs
-        assert project / "fills/coverage/arbitration_cg.svh" in inputs
+        assert project / "fills/coverage/addition_cg.svh" in inputs
         assert any(p.is_relative_to(project / "rtl") and p.suffix == ".v" for p in inputs)
         return fingerprint_compile_inputs(argv, build, config)
 
     initial = prepare(tmp_path / "first")
     assert prepare(tmp_path / "other") == initial
-    fill = project / "fills/coverage/arbitration_cg.svh"
+    fill = project / "fills/coverage/addition_cg.svh"
     fill.write_text(fill.read_text() + "\n// changed\n")
     assert prepare(tmp_path / "other") != initial
