@@ -107,6 +107,26 @@ def test_guide_invocation_produces_linked_drafts_without_mutation(
     assert all(value in consecutive["check"] for value in ("0x55555555", "0xAAAAAAAA"))
 
 
+@pytest.mark.parametrize('change', ['enable-priority', 'async-reset'])
+def test_register_mapping_rejects_different_reset_semantics(tmp_path, operation, change):
+    """An unchanged port map and user description must not override different RTL."""
+    project = tmp_path / 'inputs/GenericBlock'
+    shutil.copytree(EXAMPLE, project)
+    source = project / 'GenericBlock.sv'
+    rtl = source.read_text()
+    if change == 'enable-priority':
+        rtl = rtl.replace('if (reset)', 'if (reset && !enable)')
+    else:
+        rtl = rtl.replace('posedge clock', 'posedge clock or posedge reset')
+    source.write_text(rtl)
+    generate_generic(tmp_path, 'GenericBlock', 'Generic')
+    result = RTL2SpecCommand(workspace=str(tmp_path)).invoke({
+        'action': 'generic_instantiate', 'module': 'GenericBlock', 'config': 'Generic', 'operation': operation,
+    })
+    assert result['ok'] and result['open']
+    assert result['design'] == {} and result['verification'] == [] and result['evidence']['lines'] == []
+
+
 @pytest.mark.parametrize("source", ["conflict", "unknown"])
 def test_unresolved_source_blocks_candidates(register, operation, source):
     """Source disputes cannot generate expected behavior even with plausible ports."""

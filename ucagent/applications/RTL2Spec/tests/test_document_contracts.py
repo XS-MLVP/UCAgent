@@ -144,7 +144,7 @@ def test_plan_decisions_require_matching_design_content(documents, before, after
     ('# 功能说明', '## 数据通路', '输入直达输出。\n\n- 暂无', 'FEATURE_LIST'),
     ('**时序与结果**', '```mermaid', '：', 'BEHAVIOR_FIELD'),
     ('# 接口描述、时钟与复位', '# 附录', 'N/A', 'REQUIRED_PROSE'),
-])
+], ids=['overview', 'list-only', 'list-first', 'no-features', 'placeholder', 'missing-timing', 'interfaces'])
 def test_design_requires_explanation_before_details(documents, start, end, replacement, rule):
     design, _, _ = artifact_paths(documents, 'Sbuffer')
     text = design.read_text()

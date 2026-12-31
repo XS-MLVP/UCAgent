@@ -12,7 +12,7 @@ import pytest
 import rtl2spec
 from rtl2spec.plugin import get_plugin
 from rtl2spec.checkers import RTL2SpecArtifactsChecker
-from rtl2spec.tools import RTL2SpecAnalysisCommandArgs, RTL2SpecCommand, create_tools
+from rtl2spec.tools import RTL2SpecAnalysisCommandArgs, RTL2SpecCommand, RTL2SpecCommandArgs, create_tools
 from ucagent.core.plugins import (
     LoadedPlugin,
     collect_plugin_resources,
@@ -52,6 +52,26 @@ def test_plugin_descriptor_validates() -> None:
     assert f"UCAgent{plugin.requires_ucagent}" in project["dependencies"]
     assert set(plugin.python_requirements) <= set(project["dependencies"])
     assert set((root / "requirements.txt").read_text().splitlines()) == set(project["dependencies"])
+
+
+def test_public_capability_inventory():
+    """Detect lost public capabilities even if their documentation disappears too."""
+    plugin = get_plugin()
+    assert set(rtl2spec.__all__) == {'generate_documents', 'revise_documents', 'publish_revision'}
+    assert {workflow.name for workflow in plugin.workflows} == {
+        'generic-design-document', 'generic-design-document-fmagent', 'xiangshan-design-document',
+        'xiangshan-design-document-fmagent', 'xiangshan-fmagent-analysis',
+    }
+    assert {checker.__name__ for checker in plugin.checkers} == {
+        'RTL2SpecArtifactsChecker', 'RTL2SpecGenericArtifactsChecker', 'RTL2SpecFMAgentPrepareChecker',
+        'RTL2SpecFMAgentExportChecker', 'RTL2SpecFMAgentAnalysisChecker', 'RTL2SpecModelChecker',
+        'RTL2SpecInitialSpecChecker',
+    }
+    common = {'preflight', 'evidence', 'related_sources', 'ports', 'model_init', 'model_render', 'scaffold',
+              'instantiate', 'metadata', 'validate', 'review', 'lint', 'finalize'}
+    actions = common | {f'generic_{name}' for name in common} | {'knowledge'}
+    assert set(RTL2SpecCommandArgs.model_json_schema()['properties']['action']['enum']) == actions
+    assert set(RTL2SpecAnalysisCommandArgs.model_json_schema()['properties']['action']['enum']) == actions | {'fill_ports'}
 
 
 def test_api_reference_covers_registered_interfaces() -> None:

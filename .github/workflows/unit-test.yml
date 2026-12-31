@@ -69,6 +69,30 @@ jobs:
         if: matrix.python-version == '3.12'
         run: node --test tests/test_*.js
 
+  rtl2spec:
+    name: RTL2Spec tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            ucagent/applications/RTL2Spec/requirements.txt
+      - name: Install framework and RTL2Spec test dependencies
+        run: python -m pip install -e . -r ucagent/applications/RTL2Spec/requirements.txt 'pytest>=8'
+      - name: Run RTL2Spec tests
+        working-directory: ucagent/applications/RTL2Spec
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        run: make test
+
   toffee-ut:
     name: ToffeeUT workflow tests (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
