@@ -9,12 +9,13 @@ from .challenge import assess_challenge
 from .group import assess_group, inventory as group_inventory
 from .inquiry import assess_inquiry
 from .proposal import Plan, assess_proposal, materialize, read_json
-from .review import file, publish, read
+from .review import file, read, write_once
+from .temporal import compare_recordings, losses
 from .trial import assess_trial, digest, inventory
 
 
-def verified(root, assess, dut):
-    summary = file(root, "rca_output/summary.json")
+def verified(root, assess, dut, *, name="rca_output/summary.json"):
+    summary = file(root, name)
     version = digest(summary)
     result = assess(root, dut)
     expected = (json.dumps(result, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode()
@@ -32,24 +33,26 @@ def create(root, name, raw):
         stream.write(raw)
 
 
-def measured(root, trial, handshake):
+def measured(root, trial, handshake, *, collected=False):
+    name = "measurement.json" if collected else "rca_output/summary.json"
+    kwargs = {"index": "trial-inputs.json"} if collected else {}
     if handshake is None:
-        return verified(root, assess_trial, trial.dut)
+        return verified(root, lambda path, dut: assess_trial(path, dut, **kwargs), trial.dut, name=name)
     traces = {}
 
     def recheck(path, dut):
-        result = assess_trial(path, dut, handshake=handshake)
+        result = assess_trial(path, dut, handshake=handshake, **kwargs)
         traces.update(result["waves"][trial.target].pop("handshake"))
         return result
 
-    run, version = verified(root, recheck, trial.dut)
+    run, version = verified(root, recheck, trial.dut, name=name)
     run["waves"][trial.target]["handshake"] = traces
     return run, version
 
 
-def baseline(root, handshake):
+def baseline(root, handshake, *, collected=False):
     trial, hashes = inventory(root, json.loads(file(root, "trial.json").read_bytes())["dut"])
-    run, version = measured(root, trial, handshake)
+    run, version = measured(root, trial, handshake, collected=collected)
     cases = run["full"]["cases"]
     failures = {node: row["location"] for node, row in cases.items() if row["status"] == "FAIL"}
     if (
@@ -83,6 +86,14 @@ def baseline(root, handshake):
         controls=trial.controls,
         sha256={alias: hashes[path] for alias, path in selected.items()},
     )
+    if trial.survey is not None:
+        brief["survey"] = trial.survey.model_dump()
+    if trial.protocol:
+        if losses(trial.protocol, observed):
+            raise ValueError("Baseline does not reproduce the registered protected states")
+        brief["protocol"] = trial.protocol.model_dump()
+        brief["diagnostic_only"] = {k: c["diagnostic"] for k, c in cases.items() if c.get("diagnostic")}
+        brief["clock"] = trial.clock
     if handshake is not None:
         pins = observed["handshake"]
         before = [pins[k][trial.cycle] for k in ("valid", "ready")]
@@ -176,17 +187,27 @@ def feedback(job, trial, hashes, report, mapping):
 
 
 def export(
-    root, dest, *, proposal=None, after=None, challenge=None, group=None, mapping=None, handshake=None
+    root,
+    dest,
+    *,
+    proposal=None,
+    after=None,
+    challenge=None,
+    group=None,
+    mapping=None,
+    handshake=None,
+    native=False,
+    verify_only=False,
 ):
     """A packet, two isolated trial inputs, or a blind challenge. All original jobs stay untouched."""
     root = Path(root).resolve(strict=True)
     dest = Path(dest).absolute()
     if proposal:
         registered = read_json(Path(proposal).resolve(strict=True), "brief.json").get("handshake")
-        if handshake is not None and list(handshake) != registered:
+        if (native or handshake is not None) and (list(handshake) if handshake else None) != registered:
             raise ValueError("Cannot change the pre-registered handshake")
         handshake = registered
-    trial, hashes, run, brief, selected = baseline(root, handshake)
+    trial, hashes, run, brief, selected = baseline(root, handshake, collected=native)
     inputs = [root]
     if proposal:
         proposal = Path(proposal).resolve(strict=True)
@@ -205,17 +226,32 @@ def export(
         if not challenge or not group or mapping is None:
             raise ValueError("Feedback requires a challenge, a completed group and a report mapping")
         group = Path(group).resolve(strict=True)
-        inputs.append(group)
+        if group != root or not native:
+            inputs.append(group)
     if len(set(inputs)) != len(inputs) or any(dest.resolve().is_relative_to(p) for p in inputs):
         raise ValueError("Choose separate original, proposal, variant and destination directories")
-    dest.mkdir(parents=True, exist_ok=False)
+    if not verify_only:
+        dest.mkdir(parents=True, exist_ok=native)
+
+    def emit(name, raw):
+        if verify_only:
+            if file(dest, name).read_bytes() != raw:
+                raise ValueError(f"Changed handoff {name}")
+        elif native:
+            write_once(dest / name, raw)
+        else:
+            create(dest, name, raw)
+
+    def record(name, value):
+        emit(name, (json.dumps(value, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode())
+
     if not proposal:
         for alias, path in selected.items():
             raw = file(root, path).read_bytes()
             if sha256(raw).hexdigest() != hashes[path]:
                 raise ValueError("Baseline input changed during planning export")
-            create(dest, alias, raw)
-        publish(dest / "brief.json", brief)
+            emit(alias, raw)
+        record("brief.json", brief)
         return
     registered, forecast = verified(proposal, assess_proposal, trial.dut)
     if (
@@ -230,13 +266,13 @@ def export(
     for choice in plan.candidates:
         key = choice.id
         source, patch = materialize(proposal, choice, trial.source)
-        create(dest, key + ".patch", patch)
+        emit(key + ".patch", patch)
         if not after:
             for name, expected in hashes.items():
                 data = file(root, name).read_bytes()
                 if sha256(data).hexdigest() != expected:
                     raise ValueError("Baseline input changed during export")
-                create(dest / key, name, source if name == trial.source else data)
+                emit(f"{key}/{name}", source if name == trial.source else data)
             continue
         job = after[key]
         _, current = inventory(job, trial.dut)
@@ -251,17 +287,19 @@ def export(
         variants[key] = dict(
             trial=version,
             patch=sha256(patch).hexdigest(),
-            choice=choice.model_dump(),
+            choice=choice.model_dump(exclude_unset=True),
             cases=result["full"]["cases"],
             waves=result["waves"],
         )
+        if trial.survey is not None:
+            variants[key]["survey"] = compare_recordings(run, result, trial.target)
     if after:
         specification = file(root, "specification.md").read_bytes()
         if sha256(specification).hexdigest() != hashes["specification.md"]:
             raise ValueError("Specification changed during handoff")
-        create(dest, "specification.md", specification)
-        publish(
-            dest / "comparison.json",
+        emit("specification.md", specification)
+        record(
+            "comparison.json",
             dict(
                 dut=trial.dut,
                 brief=brief,
@@ -280,13 +318,18 @@ def export(
             report = reconcile(report, run, variants, trial.target)
         result = dict(report, challenge=version, scope="local_counterfactual_only")
         if group:
-            failures = {n for n, c in run["full"]["cases"].items() if c["status"] == "FAIL"}
+            failures = {
+                n
+                for n, c in run["full"]["cases"].items()
+                if c["status"] == "FAIL" and not c["selftest"] and not c.get("diagnostic")
+            }
             if not isinstance(mapping, dict) or any(
                 v is not None and (not isinstance(v, str) or v not in failures) for v in mapping.values()
             ):
-                raise ValueError("Only measured failures can be linked")
+                raise ValueError("Only measured DUT assertion failures can be linked")
             result["feedback"] = feedback(group, trial, hashes, report, mapping)
-        publish(dest / "closure.json", result)
+        record("closure.json", result)
+        return result
 
 
 def main():

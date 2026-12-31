@@ -4,6 +4,7 @@ from typing import Literal
 
 from .proposal import Candidate, check_packet, copy_inputs
 from .review import Citation, Record, check_refs, file, read
+from .temporal import Protocol, losses, prefix
 from .tasks import ArtifactChecker, Task, install, require_multi
 from .trial import digest
 
@@ -37,10 +38,15 @@ def prepare_challenge(ctx):
 
 def configure_challenge(cfg, context):
     require_multi(cfg, context)
+    return install(cfg, {"challenge": challenge_tasks()})
+
+
+def challenge_tasks():
     instruction = (
         "Read packet.json, comparison.json, the two patches and specification.md. Treat a PASS as a test result only. "
         "Compare cases and their first failure hashes, control traces, target sample, output response and internal "
-        "witness. Distinguish symptom masking from a repaired mechanism. "
+        "witness. Inspect non-target survey effects if provided, including static cases and inactive payloads. "
+        "Distinguish symptom masking from a repaired mechanism. "
         "Write only role, packet (digest from packet.json), findings (object with keys A and B). Each finding "
         "needs decision (support the mechanism, challenge it, or unknown, using support/challenge/unknown), "
         "reason, alternative (competing explanation), next_check, output and internal (observed target sample "
@@ -49,7 +55,7 @@ def configure_challenge(cfg, context):
         "Preserve limitations when the requirement is incomplete."
     )
     tasks = {role: Task(goal, instruction, ("packet", "role", "findings")) for role, goal in ROLES.items()}
-    return install(cfg, {"challenge": (["packet.json", *INPUTS], tasks)})
+    return ["packet.json", *INPUTS], tasks
 
 
 def compare(bundle, key):
@@ -58,13 +64,17 @@ def compare(bundle, key):
     target = brief["target"]
     item = bundle["variants"][key]
     choice = Candidate.model_validate(item["choice"])
+    protocol = Protocol.model_validate(brief.get("protocol", {}))
+    required = {target, *brief["controls"]}
+    if not protocol.focused:
+        required.update(brief["other_failures"])
     before, after = bundle["cases"], item["cases"]
     old, new = bundle["waves"], item["waves"]
     if (
         choice.id != key
         or before.keys() != after.keys()
         or old.keys() != new.keys()
-        or not {target, *brief["controls"], *brief["other_failures"]} <= old.keys()
+        or not required <= old.keys()
         or before[target]["status"] != "FAIL"
         or old[target]["sample"] != brief["before"]
     ):
@@ -79,6 +89,8 @@ def compare(bundle, key):
             raise ValueError("Test role or execution status changed")
         if previous == current:
             changes[node] = "unchanged"
+        elif previous.get("diagnostic"):
+            changes[node] = "diagnostic_changed"
         elif current["status"] == "PASS" and previous["status"] == "FAIL":
             changes[node] = "recovered"
         elif previous["status"] == "PASS" and current["status"] == "FAIL":
@@ -90,11 +102,31 @@ def compare(bundle, key):
     inputs = sorted(n for n in old if old[n]["inputs"] != new[n]["inputs"])
     controls = sorted(n for n in brief["controls"] if old[n] != new[n])
     collateral = sorted(n for n in old if old[n]["other_outputs"] != new[n]["other_outputs"])
+    if ("survey" in brief) != ("survey" in item):
+        raise ValueError("Missing or unexpected whole-suite survey")
+    survey = item.get("survey")
+    if survey is not None:
+        inputs = sorted(set(inputs) | set(survey["input_changes"]))
+        collateral = sorted(
+            set(collateral) | {n for n in survey["output_changes"] if changes[n] != "recovered"}
+        )
+    if losses(protocol, old[target]):
+        raise ValueError("Invalid baseline protection record")
+    lost_states = losses(protocol, new[target])
+    extension = prefix(protocol, old[target], new[target])
+    if extension and changes[target] == "recovered":
+        if extension["inputs"] and target in inputs:
+            inputs.remove(target)
+        if extension["other_outputs"] and target in collateral:
+            collateral.remove(target)
     old_response, response = old[target]["response"], new[target]["response"]
     expected = None
     if "handshake" in brief:
         pins = old[target]["handshake"]
-        if pins != new[target]["handshake"] and target not in collateral:
+        updated = new[target]["handshake"]
+        if extension:
+            updated = {k: values[: len(old_response)] for k, values in updated.items()}
+        if pins != updated and target not in collateral:
             collateral.append(target)
         expected = [
             str(int(v == r == "1")) if v + r in {"00", "01", "10", "11"} else None
@@ -112,15 +144,27 @@ def compare(bundle, key):
         if a == "0" and (expected is None or expected[i] != "1"):
             extra.append(i)
     recovered = {n for n, change in changes.items() if change == "recovered"}
+    wrong_witness = (
+        internal == brief["before"][brief["witness"]]
+        if protocol.witness_policy == "restore"
+        else internal != brief["before"][brief["witness"]]
+        if protocol.witness_policy == "preserve"
+        else False
+    )
     if inputs or output not in {"0", "1"} or internal not in {"0", "1"}:
         status = "invalid_experiment"
     elif "new_failure" in changes.values():
         status = "regression_detected"
-    elif target in recovered and (
-        output != str(choice.output) or lost or internal == brief["before"][brief["witness"]]
-    ):
+    elif target in recovered and (output != str(choice.output) or lost or lost_states or wrong_witness):
         status = "symptom_masked"
-    elif controls or collateral or extra or "first_failure_changed" in changes.values():
+    elif (
+        protocol.witness_policy == "contrast"
+        or controls
+        or collateral
+        or extra
+        or "diagnostic_changed" in changes.values()
+        or "first_failure_changed" in changes.values()
+    ):
         status = "inconclusive"
     elif recovered == {target, *choice.recover} and internal == str(choice.internal):
         status = "mechanism_supported"
@@ -130,6 +174,16 @@ def compare(bundle, key):
         status = "inconclusive"
     return dict(
         measured=status,
+        **(dict(survey=survey) if survey is not None else {}),
+        **(
+            dict(
+                protected_losses=lost_states,
+                extension_cycles=extension["cycles"] if extension else 0,
+                witness_policy=protocol.witness_policy,
+            )
+            if "protocol" in brief
+            else {}
+        ),
         changes=changes,
         input_changes=inputs,
         control_changes=controls,

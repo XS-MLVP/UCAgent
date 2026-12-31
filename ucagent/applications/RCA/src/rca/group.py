@@ -30,13 +30,16 @@ class Selection(Record):
     dut: str
     members: list[Name] = Field(min_length=2)
     shared_evidence: bool = False
+    nodes: dict[Name, str] = Field(default_factory=dict)
 
 
 class Catalog(Record):
     dut: str
-    reports: dict[Name, Case] = Field(min_length=2)
+    reports: dict[Name, Case] = Field(min_length=1)
     sha256: dict[str, str]
     original_names: dict[str, str] = Field(default_factory=dict)
+    selection: str | None = None
+    nodes: dict[Name, str] = Field(default_factory=dict)
 
 
 class Comparison(Record):
@@ -63,6 +66,8 @@ def prepare_group(ctx):
     spec, _ = read(ctx.source, "group.json", Selection)
     if spec.dut != ctx.dut_name or len(set(spec.members)) != len(spec.members):
         raise ValueError("Select unique report directories for the same DUT")
+    if not spec.nodes.keys() <= set(spec.members):
+        raise ValueError("Only named reports may link to trial nodes")
     if not ctx.includes(ctx.source / "group.json"):
         raise ValueError("Include group.json")
     for name in ("catalog.json", "packet.json", "evidence", "rca_output"):
@@ -93,7 +98,9 @@ def prepare_group(ctx):
                 ctx.copy(source, ctx.workspace / alias)
             sources[staged[digest]] = kind
         reports[member] = case.model_copy(update=dict(sources=sources))
-    catalog = Catalog(dut=ctx.dut_name, reports=reports, sha256=hashes, original_names=original_names)
+    catalog = Catalog(
+        dut=ctx.dut_name, reports=reports, sha256=hashes, original_names=original_names, nodes=spec.nodes
+    )
     publish(ctx.workspace / "catalog.json", catalog.model_dump())
     _, digest, _ = inventory(ctx.workspace, ctx.dut_name)
     publish(ctx.workspace / "packet.json", {"packet": digest})
@@ -101,6 +108,8 @@ def prepare_group(ctx):
 
 def inventory(root, dut):
     catalog, digest = read(root, "catalog.json", Catalog)
+    if not catalog.nodes.keys() <= catalog.reports.keys():
+        raise ValueError("Unknown report in node assignment")
     kinds, lines = {}, {}
     for case in catalog.reports.values():
         if case.dut != dut or catalog.dut != dut or "rtl" not in case.sources.values():
@@ -132,6 +141,12 @@ PROFILES = {
 def configure_group(cfg, context, *, active=False):
     require_multi(cfg, context, "ut_project" if active else "rca_output")
     catalog, _, _ = inventory(Path(context["WORKSPACE"]).resolve(), context["DUT"])
+    return install(
+        cfg, {"group": group_tasks(catalog.sha256, active=active, measurements=bool(catalog.nodes))}
+    )
+
+
+def group_tasks(files, *, active=False, measurements=False):
     prompt = (
         "Read packet.json and catalog.json. Inspect shared source lines on demand. "
         "If present, original_names is descriptive. Open and cite the numbered evidence/source files. "
@@ -146,7 +161,7 @@ def configure_group(cfg, context, *, active=False):
         "If evidence is missing use unknown and an empty array per member. Driver always needs RTL citations. "
         "Use each report ID once. Singletons still need all four axes. Do not infer a requirement from RTL."
     )
-    inputs = ["catalog.json", "packet.json", *sorted(catalog.sha256)]
+    inputs = ["catalog.json", "packet.json", *sorted(files)]
     keys = ("role", "packet", "groups")
     if active:
         inputs.append("supplement.json")
@@ -157,15 +172,45 @@ def configure_group(cfg, context, *, active=False):
             "Evaluate those facts in your reasoning. Cite original lines for each axis. "
             "Supplementary implementation facts do not establish requirements."
         )
+    if active and measurements:
+        inputs.append("measurements.txt")
+        prompt += (
+            " Read measurements.txt. Only members listed on an observation may cite that exact line "
+            "as path measurements.txt for trigger. For unmeasured claims preserve the gap."
+        )
     tasks = {k: Task(v, prompt, keys) for k, v in PROFILES.items()}
-    return install(cfg, {"group": (inputs, tasks)})
+    return inputs, tasks
 
 
-def assess_group(root, dut, *, supplement=None):
+def measurement_view(nodes, proof):
+    """One reference line per distinct physical node. No transfer of evidence between members."""
+    data = proof["facts"].get("measurement")
+    rows, linked = [], {}
+    if data:
+        for node, case in sorted(data["cases"].items()):
+            ids = sorted(k for k, n in nodes.items() if n == node)
+            if not ids:
+                continue
+            info = dict(members=ids, node=node, status=case["status"], run=data["run"])
+            if node == data["target"]:
+                info.update(time=data["at_time"], sample=data["sample"])
+            rows.append(json.dumps(info, ensure_ascii=False, sort_keys=True))
+            linked.update({key: len(rows) for key in ids})
+    return ("\n".join(rows or ["No linked measured observations."]) + "\n").encode(), linked
+
+
+def check_observed_refs(refs, member, observations):
+    if any(ref.path == "measurements.txt" and ref.line != observations.get(member) for ref in refs):
+        raise ValueError("Use the measured line linked to the current claim")
+
+
+def assess_group(root, dut, *, supplement=None, observations=None):
     """An exact shared partition and matching positive anchors are required for each candidate."""
     catalog, digest, lines = inventory(root, dut)
     if json.loads(file(root, "packet.json").read_bytes(), object_pairs_hook=_unique) != {"packet": digest}:
         raise ValueError("Changed group packet")
+    if observations:
+        lines["measurements.txt"] = file(root, "measurements.txt").read_text().splitlines()
     hashes, accepted = {}, {}
     for role in PROFILES:
         name = f"rca_output/{role}.json"
@@ -188,11 +233,14 @@ def assess_group(root, dut, *, supplement=None):
                     raise ValueError(f"{name}: map refs to every member of this group")
                 for member, refs in finding.refs.items():
                     sources = catalog.reports[member].sources
+                    if observations and member in observations:
+                        sources = {**sources, "measurements.txt": "observation"}
+                        check_observed_refs(refs, member, observations)
                     check_refs(refs, lines, sources, axis, name, finding.state != "unknown")
             drivers = cluster.findings["driver"]
             shared = set.intersection(
                 *[
-                    {(r.path, r.line) for r in refs if catalog.reports[m].sources[r.path] == "rtl"}
+                    {(r.path, r.line) for r in refs if catalog.reports[m].sources.get(r.path) == "rtl"}
                     for m, refs in drivers.refs.items()
                 ]
             )

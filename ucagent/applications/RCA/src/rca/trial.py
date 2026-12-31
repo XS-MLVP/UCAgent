@@ -10,6 +10,7 @@ from pydantic import Field
 from ucagent.core.plugins import load_plugin
 
 from .review import Record, _unique, file, publish, read
+from .temporal import Protocol, Survey
 from .tasks import ArtifactChecker
 
 
@@ -19,6 +20,7 @@ class Trial(Record):
     files: list[str] = Field(min_length=1)
     source: str
     dependencies: list[str]
+    headers: list[str] = Field(default_factory=list)
     seed: int = Field(ge=0)
     simulator: Literal["verilator", "vcs"] = "verilator"
     jobs: int = Field(default=1, ge=1, le=32)
@@ -32,9 +34,37 @@ class Trial(Record):
     witness: str
     cursor: int | None = Field(default=None, ge=0)
 
+    protocol: Protocol | None = None
+    survey: Survey | None = None
+    stimulus: list[str] = Field(default_factory=list)
+
     @property
     def targets(self):
-        return [self.target, *self.related, *self.controls]
+        others = [] if self.protocol and self.protocol.focused else self.related
+        return [self.target, *others, *self.controls]
+
+    def window(self):
+        if not self.stimulus or self.cursor is None:
+            return None
+
+        def qualify(names):
+            return [self.scope + "." + n for n in names]
+
+        return dict(
+            targets=self.targets,
+            query=dict(
+                test_case_name=self.target,
+                begin_time=max(0, self.cursor - 4),
+                end_time=self.cursor + 1,
+                at_time=self.cursor,
+                signal_groups=dict(
+                    clocks=qualify([self.clock]),
+                    inputs=qualify(self.stimulus),
+                    outputs=qualify([self.signal]),
+                    internal=qualify([self.witness]),
+                ),
+            ),
+        )
 
     def recipe(self):
         return dict(
@@ -53,22 +83,34 @@ def digest(path):
 
 def inventory(root, dut):
     trial, spec = read(root, "trial.json", Trial)
+    registered = [trial.target, *trial.related, *trial.controls]
     if (
         trial.dut != dut
-        or len(set(trial.targets)) != len(trial.targets)
+        or len(set(registered)) != len(registered)
+        or len(set(trial.stimulus)) != len(trial.stimulus)
         or len({trial.clock, trial.signal, trial.witness}) != 3
         or trial.scope.split(".")[-1] != dut
         or any(
-            "::" not in node or node.startswith(("/", "-")) or ".." in Path(node).parts
-            for node in trial.targets
+            "::" not in node or node.startswith(("/", "-")) or ".." in Path(node).parts for node in registered
         )
     ):
         raise ValueError("Use distinct exact node IDs and signals from the selected DUT")
     hdl = [trial.source, *trial.dependencies]
+    if trial.protocol:
+        allowed = {trial.signal, trial.witness, *trial.protocol.additional_pins}
+        if set(trial.protocol.pins()) - allowed:
+            raise ValueError("Register every extra protected signal in additional_pins")
+        if any(
+            x.signal == trial.signal and x.cycle == trial.cycle and x.phase == "post_edge"
+            for x in trial.protocol.protected
+        ):
+            raise ValueError("The target cannot be frozen to its old value")
     if (
         len(set(trial.files)) != len(trial.files)
         or len(set(hdl)) != len(hdl)
         or not set(hdl) <= set(trial.files)
+        or not set(trial.headers) <= set(trial.files)
+        or len(set(trial.headers)) != len(trial.headers)
         or not {"ut_project/workspace.json", "specification.md"} <= set(trial.files)
     ):
         raise ValueError("List the selected RTL, testbench and specification exactly once")
@@ -82,7 +124,9 @@ def inventory(root, dut):
             or any(c in name for c in "*?[]\\\r\n\x00")
         ):
             raise ValueError("List exact regular project files")
-        if name in hdl:
+        if name in trial.headers:
+            allowed = p.parts[0] == dut + "_RTL" and p.suffix in (".svh", ".vh")
+        elif name in hdl:
             allowed = p.parts[0] == dut + "_RTL" and p.suffix in (".v", ".sv")
         else:
             allowed = (
@@ -105,7 +149,7 @@ def inventory(root, dut):
     return trial, hashes
 
 
-def staged_inventory(root, dut):
+def staged_inventory(root, dut, *, inquiry=False):
     """Reject extra editable inputs, including an unregistered fixture outside the original file list."""
     trial, hashes = inventory(root, dut)
     expected = set(trial.files)
@@ -117,6 +161,8 @@ def staged_inventory(root, dut):
         name = path.relative_to(root).as_posix()
         if path.is_symlink():
             raise ValueError("Unexpected link in the registered source tree")
+        if inquiry and name in ("ut_project/evidence", "ut_project/logs"):
+            continue
         if name in ("ut_project/dut", "ut_project/results"):
             continue
         if path.is_dir():
@@ -150,6 +196,8 @@ def prepare_trial(ctx, *, index="packet.json"):
     if staged_inventory(ctx.workspace, trial.dut)[1] != hashes:
         raise ValueError("Trial inputs changed during preparation")
     publish(ctx.workspace / index, hashes)
+    if trial.window():
+        publish(ctx.workspace / "window.json", trial.window())
 
 
 def configure_trial(cfg, context):
@@ -162,6 +210,7 @@ def configure_trial(cfg, context):
         for key, value in dict(
             ut_native_build_recipe=trial.recipe(),
             ut_run_seed=trial.seed,
+            ut_target_nodes=trial.targets,
             ut_preserve_runs=True,
             ut_record_observations=True,
         ).items():
@@ -185,7 +234,7 @@ def assess_trial(root, dut, *, index="packet.json", handshake=None):
         from toffee_ut import verify_native_regression
     except ImportError as exc:
         raise ValueError("Enable a compatible --app toffee-ut with its waveform reader") from exc
-    trial, hashes = staged_inventory(root, dut)
+    trial, hashes = staged_inventory(root, dut, inquiry=index == "trial-inputs.json")
     if json.loads(file(root, index).read_bytes(), object_pairs_hook=_unique) != hashes:
         raise ValueError("Trial inputs differ from the staged packet")
     result = verify_native_regression(
@@ -194,6 +243,10 @@ def assess_trial(root, dut, *, index="packet.json", handshake=None):
         recipe=trial.recipe(),
         seed=trial.seed,
         targets=trial.targets,
+        diagnostic_nodes=trial.related if trial.protocol and trial.protocol.focused else (),
+        pins=trial.protocol.pins() if trial.protocol else (),
+        edge_signatures=bool(trial.protocol and trial.protocol.allow_extension),
+        survey=trial.survey.model_dump() if trial.survey is not None else None,
         scope=trial.scope,
         clock=trial.clock,
         output=trial.signal,
@@ -201,9 +254,16 @@ def assess_trial(root, dut, *, index="packet.json", handshake=None):
         cycle=trial.cycle,
         handshake=handshake,
     )
+    if not set(trial.related) <= result["full"]["cases"].keys():
+        raise ValueError("A related node was missing from the full regression")
+    if (
+        trial.window()
+        and json.loads(file(root, "window.json").read_bytes(), object_pairs_hook=_unique) != trial.window()
+    ):
+        raise ValueError("Changed waveform request")
     if trial.cursor is not None and result["waves"][trial.target]["time"] != trial.cursor:
         raise ValueError("Registered cursor does not match the measured rising edge")
-    if staged_inventory(root, dut)[1] != hashes:
+    if staged_inventory(root, dut, inquiry=index == "trial-inputs.json")[1] != hashes:
         raise ValueError("Trial inputs changed during verification")
     return dict(
         dut=dut,

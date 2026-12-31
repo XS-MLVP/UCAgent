@@ -5,6 +5,7 @@ runtime_options:
   ut_timeout: 1800
   ut_workers: 1
   ut_run_seed: null
+  ut_target_nodes: null
   ut_native_build_recipe: null
   ut_preserve_runs: true
   ut_record_observations: true
@@ -31,7 +32,7 @@ stage:
       - Delegate a single scope=stage task with profile collector. Do not declare file outputs or contract.
       - Inspect catalog.json and the relevant original lines. Choose evidence needed to test the strongest alternative.
       - To check implementation use RTL2SpecCommand generic_preflight and generic_evidence for module {DUT}, config Generic.
-      - Only if trial.json is supplied, simulation is also available. Use UTProject inspect and BuildToffeeDUT with no arguments, RunToffee full then targeted (target, related, controls), then WaveInfo at the target cursor with clock, inputs, output and witness.
+      - Only if trial.json is supplied, simulation is also available. Use UTProject inspect and BuildToffeeDUT with no arguments, RunToffee full then the exact registered window.json targets (otherwise target, related, controls, omitting related in focused mode), then WaveInfo at the target cursor with clock, inputs, output and witness. Use window.json targets and query if provided. Omit signal_query for a numeric window.
       - Obtain at least one verified source map or measured regression. Preserve failed observations. Do not publish, refresh, or change sources.
     checker:
       - name: provider_evidence

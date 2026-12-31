@@ -14,6 +14,8 @@ class Task:
     instructions: str
     keys: tuple[str, ...] | None
     default_profile: str = ""
+    folder: str = ""
+    identity: str = ""
 
 
 def require_multi(cfg, context, output="rca_output"):
@@ -31,12 +33,19 @@ def install(cfg, stages):
         for role, task in assignments.items():
             if role in profiles:
                 raise ValueError("Use distinct profiles for different stages")
-            path = f"rca_output/{role}.json"
-            output = f"Write a single JSON object to {path}. Set role to {role}. "
+            identity = task.identity or role
+            prefix = f"{task.folder}/" if task.folder else ""
+            path = f"{prefix}rca_output/{identity}.json"
+            output = f"Write a single JSON object to {path}. Set role to {identity}. "
             if task.keys is None:
-                path = f"rca_output/{role}.sv"
+                path = f"{prefix}rca_output/{identity}.sv"
                 output = (
                     f"Write exactly one replacement RTL statement to {path}. No Markdown or explanation. "
+                )
+            if prefix:
+                output += (
+                    f"For every INPUT file below use prefix {prefix} in file tools, e.g. {prefix}packet.json. "
+                    "Keep paths in JSON citations relative to that directory (remove the prefix). "
                 )
             defaults = cfg.get_value(f"multi.sub.profiles.{task.default_profile or role}", {})
             configured = cfg.get_value(f"multi.sub.profiles.{role}", defaults)
