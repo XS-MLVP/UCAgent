@@ -5,30 +5,30 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ucagent-rca"
 version = "1.0.0"
-description = "RCA v1 - root cause analysis and counterfactual RTL validation for UCAgent"
+description = "Independent, source-grounded RTL claim review for UCAgent"
 readme = "README.md"
 license = "Apache-2.0"
-license-files = ["LICENSE","NOTICE.md"]
+license-files = ["LICENSE", "NOTICE.md"]
 requires-python = ">=3.11"
-dependencies = ["UCAgent>=2.10.0,<4.0.0", "pydantic>=2.7,<3", "PyYAML>=6,<7", "pyslang>=9.1,<10"]
-
-[project.scripts]
-rca = "rca.__main__:main"
+dependencies = ["UCAgent>=2.11.2.dev0,<4.0.0", "pydantic>=2.7,<3"]
 
 [project.optional-dependencies]
-review = ["ucagent-rtl2spec>=0.7,<1"]
 dev = ["pytest>=8", "build>=1"]
 
 [project.entry-points."ucagent.plugins"]
 rca = "rca.plugin:get_plugin"
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["rca"]
 namespaces = false
 
 [tool.setuptools.package-data]
-rca = ["workflows/*.yaml", "guide_doc/*.md", "launch_configs/*.yaml", "scripts/*.sh"]
+rca = ["workflows/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src", "../ToffeeUT/src"]
+pythonpath = ["src"]

@@ -211,7 +211,7 @@ minimum = {
     'ucagent-toffee-ut': '2.8.0',
     'ucagent-lemmas': '2.8.0',
     'ucagent-uniuvm': '2.10.0',
-    'ucagent-rca': '2.10.0',
+    'ucagent-rca': '2.11.2.dev0',
 }.get(distribution.name, '2.6.0')
 assert host == Requirement(f'UCAgent>={minimum},<4.0.0'), host
 entry, = (ep for ep in distribution.entry_points if ep.group == 'ucagent.plugins')

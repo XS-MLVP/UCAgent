@@ -1,49 +1,41 @@
-# RCA v1
+# RCA v1 · RTL 指控审查
 
 [English](README.en.md)
 
-RCA 在 UCAgent 工作区中复核 RTL 指控。默认工作流 `rca:review` 执行一轮拆分、A/B/C 独立初审、主动调查、反证与根因归并。有竞争性解释时，可以继续进行 [RTL 反事实验证](INTERVENTION.md)。一次修复试验只能提供局部机制证据，工程准入另行核查独立需求、触发条件、消费路径和 CASE。
+`rca:review` 只回答一个问题：给定的文本证据是否支持这条 RTL 指控？Master 在一个阶段安排三份独立文件任务。三个角色分别从实现、测试和反例出发，逐项核对驱动、规格义务、触发条件和实际消费。父阶段检查引文并汇总分歧。
 
-## 安装
+## 运行
 
-与 RTL2Spec 一样，RCA 是独立应用。使用 Linux、Python 3.11+、Git、已授权的 Codex 后端和匹配的 UCAgent 源码。在仓库根目录运行以下命令。使用本变更配套的 ToffeeUT，确保它支持保留历史运行。
-
-```bash
-python -m pip install . ./ucagent/applications/RTL2Spec ./ucagent/applications/RCA
-ucagent apps
-rca review --help
-```
-
-原生运行需在本机配置模型服务。随包示例使用 `OPENAI_API_BASE` 和 `OPENAI_API_KEY`，选择 `deepseek-flash` 和 `max`。凭据只在运行环境中提供。模型端点拒绝授权时停止相关调用并保留回执。静态审查无需仿真。动态复现与重建需要 DUT 工具链和 ToffeeUT 工程。
-
-## 一轮复核
-
-`SOURCE` 是原工程绝对路径，含 `Core_RTL/Core.sv` 和可选的 `specification.md`、`ut_project`。`REPORT` 是原始 Markdown 指控文件，`RUN` 是原生全量运行编号，例如 `results/<run-id>`。`ROOT` 必须是与原工程分离的新目录。多个报告可以重复提供 `--report`。只核查某个原文段落时使用从 1 开始的 `--section`。
+在包含隔离任务契约的 UCAgent 源码根目录执行。使用能运行受管多角色任务的常规模型配置。RCA 随仓库提供，也可单独安装。
 
 ```bash
-rca review prepare "$SOURCE" "$ROOT" --dut Core --report "$REPORT" --run "$RUN"
-rca review jobs "$ROOT"
-rca review run "$ROOT"
-rca review report "$ROOT"
-rca review verify "$ROOT"
+python -m pip install . ./ucagent/applications/RCA
+ucagent run ucagent/applications/RCA/examples/ready \
+  --dut Ready --app rca:review --multi --root ./reviews
+ucagent tasks --root ./reviews
 ```
 
-- 静态输入将 `--run "$RUN"` 换为 `--seed 37`。用 `--spec` 指定独立设计要求，`--consumer` 指定消费方原件。实现生成的规格仅证明实现事实。缺少 CASE、覆盖率、时序或可达性材料时保留缺口。
-- `prepare` 默认 `--rounds 1`。仅在独立重复性验证时使用 `--rounds 3` 并换新目录。后续环节读取 `rounds.json`。三方初审与两份补丁都是一轮内的角色或实验。单轮没有跨轮 Jaccard，多轮按固定原文标识对比获得 RTL 多数意见的集合，空并集标为不可计算。
-- `run` 按可用 CPU、内存、容器配额和任务数量放行独立工作区。笔记本最多同时两项，放电时一项。`--max-parallel` 可进一步限制。每次编译一个作业，同一工作区内有依赖的阶段依次执行。
-- 每轮使用独立的 `<轮次>/Core/{prepared,work,home,codex,tmp,cache}`。原有仿真结果不进入可写结果区。`sources.json` 在执行前绑定原始文件和既有运行。`report` 重新核对原件与工具回执，只把新增文件复制到 `increment/files` 并写 `increment/manifest.json`、`review.json`。重试必须使用新目录，禁止覆盖已完成产物。
-- `verify` 在原路径重算。它核查真实的 Master 分派、独立角色会话、产物摘要、证据行号、工具交接和使用过的数值波形。缺票、非法成员或不受支持的工具调用会阻止验收。原始投票与后来的补证意见分开记录。
+使用 `--max-subs` 限制同时执行的角色数。Master 负责排队、重试、暂停和恢复。用 `ucagent resume` 继续已有任务，换一套证据时创建新任务。只有 Master 确认执行成功且证据已验收，才使用任务目录里的 `rca_output/summary.json`。
 
-## 接入 UCAgent
+## 输入
 
-`rca review run` 使用官方 `ucagent run`，应用和模型选择与 [多角色配置](src/rca/launch_configs/review.yaml) 一致。检查配置时可以先对备料副本执行 `ucagent plan`。多应用联合启动使用 `--app rca:review --app toffee-ut --app rtl2spec --plugin dvspec`。需要调查一个已封存的复杂组时，使用 `rca:group` 和[分组配置](src/rca/launch_configs/multi.yaml)。原件和观测通过索引读取，不展开到分派消息中。
+[示例](examples/ready/case.json) 的 `case.json` 包含 DUT 名称、一条可证伪的指控，以及文件路径到证据类别的映射。只列出 `evidence/` 下的非空 UTF-8 普通文件，每份内容登记一次，至少包含一个 RTL 文件。规格必须由操作者独立提供。不要把按当前实现生成的说明登记为设计义务。
 
-|任务|工作流|
-|---|---|
-|常规复核|`review`|
-|已归组证据复核或阶段补查|`group`、`panel`、`investigate`、`counter`、`merge`|
-|单项补证|`collect`、`capture`、`explore`、`reproduce`|
-|RTL 候选验证|`predict`、`edit`、`trial`、`replay`、`challenge`|
-|已有正式计划及 CASE 的复核|`audit`、`validate-fix`|
+|审查维度|证据类别|支持指控|反对指控|
+|---|---|---|---|
+|`driver`|`rtl`|`explains` 实现能解释该行为|`rules_out` 实现排除该行为|
+|`obligation`|`requirement`|`forbids` 独立要求禁止该行为|`permits` 独立要求允许该行为|
+|`trigger`|`observation`|`shown` 记录呈现触发和响应|`excluded` 记录排除触发|
+|`consumer`|`consumer`|`reachable` 消费路径可达|`blocked` 路径被阻断|
 
-[证据与正式计划说明](src/rca/guide_doc/ut_evidence.md) 覆盖原生 CASE 的正式验收与只读历史复验。RCA 仅对自己的交付物封存签名。ToffeeUT schema 3 回执按文件、执行身份和 JUnit 逐项核对，历史签名在原位置读取，不能用新文件摘要替代。
+缺少适用证据时使用 `unknown`，写明缺口。每份意见都要引用至少一行 RTL 来定位审查对象。示例刻意未提供消费方，无法据此确定系统影响。
+
+## 隔离和验收
+
+工作区准备钩子只复制清单和声明的文件，计算 `packet.json`。每个角色只能在自己的任务副本中检索这些材料和自己的输出。先前发表的同伴意见不会出现在宽泛搜索中。文件隔离不等于操作系统沙箱。后端选择和执行授权沿用框架配置。
+
+`design`、`test`、`counter` 分别提交同名 JSON。格式见[完整意见示例](README.en.md#opinion-format)。行号从 1 开始，`quote` 必须与去除首尾空白的整行原文相同。检查器重算输入和意见摘要，否决错误角色、重复或伪造引用、材料替换及未登记证据。已有且不同的汇总不可覆盖。
+
+三个角色在同一维度的结论不一致时，该维度为 `disputed`。有一致反证时汇总为 `counterevidence`，四个维度都一致支持时为 `candidate_for_engineering_review`，其余为 `unresolved`。这反映所提交材料和意见的一致性。引用准确不能自动证明推理正确。`reproduction=not_verified` 和 `repair=not_tested` 始终单列。
+
+此版本不启动仿真、不验证构建或波形来源，也不发布工程修复。需要新观测时，先在相应验证应用里完成操作，再独立挑选可公开的文本证据。

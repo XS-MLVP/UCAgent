@@ -1,230 +1,210 @@
-"""Source-anchored RCA stages. These decisions cannot publish an engineering fix."""
+"""Read only a declared text packet. Assess citations, never infer execution from text."""
 
 from collections import Counter
 from hashlib import sha256
+import json
+import os
 from pathlib import Path
-import re
+from tempfile import NamedTemporaryFile
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ucagent import Checker
 
-from .indexed import AXES, must, read
 
-VOTERS = ("initial_a", "initial_b", "initial_c")
-STAGES = ("split", *VOTERS, "investigate", "counter", "merge")
-VERDICTS = ("rtl", "test", "refuted", "unknown")
-EVIDENCE = {"driver": "rtl", "obligation": "independent_spec", "condition": "test", "consumer": "consumer"}
-LABEL = re.compile(r"([DRSTU][1-9][0-9]*)L([1-9][0-9]*)")
-
-
-def anchors(name, text):
-    """Use physical report boundaries, ignoring headings inside code and prose rewording by a model."""
-    lines = text.splitlines()
-    headings, explicit = [], []
-    fence = None
-    for line, value in enumerate(lines, 1):
-        stripped = value.strip()
-        if stripped.startswith(("~~~", "```")):
-            if not fence or stripped.startswith(fence):
-                fence = None if fence else stripped[:3]
-            continue
-        if fence:
-            continue
-        if re.match(r"^(?:[-*]\s+)?(?:<BG-|\*{0,2}(?:bug|claim|问题|缺陷)\s*[#:-]?\s*\d+)", stripped, re.I):
-            explicit.append(line)
-        elif re.match(r"^#{2,6}\s+\S", stripped):
-            headings.append((len(stripped.split()[0]), line))
-    level = 3 if any(k == 3 for k, _ in headings) else min((k for k, _ in headings), default=None)
-    starts = explicit or [line for k, line in headings if k == level]
-    if not starts and any(x.strip() for x in lines):
-        starts = [1]
-    for first, end in zip(starts, starts[1:] + [len(lines) + 1]):
-        body = "\n".join(lines[first - 1 : end - 1])
-        identity = sha256(f"{name}\0{first}\0{end}\0{body}".encode()).hexdigest()
-        yield "C" + identity[:12], dict(first=first, last=end - 1, sha256=identity)
+ROLES = {
+    "design": "Check the implementation path and look for a requirement that rules out the allegation.",
+    "test": "Check stimulus legality, timing and whether the observation supports the stated trigger.",
+    "counter": "Actively find a counterexample, a different mechanism or an unreachable consumer.",
+}
+# Source kind, evidence for the allegation, evidence against the allegation.
+AXES = {
+    "driver": ("rtl", "explains", "rules_out"),
+    "obligation": ("requirement", "forbids", "permits"),
+    "trigger": ("observation", "shown", "excluded"),
+    "consumer": ("consumer", "reachable", "blocked"),
+}
 
 
-def _shape(value, fields):
-    must(isinstance(value, dict) and set(value) == set(fields), "Expected only " + ", ".join(fields))
+class Record(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True, str_min_length=1)
 
 
-def _text(value):
-    must(isinstance(value, str) and value.strip() and len(value) <= 3000, "Expected concise nonempty text")
+class Case(Record):
+    dut: str
+    claim: str
+    sources: dict[str, Literal["rtl", "requirement", "observation", "consumer"]]
 
 
-def validate(root, stage):
-    """Check real source lines, exact scope, independent inputs and the requested artifact format."""
-    root = Path(root).resolve()
-    must(stage in STAGES, "Unexpected RCA stage")
-    entry = read(root, "claim.json")
-    index = read(root, "evidence/index.json")
-    anchors_by_id = entry["members"]
-    must(anchors_by_id and entry["confirmation_eligible"] is False, "Empty or elevated review")
-    output = read(root, f"rca_output/{stage}.json")
-    nodes = read(root, "evidence/nodes.json")
-    sources, used = {}, []
+class Citation(Record):
+    path: str
+    line: int = Field(ge=1)
+    quote: str
 
-    def citations(member, refs, *, permit_empty=False):
-        must(
-            isinstance(refs, list)
-            and (refs or permit_empty)
-            and all(isinstance(r, str) for r in refs)
-            and len(set(refs)) == len(refs),
-            "Use distinct source line IDs",
-        )
-        for ref in refs:
-            match = LABEL.fullmatch(ref)
-            must(match and match[1] in index, f"Unknown citation {ref}")
-            label, line = match[1], int(match[2])
-            source = index[label]
-            if label not in sources:
-                path = root / source["file"]
-                must(
-                    path.is_relative_to(root) and path.resolve(strict=True) == path,
-                    "Unexpected evidence path",
-                )
-                raw = path.read_bytes()
-                must(sha256(raw).hexdigest() == source["sha256"], f"Changed source {label}")
-                sources[label] = raw.decode().splitlines()
-            lines = sources[label]
-            must(line <= len(lines) and lines[line - 1].strip(), f"Missing source line {ref}")
-            if source["kind"] == "report":
-                anchor = anchors_by_id[member]
-                must(
-                    anchor["source"] == label and anchor["first"] <= line <= anchor["last"],
-                    f"{ref} belongs to a different allegation",
-                )
-            used.append((member, ref))
 
-    if stage in ("counter", "merge"):
-        _shape(output, ("groups",))
-        groups = output["groups"]
-        must(isinstance(groups, list) and groups, "Supply nonempty groups")
-        covered = set()
-        for row in groups:
-            _shape(row, ("members", "axes", "counterexample", "limits"))
-            members = row["members"]
-            must(
-                isinstance(members, list)
-                and members
-                and all(isinstance(m, str) for m in members)
-                and len(members) == len(set(members))
-                and set(members) <= anchors_by_id.keys() - covered,
-                "Foreign, repeated or empty group member",
-            )
-            covered.update(members)
-            _text(row["counterexample"])
-            _text(row["limits"])
-            _shape(row["axes"], AXES)
-            for axis in row["axes"].values():
-                _shape(axis, ("match", "basis", "refs"))
-                must(axis["match"] in ("same", "different", "unknown"), "Choose same, different or unknown")
-                _text(axis["basis"])
-                _shape(axis["refs"], members)
-                for member, refs in axis["refs"].items():
-                    citations(member, refs, permit_empty=axis["match"] == "unknown")
-        must(covered == set(anchors_by_id), "Missing member in root grouping")
-    else:
-        _shape(output, ("parts",))
-        _shape(output["parts"], anchors_by_id)
-        for member, row in output["parts"].items():
-            if stage == "split":
-                _shape(row, ("claim", "condition", "nodes", "refs"))
-                _text(row["claim"])
-                _text(row["condition"])
-                tests = row["nodes"]
-                must(
-                    isinstance(tests, list)
-                    and all(isinstance(n, str) and n in nodes for n in tests)
-                    and len(set(tests)) == len(tests),
-                    "Use exact, unique nodes from evidence/nodes.json",
-                )
-            elif stage in VOTERS:
-                _shape(row, ("verdict", "basis", "falsifier", "refs"))
-                must(row["verdict"] in VERDICTS, "Choose rtl, test, refuted or unknown")
-                _text(row["basis"])
-                _text(row["falsifier"])
-            else:
-                _shape(row, ("observation", "alternative", "limits", "refs"))
-                for field in ("observation", "alternative", "limits"):
-                    _text(row[field])
-            citations(member, row["refs"])
-            if stage == "split":
-                must(any(ref.startswith("D") for ref in row["refs"]), "Cite the original allegation")
+class Finding(Record):
+    state: str
+    basis: str
+    refs: list[Citation]
+
+
+class Opinion(Record):
+    packet: str
+    role: Literal["design", "test", "counter"]
+    findings: dict[str, Finding]
+    counterexample: str
+
+
+def _unique(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs) or any(key.strip() != key for key in data):
+        raise ValueError("Duplicate or untrimmed JSON key")
+    return data
+
+
+def file(root, name):
+    """Only regular, unaliased files under the supplied input or output view."""
+    path = root / name
+    if not path.is_relative_to(root) or path.resolve(strict=True) != path or not path.is_file():
+        raise ValueError(f"Expected a regular local file at {name}")
+    return path
+
+
+def read(root, name, schema):
+    try:
+        raw = file(root, name).read_bytes()
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
+        return schema.model_validate(doc), sha256(raw).hexdigest()
+    except ValidationError as exc:
+        # Retry feedback can reach other roles. Do not include submitted text.
+        code = exc.errors(include_input=False)[0]["type"]
+        raise ValueError(f"{name}: invalid {schema.__name__} fields ({code})") from exc
+    except (ValueError, OSError) as exc:
+        raise ValueError(f"Check {name} for a missing file or invalid JSON") from exc
+
+
+def load_case(root, dut):
+    case, version = read(root, "case.json", Case)
+    if case.dut != dut or "rtl" not in case.sources.values():
+        raise ValueError("case.json must identify the selected DUT and at least one RTL file")
+    for name in case.sources:
+        path = Path(name)
+        if (
+            path.as_posix() != name
+            or path.parts[:1] != ("evidence",)
+            or any(p.startswith(".") for p in path.parts)
+            or any(c in name for c in "*?[]\\\x00\n\r")
+        ):
+            raise ValueError("List exact regular files below evidence/ in case.json")
+        file(root, name)
+    return case, version
+
+
+def snapshot(root, case, version):
+    """Keep long texts out of planning prompts and bind every review to the copied bytes."""
+    contents = {}
+    hashes = {"case.json": version}
+    for name in sorted(case.sources):
+        raw = file(root, name).read_bytes()
+        if not raw.strip() or b"\0" in raw:
+            raise ValueError(f"{name} must contain nonempty UTF-8 text")
+        hashes[name] = sha256(raw).hexdigest()
+        contents[name] = raw.decode("utf-8").splitlines()
+    if len(set(hashes.values())) != len(hashes):
+        raise ValueError("List each distinct source once. Do not reuse RTL as a requirement.")
+    packet = sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+    return {"packet": packet, "sha256": hashes}, contents
+
+
+def publish(path, data):
+    """Accept an identical completion replay. Never replace a different result."""
+    raw = (json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
+    if path.resolve() != path:
+        raise ValueError("Unexpected link in the review destination")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Link a complete file without replacing a concurrent publication.
+    with NamedTemporaryFile(dir=path.parent) as staged:
+        staged.write(raw)
+        staged.flush()
+        try:
+            os.link(staged.name, path)
+        except FileExistsError:
+            if path.is_symlink() or path.read_bytes() != raw:
+                raise ValueError(f"Preserve {path.name} and start a new task for revised evidence")
+
+
+def assess(root, dut):
+    case, version = load_case(root, dut)
+    index, lines = snapshot(root, case, version)
+    if json.loads(file(root, "packet.json").read_bytes(), object_pairs_hook=_unique) != index:
+        raise ValueError("Input packet changed. Prepare a fresh task.")
+    states = {axis: Counter() for axis in AXES}
+    hashes = {}
+    for role in ROLES:
+        name = f"rca_output/{role}.json"
+        opinion, hashes[role] = read(root, name, Opinion)
+        if (
+            opinion.role != role
+            or opinion.packet != index["packet"]
+            or opinion.findings.keys() != AXES.keys()
+        ):
+            raise ValueError(f"{name}: check role, packet and the four required axes")
+        for axis, (kind, supports, refutes) in AXES.items():
+            finding = opinion.findings[axis]
+            if finding.state not in (supports, refutes, "unknown"):
+                raise ValueError(f"{name}: {axis} requires {supports}, {refutes} or unknown")
+            cited = set()
+            for ref in finding.refs:
+                key = ref.path, ref.line
+                source = lines.get(ref.path, [])
+                if key in cited or ref.line > len(source) or source[ref.line - 1].strip() != ref.quote:
+                    raise ValueError(f"{name}: {axis} needs distinct, exact, nonempty source lines")
+                cited.add(key)
+            if (axis == "driver" or finding.state != "unknown") and not any(
+                case.sources[path] == kind for path, _ in cited
+            ):
+                hint = " to anchor the review" if axis == "driver" else " or mark it unknown"
+                raise ValueError(f"{name}: cite {kind} for {axis}{hint}")
+            states[axis][finding.state] += 1
+    agreement = {
+        axis: next(iter(counts)) if len(counts) == 1 else "disputed" for axis, counts in states.items()
+    }
+    disposition = "unresolved"
+    if any(agreement[k] == negative for k, (_, _, negative) in AXES.items()):
+        disposition = "counterevidence"
+    elif all(agreement[k] == positive for k, (_, positive, _) in AXES.items()):
+        disposition = "candidate_for_engineering_review"
     return dict(
-        stage=stage,
-        members=len(anchors_by_id),
-        references=len(used),
-        distinct=len(set(used)),
-        citations=used,
-        confirmation_eligible=False,
+        dut=dut,
+        packet=index["packet"],
+        opinions=hashes,
+        votes=states,
+        agreement=agreement,
+        disposition=disposition,
+        reproduction="not_verified",
+        repair="not_tested",
     )
 
 
-def reconcile(root, dynamics):
-    """Keep the original votes. Missing inputs and differences reduce, never increase, the verdict."""
-    root = Path(root)
-    index = read(root, "evidence/index.json")
-    docs = {s: read(root, f"rca_output/{s}.json") for s in STAGES}
-    facts = docs["split"]["parts"]
-    votes = {k: dict(Counter(docs[r]["parts"][k]["verdict"] for r in VOTERS)) for k in facts}
-    others = {frozenset(x["members"]): x for x in docs["counter"]["groups"]}
-    groups = []
-    for row in docs["merge"]["groups"]:
-        ids = row["members"]
-        other = others.get(frozenset(ids))
-        gaps = set()
-        if other is None:
-            gaps.add("different_members")
-        for axis, kind in EVIDENCE.items():
-            for view in (row, other):
-                if view is None:
-                    continue
-                claim = view["axes"][axis]
-                if claim["match"] != "same":
-                    gaps.add(axis + "_" + claim["match"])
-                for m in ids:
-                    refs = claim["refs"][m]
-                    if not any(index[LABEL.fullmatch(ref)[1]]["kind"] == kind for ref in refs):
-                        gaps.add("missing_" + kind)
-        if any(votes[m].get("rtl", 0) < 2 for m in ids):
-            gaps.add("no_rtl_majority")
-        if any(not facts[m]["nodes"] for m in ids):
-            gaps.add("no_failure_link")
-        linked = {node for m in ids for node in facts[m]["nodes"]}
-        observed = {run["node"] for run in dynamics["runs"].values() if run["status"] == "FAIL"}
-        if not linked or not linked <= observed:
-            gaps.add("unreproduced_trigger")
-        if not dynamics["numeric_windows"] and linked:
-            gaps.add("no_numeric_window")
-        groups.append(
-            dict(
-                members=sorted(ids),
-                nodes=sorted(linked),
-                gaps=sorted(gaps),
-                status="unresolved" if gaps else "same_scope_needs_engineering_review",
-                confirmation_eligible=False,
-            )
-        )
-    return dict(parts=facts, votes=votes, groups=groups, confirmation_eligible=False)
+class ReviewChecker(Checker):
+    """Accept only complete, source-bound opinions after Master finishes collecting them."""
 
-
-class RCAReviewChecker(Checker):
-    """Validate the current role without executing model-selected tools."""
-
-    def __init__(self, phase, **kwargs):
+    def __init__(self, dut, **kwargs):
         super().__init__()
-        self.phase = phase
+        self.dut_name = dut
 
-    def do_check(self, timeout=0, **kwargs):
-        """Validate the role's source references and exact list of claim IDs."""
+    def do_check(self, is_complete=False, **kwargs):
+        """Check all three opinions against the original packet and summarize agreement by axis."""
         try:
-            info = validate(self.workspace, self.phase)
-            info.pop("citations")
-            return True, info
-        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            root = Path(self.workspace).resolve()
+            result = assess(root, self.dut_name)
+            if is_complete:
+                publish(root / "rca_output/summary.json", result)
+            return True, result
+        except (OSError, ValueError) as exc:
             return False, dict(
-                error_code="RCA_REVIEW_INVALID",
-                error=str(exc)[:400],
-                artifact=f"rca_output/{self.phase}.json",
-                next_action="Read claim.json and evidence/map.tsv and correct only this stage's file.",
+                error_code="RCA_INVALID_REVIEW",
+                error=str(exc)[:350],
+                next_action="Read case.json and packet.json, then correct the indicated opinion.",
             )
