@@ -1005,8 +1005,10 @@ class MultiAgentService(RecoveryControl):
                     view = {"mission": scope_mission(self.agent.stage_manager,
                         (record.lease.root, *record.lease.steps), time_costs={}), "tools": [], "changed_files": [],
                         "statistics": {}, "backend": record.profile.backend}
-                views[record.key] = {**view, **row, "workspace_active": sub is not None,
-                                     "workspace_mode": ("isolated" if sub.isolated else "scoped" if sub.scope else "shared") if sub else None}
+                mode = None
+                if sub is not None:
+                    mode = "isolated" if sub.isolated else "scoped" if getattr(sub, "scope", None) else "shared"
+                views[record.key] = {**view, **row, "workspace_active": sub is not None, "workspace_mode": mode}
             with self._cv:
                 if all(self.records.get(record.key) is record and record.sub_attempt == row["sub_attempt"]
                        and record.state == row["state"] and record.sub is sub

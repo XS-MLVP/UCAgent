@@ -147,6 +147,8 @@ def scoped_paths(cfg, directory):
 class SubSession:
     """Own only execution state; reuse prepared resources without initializing an Agent."""
 
+    scope = None
+
     def __init__(self, service, record):
         """Create fresh mutable tools and backend state for one task attempt."""
         self.service, self.record = service, record
