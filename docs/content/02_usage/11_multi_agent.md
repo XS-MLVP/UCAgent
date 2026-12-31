@@ -226,6 +226,20 @@ Super 必须实际调用模型并通过 `SubAgentTool` 提交计划。提交后�
 - **`auto/stage/subtree`**：继承工作流的 `write_dirs / un_write_dirs`。`inputs` 仅声明必须存在的输入文件，`outputs` 可省略或只列部分产物，都不会缩小工作流原本的写入范围（例如后续阶段仍可继续编辑作为输入的 API 文件）。工作流禁止修改的文件仍受写入检查和结束校验保护。
 - **`scope=task`**：必须声明具体输出且只能写入这些输出（含自动创建所需的父目录）；出现在 `inputs` 中但未列入 `outputs` 的文件只读，原地修改需同时列入两者（单任务原地更新无需自依赖，但其他任务产出的输入仍需声明依赖）。实际生效的权限可通过 `CurrentTips.file_access` 查看，隔离任务回传已有文件时会保留原有权限。
 
+工作流需要独立复核时，可用 `multi.super.delegation.isolated_stages` 给指定阶段绑定一组文件任务。以下配置引用已有的 `task_contracts`，每个契约分别声明互不重叠的输出和允许的角色。
+
+```yaml
+multi:
+  super:
+    delegation:
+      isolated_stages:
+        review:
+          inputs: [case.json, evidence/rule.md]
+          contracts: [first, second]
+```
+
+该阶段只接受一份 `scope=task` 计划，每个命名契约恰好出现一次，任务之间不能声明依赖。省略 `inputs` 时框架填入清单，显式输入必须精确匹配。每个执行尝试都得到独立副本，只能看到登记输入和自己的输出。重试沿用原任务预算。未配置的阶段保留原有行为。
+
 任务队列会排队执行超出并发上限的任务，不会直接截断；当 A 和 B 通过产物验收后，才会解锁依赖它们的 C。处于构造中、执行中、已提交待退出或取消待退出的 Sub 都会占用并发名额（Super 本身不占名额）。重试、重新规划或更换 plan/task ID 都不会重置同一逻辑任务的累计预算或绝对时限。
 
 **`Check` 由独占 Sub 发起，子阶段通过 `CompleteSubStage` 完成，授权根阶段的最终 `Complete` 则由框架在所有 Sub 退出后执行。** 所有操作始终共用同一套 StageDriver、StageManager 和 Checker（纯分组节点不追加父 Checker），Skill、人工审核、BatchTask 和签名证据门槛同样生效。需要注意：`SubmitTaskResult` 成功、进程零退出码或推进完最后一个子阶段但超时未提交，都不算阶段验收通过。

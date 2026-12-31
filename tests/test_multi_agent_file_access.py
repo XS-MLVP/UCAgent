@@ -353,3 +353,144 @@ def test_immutable_input_changes_still_fail_final_validation(tmp_path, scope):
         assert "Input artifact changed" in result["tasks"][0]["error"]
     finally:
         agent._startup_cleanup.close()
+
+
+def isolated_review(tmp_path, backend="langchain"):
+    """Use the real admission path and permit a single automatic retry."""
+    names = ["design", "test", "counter"]
+    outputs = {name: f"out/{name}.json" for name in names}
+    profiles = {name: {"system": f"Assess {name}."} for name in names}
+    contracts = {name: {"rules": [{"path": output, "json_keys": ["basis"]}], "allowed_profiles": [name]}
+                 for name, output in outputs.items()}
+    (tmp_path / "case.md").write_text("OBSERVATION input")
+    (tmp_path / "other.md").write_text("OBSERVATION private")
+    agent = make_agent(tmp_path, stages=[stage("trial", output_files=list(outputs.values()))],
+                       profiles=profiles, default_profile=names[0], task_contracts=contracts,
+                       isolated_stages={"trial": {"inputs": ["case.md"], "contracts": names}},
+                       limits={"task_max_attempts": 2},
+                       config_overrides={"common.agent.backend.key_name": backend})
+    plan = {"plan_id": "independent", "scope": "task", "tasks": [
+        {"task_ref": name, "profile": name, "contract": name, "instruction": "Read the input.",
+         "outputs": [output]} for name, output in outputs.items()]}
+    return agent, plan
+
+
+@pytest.mark.parametrize("backend", ["langchain", "codex"])
+def test_isolated_stage_enforces_views_before_tools_and_accepts_retry(tmp_path, backend):
+    """A broad query cannot see previous opinions, even when launched in sequence."""
+    agent, plan = isolated_review(tmp_path, backend)
+    attempts = []
+
+    def run(sub):
+        spec = sub.record.spec
+        attempts.append((spec.profile, sub.record.sub_attempt, sub.workspace))
+        assert spec.inputs == ["case.md"]
+        assert Path(sub.workspace) != tmp_path
+        assert not (Path(sub.workspace) / "other.md").exists()
+        text = str(tool(sub, "SearchText", pattern="OBSERVATION"))
+        assert "OBSERVATION input" in text and "private" not in text and "peer" not in text, text
+        if spec.profile != "design":
+            assert (tmp_path / "out/design.json").exists()
+            assert not (Path(sub.workspace) / "out/design.json").exists()
+        with pytest.raises(PermissionError):
+            tool(sub, "EditTextFile", path="case.md", content="overwrite")
+        body = {} if spec.profile == "test" and sub.record.sub_attempt == 1 else {"basis": "OBSERVATION peer"}
+        tool(sub, "EditTextFile", path=spec.outputs[0], content=json.dumps(body))
+        submit_ready(sub, summary="Review delivered")
+
+    try:
+        service = agent.multi_agent
+        service.runner_factory = run
+        assert "scope=task" in service.planning_context()["split_policy"]
+        service.submit(plan)
+        result = finish(service, "independent")
+        assert result["plans"]["independent"]["state"] == "completed", result
+        assert sorted((p, i) for p, i, _ in attempts) == [("counter", 1), ("design", 1), ("test", 1), ("test", 2)]
+        assert len({path for _, _, path in attempts}) == len(attempts)
+        assert (tmp_path / "case.md").read_text() == "OBSERVATION input"
+        assert json.loads((tmp_path / "out/test.json").read_text())["basis"] == "OBSERVATION peer"
+    finally:
+        agent._startup_cleanup.close()
+
+
+@pytest.mark.parametrize("fault", ["auto", "stage", "extra", "duplicate", "missing", "role", "dependency", "input", "output"])
+def test_isolation_constraints_fail_before_admission(tmp_path, fault):
+    """A planner cannot switch to a shared workspace or widen a contract."""
+    agent, plan = isolated_review(tmp_path)
+    tasks = plan["tasks"]
+    if fault in ("auto", "stage"):
+        plan.update(scope=fault, tasks=[tasks[0]])
+    elif fault == "extra":
+        tasks.append({"instruction": "extra", "outputs": ["out/extra"]})
+    elif fault == "duplicate":
+        tasks[0]["contract"] = "test"
+    elif fault == "missing":
+        tasks[0].pop("contract")
+    elif fault == "role":
+        tasks[0]["profile"] = "test"
+    elif fault == "dependency":
+        tasks[1]["depends_on"] = ["design"]
+    elif fault == "input":
+        tasks[0]["inputs"] = ["case.md", "out/test.json"]
+    elif fault == "output":
+        tasks[0]["outputs"].append("out/extra")
+    try:
+        with pytest.raises((ValueError, PermissionError)):
+            agent.multi_agent.submit(plan)
+        assert not agent.multi_agent.records and agent.multi_agent.driver.active_lease is None
+    finally:
+        agent._startup_cleanup.close()
+
+
+def test_unknown_isolated_stage_cannot_fall_back_to_shared(tmp_path):
+    """Reject a typo before a planner receives a broader view."""
+    agent = make_agent(tmp_path, task_contracts={"one": {"rules": [{"path": "out/result.md"}]}},
+                       isolated_stages={"typo": {"contracts": ["one"], "inputs": ["case.md"]}})
+    try:
+        with pytest.raises(ValueError, match="existing workflow stage"):
+            agent.multi_agent.submit({"plan_id": "try", "tasks": [{"instruction": "Do the work"}]})
+        assert not agent.multi_agent.records and agent.multi_agent.driver.active_lease is None
+    finally:
+        agent._startup_cleanup.close()
+
+
+def test_changed_private_input_invalidates_the_attempt(tmp_path):
+    """A native process cannot substitute its local input copy to get an accepted output."""
+    agent, plan = isolated_review(tmp_path)
+    agent.multi_agent.settings.limits.task_max_attempts = 1
+
+    def run(sub):
+        if sub.record.spec.profile == "design":
+            (Path(sub.workspace) / "case.md").write_text("changed privately")
+        tool(sub, "EditTextFile", path=sub.record.spec.outputs[0], content='{"basis":"ready"}')
+        submit_ready(sub, summary="Evidence ready")
+
+    try:
+        agent.multi_agent.runner_factory = run
+        agent.multi_agent.submit(plan)
+        result = finish(agent.multi_agent, "independent")
+        assert result["plans"]["independent"]["state"] != "completed"
+        assert not (tmp_path / "out/design.json").exists()
+        assert (tmp_path / "case.md").read_text() == "OBSERVATION input"
+    finally:
+        agent._startup_cleanup.close()
+
+
+@pytest.mark.parametrize("contracts, inputs, other", [
+    ([], ["evidence.txt"], "out/b"),
+    (["a", "missing"], ["evidence.txt"], "out/b"),
+    (["a", "a"], ["evidence.txt"], "out/b"),
+    (["a", "b"], [], "out/b"),
+    (["a", "b"], ["out/a"], "out/b"),
+    (["a", "b"], ["evidence.txt"], "out/a"),
+    (["a", "b"], ["evidence.txt", "evidence.txt"], "out/b"),
+])
+def test_invalid_isolated_stage_contracts(contracts, inputs, other):
+    """No missing, ambiguous or overlapping selections can form an isolated group."""
+    from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings
+
+    with pytest.raises(ValueError):
+        DelegationSettings(
+            task_contracts={"a": {"rules": [{"path": "out/a"}]}, "b": {"rules": [{"path": other}]}},
+            isolated_stages={"review": {"contracts": contracts, "inputs": inputs}},
+        )

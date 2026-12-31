@@ -80,6 +80,23 @@ class TaskContract(StrictModel):
     allowed_profiles: list[str] = Field(default_factory=list)
 
 
+class IsolatedTasks(StrictModel):
+    """One independent task per named contract, sharing only a fixed file selection."""
+
+    contracts: list[str] = Field(min_length=1, max_length=128)
+    inputs: list[str] = Field(min_length=1)
+
+    def bind(self, plan):
+        """Reject widened plans before reserving a lease, budget or output."""
+        names = [task.contract for task in plan.tasks]
+        if plan.scope != "task" or len(names) != len(self.contracts) or set(names) != set(self.contracts):
+            raise ValueError(f"Use scope=task with exactly one task per contract: {self.contracts}")
+        for task in plan.tasks:
+            if task.depends_on or (task.inputs and sorted(task.inputs) != sorted(self.inputs)):
+                raise ValueError("Isolated tasks require independent work and the exact configured inputs")
+            task.inputs = list(self.inputs)
+
+
 class DelegationSettings(StrictModel):
     """Run-level concurrency and profile settings; loaded only in multi mode."""
 
@@ -89,6 +106,24 @@ class DelegationSettings(StrictModel):
     limits: Limits = Field(default_factory=Limits)
     stage_profiles: dict[str, str] = Field(default_factory=dict)
     task_contracts: dict[str, TaskContract] = Field(default_factory=dict)
+    isolated_stages: dict[str, IsolatedTasks] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def check_isolated_stages(self):
+        """Keep evidence disjoint from the outputs that will be published."""
+        for name, group in self.isolated_stages.items():
+            if (not name.strip() or not all(key.strip() for key in group.contracts)
+                    or len(set(group.contracts)) != len(group.contracts)
+                    or set(group.contracts) - self.task_contracts.keys()):
+                raise ValueError("Isolated stages require distinct, registered task contracts")
+            outputs = [rule.path for key in group.contracts for rule in self.task_contracts[key].rules]
+            paths = [*group.inputs, *outputs]
+            if (len(paths) != len(set(paths))
+                    or any(not path.strip() or path == "." or str(Path(path)) != path
+                           or Path(path).is_absolute() or ".." in Path(path).parts for path in paths)):
+                raise ValueError("Isolated task inputs and outputs must be distinct relative file paths")
+        return self
+
 
 class Settings(DelegationSettings):
     """Resolved delegation policy with the separate Sub profile catalog attached."""
