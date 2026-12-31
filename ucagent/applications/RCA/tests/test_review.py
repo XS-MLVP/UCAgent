@@ -20,7 +20,7 @@ def write(path, data):
 
 
 def prepare(source, workspace, selected=None):
-    (workflow,) = get_plugin().workflows
+    workflow = next(w for w in get_plugin().workflows if w.name == "review")
     ctx = WorkspacePreparation(
         source, workspace, "Ready", None, lambda _: None, lambda: None, None, selected_paths=selected
     )
@@ -73,9 +73,9 @@ def check(packet, rows, *, complete=True):
     return gate.do_check(is_complete=complete)
 
 
-def test_one_public_workflow_binds_copies_and_never_upgrades_a_report(packet):
+def test_default_workflow_binds_copies_and_never_upgrades_a_report(packet):
     plugin = get_plugin()
-    assert (plugin.name, plugin.default_workflow_name, len(plugin.workflows)) == ("rca", "review", 1)
+    assert (plugin.name, plugin.default_workflow_name) == ("rca", "review")
     assert not (packet / "evidence/Ready.sv").samefile(packet.parent / "original/evidence/Ready.sv")
     rows = opinions(packet)
     path = packet / "rca_output/summary.json"

@@ -70,6 +70,7 @@ class ArtifactChecker(Checker):
         self.dut_name = dut
 
     def do_check(self, is_complete=False, **kwargs):
+        """Recompute the result from cited input artifacts and publish it only on completion."""
         try:
             root = Path(self.workspace).resolve()
             result = self.assess(root, self.dut_name)

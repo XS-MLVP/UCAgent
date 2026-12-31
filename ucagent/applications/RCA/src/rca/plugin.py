@@ -4,6 +4,7 @@ from pathlib import Path
 
 from ucagent import Plugin, PluginWorkflow, WorkspacePreparation
 
+from .group import GroupChecker, prepare_group, configure_group
 from .tasks import Task, install, require_multi
 from .series import role_names, rounds
 from ._distribution import REQUIRES_UCAGENT, __version__
@@ -66,7 +67,8 @@ def get_plugin():
         requires_ucagent=REQUIRES_UCAGENT,
         root=root,
         description="RCA v1 · Independent review of a documented RTL claim",
-        checkers=(ReviewChecker,),
+        default_workflow="review",
+        checkers=(ReviewChecker, GroupChecker),
         workflows=(
             PluginWorkflow(
                 name="review",
@@ -75,6 +77,14 @@ def get_plugin():
                 prepare_workspace=prepare,
                 template_context_factory=configure,
                 launch_source_help="Provide case.json and the evidence/ files listed in it. Use --multi.",
+            ),
+            PluginWorkflow(
+                name="group",
+                config_file=root / "workflows/group.yaml",
+                purpose="Compare mechanisms and independent counterevidence across indexed reports.",
+                prepare_workspace=prepare_group,
+                template_context_factory=configure_group,
+                launch_source_help="Provide group.json and the named report directories. Use --multi.",
             ),
         ),
     )

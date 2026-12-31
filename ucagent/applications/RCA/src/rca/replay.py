@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from .group import assess_group
 from .history import history
 from .review import file, publish
 from .series import replay_review
@@ -13,7 +14,7 @@ from .series import replay_review
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
-    parser.add_argument("--kind", choices=["review", "history"], default="review")
+    parser.add_argument("--kind", choices=["review", "history", "group"], default="review")
     parser.add_argument("--rounds", choices=[1, 3], type=int)
     parser.add_argument("--expect", help="Pin an independently retained summary SHA256")
     parser.add_argument("--output", type=Path, help="New receipt outside the reviewed workspace")
@@ -25,6 +26,13 @@ def main():
         parser.error("Summary digest differs from the external reference")
     if args.kind == "history":
         result = history(root, args.expect, args.rounds)
+    elif args.kind == "group":
+        if args.rounds is not None:
+            parser.error("Only review and history support --rounds")
+        stored = json.loads(summary.read_bytes())
+        result = assess_group(root, stored["dut"])
+        if result != stored:
+            raise ValueError("Published group differs from the evidence")
     else:
         result = replay_review(root, expected_rounds=args.rounds)
     if sha256(summary.read_bytes()).hexdigest() != version:
