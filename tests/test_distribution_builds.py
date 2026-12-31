@@ -83,7 +83,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             metadata = BytesParser().parsebytes(archive.read(metadata_file))
             requirements = set(map(Requirement, metadata.get_all("Requires-Dist", [])))
             assert {Requirement("uc-toffee[runner]>=2.5.0,<3"), Requirement("pydantic>=2.7,<3"),
-                    Requirement("markdown-it-py>=3,<5"), Requirement("wavekit>=0.7.0,<0.8")} <= requirements
+                    Requirement("markdown-it-py>=3,<5"), Requirement("wavekit>=0.7.0,<0.8.0")} <= requirements
             assert "ucagent/applications/ToffeeUT/src/toffee_ut/plugin.py" in names
             references = "ucagent/applications/ToffeeUT/src/toffee_ut/skills/ucv4xs-workflow/references/"
             assert metadata["License-Expression"] == "Apache-2.0 AND MPL-2.0"
