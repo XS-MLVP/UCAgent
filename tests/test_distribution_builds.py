@@ -192,7 +192,9 @@ def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
     with zipfile.ZipFile(wheel) as archive:
         archive.extractall(installed)
     if name == "RCA":
-        assert (installed / "rca/workflows/review.yaml").read_bytes() == (project / "src/rca/workflows/review.yaml").read_bytes()
+        for workflow in (project / "src/rca/workflows").glob("*.yaml"):
+            assert (installed / "rca/workflows" / workflow.name).read_bytes() == workflow.read_bytes()
+        assert (installed / "rca/workflows/review.yaml").exists()
     if name == "RTL2Spec":
         for resource in ("assets/artifact_templates.json", "templates/document_quality_review.md",
                          "skills/evidence-figures/SKILL.md"):

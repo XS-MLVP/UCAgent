@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ucagent-rca"
 version = "1.0.0"
-description = "Independent, source-grounded RTL claim review for UCAgent"
+description = "Source-grounded RTL root cause analysis and controlled interventions for UCAgent"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE.md"]

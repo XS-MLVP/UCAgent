@@ -2,3 +2,4 @@ include ucagent-plugin.toml README.md README.en.md requirements.txt
 recursive-include src/rca *.yaml
 recursive-include tests *.py
 recursive-include examples *.json *.sv *.md *.txt
+recursive-include docs *.md
