@@ -4,6 +4,8 @@
 
 `rca:review` evaluates one allegation against a supplied text packet. The Master schedules three independent file tasks in one stage. The design, test and counterexample reviewers each evaluate all four axes. The parent checker validates citations and reports disagreements.
 
+For a complete investigation, run [`rca:analyze`](docs/workflows.en.md) on [indexed reports](examples/analysis/analysis.json). One native Master task splits reports, runs independent reviews, collects evidence, reassesses claims and compares causes. A registered experiment can also test two competing interventions. Each round has its own workspace. The default is one round.
+
 ## Run
 
 Use a checkout with isolated stage contracts and your usual managed multi-agent settings. RCA is an independent application distribution. From the repository root run
@@ -68,6 +70,8 @@ A standard review runs one panel. Request a repeatability study explicitly with 
 
 |Purpose|Workflow|New artifacts|
 |---|---|---|
+|Investigate from original reports|`rca:analyze`|One or three complete rounds, optional RTL probes and per-round evidence|
+|Recompute archived decisions|`rca:audit`|Independently pinned ballots, follow-ups, partitions and stability|
 |Compare indexed reports|`rca:group`|Agreed candidate partitions with shared RTL anchors and unresolved members|
 |Investigate before grouping|`rca:investigate`|Rechecked provider evidence followed by independent analysis and challenge|
 |Inspect implementation facts|`rca:extract`|An RTL2Spec source map and port inventory|

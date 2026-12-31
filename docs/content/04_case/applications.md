@@ -10,7 +10,7 @@
 | 用 SVA 检查属性，分析反例 | 可独立编译的 RTL、时钟复位和环境约束 | [Formal 形式化验证](formal.md) |
 | 从源码提炼接口、行为和验证计划 | 通用 RTL，或香山源码及对应 RTL | [RTL2Spec 文档生成](00_rtl2spec.md) |
 | 独立审查一条 RTL 指控 | `case.json` 和登记的文本证据 | [RCA v1 审查](https://github.com/XS-MLVP/UCAgent/tree/main/ucagent/applications/RCA) |
-| 主动补证、跨报告归并和 RTL 反事实验证 | 报告索引或独立的测试工程清单 | [RCA 调查与复算](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RCA/docs/workflows.md) |
+| 主动补证、跨报告归并和 RTL 反事实验证 | `analysis.json`、原始报告与证据，可附 `trial.json` | [RCA 调查与复算](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/RCA/docs/workflows.md) |
 | 实现模块或比较性能、功耗、面积和时序 | 单元需求与规格，或目标仓库和任务说明 | [DesignWithPPA 设计与优化](design_with_ppa.md) |
 | 生成 RISC-V 测试资产或准备香山交付包 | Test Suite 标识或目标模块、运行配置 | [ACT4 架构测试](act4.md) |
 

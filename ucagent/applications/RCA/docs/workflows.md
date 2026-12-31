@@ -21,10 +21,38 @@ python -m pip install -r ucagent/applications/ToffeeUT/requirements.txt
 |目的|输入与入口|
 |---|---|
 |审查单条指控|给 `rca:review` 提供[证据清单](../examples/ready/case.json)|
-|评估重复性|在初审命令后加 `--override runtime_options.rca_rounds=3`|
+|完成调查或评估重复性|`rca:analyze` 默认一轮，可附加 `--override runtime_options.rca_rounds=3`|
+|复核封存决策|`rca:audit` 和独立保存的清单摘要|
 |跨报告归并|用 `rca:group` 比较已有证据，需要补证时用 `rca:investigate`|
 |核对实际行为|用 `rca:trial` 获取可重验的原版观察|
 |检验修复假设|用 `rca:propose` 登记预测，独立运行两份候选，再用 `rca:challenge` 反证|
+
+## 在一个 Master 任务里完成调查
+
+```sh
+ucagent run ucagent/applications/RCA/examples/analysis \
+  --root ./jobs --dut Ready --multi --app rca:analyze \
+  --app toffee-ut --app rtl2spec --plugin dvspec
+ucagent tasks --root ./jobs
+```
+
+用[示例清单](../examples/analysis/analysis.json)登记 DUT、`reports/` 下的原始 Markdown 和 `evidence/` 下的来源类型。每份内容只列一次。默认每份报告可引用全部来源。如需缩小范围，用 `evidence_by_report` 将每个报告编号映射到允许引用的文件列表。每份报告都需要 RTL，全部来源都要有归属。模型拿到的是目录和任务，通过原生文件工具按需检索。请保留独立的规格原文。
+
+每轮由 Master 推进以下阶段。应用在 `Complete` 时检查本阶段的角色、输入、引用和结果，并为下个阶段准备独立视图。无需手工转交文件。
+
+1. 拆分角色按原报告行号产生可证伪子项。每个非空行都必须归入子项。
+2. 实现、测试和反例三个角色独立初审全部子项。取证角色只收到证据、索引和缺口。
+3. 取证角色调查其他解释，按需使用 RTL2Spec 或登记的 ToffeeUT 仿真。提供方核验实际产物。
+4. 复审和反证角色分别检查补证后的全部子项。引用实测触发条件时只能使用 `measurements.txt` 内对应子项的记录。
+5. 归并和质疑角色独立比较驱动、义务、触发和消费路径。保留缺口、反例和未决项。
+
+如需测量，在清单旁提供下文的 `trial.json`。在 `analysis.json` 中加入 `"nodes": {"D1":"tests/test_block.py::test_stall"}` 可绑定报告和已登记的故障节点。每个子项继承原报告的绑定。涉及不同节点时请分别登记报告。顶层 RTL 内容必须吻合。
+
+只有显式设置 `"probe": true` 才要求实测基线和目标绑定。目标确实失败、对照通过时，Master 继续执行预测、独立编辑、A 回归、B 回归和独立反证五个阶段。两份候选分别从原版生成，各自拥有构建、全量和定向运行及波形。若实测目标通过且对照正常，检查器记录 `not_reproduced` 并跳过该轮试修。缺失回执或对照失败会阻止验收。若规格要求沿后响应匹配沿前握手，可同时登记 `"handshake": ["valid","ready"]`。
+
+默认一轮。显式附加 `--override runtime_options.rca_rounds=3` 才在同一个 Master 任务中重复全部已登记阶段，每轮均重新拆分、调查和归并。`rounds/N/` 分开保存各轮输入视图、初审、补证、复审和归并，试修成功验收后在 `final/` 保存两份补丁与 `closure.json`。`rca_output/summary.json` 按原报告编号比较初审支持、复审支持、候选分组、未决项和证据类型的逐对 Jaccard 相似度。局部子项编号不跨轮匹配。登记试修后，`probe_effects` 以物理节点、恢复状态和判定结果比较各轮效果，不依赖 A、B 编号。`rca:review` 的三轮只重复单条指控初审。
+
+以下独立入口适合单独复核某一步。完整流程请使用上述 `rca:analyze` 命令。
 
 ## 按需调查与归并
 
@@ -56,6 +84,8 @@ ucagent run ./reports/D1 --root ./jobs --dut Block --app rca:extract --app rtl2s
 
 调查角色先读索引，再按缺口选择 RTL2Spec 源码和端口事实，或读取同一根目录下可选的 `trial.json` 执行原生仿真。仿真顶层必须与索引中的 RTL 相同。必要时可查阅规格、覆盖率或适用的 CASE。提供方重新核对证据。至少需要一份有效源码映射或一套实测回归，单查目录无法通过验收。
 
+在 `rca:investigate` 中，可用 `group.json` 的 `nodes` 字段把成员编号映射到登记的测试节点。获得实测记录的成员可以用 `measurements.txt` 中对应的整行作为触发证据。未绑定的观测仅供参考。
+
 随后，原生 Master 把校验后的 `supplement.json` 和原件交给相互隔离的分析、反证角色。两者分别提交完整分组、逐项引用、理由和反例。只有成员完全一致，驱动、规格义务、触发和消费可达性四个维度都同意，并且双方引用同一条 RTL 驱动行时，才列为同根候选。未决项保留，不做传递合并。实现事实不能单独建立规格义务。
 
 ## 受控回归
@@ -86,13 +116,37 @@ ucagent run ./reports/D1 --root ./jobs --dut Block --app rca:extract --app rtl2s
 }
 ```
 
-选择完整测试节点名和录制时保留端口方向的唯一顶层作用域。`cycle` 从观测到的第一个上升沿开始，以零计数。可选整数 `cursor` 必须与实际沿时间一致。时钟输入、待观察输出和独立内部信号均为单比特。将目标以外的全部原有失败列入 `related`，并至少选择一个通过的对照节点。当前试修范围是输出多报或漏报且内部状态应翻转的局部机制，其余因果模型留待工程调查。
+选择完整测试节点名和录制时保留端口方向的唯一顶层作用域。`cycle` 从观测到的第一个上升沿开始，以零计数。可选整数 `cursor` 必须与实际沿时间一致。时钟输入、待观察输出和独立内部信号均为单比特。将目标以外的全部原有失败列入 `related`，并至少选择一个通过的对照节点。默认试修假设是输出多报或漏报且内部状态应翻转。
 
 ```sh
 ucagent run ./source --root ./jobs --dut Block --single --app rca:trial --app toffee-ut
 ```
 
 每次使用全新的测试工程，不带入既有结果或编译包。默认使用 Verilator 和单个编译作业。可在 `trial.json` 中用 `jobs` 指定 1 至 32 个编译作业，原版与候选共用这一配方。模型通过 UTProject 盘点、BuildToffeeDUT 构建，先调用 RunToffee 全量执行，再执行登记的定向节点，最后用 WaveInfo 取得带 `at_time` 的波形窗口。ToffeeUT 检查当前构建与运行环境、原生包、登记种子、用例阶段、首个断言、波形及采样点。全量与定向的重叠节点必须具有相同结果和上升沿轨迹。辅助测试可以发现退化，不能用作目标或对照。成功录制的断言失败可以作为观察结果。
+
+需要时在 `trial.json` 合并下列可选字段，按实际录制和规格填写。头文件另列入 `headers` 和 `files`。同时提供 `stimulus` 和 `cursor` 时，工作区生成 `window.json` 供模型选取准确的定向节点与 WaveInfo 查询。
+
+```json
+{
+  "cursor": 9,
+  "stimulus": ["reset", "valid", "ready"],
+  "protocol": {
+    "witness_policy": "restore",
+    "additional_pins": ["response_ok"],
+    "protected": [{"signal": "response_ok", "cycle": 2, "phase": "post_edge", "value": 1}],
+    "allow_extension": true,
+    "focused": true,
+    "clear_guard": false
+  }
+}
+```
+
+- `restore` 要求故障点的内部位反转，`preserve` 要求保持。`contrast` 只比较，不能据此支持修复。
+- `protected` 约束正常功能，按零起算的上升沿检查 `pre_edge` 或 `post_edge` 值。额外单比特信号应登记在 `additional_pins`。缺失采样会阻止验收。
+- `allow_extension` 仅在故障恢复后允许测试继续运行。旧区间的激励与其他输出仍逐沿核对。`focused` 将定向选择限定为目标和对照。全量仍须包括所有关联故障。已登记的全量独有超时或缺键诊断单列，变化时保留疑点。
+- `clear_guard` 需要已有保护条件。授权后可在驱动该寄存器的同一上升沿块中、已有的非复位条件下插入一条清零语句。禁止修改测试、时钟、复位和判据。
+
+如需对照全量波形，在 `trial.json` 里登记 `"survey": {}`。也可写 `"survey": {"reset":"reset", "qualifiers":{"payload":"payload_valid"}}`，使用真实的高有效复位、输出载荷及其有效信号名。每个原生全量用例都需要自己的录制。报告单列无时钟沿的用例、输入差异、仅在复位期间或无效载荷上的输出变化以及其他变化。分类只帮助诊断，不能抹去原始差异。核验耗时随录制数量和长度增加。
 
 ## 预测、试修和反证
 
@@ -111,21 +165,37 @@ python -m rca.handoff "$BASE" ./final --proposal "$PLAN" --after "$A" "$B" --cha
 
 若独立规格规定沿后响应应当反映紧邻该上升沿的握手，第一次交接时加 `--handshake valid ready`，使用实际信号名。提供方读取每个沿前的两个引脚。登记后不可改换这两个信号。最终报告的 `transactions` 列出各版的握手数、响应数和未履约周期。只要还存在多响应、丢响应或未知采样，就保留疑点。未登记时对目标周期以外的变化采取保守判定。
 
-预测阶段冻结两种假设、精确赋值位置、相反的内部信号预测、对其他失败的预测及可证伪条件。两个编辑任务分别拿到原版和已冻结计划，各自提交一条语句。仅允许替换所选信号或内部信号的简单赋值。表达式只支持现有信号和位运算，至多十个布尔输入。这个子集内拒绝常量、等价改写、反馈和消除原有依赖。导出 `A.patch`、`B.patch` 及两份独立输入，供工程人员复核。
+预测阶段冻结两种假设、精确赋值位置、相反的内部信号预测、对其他失败的预测及可证伪条件。两个编辑任务分别拿到原版和已冻结计划，各自提交一条语句。默认仅允许替换所选信号或内部信号的简单赋值。表达式只支持现有信号和位运算，至多十个布尔输入。这个子集内拒绝常量、等价改写、反馈和消除原有依赖。导出 `A.patch`、`B.patch` 及两份独立输入，供工程人员复核。
 
 最终交接重验原版与两份候选的构建、预测、原始输入、实测对照与独立反证，生成 `closure.json`。激励不同会使实验失效，新增失败会拦截候选，首错迁移、对照或无关输出变化会保留疑点。断言恢复但内部状态错误或丢失正常响应，可能只是掩盖症状。两位独立评审都援引规格并支持因果解释时，才可能得到局部机制支持。任何结果都不能自动批准工程修复。
 
 需要反馈给原根因组时，最后一次交接加 `--group "$GROUP" --mapping report-nodes.json`。`GROUP` 是完成的归并任务。映射把每个报告编号对应到一个实测失败节点，尚无联系的填 `null`。多个报告引用同一节点只计一次。不同效果提示需重新审查，同样效果也不足以证明同根。原分组不会被覆盖。
 
+## 在 Master 中复核封存决策
+
+`rca:audit` 接受中立的逐项记录。先在来源侧核对原件和导出内容，独立保存 `archive.json` 的 SHA-256。启动时用该摘要替换 `MANIFEST_SHA256`。运行成功后将 `AUDIT` 指向任务目录，`SUMMARY_SHA256` 使用独立保存的 `rca_output/summary.json` 摘要。
+
+```sh
+ucagent run ./ledger --root ./jobs --dut Archive --multi --app rca:audit \
+  --override runtime_options.rca_archive_sha256="$MANIFEST_SHA256"
+ucagent tasks --root ./jobs
+python -m rca.replay "$AUDIT" --kind audit --expect "$SUMMARY_SHA256" --output ./audit/verified.json
+```
+
+`archive.json` 的 `format` 为 `rca-ledger-v1`。`anchor` 是来源封存摘要，`rounds` 为 1 或 3，`units` 列出 DUT。`batches` 把每个 `轮号/DUT` 映射到 `records/<SHA256>.json` 的内容摘要。每个批次含来源摘要、各子项的三份独立表决、引用状态、触发缺口、补证行为、成对复审、归并分区和根因族映射。完整字段见 [Manifest 和 Batch](../src/rca/ledger.py)，构造示例见[合成测试](../tests/test_ledger.py)。
+
+检查器从记录重算法定票数、调查触发、复审和同根判断，拒绝漏批、重复归属和错配。保留未执行或引用无效的比较。该入口只复核所提供的决策证据。旧存储格式的读取和原件验签归来源方负责。历史调用身份、原始仿真真实性和资源消耗需要另外的凭据。
+
 ## 复算和稳定性
 
 ```sh
+python -m rca.replay "$ANALYSIS" --kind analyze --rounds 1 --output ./audit/analysis.json
 python -m rca.replay "$REVIEW" --rounds 1 --output ./audit/review.json
 python -m rca.replay "$BASE" --kind trial --expect "$SUMMARY_SHA256"
 python -m rca.replay ./series.json --kind history --rounds 3 --expect "$SERIES_SHA256"
 ```
 
-`--kind` 取工作流名，默认 `review`。传入独立保存的汇总摘要 `--expect` 可以和外部记录核对；未传时检查材料内部的一致性。原生证据复算需要原运行环境、编译产物和波形。复算不会证明模型或操作者身份。
+`--kind` 取工作流名，默认 `review`。传入独立保存的汇总摘要 `--expect` 可以和外部记录核对。未传时检查材料内部的一致性。原生证据复算需要原运行环境、编译产物和波形。复算不会证明模型或操作者身份。
 
 普通初审执行一轮。三轮模式在相同输入上产生九份独立意见，逐对比较发生变化的维度和支持维度集合的 Jaccard 相似度，空并集不计分。
 
