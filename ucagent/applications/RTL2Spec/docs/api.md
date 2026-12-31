@@ -185,6 +185,8 @@ rtl2spec:
 
 ## 4. 检查模型与完整采证工作区
 
+只需要复核通用 RTL 采证时，可通过包的公开入口 `from rtl2spec import validate_generic_evidence` 调用 `validate_generic_evidence(root, module, config, output_dir="outputs")`。`root` 是工作区的绝对 `Path`。函数从当前输入重算源文件状态、预处理视图、源码映射和端口，校验成功后返回 `(manifest, ports)`，不一致则抛出异常。该接口不会生成文档，也不能单独证明独立规格义务。
+
 ### Python 检查
 
 `root` 是实际任务根目录的绝对 `Path`，不是 `<DUT>_Doc/`。通用任务传 `generic=True`；普通香山保持默认；只有香山 FM-Agent 分析任务传 `analysis=True`。
