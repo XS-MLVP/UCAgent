@@ -34,7 +34,7 @@ class Record(BaseModel):
 class Case(Record):
     dut: str
     claim: str
-    sources: dict[str, Literal["rtl", "requirement", "observation", "consumer"]]
+    sources: dict[str, Literal["rtl", "requirement", "observation", "consumer", "context"]]
 
 
 class Citation(Record):
@@ -84,7 +84,7 @@ def read(root, name, schema):
         raise ValueError(f"Check {name} for a missing file or invalid JSON") from exc
 
 
-def load_case(root, dut):
+def load_case(root, dut, *, evidence_root=None):
     case, version = read(root, "case.json", Case)
     if case.dut != dut or "rtl" not in case.sources.values():
         raise ValueError("case.json must identify the selected DUT and at least one RTL file")
@@ -97,7 +97,7 @@ def load_case(root, dut):
             or any(c in name for c in "*?[]\\\x00\n\r")
         ):
             raise ValueError("List exact regular files below evidence/ in case.json")
-        file(root, name)
+        file(evidence_root or root, name)
     return case, version
 
 

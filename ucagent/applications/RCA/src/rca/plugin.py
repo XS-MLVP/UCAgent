@@ -9,6 +9,7 @@ from .extract import ExtractionChecker, prepare_extract
 from .trial import TrialChecker, prepare_trial, configure_trial
 from .proposal import ForecastChecker, ProposalChecker, prepare_proposal, configure_proposal
 from .challenge import ChallengeChecker, prepare_challenge, configure_challenge
+from .inquiry import SupplementChecker, InquiryChecker, prepare_inquiry, configure_inquiry
 from .tasks import Task, install, require_multi
 from .series import role_names, rounds
 from ._distribution import REQUIRES_UCAGENT, __version__
@@ -74,6 +75,8 @@ def get_plugin():
         default_workflow="review",
         checkers=(
             ReviewChecker,
+            SupplementChecker,
+            InquiryChecker,
             ChallengeChecker,
             ForecastChecker,
             ProposalChecker,
@@ -128,6 +131,14 @@ def get_plugin():
                 prepare_workspace=prepare_challenge,
                 template_context_factory=configure_challenge,
                 launch_source_help="Select a comparison export from rca.handoff. Use --multi.",
+            ),
+            PluginWorkflow(
+                name="investigate",
+                config_file=root / "workflows/investigate.yaml",
+                purpose="Investigate shared sources on demand before comparing candidate root causes.",
+                prepare_workspace=prepare_inquiry,
+                template_context_factory=configure_inquiry,
+                launch_source_help="Provide a group packet with an optional trial.json. Enable --multi --app toffee-ut --app rtl2spec --plugin dvspec.",
             ),
         ),
     )

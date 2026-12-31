@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .challenge import assess_challenge
 from .group import assess_group, inventory as group_inventory
+from .inquiry import assess_inquiry
 from .proposal import Plan, assess_proposal, materialize, read_json
 from .review import file, publish, read
 from .trial import assess_trial, digest, inventory
@@ -93,7 +94,7 @@ def baseline(root, handshake):
 
 def feedback(job, trial, hashes, report, mapping):
     """Link the measured outcomes to source IDs after independent review. Never count aliases as trials."""
-    assess = assess_group
+    assess = assess_inquiry if (job / "supplement.json").exists() else assess_group
     group, version = verified(job, assess, trial.dut)
     catalog, _, _ = group_inventory(job, trial.dut)
     if not isinstance(mapping, dict) or mapping.keys() != catalog.reports.keys():

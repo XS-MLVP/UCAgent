@@ -10,12 +10,14 @@ from .extract import assess_extract
 from .trial import assess_trial
 from .proposal import assess_proposal
 from .challenge import assess_challenge
+from .inquiry import assess_inquiry
 from .history import history
 from .review import _unique, file, publish
 from .series import replay_review
 
 
 VERIFIERS = {
+    "investigate": assess_inquiry,
     "challenge": assess_challenge,
     "propose": assess_proposal,
     "trial": assess_trial,

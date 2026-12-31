@@ -7,7 +7,19 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from .review import AXES, Case, Citation, Record, check_refs, file, load_case, publish, read, snapshot
+from .review import (
+    _unique,
+    AXES,
+    Case,
+    Citation,
+    Record,
+    check_refs,
+    file,
+    load_case,
+    publish,
+    read,
+    snapshot,
+)
 from .tasks import ArtifactChecker, Task, install, require_multi
 
 
@@ -17,12 +29,14 @@ Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
 class Selection(Record):
     dut: str
     members: list[Name] = Field(min_length=2)
+    shared_evidence: bool = False
 
 
 class Catalog(Record):
     dut: str
     reports: dict[Name, Case] = Field(min_length=2)
     sha256: dict[str, str]
+    original_names: dict[str, str] = Field(default_factory=dict)
 
 
 class Comparison(Record):
@@ -41,6 +55,7 @@ class Partition(Record):
     role: str
     packet: str
     groups: list[Cluster]
+    supplement: str | None = None
 
 
 def prepare_group(ctx):
@@ -55,16 +70,18 @@ def prepare_group(ctx):
         if path.is_symlink() or path.exists() and (not path.is_dir() or any(path.iterdir())):
             raise ValueError("Use a fresh group workspace")
     staged, hashes, reports, originals = {}, {}, {}, set()
+    original_names = {}
     for member in spec.members:
         root = ctx.source / member
-        case, version = load_case(root, ctx.dut_name)
-        index, _ = snapshot(root, case, version)
+        evidence = ctx.source if spec.shared_evidence else root
+        case, version = load_case(root, ctx.dut_name, evidence_root=evidence)
+        index, _ = snapshot(evidence, case, version)
         if index["packet"] in originals or not ctx.includes(root / "case.json"):
             raise ValueError("Select distinct, complete reports")
         originals.add(index["packet"])
         sources = {}
         for name, kind in sorted(case.sources.items()):
-            source = root / name
+            source = evidence / name
             if not ctx.includes(source):
                 raise ValueError("Select every declared source")
             digest = index["sha256"][name]
@@ -72,10 +89,12 @@ def prepare_group(ctx):
                 alias = f"evidence/source{len(staged) + 1}.txt"
                 staged[digest] = alias
                 hashes[alias] = digest
+                if spec.shared_evidence:
+                    original_names[alias] = name
                 ctx.copy(source, ctx.workspace / alias)
             sources[staged[digest]] = kind
         reports[member] = case.model_copy(update=dict(sources=sources))
-    catalog = Catalog(dut=ctx.dut_name, reports=reports, sha256=hashes)
+    catalog = Catalog(dut=ctx.dut_name, reports=reports, sha256=hashes, original_names=original_names)
     publish(ctx.workspace / "catalog.json", catalog.model_dump())
     _, digest, _ = inventory(ctx.workspace, ctx.dut_name)
     publish(ctx.workspace / "packet.json", {"packet": digest})
@@ -91,7 +110,8 @@ def inventory(root, dut):
             if kinds.setdefault(name, kind) != kind:
                 raise ValueError("Shared evidence cannot acquire a second source kind")
     if (
-        kinds.keys() != catalog.sha256.keys()
+        (catalog.original_names and catalog.original_names.keys() != kinds.keys())
+        or kinds.keys() != catalog.sha256.keys()
         or len(set(catalog.sha256.values())) != len(kinds)
         or set(kinds) != {f"evidence/source{i + 1}.txt" for i in range(len(kinds))}
     ):
@@ -110,11 +130,13 @@ PROFILES = {
 }
 
 
-def configure_group(cfg, context):
-    require_multi(cfg, context)
+def configure_group(cfg, context, *, active=False):
+    require_multi(cfg, context, "ut_project" if active else "rca_output")
     catalog, _, _ = inventory(Path(context["WORKSPACE"]).resolve(), context["DUT"])
     prompt = (
         "Read packet.json and catalog.json. Inspect shared source lines on demand. "
+        "If present, original_names is descriptive. Open and cite the numbered evidence/source files. "
+        "Use their actual file line numbers, including for numbered excerpts. Context is supplementary only. "
         "Use only these top-level keys: role, packet (digest from packet.json), groups (array). "
         "Each group needs members (array of report IDs), counterexample (falsifiable alternative), "
         "and findings with exactly driver (rtl), obligation (requirement), trigger (observation), "
@@ -126,21 +148,36 @@ def configure_group(cfg, context):
         "Use each report ID once. Singletons still need all four axes. Do not infer a requirement from RTL."
     )
     inputs = ["catalog.json", "packet.json", *sorted(catalog.sha256)]
-    tasks = {k: Task(v, prompt, ("role", "packet", "groups")) for k, v in PROFILES.items()}
+    keys = ("role", "packet", "groups")
+    if active:
+        inputs.append("supplement.json")
+        keys += ("supplement",)
+        prompt += (
+            " Also read supplement.json for the independently verified observations. "
+            "Add a fourth top-level key supplement with its exact digest from that file. "
+            "Evaluate those facts in your reasoning. Cite original lines for each axis. "
+            "Supplementary implementation facts do not establish requirements."
+        )
+    tasks = {k: Task(v, prompt, keys) for k, v in PROFILES.items()}
     return install(cfg, {"group": (inputs, tasks)})
 
 
-def assess_group(root, dut):
+def assess_group(root, dut, *, supplement=None):
     """An exact shared partition and matching positive anchors are required for each candidate."""
     catalog, digest, lines = inventory(root, dut)
-    if json.loads(file(root, "packet.json").read_bytes()) != {"packet": digest}:
+    if json.loads(file(root, "packet.json").read_bytes(), object_pairs_hook=_unique) != {"packet": digest}:
         raise ValueError("Changed group packet")
     hashes, accepted = {}, {}
     for role in PROFILES:
         name = f"rca_output/{role}.json"
         row, hashes[role] = read(root, name, Partition)
         selected = [key for cluster in row.groups for key in cluster.members]
-        if row.packet != digest or row.role != role or sorted(selected) != sorted(catalog.reports):
+        if (
+            row.packet != digest
+            or row.role != role
+            or row.supplement != supplement
+            or sorted(selected) != sorted(catalog.reports)
+        ):
             raise ValueError(f"{name}: check packet, role and exact report partition")
         accepted[role] = {}
         for cluster in row.groups:

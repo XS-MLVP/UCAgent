@@ -35,7 +35,7 @@ def test_registered_workflows(tmp_path):
 
     plugin = get_plugin()
     workflows = {w.name for w in plugin.workflows}
-    assert {"review", "group", "extract", "trial", "propose", "challenge"} <= workflows
+    assert {"review", "group", "extract", "trial", "propose", "challenge", "investigate"} <= workflows
     assert plugin.default_workflow_name == "review"
     checkers = {cls.__name__: cls for cls in plugin.checkers}
     for w in plugin.workflows:

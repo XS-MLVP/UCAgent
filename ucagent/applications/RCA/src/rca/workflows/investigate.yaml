@@ -1,0 +1,49 @@
+output: ut_project
+template: null
+manager_tools: [RunToffee]
+runtime_options:
+  ut_timeout: 1800
+  ut_workers: 1
+  ut_run_seed: null
+  ut_native_build_recipe: null
+  ut_preserve_runs: true
+  ut_record_observations: true
+  ut_waveform_readers: {}
+  ut_native_coverage_thresholds: default
+  ut_case_followup: reproduce
+  ut_authorize_fix: false
+write_dirs: [rca_output, '{OUT}/logs', '{OUT}/evidence', '{OUT}/results', '{OUT}/dut']
+un_write_dirs: [catalog.json, packet.json, evidence, inputs, trial-inputs.json, trial.json, specification.md, supplement.json, '{DUT}_RTL', '{OUT}/tests', '{OUT}/docs', '{OUT}/env']
+guide_doc: {enable: false}
+tools:
+  selected_tools: [CurrentTips, Check, Complete, SetCurrentStageJournal, ReadTextFile, SearchText, GetFileInfo, EditTextFile, ReadDVSpec, RTL2SpecCommand, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, CoverageInfo, ReviewUTCase]
+  ignore_tools: [RunBashCommand, WorkDiff, WorkCommit, ReplaceStringInFile, DeleteTextLines, UTBatchWrite]
+mission:
+  name: '{DUT} RCA on-demand investigation'
+  prompt:
+    system: |
+      Investigate first, then compare original claims in isolation. The stages require separate plans.
+      Use file indexes. Do not put source code, tool histories, or other opinions into task instructions.
+stage:
+  - name: investigate
+    desc: Investigate common sources and gaps before attempting a merge.
+    task:
+      - Delegate a single scope=stage task with profile collector. Do not declare file outputs or contract.
+      - Inspect catalog.json and the relevant original lines. Choose evidence needed to test the strongest alternative.
+      - To check implementation use RTL2SpecCommand generic_preflight and generic_evidence for module {DUT}, config Generic.
+      - Only if trial.json is supplied, simulation is also available. Use UTProject inspect and BuildToffeeDUT with no arguments, RunToffee full then targeted (target, related, controls), then WaveInfo at the target cursor with clock, inputs, output and witness.
+      - Obtain at least one verified source map or measured regression. Preserve failed observations. Do not publish, refresh, or change sources.
+    checker:
+      - name: provider_evidence
+        clss: SupplementChecker
+        args: {dut: "{DUT}"}
+  - name: group
+    desc: Compare four axes independently with the verified factual supplement.
+    task:
+      - Submit one SubAgentTool scope=task plan with two independent file tasks, analyst and skeptic, using their exact contracts and profiles.
+      - Omit inputs and depends_on. Each task reads supplement.json and cites original lines. Finish each task with SubmitTaskResult.
+    checker:
+      - name: verified_comparison
+        clss: InquiryChecker
+        args: {dut: "{DUT}"}
+    output_files: ['rca_output/analyst.json', 'rca_output/skeptic.json']

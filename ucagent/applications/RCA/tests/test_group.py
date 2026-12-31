@@ -106,3 +106,61 @@ def test_checker_does_not_publish_before_completion(compared):
     assert not (compared / "rca_output/summary.json").exists()
     assert gate.do_check(is_complete=True)[0]
     assert (compared / "rca_output/summary.json").is_file()
+
+
+def test_inquiry_collects_once_and_isolates_comparison_inputs(tmp_path):
+    from ucagent import Config
+    from rca.inquiry import prepare_inquiry, configure_inquiry, supplement
+
+    src, root = tmp_path / "src", tmp_path / "work"
+    make_reports(src)
+    prepare_inquiry(WorkspacePreparation(src, root, "Ready", None, lambda _: None, lambda: None, None))
+    (unit,) = list((root / "inputs/Ready").glob("*.sv"))
+    assert not unit.samefile(src / "one/evidence/Ready.sv")
+    assert unit.samefile(root / "evidence" / (unit.stem + ".txt"))
+    cfg = Config(
+        dict(
+            runtime_options=dict(agent_mode="multi"),
+            multi=dict(
+                super=dict(delegation={}),
+                sub=dict(profiles={"collector": {"agent": {"backend": {"key_name": "selected"}}}}),
+            ),
+        )
+    )
+    configure_inquiry(cfg, dict(DUT="Ready", OUT="ut_project", WORKSPACE=str(root)))
+    stages = cfg.get_value("multi.super.delegation.isolated_stages").as_dict()
+    assert list(stages) == ["group"]
+    assert "supplement.json" in stages["group"]["inputs"]
+    assert set(stages["group"]["contracts"]) == {"analyst", "skeptic"}
+    assert not any("rca_output" in name for name in stages["group"]["inputs"])
+    tools = cfg.get_value("multi.sub.profiles.collector.allowed_tools")
+    assert "RTL2SpecCommand" in tools and "RunToffee" not in tools and "EditTextFile" not in tools
+    assert cfg.get_value("multi.sub.profiles.collector.agent.backend.key_name") == "selected"
+    with pytest.raises(ValueError, match="Acquire"):
+        supplement(root, "Ready")
+
+
+def test_group_cannot_substitute_an_unbound_active_supplement(compared):
+    with pytest.raises(ValueError, match="role"):
+        assess_group(compared, "Ready", supplement="a" * 64)
+    for role in PROFILES:
+        path = compared / f"rca_output/{role}.json"
+        row = json.loads(path.read_bytes())
+        write(path, dict(row, supplement="a" * 64))
+    assert assess_group(compared, "Ready", supplement="a" * 64)["candidate_groups"] == [["one", "two"]]
+    with pytest.raises(ValueError):
+        assess_group(compared, "Ready")
+
+
+def test_shared_source_root_has_one_authoritative_copy(tmp_path):
+    src, root = tmp_path / "cases", tmp_path / "work"
+    copytree(EXAMPLE / "evidence", src / "evidence")
+    for label in ("raw", "symptom"):
+        row = json.loads((EXAMPLE / "case.json").read_bytes())
+        write(src / label / "case.json", dict(row, claim=label))
+    write(src / "group.json", dict(dut="Ready", members=["raw", "symptom"], shared_evidence=True))
+    prepare_group(WorkspacePreparation(src, root, "Ready", None, lambda _: None, lambda: None, None))
+    assert len(list((root / "evidence").iterdir())) == 3
+    assert not (src / "raw/evidence").exists()
+    rows = json.loads((root / "catalog.json").read_bytes())["reports"]
+    assert rows["raw"]["sources"] == rows["symptom"]["sources"]
