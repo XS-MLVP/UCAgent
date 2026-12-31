@@ -6,11 +6,12 @@ from .coverage_info import (CoverageArgs, CoverageBatch, CoverageInfo, DeferredC
                         NativeCoverageRange)
 from .selection import create_tools
 from .ut_project import ProjectArgs, UTProject
+from .wave_diff import WaveDiff, WaveDiffArgs
 from .run_toffee import RunArgs, RunToffee
 
 __all__ = [
     'BuildArgs', 'BuildToffeeDUT', 'CoverageArgs', 'CoverageBatch', 'CoverageInfo',
     'DeferredCoveragePoint', 'NativeBatchPoint', 'NativeCoverageRange', 'ProjectArgs', 'RunArgs',
-    'RunToffee', 'UTBatchWrite', 'UTProject', 'create_tools', 'registered_build',
+    'RunToffee', 'UTBatchWrite', 'UTProject', 'WaveDiff', 'WaveDiffArgs', 'create_tools', 'registered_build',
     'registered_build_options', 'require_writable',
 ]

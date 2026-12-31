@@ -6,7 +6,7 @@ runtime_options:
 write_dirs: []  # Filled with the selected CASE files when the recorded plan is loaded.
 un_write_dirs: [handoff, guide_doc, review-plan.json]
 tools:
-  ignore_tools: [RunBashCommand, WorkDiff, WorkCommit, RunToffee, UTProject, BuildToffeeDUT, WaveInfo, CoverageInfo]
+  ignore_tools: [RunBashCommand, WorkDiff, WorkCommit, RunToffee, UTProject, BuildToffeeDUT, WaveInfo, WaveDiff, CoverageInfo]
 guide_doc:
   enable: true
   core_copy_policy: {default_action: ignore, retain: [], override: [], ignore: []}

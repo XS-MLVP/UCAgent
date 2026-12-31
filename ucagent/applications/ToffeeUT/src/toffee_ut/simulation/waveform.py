@@ -1,13 +1,15 @@
 """Inspect run-bound waveforms and replay observations against their original bytes."""
 
 from collections import OrderedDict
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from ..waveforms.diff import WaveDiffQuery, diff_waveforms
 from ..waveforms.query import SignalGroups, WaveQuery, read_waveform_capture
 from ..workspace.layout import project_layout
 from ..workspace.paths import file_revision, local_path
@@ -15,12 +17,26 @@ from .build_receipts import selected_wrapper
 from .pytest_runner import archived_run, current_run
 
 
-class WaveArgs(WaveQuery):
-    """Select a recorded ToffeeUT case and inspect its capture."""
+class WaveTarget(BaseModel):
+    """Select one recorded DUT instance of an executed case."""
+
+    model_config = ConfigDict(extra='forbid')
 
     test_case_name: str = Field(description="Exact executed pytest node ID, without a TC- prefix.")
     waveform: str | None = Field(default=None, description="Select a project-relative waveform from this case's recorded waveforms; required when more than one exists.")
     run: str | None = Field(default=None, min_length=1, description="Read an exact results/<run-id> for current inputs. Omit to use this case's delta or full run matching the task's fixed seed, if set.")
+
+
+class WaveDiffArgs(WaveDiffQuery):
+    """Compare two recordings selected independently by exact executed case."""
+
+    baseline: WaveTarget = Field(description='Reference case and optional run and recording.')
+    target: WaveTarget = Field(description='Case to compare and optional run and recording.')
+
+
+class WaveArgs(WaveTarget, WaveQuery):
+    """Select a recorded ToffeeUT case and inspect its capture."""
+
     at_time: int | None = Field(default=None, ge=0, strict=True, description="Choose one timestamp inside an explicit observation window to obtain an observation_id for this task.")
 
 
@@ -139,14 +155,47 @@ def _inspect_checked(workspace, project, dut, checked, args, *, inspection=False
             "waveform": relative, "test_case_name": args.test_case_name, **result}
 
 
+def _waveform_run(workspace, project, dut, args, seed):
+    """Resolve an explicit archive or the current run for this node and fixed seed."""
+    if args.run is not None:
+        return archived_run(workspace, project, args.run)
+    return current_run(workspace, project, dut, nodeid=args.test_case_name, seed=seed)
+
+
+@contextmanager
+def _bound_target(workspace, project, dut, selection, seed, side):
+    """Require the same recorded path and revision before and after comparison."""
+    root = local_path(workspace, project, allow_root=True).resolve()
+    try:
+        checked = _waveform_run(workspace, project, dut, selection, seed)
+        relative = _selected_waveform(workspace, project, dut, checked, selection)
+        record = checked['record']
+        path, revision = waveform_revision(root, record, relative)
+    except (ValueError, OSError) as error:
+        raise ValueError(f'{side}: {error}') from error
+    source = {'test_case_name': selection.test_case_name, 'run': record['run'], 'waveform': relative}
+    yield source, path, revision
+    if waveform_revision(root, record, relative) != (path, revision):
+        raise ValueError(f'{side} 的波形路径在分析期间发生变化，请等运行结束后重试。')
+
+
+def compare_waveforms(workspace, project, dut, args, *, seed=None):
+    """Resolve both executed nodes independently under the task's fixed seed."""
+    with (
+        _bound_target(workspace, project, dut, args.baseline, seed, 'baseline') as (baseline, path, revision),
+        _bound_target(workspace, project, dut, args.target, seed, 'target') as (target, target_path, target_revision),
+    ):
+        result = diff_waveforms(path, target_path, args, baseline_revision=revision, target_revision=target_revision)
+    return {'ok': True, 'dut': dut, 'project': project, 'baseline': baseline, 'target': target, **result}
+
+
 def inspect_waveform(workspace, project, dut, args, *, observations=None, seed=None):
     """Inspect the explicit archive or select a current recording under the optional fixed seed."""
     if args.at_time is not None and (observations is None or not args.signal_groups or args.events or args.cycle
-                                     or args.begin_time is None or args.end_time is None
+                                     or args.cycle_search or args.begin_time is None or args.end_time is None
                                      or not args.begin_time <= args.at_time < args.end_time):
         raise ValueError('at_time 需要在 signal_groups 的明确时间窗口内；请先完成事件定位再取样。')
-    checked = (current_run(workspace, project, dut, nodeid=args.test_case_name, seed=seed) if args.run is None
-               else archived_run(workspace, project, args.run))
+    checked = _waveform_run(workspace, project, dut, args, seed)
     result = _inspect_checked(workspace, project, dut, checked, args, inspection=True)
     if args.at_time is not None:
         revision = checked['record']['waveforms'][result['waveform']]
