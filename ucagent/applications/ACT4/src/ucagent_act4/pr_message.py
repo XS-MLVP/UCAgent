@@ -4,15 +4,17 @@ import re
 
 from .attribution import PR_COAUTHOR
 
+EXPERT_REVIEW = 'and Reviewed by Expert [TO FILL]'
+
 
 def render_pr_message(title, body, context):
-    """Validate one structured claim and return its title, five short paragraphs and Git trailer."""
+    """Render a structured claim with co-authorship and a pending expert review marker."""
     def line(value, field):
         """Keep authored content on one line and reserve identity trailers for the submitter."""
         if not isinstance(value, str) or not value.strip() or len(value.strip().splitlines()) != 1:
             raise ValueError(f'{context}: write {field} as one nonempty English line')
-        if re.search(r'\b(?:co-authored-by|signed-off-by)\s*:', value, re.I):
-            raise ValueError(f'{context}: remove trailers from {field}; co-authorship is appended automatically and sign-off is personal')
+        if re.search(r'\b(?:co-authored-by|signed-off-by|reviewed-by)\s*:|\breviewed by expert\b', value, re.IGNORECASE):
+            raise ValueError(f'{context}: remove trailers from {field}; credit and the pending expert review line are automatic')
         return value.strip()
 
     title = line(title, 'title')
@@ -34,8 +36,8 @@ def render_pr_message(title, body, context):
         if re.search(r'\d\s*%', claim) and not re.search(r'\d[\d,]*\s*/\s*[1-9][\d,]*', claim):
             raise ValueError(f'{context}: include the numerator/denominator with the percentage in the same claim')
     paragraphs = [problem, f'Cause: {cause}', '\n'.join(f'- {change}' for change in changes),
-                  f'Scope: {impact}\nReproduce: `{reproduce}`', f'Conflicts: {conflicts}', PR_COAUTHOR]
+                  f'Scope: {impact}\nReproduce: `{reproduce}`', f'Conflicts: {conflicts}', f'{PR_COAUTHOR}\n{EXPERT_REVIEW}']
     text = '\n\n'.join(paragraphs)
     if len(text) > 1000:
-        raise ValueError(f'{context}: shorten the {len(text)}-character body to 1000 characters including the co-author trailer')
+        raise ValueError(f'{context}: shorten the {len(text)}-character body to 1000 characters including both credit lines')
     return f'{title}\n\n{text}\n'

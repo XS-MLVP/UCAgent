@@ -51,9 +51,9 @@ PYTHONPATH=ucagent/applications/ACT4/src:. python -m pytest ucagent/applications
 ## 资源和注册
 
 - `plugin.py` 按工作流声明资源：两条生成路线共享设计 Skill，只有表驱动路线渲染设计记录；香山交付不加载两者。
-- `workflows/privileged_suite_generation.yaml` 和 `workflows/unprivileged_suite_generation.yaml` 将基线审查和修复纳入生成，分别有 17 和 14 个阶段；`workflows/xiangshan_v3_handoff.yaml` 有 7 个阶段。YAML 以注册短名引用 checker。
+- `workflows/privileged_suite_generation.yaml` 和 `workflows/unprivileged_suite_generation.yaml` 将基线审查和修复纳入生成，分别有 18 和 15 个阶段；`workflows/xiangshan_v3_handoff.yaml` 有 7 个阶段。YAML 以注册短名引用 checker。
 - `checkers/` 包含原生输入/资产/验证、资产一致性、审查、switch、manifest 和最终报告校验。
-- `workflows/generation_stages.yaml` 只保存两条生成路线完全一致的独立计划、来源导入和修复阶段；入口 YAML 决定顺序和路线专属门槛。
+- `workflows/generation_stages.yaml` 保存两条生成路线共享的独立计划、来源导入、修复和变异测试阶段；入口 YAML 决定顺序和路线专属门槛。
 - `guide_doc/` 是关闭 Skill 时仍完整的运行契约。各阶段的 `reference_files` 指向当期必读说明，而不是将完整 schema 重复放入系统提示。
 - `guide_doc/act4_asset_authoring_guide.md` 集中维护生成机制、原生 API、测试选择和验证边界；
   `design/native_asset_design_example.md` 复用设计问题，不增加重复运行报告。

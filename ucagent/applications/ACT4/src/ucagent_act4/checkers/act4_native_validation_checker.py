@@ -22,6 +22,7 @@ from ..generation_inputs import native_plan_path, read_generation_inputs
 from ..native_ctp import uses_ctpgen, validate_ctp_scope
 from ..native_coverage import measure_config
 from ..pr_plan import build_prs
+from ..pr_series import sync_drafts
 from ..resources import clone_local, git_text
 from ..generation_run import clone_source_snapshot, import_receipt, permission_diagnostic, render_report_section, replace_snapshot_file, reviewed_generation, validation_implementations
 from ..run_config import run_settings
@@ -428,6 +429,8 @@ class ACT4NativeValidationChecker(ACT4EnvironmentChecker):
                                "next_action": f'Read {log}. {advice} Then Check(stage_args={{"action":"validate"}}).'}
             if not data['validation_complete'] or set(data['prs']) != (set(basis['pr_patches']) if len(drafts) > 1 else set()):
                 raise ValueError('Missing standalone PR evidence; validate the current split')
+            if review and not self.final_report:
+                sync_drafts(base.parent.parent, drafts, prepare=action == 'validate')
             if self.final_report:
                 expected = {"asset_completeness": data["asset_completeness"], "validation_complete": data["validation_complete"],
                             "limitations": [result["name"] for result in data["results"] if result["status"] != "passed"],

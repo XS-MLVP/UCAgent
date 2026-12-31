@@ -186,6 +186,7 @@ def test_shared_repair_must_reproduce_on_the_frozen_source(scope, shared_input, 
     assert passed is (case in {"correct", "schema"}), result
     if passed:
         data = json.loads((scope.root / "out/validation/receipt.json").read_bytes())
+        assert data['basis']['shared_repairs'] == ['rules.txt']
         assert any(row["phase"] == "baseline" and row["exit_code"] == 4 for row in data["results"])
         assert "repaired: 1" in (scope.root / "out/validation/checklist.md").read_text()
     else:

@@ -20,7 +20,7 @@ from ..environment import prepared_environment
 from ..generation_inputs import load_rules, read_generation_inputs
 from ..resources import clone_local, git_text
 from ..generation_run import clone_source_snapshot, import_receipt, permission_diagnostic, render_report_section, replace_snapshot_file, validation_implementations
-from ..run_config import run_settings
+from ..run_config import SHARED_INPUTS, run_settings
 from ..xiangshan_bundle import execute, safe_path, sha256, write_json
 
 
@@ -200,6 +200,7 @@ class ACT4AssetChecklistChecker(ACT4EnvironmentChecker):
                     changes[name].update(imported["repositories"][name]["removed"])
             identities, categories, covered, snapshots, operations = set(), set(), {}, {}, []
             oracles, baseline_checks = {}, {}
+            shared_repairs, suite_changes = set(), set()
             for item in plan["items"]:
                 fields = {"id", "category", "action", "required", "scope", "reason", "repository", "artifacts", "checks", "report", "oracle"}
                 if not isinstance(item, dict) or set(item) != fields:
@@ -277,6 +278,11 @@ class ACT4AssetChecklistChecker(ACT4EnvironmentChecker):
                                 raise ValueError(f"Changed source cannot be classified as {decision}: {relative}")
                             changed.append(native)
                             covered.setdefault(name, set()).add(native)
+                            if name == 'act4':
+                                if protected and category in SHARED_INPUTS and decision == 'repair':
+                                    shared_repairs.add(native)
+                                else:
+                                    suite_changes.add(native)
                         if repository is not None and name != repository:
                             raise ValueError(f"Asset belongs to a different repository: {relative}")
                         owners = imported["owners"].get(f"{name}:{native}", []) if imported else []
@@ -432,6 +438,7 @@ class ACT4AssetChecklistChecker(ACT4EnvironmentChecker):
             environment["PATH"] = os.pathsep.join(part for part in environment.get("PATH", "").split(os.pathsep)
                                                   if part and not Path(part).resolve().is_relative_to(workspace))
             basis = {"plan": sha256(plan_path), "inputs": sha256(inputs / "receipt.json"), "states": states,
+                     "shared_repairs": sorted(shared_repairs - suite_changes),
                      "validators": validators,
                      "sources": snapshots, "environment": sha256(environment_path / "receipt.json")}
             if action:

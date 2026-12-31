@@ -15,6 +15,7 @@
 | 九类资产 | 按范围复用、生成、修复或报告；变更归属、类别验证、依赖补丁和最终 checklist | [Asset checklist](act4_asset_checklist_checker.md) |
 | 原生资产 | 计划、规则/参数、CTP、coverage 与必要生成源码 | [Native assets](act4_native_assets_checker.md) |
 | 原生运行 | 贡献集隔离重生成、hooks、CTP、编译、运行及所选 Sail 配置的覆盖率证据 | [Native validation](act4_native_validation_checker.md) |
+| 变异测试 | 相同指令故障下对比原版与各独立 PR 的自检结果 | [Mutation testing](act4_mutation_checker.md) |
 | 文件清单 | 贡献集合、基线、文件分类和保护边界 | [File manifest](act4_file_manifest_checker.md) |
 | 最终报告 | 可导航索引、真实结果和贡献补丁 | [Final report](act4_final_report_checker.md) |
 

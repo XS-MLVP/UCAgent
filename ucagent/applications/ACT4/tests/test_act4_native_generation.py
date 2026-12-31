@@ -802,7 +802,9 @@ def test_each_pr_uses_a_fresh_import_and_separate_native_evidence(runner, monkey
     assert native['basis']['pr_issues'] == {'PR-01': ['I1'], 'PR-02': ['I2']}
     assert native['validation_complete'] == passed
     assert all(row['status'] == 'passed' for row in native['results'])
+    drafts = workspace / 'out/prs'
     if not passed:
+        assert not drafts.exists()
         expected = [paths] if failure == 'asset_preflight' else [paths, paths[:1]]
         assert observations == expected
         assert f'PR-01/{failure}.log' in report['artifact'] and 'regroup' in report['next_action']
@@ -817,7 +819,9 @@ def test_each_pr_uses_a_fresh_import_and_separate_native_evidence(runner, monkey
         return
     assert observations == [paths, paths[:1], paths[1:]]
     assert set(native['prs']) == set(native['basis']['pr_patches']) == {'PR-01', 'PR-02'}
-    for record in native['prs'].values():
+    for label, record in native['prs'].items():
+        assert validation.sha256(drafts / label / 'changes.patch') == native['basis']['pr_patches'][label]
+        assert (drafts / label / 'message.md').read_text().endswith('and Reviewed by Expert [TO FILL]\n')
         assert {'source_hooks', 'regeneration', 'build_0', 'run_0'} <= {row['name'] for row in record['results']}
     assert runner.checker.do_check(is_complete=True)[0]
     if failure == 'coverage':

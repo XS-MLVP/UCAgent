@@ -46,7 +46,7 @@ def link_index(root, reports, members, required):
     return '\n'.join(rows) + '\n'
 
 
-def publish_review_package(workspace: Path, output: str, suite: str) -> Path:
+def publish_review_package(workspace: Path, output: str, suite: str, get_value) -> Path:
     """Atomically zip reviewed source bytes, patches and selected reports, never workspace trees."""
     if not suite or Path(suite).name != suite or suite in {'.', '..'}:
         raise ValueError(f'Invalid suite name: {suite!r}')
@@ -58,7 +58,7 @@ def publish_review_package(workspace: Path, output: str, suite: str) -> Path:
     validation = json.loads(safe_path(root, prefix + 'asset-validation/receipt.json').read_bytes())
     files = {'final.md': safe_path(root, 'final.md'), 'changes.patch': safe_path(root, 'changes.patch')}
     expected = {'changes.patch': accepted['patch_sha256'], prefix + 'review-results/final.md': accepted['report_sha256']}
-    drafts, issue_evidence = draft_series(workspace, output, suite, prepare=False)
+    drafts, issue_evidence = draft_series(workspace, output, suite, get_value, prepare=False)
     expected.update(drafts)
     for name in drafts.keys() | issue_evidence:
         files[name] = safe_path(root, name)
@@ -101,7 +101,9 @@ def publish_review_package(workspace: Path, output: str, suite: str) -> Path:
               'Use coverage_opportunities to investigate remaining misses by source point and configuration, not as proven bugs. '
               'Check intended bins before submission.\n\n'
               'Use the reading guide and PR index in `final.md` to review each `prs/PR-*/changes.patch`; every patch '
-              'applies independently to the same imported baseline. The first line of `message.md` is the suggested title; the rest is the submission body. '
+              'applies independently to the same imported baseline. See **Mutation testing** for differential fault detection. '
+              'The first line of `message.md` is the suggested title; the rest is the submission body. '
+              '`and Reviewed by Expert [TO FILL]` is pending, not approval. Replace it only after actual review in a submission copy. '
               'The root `changes.patch` is the combined result, not an additional PR. `sources/` contains the full '
               'post-change ACT4 files for reading; an empty patch is valid. Independent validated dependency patches '
               'are in `dependency-patches/` when applicable.\n\n'

@@ -76,6 +76,8 @@ source act4_assets/intermediate/Sstc/environment/activate.sh
 
 两个生成流程要求 `native_smoke` 指定一个现有小 suite 和 Sail 配置。它在导入基线的副本验证非空 ELF 的编译、模型执行以及覆盖读回，结果只说明工具环境的能力。覆盖使用 PATH 或 `~/.local/share/ucagent/act4/tools/verilator-*/bin` 中同目录同版本的 `verilator` 和 `verilator_coverage`，还要实测原生编译与分层报告参数；香山交付不要求此项。
 
+套件 PR 的[变异测试](generation.md#怎样判断测试能否抓住错误)还需要 `c++`（支持 C++17）和带配套头文件的 Spike。`spike` 解析符号链接后应位于 `<prefix>/bin/`，扩展头文件位于 `<prefix>/include/riscv/`。需支持 `--extlib`、`--extension` 并导出对应的指令处理函数。仅有预编译可执行文件、头文件不匹配或模型不支持目标指令时，不能完成故障注入。选择两版均可运行、使用原生 `spike` 命令的同一配置。变异库在临时目录编译，不替换模型或改写上游仓库。
+
 Questa/VCS/Xcelium 仅探测，不自动安装、不作为普通流程的必需依赖。review 还会执行最小
 covergroup 编译/仿真探测许可证与功能；这不等于 ACT 原生 coverage 验证通过。
 香山 emu 由用户提供，不由环境阶段自动构建整个 RTL 项目。

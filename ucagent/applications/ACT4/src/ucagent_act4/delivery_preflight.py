@@ -24,7 +24,7 @@ class ACT4DeliveryPreflight(UCTool):
     """Collect independent final delivery gaps without replaying checks or producing drafts."""
 
     name: str = 'ACT4DeliveryPreflight'
-    description: str = 'List final-report prerequisites, missing authored inputs, Check-generated drafts and when to hash the manifest. Read-only; not acceptance.'
+    description: str = 'List final-report prerequisites, missing inputs, native PR drafts and when to hash the manifest. Read-only; not acceptance.'
     args_schema: type[BaseModel] = DeliveryArgs
     workspace: str
     output: str
@@ -56,7 +56,8 @@ class ACT4DeliveryPreflight(UCTool):
                 return None
 
         accepted = document(prefix + 'review/final-accepted.json', 'evidence', 'Finish review_repair; do not create a receipt.', structured=True)
-        for name in ('review-results/final.md', 'native-validation/receipt.json', 'completion-validation/receipt.json', 'asset-validation/receipt.json'):
+        for name in ('review-results/final.md', 'native-validation/receipt.json', 'mutation/receipt.json',
+                     'completion-validation/receipt.json', 'asset-validation/receipt.json'):
             if not safe_path(root, prefix + name).is_file():
                 issue('evidence', prefix + name, 'Finish the corresponding evidence stage; do not fabricate this file.')
         report = document('final.md', 'author', 'Create the final review entry point.')
@@ -67,7 +68,7 @@ class ACT4DeliveryPreflight(UCTool):
             if any(report.splitlines().count(marker) != 1 for marker in (start, end)) or report.index(start) > report.index(end):
                 issue('author', 'final.md', 'Place one matching pair of pr_series marker lines after the title.')
         plan_name = prefix + 'pr-series/plan.yaml'
-        generated = ['changes.patch']
+        drafts = []
         if (accepted and accepted.get('changed_paths')) or safe_path(root, plan_name).exists():
             plan = document(plan_name, 'author', 'Write independent PR drafts against the accepted changes.', structured=True)
             if plan is not None:
@@ -76,7 +77,11 @@ class ACT4DeliveryPreflight(UCTool):
                     issue('author', plan_name, 'List one or more focused PRs for changed source, or [] for no changes.')
                 else:
                     for index, entry in enumerate(entries, 1):
-                        generated.extend(f'prs/PR-{index:02d}/{name}' for name in ('changes.patch', 'message.md'))
+                        for name in ('changes.patch', 'message.md'):
+                            draft = f'prs/PR-{index:02d}/{name}'
+                            drafts.append(draft)
+                            if not safe_path(root, draft).is_file():
+                                issue('evidence', draft, 'Repeat validate_native_contribution and validate_pr_mutations; do not author generated drafts.')
                         if not isinstance(entry, dict):
                             issue('author', plan_name, f'Provide a mapping for PR-{index:02d}.')
                             continue
@@ -100,9 +105,9 @@ class ACT4DeliveryPreflight(UCTool):
                 issue('author', review, 'Review final evidence and add stages.07_final_report.')
         manifest = prefix + f'reports/{self.suite}_file_manifest.yaml'
         if not safe_path(root, manifest).is_file():
-            issue('author', manifest, 'Locate the contribution manifest from preparation. Final report hashes belong after Check renders the drafts.')
+            issue('author', manifest, 'Locate the contribution manifest from preparation. Record report hashes after Check renders the index.')
         return {'ready_for_check': not issues, 'issues': issues, 'next_action': issues[0]['next_action'] if issues else 'Run Check.',
-                'generated_by_check': [{'path': name, 'present': safe_path(root, name).is_file()} for name in generated],
-                'hash_after_render': ['final.md', *generated],
-                'after_authoring': ['Run Check to render report sections, changes.patch and independently applicable PR drafts; do not author those generated drafts.',
+                'generated_by_check': [{'path': 'changes.patch', 'present': safe_path(root, 'changes.patch').is_file()}],
+                'hash_after_render': ['final.md', 'changes.patch', *drafts],
+                'after_authoring': ['Run Check to render report sections and changes.patch and verify the native drafts and mutation evidence.',
                                     'Once report and patches are stable, record their final hashes in the manifest where required; rerun Check, then Complete.']}

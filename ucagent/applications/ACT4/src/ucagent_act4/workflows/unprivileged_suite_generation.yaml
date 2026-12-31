@@ -69,6 +69,7 @@ stage:
   - name: prepare_environment
     desc: 准备可复用工具和原生项目依赖
     task:
+      - "为后续 PR 对照提前确认原版可用的 Spike 配置，准备带匹配扩展头文件的 Spike 和 c++（C++17）。仅共享 repair_only 修复或无 PR 时不需要注入。"
       - "在环境计划中声明 native_smoke 的小型已有 suite 和 Sail 配置；分别查看自检执行和覆盖数据库读回结果。失败是对应验证限制，不免除本地生成。"
       - '阅读固定 ACT 的 README、CONTRIBUTING、CI 和依赖锁文件，调用 Check(stage_args={"action":"probe"})。'
       - "创建 {OUT}/intermediate/{DUT}/environment/plan.yaml，覆盖 make、git、uv、mise、prek、Ruby/Bundler/UDB、交叉编译器、参考模型及 CTP 渲染工具。商业覆盖工具可选。优先复用已安装版本；公开工具缺失时按当前仓库规则安装到持久用户目录，冲突版本使用 temporary。"
@@ -321,6 +322,7 @@ stage:
   - name: validate_native_contribution
     desc: 在独立副本只应用贡献集并运行原生消费者
     task:
+      - "除仅修复共享 repair_only 资产外，每份 PR 都要在 validation_configs 中选用可运行本套件的原生 Spike 配置，供后续变异验证。验证成功后检查 {OUT}/prs/ 下生成的草案。"
       - "有源码改动时，先按 guide_doc/act4_checker_guide/act4_review_package_checker.md 编写 {OUT}/intermediate/{DUT}/pr-series/plan.yaml。每个 PR 从同一导入基线出发，包含完整实现、调用和回归，不依赖其他 PR。同文件独立改动给各自基线补丁。无改动不建 PR。"
       - "validate 会检查整组和各 PR 的原生结果。单份失败查 native-validation/PR-NN/ 日志，把相关表项、生成逻辑、覆盖点和受跟踪的生成结果归入同一份，重新 validate，不留给专家拼补丁。"
       - "测试改动优先选适用的 Sail 和另一模型配置，核对每份目标 bin。bin_checks 不设整套覆盖率门槛；区分未测、未命中与真实失败，说明限制。"
@@ -339,10 +341,11 @@ stage:
           manifest_file: "{OUT}/intermediate/{DUT}/reports/{DUT}_file_manifest.yaml"
           output_dir: "{OUT}/intermediate/{DUT}/native-validation"
           environment_dir: "{OUT}/intermediate/{DUT}/environment"
+  - '$(ref: ./generation_stages.yaml::stages.validate_pr_mutations)'
   - name: generate_final_human_report
     desc: 输出可读摘要和可贡献的 patch
     task:
-      - '先调用 ACT4DeliveryPreflight()，按 evidence、author 的顺序处理列出的独立缺项，再普通 Check 生成草案。报告与补丁稳定后才登记摘要；预检不替代验收。'
+      - '先调用 ACT4DeliveryPreflight()，按 evidence、author 处理缺项，再普通 Check 核对草案和自动生成的 Mutation testing 总结。专家审核行保留 [TO FILL]，不得代填。报告与补丁稳定后才登记摘要；预检不替代验收。'
       - "报告标题后单独放 <!-- ACT4 pr_series --> 和 <!-- /ACT4 pr_series --> 两行。按 guide_doc/act4_checker_guide/act4_review_package_checker.md 核对 PR index 中每份补丁、带共同作者的英文说明、单份及整组验证结果和署名。改动拆分须返回 validate_native_contribution 复验；确认后再记报告哈希。不自动提交或推送。"
       - "在 final.md 摘要后为 checklist、policies、scope_completion、generation_result 分别预留独立标记行，例如 <!-- ACT4 checklist --> 与 <!-- /ACT4 checklist -->。普通 Check 从当前验收收据填入四段内容。填好后记录 final.md 的最终 SHA-256。"
       - "分别报告运行结束、已修复、本地未完成、外部待验证、各配置实跑数和实测覆盖；写出当前验收的 Finding scope 汇总行。"

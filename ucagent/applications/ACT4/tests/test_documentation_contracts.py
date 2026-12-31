@@ -22,17 +22,17 @@ GUIDES = Path(__file__).resolve().parents[1] / "src/ucagent_act4/guide_doc"
 
 
 def test_documented_pr_plan_renders_submission_messages(tmp_path: Path) -> None:
-    """Validate the guide's grouped fix and independent coverage PR with the real plan parser."""
+    """Validate the guide's grouped fix and independent guest return regression with the real plan parser."""
     guide = (GUIDES / 'act4_checker_guide/act4_review_package_checker.md').read_text(encoding='utf-8')
     plan = tmp_path / 'pr-series/plan.yaml'
     plan.parent.mkdir()
     plan.write_text(re.search(r'```yaml\n(.*?)```', guide, re.DOTALL).group(1), encoding='utf-8')
-    paths = ['generators/H.py', 'testplans/H.yaml', 'coverpoints/H_coverage.svh']
+    paths = ['generators/H.py', 'testplans/H.yaml', 'generators/guest_return.py', 'coverpoints/H_coverage.svh']
     drafts = plan_entries(tmp_path, {'changed_paths': paths, 'findings': [{'id': 'F1', 'status': 'fixed'}],
-        'source_changes': [{'issues': [issue], 'paths': [name]} for issue, name in zip(['F1', 'I2', 'I3'], paths)]})
+        'source_changes': [{'issues': [issue], 'paths': [name]} for issue, name in zip(['F1', 'I2', 'I3', 'I3'], paths)]})
     assert [entry['issues'] for entry in drafts] == [['F1', 'I2'], ['I3']]
     for entry in drafts:
-        assert not entry['partial'] and entry['message'].decode().splitlines()[-1] in guide
+        assert not entry['partial'] and '\n'.join(entry['message'].decode().splitlines()[-2:]) in guide
 
 
 def test_shared_authoring_header_is_a_complete_native_example() -> None:

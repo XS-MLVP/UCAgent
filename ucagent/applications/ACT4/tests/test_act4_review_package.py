@@ -3,20 +3,21 @@
 import difflib
 import hashlib
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import zipfile
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
-
 from ucagent_act4.attribution import PR_COAUTHOR, SOURCE_COMMENT
-from ucagent_act4.delivery_preflight import ACT4DeliveryPreflight
 from ucagent_act4.checkers.act4_review_package_checker import ACT4ReviewPackageChecker
+from ucagent_act4.delivery_preflight import ACT4DeliveryPreflight
+from ucagent_act4.mutation import mutation_basis
 from ucagent_act4.pr_message import render_pr_message
 from ucagent_act4.pr_plan import build_prs
-
+from ucagent_act4.pr_series import sync_drafts
 
 AGGREGATE = (b'diff --git a/generator.py b/generator.py\n--- a/generator.py\n+++ b/generator.py\n'
              b'@@ -1,2 +1,2 @@\n-old\n-unchecked\n+current\n+checked\n'
@@ -28,7 +29,13 @@ VALUE_BODY = {'problem': 'generator.py emits values without checking them.', 'ca
               'conflicts': 'Open PRs not checked; compare value-check changes before submitting.'}
 
 
-def bind_drafts(root, base):
+def prepare_checker(checker):
+    """Share the accepted evidence across report preparation and publication."""
+    prepared = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
+    return prepared.set_stage_manager(checker.stage_manager)
+
+
+def bind_drafts(root, base, checker):
     """Attach synthetic validation records to the exact draft bytes in this packaging fixture."""
     accepted = json.loads((base / 'review/final-accepted.json').read_bytes())
     drafts, _ = build_prs(base, accepted, root.parent.parent / 'act4-inputs', root / 'changes.patch')
@@ -36,10 +43,27 @@ def bind_drafts(root, base):
     native = json.loads(receipt.read_bytes())
     native['basis']['pr_patches'] = {draft['label']: draft['sha256'] for draft in drafts}
     native['basis']['pr_issues'] = {draft['label']: sorted(draft['issues']) for draft in drafts}
-    native['basis'].update(head='a' * 40, pr_base='upstream', validation_configs=['config/spike/rv64/test_config.yaml'])
+    native['basis'].update(head='a' * 40, validation_configs=['config/spike/rv64/test_config.yaml'])
+    native['basis'].setdefault('pr_base', 'upstream')
     native['prs'] = {draft['label']: {'results': native['results']} for draft in drafts} if len(drafts) > 1 else {}
     native['validation_complete'] = True
     receipt.write_text(json.dumps(native))
+    sync_drafts(root, drafts, prepare=True)
+    mutation = base / 'mutation/receipt.json'
+    mutation.parent.mkdir(exist_ok=True)
+    fault = {'spec': {'instruction': 'add', 'effect': 'skip', 'field': 'rs1', 'mask': 1, 'value': 1, 'reason': 'Odd input.'},
+             'outcome': 'new_detection', 'baseline': [{'result': 'passed', 'activation': None}],
+             'candidate': [{'result': 'failed', 'elf': 'H.elf', 'activation': ['0x1000', '0x1'],
+                            'test_info': 'test: 2; bin: odd', 'mismatch': {'actual': '0x0', 'expected': '0x1'}}]}
+    results = {draft['label']: {'config': 'config/spike/rv64/test_config.yaml', 'faults': [fault],
+                                'baseline': [{}], 'candidate': [{}]} for draft in drafts}
+    for name, key in [('native-validation', f'act4_native_validation:{base}/native-validation'),
+                      ('asset-validation', f'act4_asset_checklist:{base}/asset-validation:receipt'),
+                      ('asset-inputs', f'act4_generation_run:{base}/asset-inputs')]:
+        checker.smanager_set_value(key, hashlib.sha256((base / name / 'receipt.json').read_bytes()).hexdigest())
+    basis = mutation_basis(base, drafts, checker.smanager_get_value)
+    mutation.write_text(json.dumps({'basis': basis, 'prs': results, 'logs': {}}))
+    checker.smanager_set_value(f'act4_mutation:{base}/mutation', hashlib.sha256(mutation.read_bytes()).hexdigest())
 
 
 @pytest.fixture
@@ -95,11 +119,14 @@ def inputs(tmp_path):
         'sources': {'generator.py': digest, 'gone.S': None}}, 'coverage_closure': {'status': 'limited'}, 'results': [
             {'name': 'regeneration', 'status': 'passed'}, {'name': 'coverage_0', 'status': 'coverage_unavailable'},
             {'name': 'coverage_1', 'status': 'passed', 'bin_checks': {'H': {'status': 'limited', 'gained': 2}}}]}))
-    bind_drafts(root, base)
     (base / 'asset-validation/receipt.json').write_text(json.dumps({'evidence': {
         (output / 'dependency-patches/model.patch').as_posix(): {'sha256': hashlib.sha256(b'dependency').hexdigest()}}}))
+    (base / 'asset_checklist.yaml').write_text('items: []\n')
+    state = {}
     checker = ACT4ReviewPackageChecker('H', output.as_posix()).set_workspace(str(tmp_path))
-    ok, result = ACT4ReviewPackageChecker('H', output.as_posix(), phase='prepare').set_workspace(str(tmp_path)).do_check()
+    checker.set_stage_manager(SimpleNamespace(get_data=state.get, set_data=state.__setitem__))
+    bind_drafts(root, base, checker)
+    ok, result = prepare_checker(checker).do_check()
     assert ok, result
     return root, base, checkout, checker
 
@@ -127,6 +154,11 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
         assert report.count('coverage_1: passed (bin comparison: H: limited)') == 3
         assert report.count('(same-bin gains: H: +2)') == 3
         assert 'Change coverage: **limited**' in report
+        assert 'intermediate/H/mutation/receipt.json' in members
+        assert '## Mutation testing' in report and report.count('PASS → FAIL') == 2
+        assert report.count('ELFs triggering the fault: 0 → 1') == 2
+        assert 'Odd input.' in report and '`H.elf`, first injection at PC `0x1000`, operand `0x1`' in report
+        assert 'Failing check: `test: 2; bin: odd`. Actual `0x0`, expected `0x1`.' in report
         assert report.count('[Standalone native validation]') == 2 and report.count('[Combined native validation]') == 1
         assert 'git apply --check --index' in report and 'git commit -s -S -F' in report
         assert 'config/spike/rv64/test_config.yaml' in report
@@ -138,8 +170,10 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
             assert hashlib.sha256(archive.read(f'prs/{label}/changes.patch')).hexdigest() in report
             message = archive.read(f'prs/{label}/message.md').decode()
             trailer = 'Co-authored-by: UnityChip verfication AI-Agent<unitychip@bosc.ac.cn>'
-            assert message.endswith('\n\n' + trailer + '\n') and message.count(trailer) == 1
-            assert subprocess.check_output(['git', 'interpret-trailers', '--parse'], input=message, text=True) == trailer + '\n'
+            pending = 'and Reviewed by Expert [TO FILL]'
+            assert message.endswith(f'\n\n{trailer}\n{pending}\n') and message.count(trailer) == message.count(pending) == 1
+            signed = message.replace(pending, 'Reviewed-by: Expert <expert@example.org>')
+            assert subprocess.check_output(['git', 'interpret-trailers', '--parse'], input=signed, text=True).startswith(trailer + '\n')
             assert 'run_0' not in message and 'regeneration: passed' not in message
             for item in ('changes.patch', 'message.md'):
                 name = f'prs/{label}/{item}'
@@ -157,7 +191,8 @@ def test_review_package_is_scoped_reproducible_and_readable(inputs):
         assert archive.read('prs/PR-02/message.md').decode().split('\n\n') == [
             'testgen: Check generated values', VALUE_BODY['problem'], f'Cause: {VALUE_BODY["cause"]}',
             '- Read the emitted value.\n- Compare it with the expected value.\n- Report mismatches.',
-            f'Scope: {VALUE_BODY["impact"]}\nReproduce: `make spike EXTENSIONS=H`', f'Conflicts: {VALUE_BODY["conflicts"]}', trailer + '\n']
+            f'Scope: {VALUE_BODY["impact"]}\nReproduce: `make spike EXTENSIONS=H`', f'Conflicts: {VALUE_BODY["conflicts"]}',
+            f'{trailer}\nand Reviewed by Expert [TO FILL]\n']
         assert not any(name.endswith(('stale.patch', 'gone.S', '.dat', '.elf', '.zip')) for name in members)
         assert b'gone.S' in archive.read('README.md')
         sums = archive.read('SHA256SUMS').decode().splitlines()
@@ -218,8 +253,8 @@ def test_report_lists_marked_postimages_not_deleted_or_unreviewed_files(inputs):
     data = json.loads(receipt.read_bytes())
     data['basis']['sources'][name] = hashlib.sha256(content).hexdigest()
     receipt.write_text(json.dumps(data))
-    bind_drafts(root, base)
-    prepare = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
+    bind_drafts(root, base, checker)
+    prepare = prepare_checker(checker)
     assert prepare.do_check()[0]
     ok, result = checker.do_check()
     assert ok, result
@@ -237,6 +272,7 @@ def test_report_lists_marked_postimages_not_deleted_or_unreviewed_files(inputs):
     ({'changes': ['One.', 'Two.']}, '3–5'), ({'changes': list('abcdef')}, '3–5'),
     ({'changes': ['One.', 'one.', 'Three.']}, 'distinct'), ({'reproduce': 'make spike\nmake coverage'}, 'one nonempty'),
     ({'impact': '90% of cases.'}, 'numerator/denominator'), ({'impact': 'Signed-off-by: Reviewer'}, 'remove trailers'),
+    ({'impact': 'Reviewed-by: Expert'}, 'remove trailers'), ({'problem': 'and Reviewed by Expert [TO FILL]'}, 'remove trailers'),
     ({'conflicts': ''}, 'conflicts'), ({'unexpected': 'extra'}, 'body must map'),
 ])
 def test_invalid_submission_details(overrides, expected):
@@ -271,6 +307,8 @@ def test_delivery_preflight_collects_independent_actionable_missing_inputs(input
     del plan['prs'][0]['body']['conflicts']
     plan['prs'][0]['partial'] = True
     plan_path.write_text(yaml.safe_dump(plan))
+    (root / 'prs/PR-02/changes.patch').unlink()
+    (base / 'mutation/receipt.json').unlink()
     tool = ACT4DeliveryPreflight(workspace=checker.workspace, output='runs/assets', suite='H', privileged=privileged)
     before = (root / 'final.md').read_bytes()
     result = tool.invoke({})
@@ -279,7 +317,9 @@ def test_delivery_preflight_collects_independent_actionable_missing_inputs(input
     assert any(item['artifact'].endswith('pr-series/plan.yaml') and 'PR-01' in item['next_action'] and 'conflicts' in item['next_action']
                for item in result['issues'])
     assert ('intermediate/H/reports/H_ai_review.yaml' in paths) is privileged
-    assert 'final.md' in result['hash_after_render'] and any(item['path'] == 'prs/PR-02/changes.patch' for item in result['generated_by_check'])
+    assert 'final.md' in result['hash_after_render'] and 'prs/PR-02/changes.patch' in paths
+    assert 'intermediate/H/mutation/receipt.json' in paths
+    assert [item['path'] for item in result['generated_by_check']] == ['changes.patch']
     assert (root / 'final.md').read_bytes() == before
 
 
@@ -292,11 +332,11 @@ def test_review_package_empty_contribution(inputs, dependency_only):
     accepted.write_text(json.dumps({**data, 'changed_paths': [], 'patch_sha256': hashlib.sha256(b'').hexdigest()}))
     (root / 'changes.patch').write_bytes(b'')
     (base / 'pr-series/plan.yaml').unlink()
-    bind_drafts(root, base)
-    prepared = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
-    assert prepared.do_check()[0]
     if not dependency_only:
         (base / 'asset-validation/receipt.json').write_text('{"evidence":{}}')
+    bind_drafts(root, base, checker)
+    prepared = prepare_checker(checker)
+    assert prepared.do_check()[0]
     ok, result = checker.do_check(is_complete=True)
     assert ok, result
     with zipfile.ZipFile(result['archive']) as archive:
@@ -304,10 +344,12 @@ def test_review_package_empty_contribution(inputs, dependency_only):
         assert not any(name.startswith(('prs/', 'sources/')) for name in archive.namelist())
         assert ('dependency-patches/model.patch' in archive.namelist()) == dependency_only
         assert b'no upstream PR' in archive.read('final.md')
+        assert b'Not applicable: no ACT4 PR' in archive.read('final.md')
         assert b'no attribution choice is needed' in archive.read('final.md')
 
 
-@pytest.mark.parametrize('problem', ['source', 'patch', 'dependency', 'deletion', 'report', 'symlink', 'traversal', 'draft', 'message', 'index'])
+@pytest.mark.parametrize('problem', ['source', 'patch', 'dependency', 'deletion', 'report', 'symlink', 'traversal',
+                                     'draft', 'message', 'index', 'mutation', 'missing_mutation'])
 def test_invalid_inputs_do_not_publish_or_replace_archive(inputs, problem):
     """Identify the offending artifact and never leave a partial or invalid replacement ZIP."""
     root, base, checkout, checker = inputs
@@ -323,9 +365,10 @@ def test_invalid_inputs_do_not_publish_or_replace_archive(inputs, problem):
         path = {'source': checkout / 'generator.py', 'patch': root / 'changes.patch',
                 'dependency': root / 'dependency-patches/model.patch', 'deletion': checkout / 'gone.S',
                 'report': root / 'final.md', 'index': root / 'final.md', 'symlink': base / 'environment/summary.md',
+                'mutation': base / 'mutation/receipt.json', 'missing_mutation': base / 'mutation/receipt.json',
                 'draft': root / 'prs/PR-01/changes.patch', 'message': root / 'prs/PR-02/message.md'}[problem]
         expected = path.name
-        if problem == 'report':
+        if problem in {'report', 'missing_mutation'}:
             path.unlink()
         elif problem == 'index':
             path.write_text(path.read_text().replace('coverage_0: coverage_unavailable', 'coverage_0: passed'))
@@ -387,7 +430,7 @@ def test_bad_pr_plans_cannot_replace_a_verified_handoff(inputs, problem, expecte
         plan_path.unlink()
     files = [root / 'final.md', root / 'prs/PR-01/changes.patch', root / 'H-expert-review.zip']
     original = [path.read_bytes() for path in files]
-    prepared = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
+    prepared = prepare_checker(checker)
     ok, error = prepared.do_check()
     assert not ok and expected in error['error'] and error['next_action'], error
     assert [path.read_bytes() for path in files] == original
@@ -400,7 +443,8 @@ def test_local_overlay_is_not_shown_as_upstream_ready(inputs):
     native = json.loads(receipt.read_bytes())
     native['basis']['pr_base'] = 'imported'
     receipt.write_text(json.dumps(native))
-    prepared = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
+    bind_drafts(root, base, checker)
+    prepared = prepare_checker(checker)
     ok, detail = prepared.do_check()
     assert ok, detail
     report = (root / 'final.md').read_text()
@@ -428,7 +472,7 @@ def test_pr_handoff_requires_current_individual_and_combined_evidence(inputs, pr
     else:
         native['results'] = []
     receipt.write_text(json.dumps(native))
-    prepared = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
+    prepared = prepare_checker(checker)
     before = (root / 'final.md').read_bytes()
     ok, detail = prepared.do_check()
     assert not ok and 'validate' in detail['error']
@@ -448,8 +492,8 @@ def test_single_issue_creates_one_draft_including_new_and_executable_files(input
     plan = base / 'pr-series/plan.yaml'
     entry = yaml.safe_load(plan.read_bytes())['prs'][0]
     plan.write_text(yaml.safe_dump({'prs': [{**entry, 'paths': paths}]}))
-    bind_drafts(root, base)
-    prepared = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
+    bind_drafts(root, base, checker)
+    prepared = prepare_checker(checker)
     assert prepared.do_check()[0]
     assert not (root / 'prs/PR-02').exists()
     destination = checkout.parent / 'apply-one'
@@ -472,8 +516,8 @@ def test_findings_for_a_shared_path_are_grouped_in_one_independent_pr(inputs):
     plan = yaml.safe_load(plan_path.read_bytes())
     plan['prs'][1]['issues'].append('F2')
     plan_path.write_text(yaml.safe_dump(plan))
-    bind_drafts(root, base)
-    prepare = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
+    bind_drafts(root, base, checker)
+    prepare = prepare_checker(checker)
     ok, detail = prepare.do_check()
     assert ok, detail
     assert 'review-results/final.md#finding-F2' in (root / 'final.md').read_text()
@@ -539,8 +583,8 @@ def test_feature_only_generation_cannot_hide_an_independent_requirement(inputs):
     plan = yaml.safe_load(plan_path.read_bytes())
     plan['prs'][0]['issues'] = ['I1']
     plan_path.write_text(yaml.safe_dump(plan))
-    bind_drafts(root, base)
-    prepare = ACT4ReviewPackageChecker('H', 'runs/assets', phase='prepare').set_workspace(checker.workspace)
+    bind_drafts(root, base, checker)
+    prepare = prepare_checker(checker)
     assert prepare.do_check()[0]
     first = plan['prs'][0]
     plan_path.write_text(yaml.safe_dump({'prs': [{**first, 'issues': ['I1']}]}))

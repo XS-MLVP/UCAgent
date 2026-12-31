@@ -5,7 +5,7 @@
 
 ## 操作
 
-先完成原生资产和 file manifest。有源码改动时，按 `guide_doc/act4_checker_guide/act4_review_package_checker.md` 编写 `{OUT}/intermediate/{DUT}/pr-series/plan.yaml`，再调用：
+先完成原生资产和 file manifest。有源码改动时，按 `guide_doc/act4_checker_guide/act4_review_package_checker.md` 编写 `{OUT}/intermediate/{DUT}/pr-series/plan.yaml`。为非豁免 PR 选好原版和新版都支持的 Spike 配置，验证成功后从 `{OUT}/prs/` 读取草案，按 `guide_doc/act4_checker_guide/act4_mutation_checker.md` 进入变异测试。原生验证命令：
 
 ```text
 Check(stage_args={"action":"validate","timeout":3600})

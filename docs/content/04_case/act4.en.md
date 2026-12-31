@@ -7,8 +7,8 @@ ACT4 requires a separate installation. It generates and reviews RISC-V ACT4 test
 
 | Workflow | Use it for | Entry |
 | --- | --- | --- |
-| `privileged-suite-generation` | Scenario tests with state sequences, traps, or privilege; also unprivileged tests that need traps. | `act4-run`, 17 stages |
-| `unprivileged-suite-generation` | Table-driven instruction tests without traps, generated or completed from the ISA plan. | `act4-run`, 14 stages |
+| `privileged-suite-generation` | Scenario tests with state sequences, traps, or privilege; also unprivileged tests that need traps. | `act4-run`, 18 stages |
+| `unprivileged-suite-generation` | Table-driven instruction tests without traps, generated or completed from the ISA plan. | `act4-run`, 15 stages |
 | `xiangshan-v3-handoff` | Select and adapt whole-core ACT assets for a XiangShan module (such as `Vector` or `LSU`). | direct `ucagent`, 7 stages |
 
 Choose between the first two workflows based on whether the tests need traps or irregular state sequences, rather than by extension name. The XiangShan entry needs no ACT suite name up front and targets whole-core SimTop integration—use a dedicated module-level testbench when testing standalone CSR, MMU, or LSU units. See the [application guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md) for details.
@@ -41,7 +41,7 @@ act4-status output/act4-Sstc
 ```
 
 - **Check progress**: Watch `completed`, `total`, and `stage`. By default, execution pauses after three consecutive stalled rounds; check `current_blocker` and the stage logs to see why.
-- **Verify delivery**: Once `process` is `stopped` and `all_completed` is `true`, open `act4_assets/` inside the `workspace` returned by `act4-status`. Check `final.md`, `changes.patch`, and `Sstc-expert-review.zip`. Extract the archive, run `sha256sum -c SHA256SUMS` inside it, and compare the report against the validation records as described in `README.md`.
+- **Verify delivery**: Once `process` is `stopped` and `all_completed` is `true`, open `act4_assets/` inside the `workspace` returned by `act4-status`. Check `final.md`, `changes.patch`, and `Sstc-expert-review.zip`. Extract the archive, run `sha256sum -c SHA256SUMS` inside it, and compare the report against the validation records as described in `README.md`. **Mutation testing** compares the baseline and each PR under the same fault. `[TO FILL]` means expert review is pending.
 - **Resume**: For preflight errors, check `suite`, configuration fields, overlapping directories, and symlinks. After an interruption, verify that the previous process has exited and rerun with the same workspace and configuration—keep `.ucagent` and omit `--no-history`. Start a fresh workspace only when changing targets or policies.
 
 See [generation and review](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/docs/generation.md) and the [agent guide](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/docs/agent-run.md).

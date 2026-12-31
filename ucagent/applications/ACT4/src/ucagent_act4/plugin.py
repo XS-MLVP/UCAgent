@@ -24,6 +24,7 @@ from .checkers.act4_resource_checker import ACT4ResourceChecker
 from .checkers.act4_generation_inputs_checker import ACT4GenerationInputsChecker
 from .checkers.act4_native_assets_checker import ACT4NativeAssetsChecker
 from .checkers.act4_native_validation_checker import ACT4NativeValidationChecker
+from .checkers.act4_mutation_checker import ACT4MutationChecker
 from .checkers.act4_generation_completion_checker import ACT4GenerationCompletionChecker
 from .checkers.act4_asset_checklist_checker import ACT4AssetChecklistChecker
 from .checkers.act4_generation_run_checker import ACT4GenerationRunChecker
@@ -60,6 +61,7 @@ def get_plugin() -> Plugin:
             ACT4GenerationInputsChecker,
             ACT4NativeAssetsChecker,
             ACT4NativeValidationChecker,
+            ACT4MutationChecker,
             ACT4GenerationCompletionChecker,
             ACT4AssetChecklistChecker,
             ACT4GenerationRunChecker,

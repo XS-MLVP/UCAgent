@@ -7,8 +7,8 @@ ACT4 是需要单独安装的应用，用于生成与审查 RISC-V ACT4 测试�
 
 | 工作流 | 适用任务 | 入口 |
 | --- | --- | --- |
-| `privileged-suite-generation` | 场景型测试：状态序列、异常、特权；需要 trap 的非特权测试也选它。 | `act4-run`，17 阶段 |
-| `unprivileged-suite-generation` | 按 ISA 计划生成或补全无 trap 的表驱动指令测试。 | `act4-run`，14 阶段 |
+| `privileged-suite-generation` | 场景型测试：状态序列、异常、特权；需要 trap 的非特权测试也选它。 | `act4-run`，18 阶段 |
+| `unprivileged-suite-generation` | 按 ISA 计划生成或补全无 trap 的表驱动指令测试。 | `act4-run`，15 阶段 |
 | `xiangshan-v3-handoff` | 为香山模块（如 `Vector`、`LSU`）筛选并适配整核 ACT 资产。 | 直接 `ucagent`，7 阶段 |
 
 前两个工作流根据测试是否需要 trap 或非常规状态序列来选择，而不是按指令扩展名判断。香山入口无需预先知道 ACT suite 名称，它会直接面向整核 SimTop 交付资产（如果要测独立的 CSR、MMU 或 LSU 模块，仍需专门的模块级 testbench）。更多细节见[应用指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/README.md)。
@@ -41,7 +41,7 @@ act4-status output/act4-Sstc
 ```
 
 - **看进度**：关注 `completed`、`total` 和 `stage`。默认连续 3 轮无进展时会自动暂停，这时可以根据 `current_blocker` 和阶段日志排查原因。
-- **检查交付**：等状态变为 `process: stopped` 且 `all_completed: true` 后，打开 `act4-status` 返回的 `workspace` 下的 `act4_assets/`，检查 `final.md`、`changes.patch` 和 `Sstc-expert-review.zip`。解压审核包后在包内执行 `sha256sum -c SHA256SUMS` 校验完整性，并按包里的 `README.md` 对照报告与验证记录。
+- **检查交付**：等状态变为 `process: stopped` 且 `all_completed: true` 后，打开 `act4-status` 返回的 `workspace` 下的 `act4_assets/`，检查 `final.md`、`changes.patch` 和 `Sstc-expert-review.zip`。解压审核包后在包内执行 `sha256sum -c SHA256SUMS` 校验完整性，并按包里的 `README.md` 对照报告与验证记录。`Mutation testing` 对比原版与每份 PR 在同一故障下的自检结果；`[TO FILL]` 表示专家尚待签审。
 - **恢复执行**：如果预检失败，先核对 `suite` 名称、配置字段、目录冲突和符号链接问题。运行中断后，确认旧进程已经退出，再用原工作区和配置重跑（保留 `.ucagent` 目录，不要加 `--no-history`）。只有在更换测试目标或调整策略时才换新工作区。
 
 详见[生成与审核](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/docs/generation.md)和 [Agent 执行指南](https://github.com/XS-MLVP/UCAgent/blob/main/ucagent/applications/ACT4/docs/agent-run.md)。

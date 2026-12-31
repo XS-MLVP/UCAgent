@@ -56,7 +56,7 @@ act4-run run.yaml
 
 ## 3. 工作流与产物
 
-场景型路线共 17 个阶段，表驱动路线共 14 个阶段。两者共用前 7 个阶段和最后 5 个阶段，中间按生成机制分开。
+场景型路线共 18 个阶段，表驱动路线共 15 个阶段。两者共用前 7 个阶段和最后 6 个阶段，中间按生成机制分开。
 
 | 阶段（按执行顺序） | 主要工作 |
 | --- | --- |
@@ -67,6 +67,7 @@ act4-run run.yaml
 | 表驱动第 8–9 阶段 | `instruction_plan` 确定原生 CSV 中的指令、位宽和覆盖目标。`instruction_assets` 生成对应汇编与 coverage，完成规则、适用参数映射和 CTP 集成。 |
 | `review_repair` → `verify_completed_capabilities` | 逐项修复并复验问题，确定最终源码。随后按补全计划和九类资产清单核验文件与实际执行证据。 |
 | `prepare_to_contribute` → `validate_native_contribution` | 按问题拆分 PR。从同一导入基线分别验证整组和每份 PR，检查源码、原生生成、参数/CTP 和所选配置的编译运行。 |
+| `validate_pr_mutations` | 对原版和每份独立草案运行相同的 Spike 指令故障，核对新增检出和回退。 |
 | `generate_final_human_report` | 核对报告、补丁和收据，在同一阶段发布专家审核包。 |
 
 以下路径均相对启动时显示的编号任务目录（`configuration.workspace`），`<OUT>` 是配置中的 `output`（默认 `act4_assets`），`<Suite>` 是套件名。审核包只收录其中一部分文件。
@@ -83,6 +84,7 @@ act4-run run.yaml
 | `<OUT>/<Suite>-expert-review.zip` | 可离线阅读的审核包，含报告、补丁、改后源码和关键收据。原始日志和覆盖数据库保留在工作区。 |
 | `<OUT>/dependency-patches/` | 按需生成、独立验证的规范/UDB/RVVI/平台支持/Sail 等仓库补丁，不混入 ACT suite patch |
 | `<OUT>/prs/PR-NN/` | 每份 PR 解决一个完整问题。`changes.patch` 单独应用于本轮导入基线，`message.md` 第一行是英文标题，其余为提交正文。空补丁不造 PR。 |
+| `<OUT>/intermediate/<Suite>/mutation/` | `plan.yaml` 指定指令故障，`receipt.json` 记录逐份补丁、故障条件、两版 ELF 结果及日志摘要。审核包内含收据，原始日志保留在工作区。 |
 | `<OUT>/intermediate/<Suite>/asset_checklist.yaml` | 九类资产的复用、生成、修复、报告或不适用决策及类别检查 |
 | `<OUT>/intermediate/<Suite>/asset-validation/` | 隔离检查日志、结果收据及供 final.md 引用的 checklist |
 | `<OUT>/intermediate/<Suite>/reports/` | 设计审查、验证状态、基线和文件清单等。初始化的 `design_review.md` 骨架不代表已经审查。 |
@@ -101,10 +103,26 @@ act4-run run.yaml
 | 1. 看依据 | **Submission message** → `prs/PR-NN/message.md`，以及同一条目下的依据链接 | 为什么需要改？补缺对照规范要求，修复对照问题位置、复现记录和原因。 |
 | 2. 查改动 | **Patch** → `prs/PR-NN/changes.patch` | 补丁是否只处理这个问题？测试计划、实际输入、预期结果和覆盖条件是否一致？ |
 | 3. 核对实测 | **Standalone native validation** → `intermediate/<Suite>/native-validation/receipt.json` | 核对上游提交、补丁 SHA-256、实际运行的配置、模型结果以及本次要测的场景。 |
+| 4. 核对检错能力 | **Mutation testing** → `intermediate/<Suite>/mutation/receipt.json` | 故障是否对应本 PR 的主张？原版是否漏检，新版是否因预期的自检失败而检出？ |
 
 **选对验证记录。** 例如有多份草案时，`PR-02` 查 `prs.PR-02.results`，根级 `results` 是整组结果，不能代替单份验证。只有一份草案时，单份与整组共用根级 `results`。`basis.pr_patches` 给出各补丁摘要。根目录 `changes.patch` 和 `sources/` 反映全部改动，不能用来判断某一份具体改了什么。
 
 包内 `intermediate/<Suite>/review-results/final.md` 可查逐项发现与处置。`LINKS.md` 标明哪些证据仅在原工作区。若缺少判断所需的日志，请任务执行者提供对应记录，不要仅凭 `fixed` 或 `passed` 下结论。
+
+### 怎样判断测试能否抓住错误
+
+在 **Mutation testing** 中按 `PR-NN` 找到配置和故障。每份草案只应用于导入基线，重新构建两套测试。两套 ELF 都要在正常 Spike 上通过，再用相同的变异模型运行各自的 ELF，不改预期签名。核对触发数、失败程序，以及自检日志提供的用例、实际值和期望值。
+
+例如让 `c.fsd` 遇到指定 NaN 时漏写内存。旧测试没有这个输入，可能仍通过。如果测试的目标槽已预填预期值，即使新增了 NaN 用例也会漏检。先将目标槽置零，再执行存储并读回，才能观察到实际值 `0x0` 和期望值 `0x7ff0000000000001` 的差异。这不证明真实处理器存在该缺陷，也不证明能检出另一种 NaN 错误。
+
+| 原版在故障下 | PR 在故障下 | 判定 |
+| --- | --- | --- |
+| 通过 | 自检失败 | `new_detection`，新增检出 |
+| 自检失败 | 自检失败 | `already_detected`，原版已能检出 |
+| 通过 | 通过 | 新版触发了故障但漏检为 `survived`，未触发为 `not_triggered` |
+| 自检失败 | 通过 | `regression`，丢失已有检出 |
+
+只有实际注入且模型退出码与自检失败一致才算检出。每份非豁免草案至少要有一项新增检出，且不能有回退。只修复 `repair_only` 共享原件的 PR 自动豁免；混有套件改动时仍要验证。没有 ACT4 草案时记录不适用。没有可比的原版 ELF、不支持所选 Spike 配置、工具缺失或超时都不能作为通过依据。见[环境准备](environment.md)和[变异计划示例](../src/ucagent_act4/guide_doc/act4_checker_guide/act4_mutation_checker.md)。
 
 ### 怎样判断本轮改动是否测到了
 
@@ -141,7 +159,7 @@ act4-run run.yaml
 
 1. 查重并与维护者确认议题和解决方案。每份 PR 关联一个已获同意的上游 issue；报告中的 `PR-02`、`F3` 等不是上游 issue 号。
 2. 测试改动需重新生成 `tests/` 和 `coverpoints/`，核对受 Git 跟踪的生成结果，确认 Sail 和至少一个其他模型通过，并展示目标场景命中证据。所选配置通过不等于上游完整 CI 或真实 DUT 通过。
-3. 核对 `message.md` 的标题、正文、署名和复现方法。由贡献者本人完成 DCO 签署和提交签名，在 PR 中关联议题、说明 AI 辅助和实测范围。不要提交本地日志、ELF 或审核压缩包。
+3. 核对 `message.md` 的标题、正文、署名和复现方法。`and Reviewed by Expert [TO FILL]` 表示待审。专家实际同意后，在投稿副本中将整行替换为确认过的 `Reviewed-by: Name <email>`，保留 `Co-authored-by`。由贡献者本人完成 DCO 签署和提交签名，在 PR 中关联议题、说明 AI 辅助和实测范围。不要提交本地日志、ELF 或审核压缩包。
 
 如需检查规则来源，查阅[原生生成指南](../src/ucagent_act4/guide_doc/act4_generation_guide.md)。公开规则索引与规范原文可能对应不同版本，未正式发布的规则不能当作已发布编号。
 

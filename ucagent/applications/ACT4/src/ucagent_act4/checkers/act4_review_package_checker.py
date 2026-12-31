@@ -22,13 +22,15 @@ class ACT4ReviewPackageChecker(Checker):
         self.suite, self.output, self.phase = suite, output, phase
 
     def do_check(self, is_complete=False, **kwargs):
-        """Prepare issue drafts before report hashing, or publish the verified report and drafts together."""
+        """Index verified drafts and fault evidence before report hashing, or publish the handoff."""
         try:
+            if self.stage_manager is None:
+                raise ValueError('Verify accepted mutation evidence from the active generation workflow')
             workspace = Path(self.workspace).resolve()
             if self.phase == 'prepare':
-                files, _ = draft_series(workspace, self.output, self.suite, prepare=True)
+                files, _ = draft_series(workspace, self.output, self.suite, self.smanager_get_value, prepare=True)
                 return True, {'drafts': sorted(files), 'report': f'{self.output}/final.md'}
-            archive = publish_review_package(workspace, self.output, self.suite)
+            archive = publish_review_package(workspace, self.output, self.suite, self.smanager_get_value)
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, yaml.YAMLError) as error:
             return False, {'error_code': 'act4_review_package', 'error': str(error), 'artifact': self.output,
                            'next_action': 'Correct the named plan entry, issue-to-path grouping, report markers or reviewed input as described in guide_doc/act4_checker_guide/act4_review_package_checker.md; retry Check before hashing final.md. Do not edit published drafts or receipts.'}

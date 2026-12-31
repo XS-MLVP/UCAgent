@@ -55,7 +55,7 @@ def test_workflow_checker_arguments_construct_with_plugin_registry() -> None:
         [LoadedPlugin(plugin, plugin.name, "test")]
     )
 
-    assert len(config["stage"]) == 17
+    assert len(config["stage"]) == 18
     assert config["stage"][0]["name"] == "prepare_resources"
     assert config["stage"][-1]["name"] == "generate_final_human_report"
     for stage in config["stage"]:
@@ -85,6 +85,7 @@ def test_workflow_checker_names_are_plugin_short_names() -> None:
         "ACT4AssetChecklistChecker",
         "ACT4NativeAssetsChecker",
         "ACT4NativeValidationChecker",
+        "ACT4MutationChecker",
         "ACT4FileManifestChecker",
         "ACT4FinalReportChecker",
         "ACT4SwitchCapabilityChecker",
@@ -108,7 +109,7 @@ def test_stages_reference_bundled_contracts() -> None:
         "privileged_validation_handoff.md",
     ]
     asset_stages = [stage for stage in workflow["stage"][3:]
-                    if stage["name"] not in {"prepare_environment", "prepare_generation_inputs", "review_audit", "review_repair", "validate_native_contribution", "plan_missing_capabilities", "verify_completed_capabilities"}]
+                    if stage["name"] not in {"prepare_environment", "prepare_generation_inputs", "review_audit", "review_repair", "validate_native_contribution", "validate_pr_mutations", "plan_missing_capabilities", "verify_completed_capabilities"}]
     for stage, template in zip(asset_stages, templates, strict=True):
         references = stage["reference_files"]
         assert f"guide_doc/design/{template}" in references
@@ -264,7 +265,8 @@ def test_agent_starts_with_complete_workflow(
         review_gates = [checker for stage in stages for checker in stage.checker
                         if type(checker).__name__ == 'ACT4GenerationReviewChecker']
         assert [checker.phase for checker in review_gates] == ['audit', 'repair', 'final']
-        expected_stages, expected_checkers = (14, 26) if table else (17, 48)
+        expected_stages, expected_checkers = (15, 27) if table else (18, 49)
+        assert type(stages[-2].checker[0]).__name__ == 'ACT4MutationChecker'
         assert stages[-1].checker[-1].__class__.__name__ == 'ACT4ReviewPackageChecker'
         gates = [(type(item).__name__, getattr(item, 'phase', None)) for item in stages[-1].checker]
         assert gates.index(('ACT4GenerationRunChecker', 'final')) < gates.index(('ACT4ReviewPackageChecker', 'prepare'))

@@ -34,8 +34,8 @@ def test_handoff_overrides_cannot_substitute_child_stages(tmp_path, monkeypatch)
         stages = xiangshan_acquisition._required_generation_stages('unprivileged-suite-generation')
     finally:
         LAUNCH_CONFIG.reset(token)
-    assert len(stages) == 14 and stages[1:3] == ['review_plan', 'import_asset_sources']
-    assert stages[-5] == 'review_repair'
+    assert len(stages) == 15 and stages[1:3] == ['review_plan', 'import_asset_sources']
+    assert stages[-6] == 'review_repair'
 
 
 @pytest.mark.parametrize("mutation", ["no_search", "new_upstream_file", "unread_candidates", "fake_quote", "complete_local", "complete_generate", "unknown_job", "unknown_query"])

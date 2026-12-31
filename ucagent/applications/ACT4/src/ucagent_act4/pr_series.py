@@ -2,12 +2,13 @@
 
 import hashlib
 import json
-from pathlib import Path
 import re
 import tempfile
+from pathlib import Path
 
 from .attribution import SOURCE_MARKER
 from .generation_run import render_report_section
+from .mutation import verified_mutations
 from .pr_plan import build_prs
 from .xiangshan_bundle import safe_path
 
@@ -28,8 +29,8 @@ def validation_summary(results):
     return ', '.join(entries)
 
 
-def draft_series(workspace, output, suite, *, prepare):
-    """Materialize drafts before report hashing, or verify the exact local artifacts for publication."""
+def draft_series(workspace, output, suite, get_value, *, prepare):
+    """Render the verified PR index before report hashing or recheck it for publication."""
     root = safe_path(workspace, output)
     prefix = f'intermediate/{suite}/'
     base = safe_path(root, prefix)
@@ -47,12 +48,12 @@ def draft_series(workspace, output, suite, *, prepare):
     for label, record in [('Combined contribution', native), *native['prs'].items()]:
         if not record['results'] or any(row['status'] not in {'passed', 'coverage_unavailable'} for row in record['results']):
             raise ValueError(f'{label}: incomplete native results; validate this split before publishing')
-    section = ['## Reading guide', '', 'Start with [Executive conclusion](#executive-conclusion) for the target and result. '
-               'Review each claim, patch and validation scope in the [PR index](#pr-index). Before citing results, check '
+    section = ['## Reading guide', '', ('Start with [Executive conclusion](#executive-conclusion) for the target and result. '
+               'Review each claim, patch and validation scope in the [PR index](#pr-index). Check [Mutation testing](#mutation-testing) '
+               'for errors caught only by the new tests. Before citing results, check '
                '[Coverage scope](#coverage-scope), [Limitations and non-claims](#limitations-and-non-claims) and [Reproduction](#reproduction). '
-               'A model pass is not a DUT pass, coverage readback is not coverage closure, and review readiness is not upstream approval.',
+               'A model pass is not a DUT pass, coverage readback is not coverage closure, and review readiness is not upstream approval.'),
                '', '## PR index', '']
-    products = {}
     evidence_files = set()
     if drafts:
         section += [f'Each PR was checked separately on the same imported baseline (upstream `{provenance["upstream_head"]}`). '
@@ -66,8 +67,9 @@ def draft_series(workspace, output, suite, *, prepare):
                         'chosen `prs/PR-NN` directory. After review, apply only that patch:', '',
                         '```sh', 'git apply --check --index "$PR/changes.patch" && git apply --index "$PR/changes.patch"',
                         'git diff --cached', '```', '',
-                        'Confirm the agreed upstream issue, attribution and test evidence. Sign the reviewed change yourself with '
-                        '`git commit -s -S -F "$PR/message.md"`. Do not submit other drafts with it.', '']
+                        ('Confirm the agreed upstream issue, attribution and test evidence. After expert approval, replace the pending '
+                        'line in a **copy** of the message with the agreed `Reviewed-by: Name <email>` trailer. Sign the reviewed '
+                        'change yourself with `git commit -s -S -F reviewed-message.md`. Do not submit other drafts with it.'), '']
         section += ['Test changes: check the intended bin hits and runs on Sail and a second model. '
                     'Validated configurations: ' + ', '.join(f'`{config}`' for config in basis['validation_configs']) + '.', '']
         findings = {item['id']: item for item in accepted['findings']}
@@ -75,7 +77,6 @@ def draft_series(workspace, output, suite, *, prepare):
         for draft in drafts:
             label, issues, size = draft['label'], draft['issues'], draft['size']
             patch_name, message_name = f'prs/{label}/changes.patch', f'prs/{label}/message.md'
-            products[patch_name], products[message_name] = draft['patch'], draft['message']
             section += [f'### {label}: {draft["title"]}', '', f'[Patch]({patch_name}) · [Submission message]({message_name}) · {size}.', '']
             for issue in issues:
                 if issue in findings:
@@ -109,6 +110,40 @@ def draft_series(workspace, output, suite, *, prepare):
     else:
         section.append('No ACT4 source changes: no upstream PR is proposed. See the asset checklist for reused inputs or independent dependency patches.')
 
+    hashes = sync_drafts(root, drafts, prepare=False)
+    mutations, digest = verified_mutations(base, drafts, get_value)
+    mutation_path = prefix + 'mutation/receipt.json'
+    section += ['', '## Mutation testing', '', (f'[Fault descriptions, ELF results and log hashes]({mutation_path}). '
+                'Both original and PR tests must pass on unmodified Spike. Only an original pass and a PR self-check failure '
+                'on the same injected fault count as a new detection. This is not a DUT result.'), '']
+    if not drafts:
+        section += ['Not applicable: no ACT4 PR. Separate shared dependency repairs do not require injection.', '']
+    for label, record in mutations.items():
+        if 'exemption' in record:
+            section += [f'- **{label}**: exempt — shared `repair_only` repairs only.', '']
+            continue
+        faults = record['faults']
+        gained = sum(fault['outcome'] == 'new_detection' for fault in faults)
+        section += [f'### {label} — {gained}/{len(faults)} new detections', '',
+                    f'`{record["config"]}` · Clean ELF passes: baseline {len(record["baseline"])}, PR {len(record["candidate"])}.', '']
+        for fault in faults:
+            spec = fault['spec']
+            failed = next((row for row in fault['candidate'] if row['result'] == 'failed'), None)
+            before = 'FAIL' if any(row['result'] == 'failed' for row in fault['baseline']) else 'PASS'
+            activations = [sum(bool(row['activation']) for row in fault[side]) for side in ('baseline', 'candidate')]
+            section.append(f'- **{fault["outcome"]}**: `{spec["instruction"]}` {spec["effect"]} when '
+                           f'`({spec["field"]} & {spec["mask"]:#x}) == {spec["value"]:#x}`. {spec["reason"]} '
+                           f'Mutant baseline → PR: {before} → {"FAIL" if failed else "PASS"}. '
+                           f'ELFs triggering the fault: {activations[0]} → {activations[1]}.')
+            if failed:
+                pc, operand = failed['activation']
+                section[-1] += f' Example: `{failed["elf"]}`, first injection at PC `{pc}`, operand `{operand}`.'
+                if 'test_info' in failed:
+                    section[-1] += f' Failing check: `{failed["test_info"]}`.'
+                if 'mismatch' in failed:
+                    mismatch = failed['mismatch']
+                    section[-1] += f' Actual `{mismatch["actual"]}`, expected `{mismatch["expected"]}`.'
+        section.append('')
     section += ['', '## Source attribution review', '']
     if marked_paths:
         section += [f'These reviewed ACT4 files contain `{SOURCE_MARKER}` (ACT4-relative paths; see `sources/` in the review package):', '',
@@ -127,6 +162,20 @@ def draft_series(workspace, output, suite, *, prepare):
         raise ValueError(f'final.md: put the {start} and {end} marker lines directly after the report title')
     content = '\n'.join(section).strip()
     expected_section = f'{start}\n\n{content}\n\n{end}'
+    if prepare:
+        report = render_report_section(report_path, 'pr_series', content)
+    if expected_section not in report:
+        raise ValueError('final.md: refresh the PR reading guide and evidence index before packaging')
+    hashes[mutation_path] = digest
+    if not prepare:
+        hashes['final.md'] = hashlib.sha256(report_bytes).hexdigest()
+    return hashes, evidence_files
+
+
+def sync_drafts(root, drafts, *, prepare):
+    """Publish the native-validated draft bytes before injection and recheck them at delivery."""
+    products = {f'prs/{draft["label"]}/{name}': draft[key] for draft in drafts
+                for name, key in [('changes.patch', 'patch'), ('message.md', 'message')]}
     draft_dir = safe_path(root, 'prs')
     existing = set()
     if draft_dir.exists():
@@ -137,10 +186,6 @@ def draft_series(workspace, output, suite, *, prepare):
                 if artifact.name not in {'changes.patch', 'message.md'} or artifact.is_symlink() or not artifact.is_file():
                     raise ValueError(f'Unexpected PR draft artifact: {artifact}')
                 existing.add(artifact.relative_to(root).as_posix())
-    if prepare:
-        report = render_report_section(report_path, 'pr_series', content)
-    if expected_section not in report:
-        raise ValueError('final.md: refresh the PR reading guide and evidence index before packaging')
     if prepare:
         for name, data in products.items():
             destination = safe_path(root, name)
@@ -156,8 +201,9 @@ def draft_series(workspace, output, suite, *, prepare):
                 if not any(path.iterdir()):
                     path.rmdir()
     elif existing != products.keys():
-        raise ValueError('prs/: draft inventory differs from the plan; run the final stage Check before publishing')
-    hashes = {name: hashlib.sha256(data).hexdigest() for name, data in products.items()}
+        raise ValueError('prs/: draft inventory differs from the plan; repeat validate_native_contribution')
     if not prepare:
-        hashes['final.md'] = hashlib.sha256(report_bytes).hexdigest()
-    return hashes, evidence_files
+        for name, data in products.items():
+            if safe_path(root, name).read_bytes() != data:
+                raise ValueError(f'{name}: draft changed; repeat validate_native_contribution and mutation testing')
+    return {name: hashlib.sha256(data).hexdigest() for name, data in products.items()}

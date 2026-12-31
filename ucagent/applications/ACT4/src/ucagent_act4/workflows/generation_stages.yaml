@@ -1,4 +1,16 @@
 stages:
+  validate_pr_mutations:
+    name: validate_pr_mutations
+    desc: 在相同故障下比较原版与每份独立 PR 的检错能力
+    task:
+      - '从 {OUT}/prs/ 逐份核对问题和补丁。按 guide_doc/act4_checker_guide/act4_mutation_checker.md 在 {OUT}/intermediate/{DUT}/mutation/plan.yaml 填写已验证的 Spike 配置、可区分的指令故障和原因。仅修复共享 repair_only 资产的 PR 自动豁免，混合改动不能豁免。无须注入时无需计划。'
+      - '调用 Check(stage_args={"action":"validate","timeout":3600})。两套正常自检均须通过；每份非豁免 PR 至少一个故障原版通过而新版自检失败，不能丢失已有检出。阅读 mutation/receipt.json 及日志；未触发、原版已检出、崩溃或超时不算新增检出。'
+      - '核对故障与 PR 主张的关系，不能按用例名、PC 或版本注入。改源码返回 review_repair，改拆分返回 validate_native_contribution；复验后重新注入。普通 Check 后 Complete。'
+    reference_files: ["guide_doc/act4_checker_guide/act4_mutation_checker.md"]
+    checker:
+      - name: pr_mutation_evidence
+        clss: ACT4MutationChecker
+        args: {suite: "{DUT}", output: "{OUT}"}
   review_plan:
     name: review_plan
     desc: 仅依据 ISA 和用户范围独立设计验证计划，冻结后再接触已有资产

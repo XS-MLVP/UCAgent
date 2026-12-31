@@ -36,6 +36,7 @@ namespaces = false
 
 [tool.setuptools.package-data]
 ucagent_act4 = [
+  "spike_mutation.cc",
   "data/*.csv",
   "data/*.json",
   "guide_doc/*.md",

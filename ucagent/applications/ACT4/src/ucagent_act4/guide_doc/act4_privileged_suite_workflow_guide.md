@@ -215,7 +215,7 @@ G-stage：GPA --hgatp--> PA
 
 ## 4. 工作流总览
 
-工作流共 17 个阶段。先准备资源、独立 ISA 计划和来源导入，再准备工具环境及原生输入，完成基线审查和缺项规划。下表的 01–07 是 AI review 段落 ID，不是阶段位置：01–05 完成场景型资产和签名构建，之后完成 `review_repair` 复验及 `verify_completed_capabilities`，再执行 06、`validate_native_contribution` 和 07。
+工作流共 18 个阶段。先准备资源、独立 ISA 计划和来源导入，再准备工具环境及原生输入，完成基线审查和缺项规划。下表的 01–07 是 AI review 段落 ID，不是阶段位置：01–05 完成场景型资产和签名构建，之后完成 `review_repair` 复验及 `verify_completed_capabilities`，再执行 06、`validate_native_contribution`、`validate_pr_mutations` 和 07。
 
 环境准备见 `guide_doc/act4_environment_guide.md`，缺项规划和验证见 `guide_doc/act4_checker_guide/act4_generation_completion_checker.md`。在当前 stage journal 制定工作计划并记录进度。
 

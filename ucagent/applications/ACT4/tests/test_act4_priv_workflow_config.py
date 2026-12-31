@@ -56,7 +56,7 @@ def test_priv_workflow_has_unique_keys_and_environment_preparation_first() -> No
     workflow = _load_workflow()
     stages = workflow["stage"]
 
-    assert len(stages) == 17
+    assert len(stages) == 18
     assert stages[0]["name"] == "prepare_resources"
     assert stages[3]["name"] == "prepare_environment"
     stages = stages[3:]
@@ -288,15 +288,17 @@ def test_native_inputs_and_validation_are_gated():
     stages = workflow["stage"]
     assert stages[4]["name"] == "prepare_generation_inputs"
     assert stages[4]["checker"][0]["clss"] == "ACT4GenerationInputsChecker"
-    assert stages[-2]["checker"][0]["clss"] == "ACT4NativeValidationChecker"
+    assert stages[-3]["checker"][0]["clss"] == "ACT4NativeValidationChecker"
+    assert stages[-2]["checker"][0]["clss"] == "ACT4MutationChecker"
     assert stages[-1]["checker"][0]["args"]["final_report"] == "{OUT}/final.md"
     plan_stage = next(stage for stage in stages if stage["name"] == "coverpoints file generation and testplan optimization")
     assert _checker(plan_stage, "act4_native_plan_check")["args"]["phase"] == "plan"
-    assert _checker(stages[-3], "act4_native_contribution_assets")["args"]["kind"] == "privileged"
+    assert _checker(stages[-4], "act4_native_contribution_assets")["args"]["kind"] == "privileged"
     for name in ('privileged_suite_generation.yaml', 'unprivileged_suite_generation.yaml'):
         workflow_file = WORKFLOW.with_name(name)
-        assert [stage['name'] for stage in read_workflow(workflow_file)['stage'][-5:]] == [
-            'review_repair', 'verify_completed_capabilities', 'prepare_to_contribute', 'validate_native_contribution', 'generate_final_human_report']
+        assert [stage['name'] for stage in read_workflow(workflow_file)['stage'][-6:]] == [
+            'review_repair', 'verify_completed_capabilities', 'prepare_to_contribute', 'validate_native_contribution',
+            'validate_pr_mutations', 'generate_final_human_report']
     for stage in stages:
         for reference in stage["reference_files"]:
             assert not any(token in reference for token in ("http://", "https://", "..", "*", "{OUT}", "{DUT}"))
