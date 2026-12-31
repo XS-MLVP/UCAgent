@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ucagent.core.task.contracts import SubConcurrency
-from ucagent.core.agent.settings import AgentSettings, agent_patch, resolve_agent_config, execution_config
+from ucagent.core.agent.settings import agent_patch, resolve_agent_config, execution_config
 
 
 class StrictModel(BaseModel):
@@ -97,6 +97,30 @@ class IsolatedTasks(StrictModel):
             task.inputs = list(self.inputs)
 
 
+class ScopedStage(StrictModel):
+    """Bind an exclusive tool stage to a prepared subdirectory and a single profile."""
+
+    directory: str
+    profile: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_directory(self):
+        path = Path(self.directory)
+        if (not path.parts or path.is_absolute() or str(path) != self.directory
+                or any(part.startswith(".") for part in path.parts)
+                or any(c in self.directory for c in "*?[]\\\r\n\x00")):
+            raise ValueError("A scoped stage needs a literal relative workspace directory")
+        return self
+
+    def bind(self, plan):
+        if plan.scope == "task" or len(plan.tasks) != 1:
+            raise ValueError("Use one exclusive stage task for this workspace")
+        task, = plan.tasks
+        if task.profile not in (None, self.profile) or task.inputs or task.outputs or task.contract:
+            raise ValueError(f"Use profile {self.profile} without extra file declarations")
+        task.profile = self.profile
+
+
 class DelegationSettings(StrictModel):
     """Run-level concurrency and profile settings; loaded only in multi mode."""
 
@@ -107,10 +131,18 @@ class DelegationSettings(StrictModel):
     stage_profiles: dict[str, str] = Field(default_factory=dict)
     task_contracts: dict[str, TaskContract] = Field(default_factory=dict)
     isolated_stages: dict[str, IsolatedTasks] = Field(default_factory=dict)
+    scoped_stages: dict[str, ScopedStage] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def check_isolated_stages(self):
         """Keep evidence disjoint from the outputs that will be published."""
+        roots = []
+        for name, scope in self.scoped_stages.items():
+            path = Path(scope.directory)
+            if (not name.strip() or name in self.isolated_stages
+                    or any(path.is_relative_to(other) or other.is_relative_to(path) for other in roots)):
+                raise ValueError("Scoped stages require distinct stages and disjoint working directories")
+            roots.append(path)
         for name, group in self.isolated_stages.items():
             if (not name.strip() or not all(key.strip() for key in group.contracts)
                     or len(set(group.contracts)) != len(group.contracts)
@@ -135,6 +167,8 @@ class Settings(DelegationSettings):
         """Reject a fallback profile that cannot be constructed."""
         if self.default_profile not in self.profiles:
             raise ValueError("multi.super.delegation.default_profile must name a configured profile")
+        if any(scope.profile not in self.profiles for scope in self.scoped_stages.values()):
+            raise ValueError("A scoped stage must name a registered profile")
         if set(self.stage_profiles.values()) - self.profiles.keys():
             raise ValueError("stage_profiles contains an unknown profile")
         return self

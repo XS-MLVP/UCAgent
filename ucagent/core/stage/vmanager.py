@@ -54,6 +54,10 @@ class ManagerTool(UCTool):
         """Attach stage-manager context; plugin manager tools override this."""
         return self
 
+    def bind_workspace(self, manager, context):
+        """Opt in to a scoped stage. Never fall back to the manager's broader workspace."""
+        raise ValueError(f"{self.name} does not support scoped stage workspaces")
+
 
 class ArgApproveStagePass(BaseModel):
     pass_or_not: bool = Field(

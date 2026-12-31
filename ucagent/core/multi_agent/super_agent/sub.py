@@ -128,6 +128,22 @@ class BoundTool(UCTool):
         return await asyncio.to_thread(self.invoke, arguments, config, **kwargs)
 
 
+def scoped_paths(cfg, directory):
+    """Project explicit parent write grants and exclusions into a smaller tool root."""
+    root = Path(directory)
+    for key in ("write_dirs", "un_write_dirs"):
+        selected = []
+        for entry in cfg.get_value(key, []):
+            path = Path(entry)
+            if path.is_absolute() or ".." in path.parts or any(c in entry for c in "*?[]"):
+                raise ValueError("Scoped stages require literal workspace permission paths")
+            if path.is_relative_to(root):
+                selected.append(path.relative_to(root).as_posix())
+            elif root.is_relative_to(path):
+                selected.append(".")
+        cfg.set_value(key, selected)
+
+
 class SubSession:
     """Own only execution state; reuse prepared resources without initializing an Agent."""
 
@@ -148,6 +164,18 @@ class SubSession:
         )
         self.session_dir = service.workspace / ".ucagent" / "sessions" / self.parent.session_id.hex / record.key / str(record.sub_attempt)
         self.workspace = str(self.session_dir / "workspace" if self.isolated else service.workspace)
+        self.scope = service.settings.scoped_stages.get(record.lease.root.name)
+        if self.scope:
+            root = service.path(self.scope.directory)
+            if record.split or not root.is_dir() or record.spec.profile != self.scope.profile:
+                raise ValueError("The scoped workspace or profile is no longer valid")
+            self.workspace = str(root)
+            self.scope_identity = root.stat()
+            self.cfg.un_freeze()
+            try:
+                scoped_paths(self.cfg, self.scope.directory)
+            finally:
+                self.cfg.freeze()
         self.output_baselines = {}
         if self.isolated:
             Path(self.workspace).mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -188,7 +216,7 @@ class SubSession:
 
     def artifact_path(self, name):
         """Reject symlink outputs even when an external process wrote the private copy."""
-        self.service.path(name)
+        self.service.path(str(Path(self.scope.directory) / name) if self.scope else name)
         root = Path(self.workspace)
         path = root / name
         if not path.resolve().is_relative_to(root.resolve()):
@@ -320,27 +348,34 @@ class SubSession:
             tool = cls(self.workspace, **kwargs)
             tool.protected_artifacts = dict(self.parent.managed_artifacts)
             if name == "ReadTextFile":
-                if not self.isolated:
+                if not self.isolated and not self.scope:
                     for stage in self.stage_manager.stages:
                         tool.append_callback(stage.on_file_read)
                 self.tool_read_text = tool
             tools.append(tool)
         if not r.split:
             if allowed - file_names:
-                plugins = create_plugin_tools(getattr(self.parent, "plugins", []), PluginContext(
-                    workspace=Path(self.workspace), output_dir=os.path.relpath(self.parent.output_dir, self.workspace),
+                task_root = self.service.workspace if self.scope else None
+                context = PluginContext(
+                    workspace=Path(self.workspace), output_dir=os.path.relpath(self.parent.output_dir, task_root or self.workspace),
                     write_dirs=tuple(writes), un_write_dirs=tuple(readonly), cfg=self.cfg,
-                    plugin_root=Path(self.workspace), dut_name=self.parent.dut_name))
+                    plugin_root=Path(self.workspace), dut_name=self.parent.dut_name,
+                    task_workspace=task_root)
+                plugins = create_plugin_tools(getattr(self.parent, "plugins", []), context)
                 tools.extend(t for t in plugins if t.name in allowed and t.name in parent_names)
                 for name in self.cfg.get_value("manager_tools", []):
                     if name in allowed:
-                        tools.append(self.stage_manager.manager_tool_registry[name]().bind(self.stage_manager))
+                        tool = self.stage_manager.manager_tool_registry[name]()
+                        tools.append(tool.bind_workspace(self.stage_manager, context) if self.scope
+                                     else tool.bind(self.stage_manager))
             if skills_enabled(self.cfg):
                 from ucagent.core.tools.skill import ListSkill, RunSkillScript
                 tools.append(ListSkill(self.workspace).bind(self))
                 if "RunSkillScript" in allowed and "RunSkillScript" in parent_names:
                     tools.append(RunSkillScript(self.workspace).bind(self))
             for tool in self.stage_manager.new_tools():
+                if self.scope and tool.name in {"StageJournal", "AllStageJournal"}:
+                    continue
                 if tool.name in {"SetCurrentStageJournal", "SetSkillUsage", "StageJournal", "AllStageJournal"}:
                     tools.append(tool)
         tools = get_tools_from_cfg(tools, self.cfg.tools.as_dict())
@@ -385,6 +420,10 @@ class SubSession:
         r = self.record
         with r.lock:
             self.ensure_active()
+            if self.scope:
+                current = self.service.path(self.scope.directory)
+                if not os.path.samestat(current.stat(), self.scope_identity):
+                    raise PermissionError("The assigned stage directory changed during execution")
             r.calls += 1
             self.service.save_state()
             call_limit = self.service.sub_limit(r, "sub_tool_calls")
@@ -467,12 +506,13 @@ class SubSession:
                     if r.split and arguments[key] in r.inputs and arguments[key] not in r.spec.outputs:
                         raise PermissionError("Write target is a read-only input; declare it as an output to update it")
                     from ucagent.util.file_policy import managed_artifact_action
-                    action = managed_artifact_action(arguments[key], self.parent.managed_artifacts,
+                    relative = (str(Path(self.scope.directory) / arguments[key]) if self.scope else arguments[key])
+                    action = managed_artifact_action(relative, self.parent.managed_artifacts,
                                                      tree=tool.name != "CreateDirectory")
                     if action:
                         return {"success": False, "error_code": "TOOL_MANAGED_ARTIFACT", "error": action,
                                 "next_action": action}
-                    path = self.service.path(arguments[key], writing=True, creating=tool.name == "CreateDirectory")
+                    path = self.service.path(relative, writing=True, creating=tool.name == "CreateDirectory")
                     self.artifact_path(arguments[key])
                     if r.split and str(path.relative_to(self.service.workspace)) not in r.spec.outputs:
                         # Creating a parent directory is allowed only within the configured write policy.
