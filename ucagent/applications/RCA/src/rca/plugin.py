@@ -5,6 +5,8 @@ from pathlib import Path
 from ucagent import Plugin, PluginWorkflow, WorkspacePreparation
 
 from .group import GroupChecker, prepare_group, configure_group
+from .extract import ExtractionChecker, prepare_extract
+from .trial import TrialChecker, prepare_trial, configure_trial
 from .tasks import Task, install, require_multi
 from .series import role_names, rounds
 from ._distribution import REQUIRES_UCAGENT, __version__
@@ -59,16 +61,21 @@ def configure(cfg, context):
 
 
 def get_plugin():
-    """Register the read-only evidence workflow and its parent-owned acceptance gate."""
+    """Register native inquiry, review and controlled intervention workflows."""
     root = Path(__file__).resolve().parent
     return Plugin(
         name="rca",
         version=__version__,
         requires_ucagent=REQUIRES_UCAGENT,
         root=root,
-        description="RCA v1 · Independent review of a documented RTL claim",
+        description="RCA v1 · Evidence-based RTL root cause analysis",
         default_workflow="review",
-        checkers=(ReviewChecker, GroupChecker),
+        checkers=(
+            ReviewChecker,
+            TrialChecker,
+            ExtractionChecker,
+            GroupChecker,
+        ),
         workflows=(
             PluginWorkflow(
                 name="review",
@@ -85,6 +92,21 @@ def get_plugin():
                 prepare_workspace=prepare_group,
                 template_context_factory=configure_group,
                 launch_source_help="Provide group.json and the named report directories. Use --multi.",
+            ),
+            PluginWorkflow(
+                name="extract",
+                config_file=root / "workflows/extract.yaml",
+                purpose="Obtain source-mapped RTL implementation evidence.",
+                prepare_workspace=prepare_extract,
+                launch_source_help="Select a case packet and enable --app rtl2spec.",
+            ),
+            PluginWorkflow(
+                name="trial",
+                config_file=root / "workflows/trial.yaml",
+                purpose="Run controlled ToffeeUT regression and verify rising-edge observations.",
+                prepare_workspace=prepare_trial,
+                template_context_factory=configure_trial,
+                launch_source_help="Select an isolated trial packet and enable --app toffee-ut.",
             ),
         ),
     )

@@ -85,8 +85,13 @@ def history(path, expected, count=None):
         )
         for a, b in combinations(rows, 2)
     ]
+    means = {}
+    for kind in ("sections", "families"):
+        scores = [pair[kind]["jaccard"] for pair in comparisons]
+        means[kind] = sum(scores) / len(scores) if scores and None not in scores else None
     return dict(
         scope="exported_labels_only",
+        mean_jaccard=means,
         rounds=rows,
         comparisons=comparisons,
         frequency={

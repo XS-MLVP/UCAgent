@@ -30,4 +30,3 @@ stage:
       - '{OUT}/*design.json'
       - '{OUT}/*test.json'
       - '{OUT}/*counter.json'
-      - '{OUT}/summary.json'

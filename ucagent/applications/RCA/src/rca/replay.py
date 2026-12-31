@@ -6,15 +6,24 @@ import json
 from pathlib import Path
 
 from .group import assess_group
+from .extract import assess_extract
+from .trial import assess_trial
 from .history import history
-from .review import file, publish
+from .review import _unique, file, publish
 from .series import replay_review
+
+
+VERIFIERS = {
+    "trial": assess_trial,
+    "extract": assess_extract,
+    "group": assess_group,
+}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("workspace", type=Path)
-    parser.add_argument("--kind", choices=["review", "history", "group"], default="review")
+    parser.add_argument("--kind", choices=["review", "history", *VERIFIERS], default="review")
     parser.add_argument("--rounds", choices=[1, 3], type=int)
     parser.add_argument("--expect", help="Pin an independently retained summary SHA256")
     parser.add_argument("--output", type=Path, help="New receipt outside the reviewed workspace")
@@ -25,14 +34,20 @@ def main():
     if args.expect is not None and args.expect != version:
         parser.error("Summary digest differs from the external reference")
     if args.kind == "history":
+        if not args.expect:
+            parser.error(
+                "Historical statistics require --expect with an independently retained export SHA256"
+            )
         result = history(root, args.expect, args.rounds)
-    elif args.kind == "group":
+    elif args.kind in VERIFIERS:
         if args.rounds is not None:
             parser.error("Only review and history support --rounds")
-        stored = json.loads(summary.read_bytes())
-        result = assess_group(root, stored["dut"])
-        if result != stored:
-            raise ValueError("Published group differs from the evidence")
+        stored = json.loads(summary.read_bytes(), object_pairs_hook=_unique)
+        result = VERIFIERS[args.kind](root, stored["dut"])
+        if json.dumps(result, sort_keys=True, allow_nan=False) != json.dumps(
+            stored, sort_keys=True, allow_nan=False
+        ):
+            raise ValueError("Published result differs from the evidence")
     else:
         result = replay_review(root, expected_rounds=args.rounds)
     if sha256(summary.read_bytes()).hexdigest() != version:

@@ -84,6 +84,7 @@ def test_series_export_checks_ownership_provenance_and_empty_labels(tmp_path):
     answer = run()
     assert answer["frequency"]["families"] == {"m": 2, "n": 0}
     assert answer["comparisons"][0]["sections"]["jaccard"] == 0
+    assert answer["mean_jaccard"] == {"sections": 1 / 3, "families": 1 / 3}
     assert answer["rounds"][1]["missing"] == ["n"]
     assert answer["rounds"][1]["unassigned"] == [("s", "z")]
     with pytest.raises(ValueError, match="Pin"):

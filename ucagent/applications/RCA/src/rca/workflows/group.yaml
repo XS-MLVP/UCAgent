@@ -23,4 +23,4 @@ stage:
       - name: compare_partitions
         clss: GroupChecker
         args: {dut: "{DUT}"}
-    output_files: ['{OUT}/analyst.json', '{OUT}/skeptic.json', '{OUT}/summary.json']
+    output_files: ['{OUT}/analyst.json', '{OUT}/skeptic.json']
