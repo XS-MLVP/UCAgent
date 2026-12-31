@@ -1,6 +1,5 @@
 """Replay physical synthetic traces through WaveInfo and evidence gates; no DUT is built."""
 
-from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -47,39 +46,6 @@ def test_unavailable_reader_does_not_blame_capture(tmp_path, suffix, monkeypatch
         monkeypatch.setattr(wavekit, 'FsdbReader', unavailable)
     with pytest.raises(WaveformUnavailable, match='operator'):
         read_waveform_capture(path, WaveQuery())
-
-
-@pytest.fixture
-def waveform_input(project, checked_evidence, attach_wave, monkeypatch, request, publish_full):
-    """Record a temporary two-case run: both files exist but each belongs to one node."""
-    data = checked_evidence
-    root = project / "ut_project"
-    node, case = next(iter(data["cases"]["cases"].items()))
-    other = node + "[other]"
-    data["cases"]["cases"][other] = deepcopy(case)
-    case["status"] = "FAIL"
-    case['phases']['call']['comparisons'] = {'M1': 'FAIL'}
-    case["phases"]["call"]["outcome"] = "failed"
-    sample = attach_wave(node, "test." + getattr(request, "param", "vcd"))
-    attach_wave(other, "other.vcd")
-    folder = root / data["record"]["run"]
-    cases = {**data["cases"], "rootdir": str(root), "collection": [node, other], "errors": [], "collect_only": False,
-             "exitstatus": 1, "counts": {"FAIL": 1, "PASS": 1}, "deselected": [], "requested_seed": data['record']['seed']}
-    manifest = {**data["manifest"], "state": "committed", "coverage_complete": True,
-                "tests": cases["counts"], "pytest_exitstatus": 1}
-    for artifact in manifest["artifacts"]:
-        artifact["sha256"] = digest(artifact["path"])
-        if "build" in artifact:
-            artifact["build"]["files"] = {name: digest(name) for name in artifact["build"]["files"]}
-    write_json(folder / "cases.json", cases)
-    write_json(folder / "manifest.json", manifest)
-    identity = source_identity(root, project)
-    record = {**data["record"], "schema_version": 3,
-              "files": {name: digest(folder / name) for name in ('cases.json', 'manifest.json')},
-              "extra_inputs": [], "source_after": identity, "returncode": 1}
-    publish_full(record)
-    monkeypatch.setattr("toffee_ut.verification_report.summary.current_run", current_run)
-    return current_run(project, "ut_project"), sample
 
 
 @pytest.mark.parametrize("waveform_input", ["vcd", "fst"], indirect=True)

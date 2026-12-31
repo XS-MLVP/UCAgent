@@ -21,6 +21,8 @@ By default, `RunToffee` attempts to record registered native DUTs that support r
 
 - **Declaration metadata**: Pass `signal_metadata=true` to retrieve declaration ranges, directions, types, and enums; single-bit and slice queries follow the HDL indices, preserving ascending/negative indices and array dimensions.
 - **Searching long traces**: Narrow candidates with `events: [{signal: TOP.out_valid, event: rising}]` or `cycle: {clock_signal: TOP.clk, logged_cycle: 11, cycle_tolerance: 1}` (providing both requires a transition on the candidate edge itself), confirm transaction identity, and then take a bounded window as evidence.
+- **Cycle-accurate joint search (`cycle_search`)**: Evaluate four-state compound conditions `where` (`all`/`any` nested up to 4 levels and 16 leaves; operators `equals`/`not_equals`/`signal_eq`/`signal_neq`/`has_xz`/`known`) on aligned clock edges (`clock_signal`, `clock_edge` as `rising`/`falling`, `sample_phase` as `pre_edge`/`post_edge`, `cycle_origin`, `[start_cycle, end_cycle)`). `match_mode` aligns with `toffee.ConditionMode` (`each_sample` by default, `enter` for False-to-True entries, `change` for True/False transitions with `matched`; `enter` and `change` require `where`), paging up to `limit` 100 entries via `next_start_cycle` with predecessor priming for seamless continuation. Mutually exclusive with `events`, `cycle`, explicit time windows, and `statistics`; returns `confirmed: false` (evidence still requires an explicit `WaveInfo` window).
+- **Paired cycle comparison (`WaveDiff`)**: Read-only tool comparing `baseline` and `target` run-bound recordings on aligned clock occurrences (`clock_signal`, optional `target_clock_signal`, `cycle_origin_baseline`/`cycle_origin_target`, `sample_phase`). Accepts up to 32 equal-width signals or `{baseline, target}` pairs, `ignore_signals` (omitted from divergence checks while retained in snapshots; cannot ignore all signals), `context_cycles` (default 2, max 8), and `max_divergences` (default 16, max 64). Returns `diverged` (with `first_divergence`, `context_window`, and `next_start_cycle`), `identical`, or `length_mismatch`; returns `confirmed: false`.
 - **Observation handles**: Adding `at_time` to a window query returns a task-local `observation_id`. `UTProject(action="export_case")` expands a draft's `observation_id` and `analysis` and rechecks the original capture before publishing full evidence, while `ReviewUTCase` uses separate replay references for `replay_wave` and `record_reproduction`. Each task-local store keeps its latest 128 entries (re-query after expiry or restart); static files and offline commands require complete entries.
 
 ## Readers and browser viewers
@@ -44,7 +46,7 @@ runtime_options:
     vcd: [wavekit]
 ```
 
-Omitted formats retain the default order; a single entry pins the reader. Only `fst` and `vcd` accept overrides, each a nonempty list without duplicates. `WaveInfo`, CASE export, checkers, replay and `InspectDesignWaveform` use this policy per task.
+Omitted formats retain the default order; a single entry pins the reader. Only `fst` and `vcd` accept overrides, each a nonempty list without duplicates. `WaveInfo`, `WaveDiff`, CASE export, checkers, replay and `InspectDesignWaveform` use this policy per task.
 
 ## Viewer Entry Points and Metadata
 

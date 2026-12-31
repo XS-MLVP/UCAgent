@@ -1,0 +1,15 @@
+name: adder
+interface:
+  declarations: fills/adder_if_declarations.svh
+  drives:
+  - a
+  - b
+transaction:
+  definition: fills/adder_txn_definition.svh
+sequences:
+  add: fills/sequences/adder_add_seq.svh
+agent:
+  driver:
+    drive_trans: fills/adder_drive_trans.svh
+  monitor:
+    collect_trans: fills/adder_collect_trans.svh

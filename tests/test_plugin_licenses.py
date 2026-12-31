@@ -14,7 +14,7 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 NOTICE_FILES = ("LICENSE", "NOTICE.md")
 
 
-@pytest.fixture(params=["RTL2Spec", "DesignWithPPA", "ACT4", "RCA"])
+@pytest.fixture(params=["RTL2Spec", "DesignWithPPA", "ACT4", "UniUVM", "RCA"])
 def plugin_project(tmp_path, request):
     """Copy maintained build inputs to a temporary checkout, excluding runtime output."""
     pytest.importorskip("build")
@@ -45,7 +45,7 @@ def plugin_project(tmp_path, request):
     return project
 
 
-def assert_wheel_notices(wheel, repository, expression="Apache-2.0", files=NOTICE_FILES):
+def assert_wheel_notices(wheel, repository, expression="Apache-2.0", files=NOTICE_FILES, project=None):
     """Check actual installed metadata and notice bytes, including editable wheels."""
     with zipfile.ZipFile(wheel) as archive:
         metadata_name = next(
@@ -57,9 +57,8 @@ def assert_wheel_notices(wheel, repository, expression="Apache-2.0", files=NOTIC
         assert set(metadata.get_all("License-File")) == set(files)
         directory = metadata_name.rsplit("/", 1)[0]
         for name in files:
-            assert archive.read(f"{directory}/licenses/{name}") == (
-                repository / name
-            ).read_bytes()
+            source = repository if name in NOTICE_FILES or project is None else project
+            assert archive.read(f"{directory}/licenses/{name}") == (source / name).read_bytes()
 
 
 def test_plugin_license_builds_and_standalone_sdist(plugin_project, tmp_path):
@@ -173,6 +172,45 @@ def test_incomplete_standalone_source_cannot_build(plugin_project, tmp_path, cap
         "build from the UCAgent checkout or a complete plugin sdist"
         in capfd.readouterr().err
     )
+
+
+def test_generator_notices_from_checkout_and_standalone_sdist(tmp_path):
+    """Both UCAgent and Accellera notices must survive each distribution path."""
+    pytest.importorskip("build")
+    pytest.importorskip("setuptools", minversion="80")
+    from build import ProjectBuilder
+
+    checkout = tmp_path / "checkout"
+    relative = Path("ucagent/applications/UniUVM/packages/ucuvmgen")
+    project = checkout / relative
+    shutil.copytree(REPOSITORY / relative, project, ignore=shutil.ignore_patterns(
+        "__pycache__", "build", "dist", "*.egg-info", "output", ".venv", "LICENSE", "NOTICE.md"))
+    (checkout / "ucagent/__init__.py").touch()
+    vendor = "src/ucuvmgen/_vendor/accellera_uvm_1_2"
+    notices = (*NOTICE_FILES, f"{vendor}/LICENSE.txt", f"{vendor}/NOTICE.txt")
+    for name in NOTICE_FILES:
+        shutil.copyfile(REPOSITORY / name, checkout / name)
+
+    builder = ProjectBuilder(project)
+    for kind in ("wheel", "editable"):
+        wheel = builder.build(kind, tmp_path / kind)
+        assert_wheel_notices(wheel, checkout, files=notices, project=project)
+    sdist = builder.build("sdist", tmp_path / "dist")
+    assert not any((project / name).exists() for name in NOTICE_FILES)
+    unpacked = tmp_path / "unpacked"
+    with tarfile.open(sdist) as archive:
+        archive.extractall(unpacked, filter="data")
+    standalone, = unpacked.iterdir()
+    for name in notices:
+        source = checkout if name in NOTICE_FILES else project
+        assert (standalone / name).read_bytes() == (source / name).read_bytes()
+    rebuilt = ProjectBuilder(standalone).build("wheel", tmp_path / "rebuilt")
+    assert_wheel_notices(rebuilt, checkout, files=notices, project=project)
+    with zipfile.ZipFile(rebuilt) as archive:
+        for source in (project / vendor).rglob("*"):
+            if source.is_file():
+                member = source.relative_to(project / "src").as_posix()
+                assert archive.read(member) == source.read_bytes()
 
 
 def test_core_metadata_matches_root_license(tmp_path):

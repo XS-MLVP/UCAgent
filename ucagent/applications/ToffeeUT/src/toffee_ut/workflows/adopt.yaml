@@ -7,7 +7,7 @@ runtime_options:
 write_dirs: ['{OUT}/docs/reviews/{DUT}-adoption.md']
 un_write_dirs: ['{GUIDE_DOC}']
 tools:
-  ignore_tools: [WorkDiff, WorkCommit, RunBashCommand, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, CoverageInfo]
+  ignore_tools: [WorkDiff, WorkCommit, RunBashCommand, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, WaveDiff, CoverageInfo]
   selected_tools: []
 guide_doc:
   enable: true

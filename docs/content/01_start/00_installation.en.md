@@ -58,7 +58,7 @@ In each new terminal, run `source .venv/bin/activate` from the repository root. 
 
 The framework wheel built from the current source bundles ToffeeUT. Pip also installs `uc-toffee[runner]>=2.5.0,<3`, which both the workflow and the test runner require. If you reuse an environment, check the installed version with `python -m pip show uc-toffee`.
 
-Formal, RTL2Spec, DesignWithPPA, and ACT4 are not distributed in the framework wheel; repository extensions also have their own dependencies.
+UniUVM, Formal, RTL2Spec, DesignWithPPA, and ACT4 are not distributed in the framework wheel; repository extensions also have their own dependencies.
 
 `python -m ucagent apps` lists discovered applications; `python -m ucagent run --app toffee-ut --help` shows launch options. The screenshot shows a source checkout. With a pip install, finding `toffee-ut` is sufficient for the tutorial. For other inputs, see [Choose an application](../04_case/applications.md).
 
@@ -66,7 +66,7 @@ Formal, RTL2Spec, DesignWithPPA, and ACT4 are not distributed in the framework w
 
 ### Install independent applications from the same checkout {#local-wheels}
 
-The standard independent packages require `UCAgent>=2.6.0,<4.0.0`. To test a development checkout outside the repository, build the framework and applications together in a fresh virtual environment. From the Git repository root, choose a new output directory for each build.
+Each application declares its supported framework versions. [UniUVM](../04_case/uniuvm.md) requires `UCAgent>=2.10.0,<4.0.0` and the standalone `ucuvmgen` testbench generator. To test a development checkout outside the repository, build the framework and applications together in a fresh virtual environment. From the Git repository root, choose a new output directory for each build.
 
 ```bash
 python -m pip install build 'setuptools>=80' 'setuptools-scm>=8' wheel 'tomlkit>=0.13,<1' packaging
@@ -76,7 +76,7 @@ python -m pip check
 ucagent apps
 ```
 
-The command includes uncommitted source changes and new files visible to Git. It produces six wheels in a temporary build tree. Install just the framework and the applications you need, such as `dist/local/ucagent-*.whl dist/local/ucagent_formal-*.whl`. All wheels share a `+src.<id>` suffix. Each application requires the exact framework build at installation and startup. Rebuild and reinstall the set after edits. Avoid adding the same installed applications to `plugin.search_paths`. These wheels are for local use only.
+The command includes uncommitted source changes and new files visible to Git. It builds separate wheels for the framework, applications, and bundled dependencies in a temporary tree. Install just the framework and the applications you need, such as `dist/local/ucagent-*.whl dist/local/ucagent_formal-*.whl`. For UniUVM alone, select the framework wheel, `ucagent_uniuvm-*.whl`, and `ucuvmgen-*.whl`. All wheels share a `+src.<id>` suffix. Each application requires the exact framework build at installation and startup. Rebuild and reinstall the set after edits. Avoid adding the same installed applications to `plugin.search_paths`. These wheels are for local use only.
 
 ## 3. Configure the model backend {#3-configure-the-model-backend}
 

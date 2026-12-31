@@ -6,6 +6,7 @@
 | 想做什么 | 准备什么 | 从这里进入 |
 | --- | --- | --- |
 | 在真实 DUT 上验证行为，或接手测试与缺陷 | RTL 和独立需求，或已有 Toffee 工程、CASE | [ToffeeUT 单元验证](toffee_ut/overview.md) |
+| 生成 UVM 测试平台，运行回归并补测覆盖缺口 | RTL、设计规格和 VCS 或 Verilator | [UniUVM 功能验证](uniuvm.md) |
 | 用 SVA 检查属性，分析反例 | 可独立编译的 RTL、时钟复位和环境约束 | [Formal 形式化验证](formal.md) |
 | 从源码提炼接口、行为和验证计划 | 通用 RTL，或香山源码及对应 RTL | [RTL2Spec 文档生成](00_rtl2spec.md) |
 | 实现模块或比较性能、功耗、面积和时序 | 单元需求与规格，或目标仓库和任务说明 | [DesignWithPPA 设计与优化](design_with_ppa.md) |

@@ -21,6 +21,8 @@
 
 - **读取信号声明**：在目录查询中加上 `signal_metadata=true` 可返回声明范围、方向、类型和枚举；按实际 HDL 索引查询单 bit 或范围时，会保留升序、负索引和数组维度。
 - **定位候选时刻**：长录制可先传 `events: [{signal: TOP.out_valid, event: rising}]`，或 `cycle: {clock_signal: TOP.clk, logged_cycle: 11, cycle_tolerance: 1}`（两者同时给出时只匹配同一时刻的变化），核对事务后再取精确窗口作为证据。
+- **逐拍联合条件检索（`cycle_search`）**：按时钟边沿（`clock_signal`、`clock_edge` 为 `rising`/`falling`、`sample_phase` 为 `pre_edge`/`post_edge`、`cycle_origin`、`[start_cycle, end_cycle)`）检索同一采样点的四态联合条件 `where`（`all`/`any` 最多嵌套 4 层、共 16 个原子条件，支持 `equals`/`not_equals`/`signal_eq`/`signal_neq`/`has_xz`/`known`）。`match_mode` 对齐 `toffee.ConditionMode`（`each_sample` 默认每拍命中、`enter` 仅假→真首次进入、`change` 真假切换并附带 `matched`，后两者须提供 `where`），单页 `limit` 最多 100，按 `next_start_cycle` 连续分页（自动预读前一拍状态保证跨页衔接）。该参数与 `events`、`cycle`、显式时间窗及 `statistics` 互斥，结果标记 `confirmed: false`，正式取证仍需另查明确窗口。
+- **双波形对齐差分（`WaveDiff`）**：只读对比 `baseline` 与 `target` 两份运行绑定录制。按对齐时钟周期（`clock_signal`、异名时钟时填 `target_clock_signal`、`cycle_origin_baseline`/`cycle_origin_target`、`sample_phase`）比较最多 32 个等宽信号或 `{baseline, target}` 配对，支持 `ignore_signals`（仅跳过差异判定、仍保留在快照中，不可忽略全部信号）、`context_cycles`（默认 2、最大 8）及 `max_divergences`（默认 16、最大 64）。返回 `diverged`（含 `first_divergence`、`context_window` 与 `next_start_cycle`）、`identical` 或 `length_mismatch`；结果标记 `confirmed: false`。
 - **引用与缓存**：窗口查询指定 `at_time` 后，`WaveInfo` 会返回任务内的 `observation_id`。`UTProject(action="export_case")` 可据此展开草稿中的 `observation_id` 和 `analysis` 并在重新核对原件后发布完整证据；`ReviewUTCase` 的 `replay_wave` 与 `record_reproduction` 使用独立的复跑引用。每个引用表最多保留最近 128 项，重启或引用过期后需重新查询；静态文件与离线命令始终需要完整证据。
 
 ## 解码器和浏览器查看
@@ -44,7 +46,7 @@ runtime_options:
     vcd: [wavekit]
 ```
 
-未指定的格式沿用默认顺序；单项固定读取器。只允许 `fst` 和 `vcd`，列表须非空且不重复。`WaveInfo`、CASE 发布、Checker、复核和 `InspectDesignWaveform` 按任务使用该策略。
+未指定的格式沿用默认顺序；单项固定读取器。只允许 `fst` 和 `vcd`，列表须非空且不重复。`WaveInfo`、`WaveDiff`、CASE 发布、Checker、复核和 `InspectDesignWaveform` 按任务使用该策略。
 
 ## 查看入口和元数据
 

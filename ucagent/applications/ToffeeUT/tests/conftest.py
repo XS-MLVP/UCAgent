@@ -1,5 +1,6 @@
 """Temporary, pure-Python contract fixtures; these tests make no hardware PASS claim."""
 
+from copy import deepcopy
 import os
 from pathlib import Path
 import shutil
@@ -10,9 +11,9 @@ import pytest
 import yaml
 
 from toffee_ut.workspace.project_setup import inspect_inputs, scaffold
-from toffee_ut.workspace.paths import digest, file_revision, write_json
+from toffee_ut.workspace.paths import digest, file_revision, source_identity, write_json
 from toffee_ut.workspace.spec_sources import capture_source_documents, record_source_documents
-from toffee_ut.simulation.pytest_runner import runtime_info
+from toffee_ut.simulation.pytest_runner import current_run, runtime_info
 
 
 @pytest.fixture(scope='session')
@@ -228,6 +229,39 @@ b0011 #
                 "values": {"TOP.clk": "1", "TOP.request": "1", "TOP.response": "10xz"},
                 "analysis": "The synthetic request is asserted while two output bits remain unknown or undriven."}
     return attach
+
+
+@pytest.fixture
+def waveform_input(project, checked_evidence, attach_wave, monkeypatch, request, publish_full):
+    """Record a temporary two-case run: both files exist but each belongs to one node."""
+    data = checked_evidence
+    root = project / "ut_project"
+    node, case = next(iter(data["cases"]["cases"].items()))
+    other = node + "[other]"
+    data["cases"]["cases"][other] = deepcopy(case)
+    case["status"] = "FAIL"
+    case['phases']['call']['comparisons'] = {'M1': 'FAIL'}
+    case["phases"]["call"]["outcome"] = "failed"
+    sample = attach_wave(node, "test." + getattr(request, "param", "vcd"))
+    attach_wave(other, "other.vcd")
+    folder = root / data["record"]["run"]
+    cases = {**data["cases"], "rootdir": str(root), "collection": [node, other], "errors": [], "collect_only": False,
+             "exitstatus": 1, "counts": {"FAIL": 1, "PASS": 1}, "deselected": [], "requested_seed": data['record']['seed']}
+    manifest = {**data["manifest"], "state": "committed", "coverage_complete": True,
+                "tests": cases["counts"], "pytest_exitstatus": 1}
+    for artifact in manifest["artifacts"]:
+        artifact["sha256"] = digest(artifact["path"])
+        if "build" in artifact:
+            artifact["build"]["files"] = {name: digest(name) for name in artifact["build"]["files"]}
+    write_json(folder / "cases.json", cases)
+    write_json(folder / "manifest.json", manifest)
+    identity = source_identity(root, project)
+    record = {**data["record"], "schema_version": 3,
+              "files": {name: digest(folder / name) for name in ('cases.json', 'manifest.json')},
+              "extra_inputs": [], "source_after": identity, "returncode": 1}
+    publish_full(record)
+    monkeypatch.setattr("toffee_ut.verification_report.summary.current_run", current_run)
+    return current_run(project, "ut_project"), sample
 
 
 @pytest.fixture(scope="session", autouse=True)

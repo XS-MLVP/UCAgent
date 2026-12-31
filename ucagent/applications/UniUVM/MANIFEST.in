@@ -1,0 +1,9 @@
+include ucagent-plugin.toml
+recursive-include tests *.py
+recursive-include src/uniuvm/workflows *.yaml
+recursive-include src/uniuvm/guide_doc *.md
+recursive-include examples/adder *.md *.v *.f
+# Test fixtures for the workspace layout and compiler input tests.
+recursive-include packages/ucuvmgen/examples/adder *.md *.v *.f *.yaml *.svh
+global-exclude *.py[cod]
+global-exclude __pycache__

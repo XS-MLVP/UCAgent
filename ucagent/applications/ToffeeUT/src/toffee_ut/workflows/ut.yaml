@@ -955,7 +955,7 @@ multi:
     profiles:
       toffee_ut_runner:
         system: 按当前 UT 阶段使用项目、编译、运行和证据工具。保留实际失败，按阶段检查结果提交。
-        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, CoverageInfo, UTBatchWrite, RunSkillScript]
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, EditTextFile, ReplaceStringInFile, DeleteTextLines, CreateDirectory, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, WaveDiff, CoverageInfo, UTBatchWrite, RunSkillScript]
       toffee_case_reviewer:
         system: 只用 ReviewUTCase 管理复现和修复，不调用 shell，不修改原工程。逐例核对首错和修后结果。
-        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, WaveInfo, ReviewUTCase]
+        allowed_tools: [ReadTextFile, PathList, SearchText, FindFiles, GetFileInfo, WaveInfo, WaveDiff, ReviewUTCase]

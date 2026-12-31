@@ -58,7 +58,7 @@ python -m pip install -e .
 
 当前源码构建的框架 wheel 内置 ToffeeUT。安装时，pip 会一并安装工作流和测试运行器所需的 `uc-toffee[runner]>=2.5.0,<3`。复用已有环境时，可用 `python -m pip show uc-toffee` 核对版本。
 
-Formal、RTL2Spec、DesignWithPPA、ACT4 不随框架 wheel 分发；源码中的扩展也有各自的依赖要求。
+UniUVM、Formal、RTL2Spec、DesignWithPPA、ACT4 不随框架 wheel 分发；源码中的扩展也有各自的依赖要求。
 
 `python -m ucagent apps` 列出当前环境发现的应用，`python -m ucagent run --app toffee-ut --help` 查看启动参数。下图在源码仓库运行，安装版只需确认有 `toffee-ut` 即可继续。其他应用的输入要求见[按任务选择应用](../04_case/applications.md)。
 
@@ -66,7 +66,7 @@ Formal、RTL2Spec、DesignWithPPA、ACT4 不随框架 wheel 分发；源码中�
 
 ### 从同一份源码配套安装独立应用 {#local-wheels}
 
-独立应用的常规发行包要求 `UCAgent>=2.6.0,<4.0.0`。要在仓库外使用当前开发中的框架和应用，请在独立虚拟环境中从 Git 仓库根目录配套构建。每次构建使用一个新输出目录。
+各应用的框架版本要求见其发行包声明。[UniUVM](../04_case/uniuvm.md) 要求 `UCAgent>=2.10.0,<4.0.0`，并依赖独立的测试平台生成器 `ucuvmgen`。要在仓库外使用当前开发中的框架和应用，请在独立虚拟环境中从 Git 仓库根目录配套构建。每次构建使用一个新输出目录。
 
 ```bash
 python -m pip install build 'setuptools>=80' 'setuptools-scm>=8' wheel 'tomlkit>=0.13,<1' packaging
@@ -76,7 +76,7 @@ python -m pip check
 ucagent apps
 ```
 
-构建会包含当前未提交的源码修改和 Git 可见的新文件，在临时副本中生成 6 个 wheel。也可只安装框架和需要的应用，例如 `dist/local/ucagent-*.whl dist/local/ucagent_formal-*.whl`。同组包带有相同的 `+src.<标识>` 后缀，安装和运行时都会核对框架的完整版本。修改源码后重新构建并配套安装。已安装的应用不要再用 `plugin.search_paths` 重复指定。这些 wheel 仅供本地使用。
+构建会包含当前未提交的源码修改和 Git 可见的新文件，在临时副本中为框架、独立应用和随附的依赖包分别生成 wheel。也可只安装框架和需要的应用，例如 `dist/local/ucagent-*.whl dist/local/ucagent_formal-*.whl`。若只安装 UniUVM，请同时选择框架、`ucagent_uniuvm-*.whl` 和 `ucuvmgen-*.whl`。同组包带有相同的 `+src.<标识>` 后缀，安装和运行时都会核对框架的完整版本。修改源码后重新构建并配套安装。已安装的应用不要再用 `plugin.search_paths` 重复指定。这些 wheel 仅供本地使用。
 
 ## 3. 配置模型后端 {#3-配置模型后端}
 
