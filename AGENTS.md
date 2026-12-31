@@ -80,6 +80,11 @@ and fabricated evidence from being accepted.
 
 ## Working Tree Discipline
 
+- If an application has `docs/features.md`, read it before editing. After every
+  change, check each original item against the resulting implementation and
+  available evidence. Summarize what was preserved and identify any changed,
+  missing, or unverified items by ID. Do not weaken or remove a listed feature
+  without explicit user approval.
 - Assume the worktree may already contain important user changes. Inspect
   `git status --short` and the relevant diff before editing.
 - Never revert, normalize, or reformat unrelated changes. Some files use CRLF and

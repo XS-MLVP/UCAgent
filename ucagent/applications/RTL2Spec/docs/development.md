@@ -44,7 +44,7 @@ UCAgent/ucagent/applications/RTL2Spec/
 | `launch.py` | 提供 CLI 和同步调用入口 `generate_documents()`，按 YAML 生成或复用文档，核对完成状态并返回交付目录 |
 | `specifications.py` | 选择并快照可选的初始资料，插入独立盘点阶段，核对 SRC、固定盘点结果并复查摘要 |
 | `fmagent_config.py`、`fmagent.py` | 保留来源定位、分层路径与 TOML 更新；独立 fetch/install/bind/status，运行阶段仅复用路径解析、环境隔离及本地就绪检查 |
-| `fmagent_workflow.py`、`fmagent_checker.py` | resolved cfg 严格任务选项，自动 run/reuse、进程组停止、不覆盖永久迁出、一次发现和集中 references；草稿初始化一次性原字节 spec 导出，不设置内容门禁 |
+| `fmagent_workflow.py`、`fmagent_checker.py` | 校验任务选项，运行或复用 FM-Agent，停止进程组，迁出原生资料并登记引用。普通 `-fmagent` 流程在进入建模阶段时一次性原样导出规格，不检查正文质量 |
 | `checkers.py` | 阶段验收入口，调用 `validation.py` |
 | `runtime.py` | 调度证据生成、元数据同步和检查 |
 | `evidence.py` | 源码状态、RTL、端口、相关模块源码及工具凭据 |
@@ -90,7 +90,7 @@ git diff --check
 
 `make` 使用 `python3`，请从装有核心和开发依赖的环境调用。它显式从插件目录的 `src` 加载代码。测试使用临时源码夹具，无需下载 XiangShan；`template-check` 检查设计模板版本，并解析设计和质量报告模板，不需要 Node.js、浏览器或网络。影响生成行为时，还需选一个真实模块在干净工作区验证。端口展开与赋值事实测试调用真实 pyslang，不用正则或模拟解析器代替。
 
-按改动风险选择测试，提交前运行完整插件测试：
+修改后逐项核对[核心功能清单](features.md)。按改动风险选择测试，提交前运行完整插件测试：
 
 | 关注点 | 测试文件与主要边界 |
 | --- | --- |
