@@ -16,7 +16,7 @@ def unsigned(value):
     return None
 
 
-def check_registers(root, module, manifest, ports, output_dir, scope_rows, tables, evidence, open_states, fail):
+def check_registers(root, module, manifest, ports, output_dir, scope_rows, tables, evidence, open_states, fail, *, csr=False):
     """Validate applicability, concrete offsets, explicitly related views, field bounds and reset encodings."""
     schema = ARTIFACT_TEXT['contract']['register_map']
     scopes = [row for row in scope_rows if row['cells'][0] == schema['scope']]
@@ -30,6 +30,8 @@ def check_registers(root, module, manifest, ports, output_dir, scope_rows, table
         fail('REGISTER_SCOPE', f"Use Present or None for {schema['scope']}; explain why and cite its E-* basis", scopes[0]['line'])
         return
     present = status == 'Present'
+    if csr and not tables:
+        return
     selected = {}
     for key in ('addresses', 'fields'):
         header = schema[key]

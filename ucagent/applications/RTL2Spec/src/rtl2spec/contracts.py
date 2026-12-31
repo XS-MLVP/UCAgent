@@ -109,9 +109,10 @@ def contract_rows(text: str) -> dict[str, list[dict]]:
 
 def analysis_evidence_files(manifest: dict) -> set[str]:
     """List the extra files recorded by a validated XiangShan analysis manifest."""
+    files = {f"{manifest['module']}.csr.sv"} if 'csr_sha256' in manifest else set()
     if manifest.get('schema_version') != XIANGSHAN_SCHEMA_VERSION:
-        return set()
-    files = {manifest['fmagent_handoff'], manifest['fmagent_ports_summary']}
+        return files
+    files.update({manifest['fmagent_handoff'], manifest['fmagent_ports_summary']})
     for module in manifest['modules']:
         files.update({module['rtl_source'], f"{module['rtl_name']}.preprocessed.sv", module['ports_file']})
     return files
@@ -266,7 +267,7 @@ def check_design_scope(rows, sections, figures, fail) -> None:
 
 
 def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict], design: str,
-                      report: str, output_dir: str, *, figures=()) -> list[dict]:
+                      report: str, output_dir: str, *, figures=(), model=None) -> list[dict]:
     """Reject objective omissions and contradictions without judging natural-language truth."""
     errors = []
     artifact = f'{output_dir}/{module}_design_document_zh.md'
@@ -278,6 +279,7 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
     lines = specification.splitlines()
     tables = tables_by_section(specification)
     template_tables = tables_by_section(template_text)
+    csr = documents.csr_appendix(model) if model else ''
     rows = contract_rows(specification)
     open_states = {row['cells'][0]: row['cells'][4] for row in rows['open']}
 
@@ -334,6 +336,8 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
     # Headers come from the same template used by the writer, not a second schema.
     for section in sections:
         title = section['title']
+        if title == '寄存器明细' and csr:
+            continue
         expected_title = title
         for expected in template_tables.get(expected_title, []):
             matching = [t for t in tables.get(title, []) if t['header'] == expected['header']]
@@ -518,8 +522,13 @@ def validate_contract(root: Path, module: str, manifest: dict, ports: list[dict]
                     fail('REGISTER_TABLE', 'Move the register map and fields into 附录 → 寄存器明细', table['line'])
                 else:
                     register_tables.append(table)
+    if csr:
+        sections_with_csr = [section for section in sections if section['title'] == '寄存器明细'
+                             and csr in section_body(section)[0]]
+        if not present or len(sections_with_csr) != 1 or design.count(csr) != 1:
+            fail('CSR_TABLE', '软件寄存器映射声明 Present，在附录“寄存器明细”运行 metadata 同步唯一的 CSR 明细。')
     check_registers(root, module, manifest, ports, output_dir, rows['scope'], register_tables,
-                    evidence_locations, open_states, fail)
+                    evidence_locations, open_states, fail, csr=bool(csr))
 
     # This workflow has no execution-evidence producer. Authored success cannot certify a run.
     for row in rows['open']:

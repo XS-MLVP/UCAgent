@@ -376,19 +376,25 @@ def validate_evidence(
     expected_schema: int | None = None,
 ) -> tuple[dict, list[dict]]:
     """Validate the source manifest and authenticate captured analysis data before use."""
+    from .csr import csr_bank
     from .interface_definitions import verified_definition
     from .specifications import verify_binding
 
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     manifest = read_json(local_path(root, folder / "manifest.json"))
     schema = manifest.get("schema_version")
-    if schema == XIANGSHAN_SCHEMA_VERSION or 'signature' in manifest:
+    if schema == XIANGSHAN_SCHEMA_VERSION or 'signature' in manifest or csr_bank(module):
         receipt(root, manifest)
     if type(schema) is not int or schema not in {2, XIANGSHAN_SCHEMA_VERSION}:
         raise ValueError(f"{folder}/manifest.json: unsupported evidence schema {schema!r}; regenerate evidence")
     if expected_schema is not None and schema != expected_schema:
         raise ValueError(f"{folder}/manifest.json: expected schema {expected_schema}, found schema {schema}; regenerate evidence")
     fields = COMMON_MANIFEST_FIELDS | {'xiangshan_commit'}
+    if csr_bank(module):
+        fields.update({'csr_sha256', 'signature'})
+        csr = local_path(root, folder / f'{module}.csr.sv')
+        if not csr.is_file() or digest(csr) != manifest.get('csr_sha256'):
+            raise ValueError(f'{csr}: missing or stale CSR decoder evidence; regenerate evidence')
     if schema == XIANGSHAN_SCHEMA_VERSION:
         fields.update(ANALYSIS_MANIFEST_FIELDS)
     else:

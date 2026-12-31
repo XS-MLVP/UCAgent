@@ -41,6 +41,7 @@ from .generic_evidence import (
     record_generic_related_sources,
 )
 from .documents import require_clean_output
+from .csr import capture_csr, csr_bank
 from .interface_definitions import load_definition
 from . import specifications
 from .handoff import HANDOFF_FILENAME, PORTS_SUMMARY_FILENAME, PORTS_SUMMARY_VERSION, render_handoff_json, render_ports_summary
@@ -201,6 +202,10 @@ def generate(
     texts, views = {module: root_text}, {module: root_view}
     records = []
     exports = {}
+    if csr_bank(module):
+        csr = capture_csr(rtl.parent, module, root_view, files)
+        manifest['csr_sha256'] = hashlib.sha256(csr).hexdigest()
+        exports[f'{module}.csr.sv'] = csr
     if analysis is None:
         manifest.update(defines=SYNTHESIS_DEFINES, preprocessed_sha256=hashlib.sha256(root_view).hexdigest())
     else:
@@ -247,7 +252,7 @@ def generate(
     for record in records:
         record["ports_sha256"] = digest(folder / record["ports_file"])
     # Publish the receipt last: interrupted writes cannot look like completed evidence.
-    if analysis is not None:
+    if analysis is not None or 'csr_sha256' in manifest:
         manifest = receipt(root, manifest, sign=True)
     payload = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
     write_atomically(local_path(root, folder / "manifest.json"), payload.encode("utf-8"))
@@ -265,7 +270,7 @@ def record_related_sources(
     manifest, _ = validate_evidence(root, module, config, output_dir)
     additions = collect_related_sources(root, module, related_modules)
     manifest[RELATED_SOURCES_KEY] = additions
-    if manifest['schema_version'] == XIANGSHAN_SCHEMA_VERSION:
+    if 'signature' in manifest:
         manifest = receipt(root, manifest, sign=True)
     folder = local_path(root, output_root(root, output_dir) / "evidence")
     write_atomically(local_path(root, folder / "manifest.json"),

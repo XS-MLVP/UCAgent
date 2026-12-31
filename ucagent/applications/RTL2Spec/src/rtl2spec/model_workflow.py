@@ -12,6 +12,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .checkers import TimedChecker
+from .csr import inventory, seed_views, verify_inventory
 from . import specifications
 from .evidence import XIANGSHAN_SCHEMA_VERSION, digest, local_path, output_root, validate_evidence
 from .generic_evidence import validate_generic_evidence
@@ -340,6 +341,7 @@ def verified_model(root, output_dir, manifest, ports, *, action="check", preview
     model = parse_model(raw, source_aliases=aliases)
     sources = review_sources(root, manifest, output_dir)
     verify_sources(root, model, skeleton(manifest, ports, output_dir), sources)
+    csr = verify_inventory(model, *inventory(root, manifest, output_dir))
     if 'initial_specifications' in manifest:
         initial = specifications.intent_sources(root)
         actual = {name: item for name, item in model.sources.items() if item.path.startswith('initial-spec/')}
@@ -353,6 +355,8 @@ def verified_model(root, output_dir, manifest, ports, *, action="check", preview
     )
     documents = [name for name in sources if Path(name).suffix.lower() in {".md", ".txt", ".rst"}]
     verify_candidates(model, candidates, aliases)
+    if csr['candidates']:
+        extraction['csr'] = csr
     verify_scope(root, model, aliases, view, drives, locations, documents)
     views = {}
     if action in {"render", "check"}:
@@ -402,7 +406,14 @@ def run_model(root, module, config, output_dir, *, generic, action, analysis=Fal
                 root, manifest, output_dir, ports
             )
             documents = [name for name in sources if Path(name).suffix.lower() in {".md", ".txt", ".rst"}]
+            csr_path, decodes = inventory(root, manifest, output_dir)
+            if decodes:
+                extraction['csr'] = {'path': csr_path, 'candidates': len(decodes),
+                                     'field_hints': sum(len(item.fields) for item in decodes.values()),
+                                     'selectors': sorted({key[0] for key in decodes})[:10]}
             if not path.exists():
+                if decodes:
+                    seed_views(expected, csr_path, decodes, sources[csr_path])
                 if 'initial_specifications' in manifest:
                     for name, source in specifications.intent_sources(root).items():
                         expected['sources'][name] = source.model_dump(exclude_none=True)

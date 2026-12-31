@@ -21,6 +21,16 @@
 
 先看 `extraction.status`。`matched` 有候选；`no_match` 只是没匹配到已知模式；`partial` 核查跳过的输出；`failed` 表示分析失败，数量未知，按 `reason` 处理并记录限制。`assignment_count` 是可解析的赋值条数，不是已证明的行为数。通用 RTL 用实际编译配置，香山用 `SYNTHESIS` 视图，均查 `{OUT}/evidence/{DUT}.preprocessed.sv`。香山视图保留原始行号，不用于推断仿真初始化行为。与原始 RTL 摘要不同时单独登记活动逻辑的 `SRC`。
 
+## 盘点按编号访问的 CSR
+
+先区分指令中的 12 位 CSR 编号和 MMIO 字节偏移。前者看 `extraction.csr`，对照 `path` 中的实际译码。香山使用本次生成的 `{OUT}/evidence/{DUT}.csr.sv`，通用输入使用 `{DUT}.preprocessed.sv`。`candidates` 是去重后的选择信号与编号组合数，**不是寄存器数**。清单只识别部分命名下的整信号常量比较和普通 case。比较可能仅用于权限过滤；掩码、位切片、间接窗口、别名、动态索引仍应人工核对。确认存在却未识别时停止交付，报告遗漏路径和行号，不要改成 MMIO 或以 OPEN 代替整张表。
+
+1. 新骨架按候选预填 `csr_views`、译码位置和部分命名读回位段。逐项替换临时键，合并相同 SRC，补 `basis`。沿解码、写使能、返回多路器和特权检查核实真实名称、宽度与权限；同号不同模式分视图。被证实不形成寄存器的比较才可移入 `csr_exclusions`，保留 `selector`、`number`、`decode`，另填 `reason`。不能直接删候选。
+2. 字段覆盖整个位宽。`high`、`low` 含两端；保留位也要有依据，未知位不能当保留位。已提取的读回位段不得跨段合并，`source` 覆盖其读回行；继续查复位、写掩码和硬件优先级。`reset` 为无符号整数、`no_storage`、`no_reset` 或已登记的 `OPEN-*`。不要把读零等同于复位清零。
+3. 从字段反查 TP：`checks` 引用已绑定的 `BEH.CHK`，可复用整字检查；确实不单独验证的字段改填 `exclusion` 并给理由。按需覆盖权限、读写副作用、自动更新与同时写冲突。完成后重新生成计划，核对 `extraction.csr` 的排除数。
+
+示例见本文的[编号型 CSR 视图](#编号型-csr-视图)。
+
 ## 先查已有定义，再给标签命名
 
 - `FEAT`、`SRC`、`BEH`、`TP`、`SCN`、`CP`、`CROSS`、`OPEN` 的 ID 在本模型内唯一。按 `TYPE-DOMAIN-OBJECT-MEANING` 取名，片段只用大写字母和数字，用单个短横线连接。小模块可省略不必要的层次，如 `CP-RESET`。同名操作分属不同通道时写明实际对象，如 `CP-DMA-CH0-LATENCY`、`CP-DMA-CH1-LATENCY`。不要用行号、临时序号或整条 RTL 路径区分。
@@ -573,4 +583,39 @@ crosses:
           - [CP-OP.read, CP-REGION.restricted]
           - [CP-OP.write, CP-REGION.restricted]
         at_least: 2
+```
+
+## 编号型 CSR 视图
+
+以下是教学用 8 位视图的完整条目。`selector` 用实际展开路径，`number` 用十进制。引用的来源与检查须在同一模型中定义。
+
+```yaml
+csr_views:
+  event:
+    selector: CSR.bank.addr
+    number: 1984
+    decode: SRC-EVENT-DECODE
+    width: 8
+    condition: 机器模式可访问，无别名
+    fields:
+      pending:
+        high: 0
+        low: 0
+        access: RW
+        reset: 0
+        read: 返回挂起状态，不清除
+        write: 写一清零，写零不变
+        update: 新事件置位，优先于同拍清除
+        source: SRC-EVENT-PENDING
+        checks: [BEH-EVENT.clear, BEH-EVENT.priority]
+      upper:
+        high: 7
+        low: 1
+        access: reserved
+        reset: no_storage
+        read: 固定返回零
+        write: 忽略
+        update: 无
+        source: SRC-EVENT-READ
+        exclusion: 对这些常量位不单独生成写激励，随整字回读核实
 ```

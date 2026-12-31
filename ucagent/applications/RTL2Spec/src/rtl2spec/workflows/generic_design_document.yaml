@@ -116,6 +116,7 @@ stage:
   task:
   - 读取本阶段参考资料和真实源码，执行 RTL2SpecCommand(action='generic_model_init', module='{DUT}', config='{GENERIC_CONFIG}')。按 guide_doc/verification_model.md 填写 {OUT}/{DUT}_model.yaml。保留采证基线，核对 SRC 的 ranges、功能域、端口分组与时钟域。FM-Agent 输出只作线索，不当成独立规格或已登记证据。
   - 如需核对字段，可用 ReadDVSpec(document='Model') 查阅标准；工具不可用时对照 guide_doc/verification_model.md 中的完整示例。示例不是本模块的设计依据。
+  - 对按编号访问的 CSR，按 guide_doc/verification_model.md 核对 extraction.csr、实际译码、csr_views 和 csr_exclusions，逐字段关联已规划的检查或给出排除理由。不能用顶层连接或少量代表性寄存器代替全部编号。
   - 从规格和实现独立盘点 FEAT、BEH、SCN。核对顶层赋值、连接、端口、登记文字与候选 reviews；未决记 OPEN，排除给出依据。先用 scenario_reviews 判断场景适用性，再设计 TP 和 bindings。用 BEH.CHK 指向具体判据，不把触发条件当预期。
   - 对照 coverage_candidates、接口操作与风险设计覆盖。每个 CP 含一档或多档；CROSS 只组合同次采样。说明 rationale，在每项关联的 bins 中引用 CP.BIN、CROSS.BIN，待定项写 coverage_issues。检查结果不等同于覆盖命中。
   - 按需用 knowledge 和 generic_instantiate 核对知识库候选；若启用 Skill 可参考 behavior-to-checks，否则按 guide_doc/verification_plan_guide.md 从实际握手、复位、冲突、等待和撤销条件逐项推导。
@@ -136,7 +137,7 @@ stage:
   - 概览限定本实例的能力与使用边界。按需选写系统位置图、微架构与分工图、接口概述短表。没有系统连接证据时将使用场景写成示例，不虚构对端。功能说明先串起典型操作，分条列出组件分工。每个二级组件依次写三级“功能和特性描述”（职责、能力与限制）和“接口和数据流”（先讲对端、载荷与交接条件，再用四级 BEH-* 分别追踪各条路径，每条至少两个动作）。多对端用组件接口短表，条件竞争用优先级短表，每节最多一张、至多八行。分流或回流配局部图，按图追踪一笔事务。简单设计用一个组件，不凑图表。
   - 在相关 BEH-* 内按 guide_doc/design_document_guide.md 的“画一张能复核的图”对照关键时序，统一初态、合法驱动、采样边沿和观察点。区分内部解释与可接线端口，步骤号不是周期。等待不定用事件图；简单组合直连无需时序图。图下只写“[图 1 中文短标题](#图示依据) 一句读图要点。”，附录“图示依据”按图号列图 ID、条件、行为和证据。待核问题链接到附录“补图需求”，表后紧跟 rtl-sketch。
   - 按需说明协议与序控制。按域说明复位、跨域责任、启动依赖、首次接受和首个有效结果，复杂启动可按阶段列表。附录接口分组保留用户 purpose，说明对端、协议和约束，用一组实际接线解释通道共享、接受条件和例外。端口明细同组连续列精确 RTL I/O、说明、位置、方向、位宽和时钟域。按 guide_doc/interface_definition.md 核对规则与属性。
-  - 附录“行为依据”逐个 BEH-* 列对应 E-*，按需在“寄存器明细”给出地址总表和分组字段表，说明访问副作用及默认值。软件配置单列，按使用目标写操作、等待、生效、确认和恢复，参考 guide_doc/peripheral_example.md 和 guide_doc/counter_example.md。按需补充 Corner Case、性能指标要求和跨组件专题，如故障恢复或低功耗唤醒。
+  - 附录“行为依据”逐个 BEH-* 列对应 E-*，按需在“寄存器明细”列 MMIO 地址和字段；编号型 CSR 则保留该标题，由元数据操作从模型同步明细，说明访问副作用及默认值。软件配置单列，按使用目标写操作、等待、生效、确认和恢复，参考 guide_doc/peripheral_example.md 和 guide_doc/counter_example.md。按需补充 Corner Case、性能指标要求和跨组件专题，如故障恢复或低功耗唤醒。
   - 从模型 overview、features、connections 和 clock_reset 提炼正文。每个模型行为对应一个同名四级标题；端口组名和时钟域与模型一致。对照已有的验证计划核对场景和判据。
   - 有在途请求时，按实际协议说明匹配、顺序、延迟前提和取消范围。既检查已返回的结果，也从接受时刻跟踪迟迟未返回的操作。按需对照 transaction 主题的错误与覆盖建议。
   - 在设计附录“设计依据与范围”填写适用性、开放项、文档控制和证据索引。各 BEH 的 E-* 范围应与该行为的实现 SRC 相交。修改模型后重跑 generic_model_render。

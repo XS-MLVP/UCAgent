@@ -155,6 +155,10 @@ rtl2spec:
 
 **生成和检查是两件事。** 例如 `generic_review` 生成问题，`generic_lint` 检查已填答案；`generic_finalize` 写验收记录，`phase=final` 复查已有记录。`action` 不接受 `check`、`revise` 或 `publish_revision`。正常操作顺序见[工作流参考](reference.md#插件工具)。
 
+**按编号访问的 CSR**：不需要新增调用。`model_init`（通用流程用 `generic_` 前缀）识别到候选时返回 `extraction.csr`，含证据 `path`、前十个 `selectors`、候选组合数 `candidates` 和读回位段线索数 `field_hints`。新骨架预填候选，已有文件不会重写。按[建模指南](../src/rtl2spec/guide_doc/verification_model.md#盘点按编号访问的-csr)填写。`model_render` 和模型检查从当前证据重新计算，漏项、虚构编号、位段缺口或无计划且无理由的字段会阻止交付。`metadata` 同步设计附录。
+
+自动识别针对香山 `CSR`、`NewCSR` 等寄存器组，以及通用 RTL 中如 `csr_addr` 的 12 位输入或内部信号。按展开后的整信号常量比较和普通 case 收集候选，沿直接端口连接去重。香山额外保存译码与读回的合并视图，不依赖 FM-Agent。命名不匹配、动态译码、隐式别名和间接访问可能超出识别范围，不能把候选数作为硬件寄存器总数。
+
 ### 专用参数示例
 
 `related_modules` 为 1–64 个不重复的 Scala 类、对象或 trait 名。`related_files` 为 1–64 个不重复的 POSIX 路径，相对 `inputs/<DUT>/`，不含 `..`，不重复登记顶层 RTL。两者不能混用。例如已实际阅读 `inputs/GenericBlock/helper.sv` 时：

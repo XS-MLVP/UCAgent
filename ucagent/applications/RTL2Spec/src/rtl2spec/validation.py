@@ -151,6 +151,9 @@ def validate(
             model, _, extraction = verified_model(root, output_dir, manifest, ports)
             planning = plan_audit(model)
             details.update(extraction=extraction, planning=planning, unchecked_families=output_families(ports, model))
+            if csr := extraction.get('csr'):
+                warnings.append(f"CSR 仅核对本次识别的 {csr['candidates']} 个编号候选与字段分区。"
+                                f"排除 {csr['excluded']} 个编号、{csr['unchecked_fields']} 个字段；复核非直接译码、排除理由和字段语义。")
             if extraction['status'] != 'matched':
                 warnings.append(candidate_notice(extraction))
             if unresolved := extraction.get('instance_outputs', {}).get('unresolved', {}).get('count'):
@@ -207,6 +210,8 @@ def validate(
                 # into a formal artifact. Keep only the tool-owned metadata and
                 # related-source markers that are required for auditability.
                 comments = METADATA_RE.sub("", authored_body(text) if index == 0 else text)
+                if index == 0 and model.csr_views:
+                    comments = comments.replace('<!-- dvspec-csr:start -->', '').replace('<!-- dvspec-csr:end -->', '')
                 comments = comments.replace(RELATED_SOURCES_START, "")
                 comments = comments.replace(RELATED_SOURCES_END, "")
                 comments = comments.replace(ACCEPTANCE_START, "").replace(ACCEPTANCE_END, "")
@@ -346,7 +351,7 @@ def validate(
             prose = prose_text(texts[0] + "\n\n" + texts[1])
             related_sources = manifest["related_sources"]
             related_ids = {source["evidence_id"] for source in related_sources}
-            errors.extend(validate_contract(root, module, manifest, ports, texts[0], texts[2], output_dir, figures=figures))
+            errors.extend(validate_contract(root, module, manifest, ports, texts[0], texts[2], output_dir, figures=figures, model=model))
             design_rows = contract_rows(texts[0])
             counts = [row for row in design_rows['control'] if row['cells'][0] == '设计图数']
             if [row['cells'][1] for row in counts] != [str(len(figures))]:

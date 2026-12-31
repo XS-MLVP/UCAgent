@@ -13,7 +13,7 @@ from markdown_it.token import Token
 from markdown_it.rules_block.table import escapedSplit
 
 from ._standard import (
-    DESIGN_TEMPLATE, authored_body, design_scaffold, group_anchor, marker, model_files, parse_model, seal_document,
+    DESIGN_TEMPLATE, authored_body, csr_appendix, design_scaffold, group_anchor, marker, model_files, parse_model, seal_document,
 )
 from .evidence import XIANGSHAN_SCHEMA_VERSION, local_path, output_root, validate_evidence
 from .generic_evidence import validate_generic_evidence
@@ -621,6 +621,18 @@ def model_navigation(text, model):
 
     source, _, _, trace = model_files(model.module)
     text = MODEL_ANCHORS.sub('', text)
+    block = csr_appendix(model)
+    start, end = '<!-- dvspec-csr:start -->', '<!-- dvspec-csr:end -->'
+    if start in text or end in text:
+        if text.count(start) != 1 or text.count(end) != 1 or text.index(end) < text.index(start):
+            raise ValueError('CSR 明细标记缺失或重复，恢复成对标记后运行 metadata')
+        text = text[:text.index(start)] + block + text[text.index(end) + len(end):]
+    elif block:
+        section = next((item for item in document_sections(text) if item['title'] == '寄存器明细'), None)
+        if section:
+            lines = text.splitlines(keepends=True)
+            lines.insert(section['line'], '\n' + block + '\n')
+            text = ''.join(lines)
     sections = document_sections(text)
     anchors = {"概览": ["overview"], "接口描述、时钟与复位": ["clock-reset"],
                "接口分组": [group_anchor("connections", group) for group in model.connections]}

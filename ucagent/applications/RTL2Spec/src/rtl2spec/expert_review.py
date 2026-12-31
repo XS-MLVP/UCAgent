@@ -108,7 +108,7 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
     definition = manifest.get('interface_definition')
     interface_note = f" 对照[用户接口定义]({quote(definition['path'])})复核端口明细的接口规则和逐信号属性，优先确认缺少实现依据的开放项。" if definition else ''
     analysis_note = ''
-    if analysis_evidence_files(manifest):
+    if 'fmagent_handoff' in manifest:
         evidence = f'{folder}/evidence'
         extras = [f'\n[模块层次与 Scala 映射]({evidence}/{manifest["fmagent_handoff"]})及[端口摘要]({evidence}/{manifest["fmagent_ports_summary"]})记录了本次分析的输入。']
         for item in manifest['modules']:
@@ -117,6 +117,8 @@ def reading_guide(module: str, output_dir: str, record: dict, manifest: dict, re
             if path and path not in (packaged_sources or set()):
                 extras.append(f'- [{name} RTL]({evidence}/{item["rtl_source"]})对应香山提交 `{baseline}` 的 `{path}`。该 Scala 源码用于定位模块声明与生成上下文，可从该提交查阅。')
         analysis_note = '\n'.join(extras) + '\n'
+    if 'csr_sha256' in manifest:
+        analysis_note += f'\n对照 [CSR 译码和读回证据]({folder}/evidence/{module}.csr.sv) 复核编号、字段、别名与排除理由。\n'
     return f"""
 # {module} 专家评审包
 

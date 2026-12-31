@@ -38,7 +38,7 @@
 
 - 多事件控制下的赋值可记录为确定性事实，条件是各事件均为边沿事件且赋值具有可提取的 `if` 守卫。例如 `always_ff @(posedge clock or posedge reset)` 中 `if (reset) ready_q <= 1'b0;`。按源码填写完整事件控制、外到内守卫及赋值范围。
 - 模块级 `wire ready = ready_q;` 声明赋值使用 `process: continuous`、`operator: "="`、`event: null` 和 `guards: []`。
-- 对子模块事实引用清单中的该模块 RTL 或预处理视图，并用实例树区分 DUT 连接与子模块实现。预处理视图可用于公开状态证据。软件寄存器的地址映射及字段访问效果填入“内置寄存器”，译码的 `E-*` 指向 DUT 的 `.preprocessed.sv` 或原始 `.sv` 对应的生效行。
+- 对子模块事实引用清单中的该模块 RTL 或预处理视图，并用实例树区分 DUT 连接与子模块实现。预处理视图可用于公开状态证据。MMIO 译码的 `E-*` 指向 DUT 的 `.preprocessed.sv` 或原始 `.sv` 对应的生效行。编号型 CSR 按 guide_doc/verification_model.md 对照 `.csr.sv`，不要用截断的交接树推断寄存器清单。
 
 `review` 的 `reset_observation` 从根预处理视图提取复位输入、可识别的同步/异步极性及少量源码样例。`mixed`、`undetermined` 和 `unobserved_in_top` 要结合具体赋值核查。缺少 `fmagent.analysis.review_reset_port` 指定的输入时会注明状态核验跳过的原因。
 

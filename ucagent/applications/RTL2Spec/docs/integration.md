@@ -329,6 +329,7 @@ print(result["warnings"])
 | 成功结果 | 可作出的判断 |
 | --- | --- |
 | `draft` 起的 `extraction` | `assignment_count` 是识别的赋值数。`status` 为 `matched`（有候选）、`no_match`（分析成功但未匹配）、`partial`（查看 `first_skipped`）或 `failed`（查看 `reason`，数量未知，不能按零处理）。候选不是已证实的行为 |
+| `extraction.csr`（识别到编号时） | `candidates` 为选择信号与编号的组合数，`views` 为访问视图数，`excluded` 为排除的比较数，`fields` 为字段总数，`unchecked_fields` 为有理由排除的字段数。同号可按模式分视图；排除不算覆盖，检查不证明权限或副作用正确 |
 | `draft` 起的 `planning` | DVSpec 对模型的盘点。`checked_outputs` 只数明确列入判据的输出或双向端口。`implementation_only` 标出没有独立规格或标准依据的行为；`unspecified_prerequisites` 标出实施前提待确认的目标 |
 | `draft` 起可选的 `specification_review` | 查 `files` 确认有多少输入可读，查 `sources` 区分规格、标准和背景，查 `issues` 跟进分歧。详细问题仍以模型为准，计数为零不等于符合规格。 |
 | `draft` 起的 `unchecked_families` | 从采证端口按数字下标和方向、位宽归组，列出有遗漏嫌疑的重复通道，优先展示只比较了部分通道的组。这不意味着每条通道都必须有相同判据 |

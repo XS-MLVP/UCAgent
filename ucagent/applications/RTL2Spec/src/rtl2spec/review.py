@@ -193,7 +193,7 @@ def validate_behavior_facts(root: Path, behaviors: list[dict], baseline: dict, t
                             evidence_ranges: dict[str, list[tuple[str, int, int]]] | None = None,
                             check_ranges: dict[str, dict[str, list[tuple[str, int, int]]]] | None = None,
                             *, analysis: bool = False, source_modules: dict[str, str] | None = None,
-                            source_views: dict[str, str] | None = None) -> None:
+                            source_views: dict[str, str] | None = None, csr_view: str | None = None) -> None:
     """Validate exact assignment guards/events against parsed HDL, never prose or comments."""
     require_open_reference = open_states is not None
     open_states = open_states or {}
@@ -271,7 +271,8 @@ def validate_behavior_facts(root: Path, behaviors: list[dict], baseline: dict, t
                     try:
                         inventories[view] = (text.splitlines(), [
                             {**candidate, "projection": assignment_projection(candidate)}
-                            for candidate in assignment_facts(text, (source_modules or {}).get(path, baseline['module']), analysis=analysis)
+                            for candidate in assignment_facts(text, (source_modules or {}).get(path, baseline['module']),
+                                                              analysis=analysis, captured_children=view == csr_view)
                         ])
                     except ValueError as exc:
                         raise ValueError(f"{location}: cannot extract assignment facts from {path}: {str(exc)[:2000]}") from exc
@@ -297,6 +298,8 @@ def validate_behavior_facts(root: Path, behaviors: list[dict], baseline: dict, t
 def review_sources(root: Path, manifest: dict, output_dir: str) -> dict[str, str]:
     """Bind review evidence to the checked manifest, rejecting files changed after validation."""
     sources = {f"{output_dir}/evidence/{manifest['module']}.sv": manifest["rtl_sha256"]}
+    if 'csr_sha256' in manifest:
+        sources[f"{output_dir}/evidence/{manifest['module']}.csr.sv"] = manifest['csr_sha256']
     sources.update((item["path"], item["sha256"]) for item in manifest["related_sources"])
     sources.update(specifications.documents(root, manifest))
     if "source_baseline" in manifest:
@@ -547,7 +550,8 @@ def validate_review(root: Path, module: str, manifest: dict, output_dir: str, *,
     views = {f'{output_dir}/evidence/{name}.sv': f'{output_dir}/evidence/{name}.preprocessed.sv'
              for name in captured_modules if 'source_baseline' not in manifest}
     validate_behavior_facts(root, behaviors, baseline, target, open_states, behavior_evidence, behavior_check_ranges,
-                            analysis=analysis, source_modules=source_modules, source_views=views)
+                            analysis=analysis, source_modules=source_modules, source_views=views,
+                            csr_view=f'{output_dir}/evidence/{module}.csr.sv' if 'csr_sha256' in manifest else None)
     if check_states:
         validate_states(root, module, output_dir, baseline, design, design_text, target, value.get('states'), ports,
                         source_modules)

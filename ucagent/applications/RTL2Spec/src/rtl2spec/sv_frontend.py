@@ -83,10 +83,12 @@ def active_module_header(slang, tree, module: str) -> str:
     return printer.str().strip()
 
 
-def elaborated_top(text: str, module: str, overrides: dict | None):
+def elaborated_top(text: str, module: str, overrides: dict | None, *, split_view=False):
     """Resolve one top in the specified parameter context, retaining its compilation and source map."""
     slang, tree = syntax_tree(text)
     options = slang.CompilationOptions()
+    if split_view:
+        options.flags = slang.CompilationFlags.IgnoreUnknownModules
     options.topModules = {module}
     options.paramOverrides = [f"{module}.{name}={value}" for name, value in (overrides or {}).items()]
     bag = slang.Bag()
@@ -266,7 +268,8 @@ def state_drive_lines(text: str, module: str) -> set[int]:
     return lines
 
 
-def assignment_facts(text: str, module: str, *, analysis: bool = False, reset_port: str | None = None) -> list[dict]:
+def assignment_facts(text: str, module: str, *, analysis: bool = False, reset_port: str | None = None,
+                     captured_children: bool = False) -> list[dict]:
     """Extract assignments with exact guards/events, excluding unsupported control scopes."""
     # Re-preprocessing authored evidence without its compilation-unit macro
     # state could turn an inactive branch into a fact about the selected build.
@@ -281,9 +284,9 @@ def assignment_facts(text: str, module: str, *, analysis: bool = False, reset_po
         """Inspect assignment nodes while preserving their enclosing process conditions."""
         if not isinstance(node, slang.SyntaxNode):
             return
-        if analysis and node.kind == slang.SyntaxKind.NetDeclaration:
+        if (analysis or captured_children) and node.kind == slang.SyntaxKind.NetDeclaration:
             owner = node.parent
-            if (owner.kind == slang.SyntaxKind.ModuleDeclaration and owner.header.name.valueText == module
+            if (owner.kind == slang.SyntaxKind.ModuleDeclaration and (captured_children or owner.header.name.valueText == module)
                     and node.delay is None):
                 for decl in node.declarators:
                     if isinstance(decl, slang.SyntaxNode) and decl.initializer is not None:
@@ -354,7 +357,7 @@ def assignment_facts(text: str, module: str, *, analysis: bool = False, reset_po
                           slang.SyntaxKind.AlwaysCombBlock, slang.SyntaxKind.AlwaysLatchBlock}:
                 process = str(parent.keyword).strip()
             elif kind == slang.SyntaxKind.ModuleDeclaration:
-                if str(parent.header.name.valueText) != module or process is None:
+                if process is None or (not captured_children and str(parent.header.name.valueText) != module):
                     return
                 # A plain eventless ``always`` is an infinite zero-delay
                 # process, not a bounded combinational fact.  always_comb and
