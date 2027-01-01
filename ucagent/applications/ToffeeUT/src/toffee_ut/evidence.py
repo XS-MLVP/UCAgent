@@ -27,7 +27,7 @@ def _hash(value):
     return sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
-def _cases(checked, layout, seed, targets):
+def _cases(checked, layout, seed, targets, diagnostic_nodes=()):
     record, cases = checked["record"], checked["cases"]
     selection = {"targets": layout["tests"] if targets is None else targets, "keyword": "", "markers": ""}
     if (
@@ -71,22 +71,91 @@ def _cases(checked, layout, seed, targets):
             raise ValueError(f"Unverified native instance or seed for {node}")
         failure = row["phases"]["call"].get("failure", "")
         first = first_failure(failure) if status == "FAIL" and isinstance(failure, str) else None
-        if status == "FAIL" and (not first or not first[1] or "AssertionError" not in failure):
+        exception = failure.rstrip().rsplit(":", 1)[-1].strip() if first else ""
+        diagnostic = status == "FAIL" and exception != "AssertionError"
+        if status == "FAIL" and (
+            not first
+            or not first[1]
+            or (
+                diagnostic and (node not in diagnostic_nodes or exception not in {"TimeoutError", "KeyError"})
+            )
+        ):
             raise ValueError(f"Missing assertion location or first failure for {node}")
         results[node] = dict(
             status=status,
             selftest=row["selftest"],
             first=_hash(first) if first else None,
             location=list(first[1]) if first else None,
+            **({"diagnostic": exception} if diagnostic else {}),
         )
     if record["returncode"] != int(any(row["status"] == "FAIL" for row in results.values())):
         raise ValueError("Test outcomes and return code disagree")
     return results
 
 
-def _trace(workspace, project, dut, checked, node, scope, clock, output, witness, cycle, handshake):
+def _survey(samples, inputs, outputs, traces, survey, trace):
+    """Preserve raw signatures. Optional qualification only helps diagnose a difference."""
+    qualifiers = survey.get("qualifiers", {})
+    reset = survey.get("reset")
+    if (
+        set(qualifiers) - outputs
+        or set(qualifiers.values()) - outputs
+        or any(k == v or traces[v].signal.width != 1 for k, v in qualifiers.items())
+        or reset is not None
+        and (reset not in inputs or traces[reset].signal.width != 1)
+    ):
+        raise ValueError("Select output payloads, single-bit output qualifiers and a single-bit input reset")
+    result = {key: trace[key] for key in ("edges", "inputs", "outputs")}
+
+    def qualified(row):
+        values = row["values"]
+        return {k: values[k] for k in outputs if k not in qualifiers or values[qualifiers[k]] != "0"}
+
+    if qualifiers:
+        result["qualified"] = _hash(
+            {phase: [[r["time"], qualified(r)] for r in rows] for phase, rows in samples.items()}
+        )
+    if reset is not None:
+        result["outside_reset"] = _hash(
+            {
+                phase: [
+                    [r["time"], {k: r["values"][k] for k in outputs}]
+                    for r in rows
+                    if r["values"][reset] != "1"
+                ]
+                for phase, rows in samples.items()
+            }
+        )
+    return result
+
+
+def _trace(
+    workspace,
+    project,
+    dut,
+    checked,
+    node,
+    scope,
+    clock,
+    output,
+    witness,
+    cycle,
+    handshake,
+    pins,
+    edge_signatures,
+    *,
+    survey=None,
+    allow_static=False,
+):
     """Use the same decoder and cycle origin as WaveInfo. Require complete digital I/O directions."""
-    relative = _selected_waveform(workspace, project, dut, checked, WaveArgs(test_case_name=node))
+    try:
+        relative = _selected_waveform(workspace, project, dut, checked, WaveArgs(test_case_name=node))
+    except ValueError as exc:
+        run = checked["record"]["run"]
+        raise ValueError(
+            f"No unique recording in {run}. Rerun that selection with waveforms=true. "
+            f"After replacing a full run, repeat the exact targeted run and WaveInfo. Check node {node}"
+        ) from exc
     root = local_path(workspace, project)
     path, revision = waveform_revision(root, checked["record"], relative)
     traces, inputs, outputs = {}, set(), set()
@@ -97,6 +166,12 @@ def _trace(workspace, project, dut, checked, node, scope, clock, output, witness
         for signal in signals:
             owner, _, name = signal.name.rpartition(".")
             if owner != scope:
+                if signal.name.startswith(scope + "."):
+                    member = signal.name[len(scope) + 1 :]
+                    if member in pins or member == witness:
+                        if member in traces:
+                            raise ValueError("Ambiguous additional signal")
+                        traces[member] = Trace(signal, load(signal.handle, first, last + 1))
                 continue
             direction = getattr(signal.handle, "direction", None)
             if direction in (None, "Unknown", "InOut", "Inout"):
@@ -107,7 +182,7 @@ def _trace(workspace, project, dut, checked, node, scope, clock, output, witness
                 inputs.add(name)
             elif direction == "Output":
                 outputs.add(name)
-            elif name != witness:
+            elif name != witness and name not in pins:
                 continue
             if name in traces:
                 raise ValueError(f"Ambiguous signal {name}")
@@ -120,11 +195,15 @@ def _trace(workspace, project, dut, checked, node, scope, clock, output, witness
             or any(traces[name].signal.width != 1 for name in (clock, output, witness))
         ):
             raise ValueError("Select the one-bit input clock, output and distinct internal signal")
+        if set(pins) - traces.keys():
+            raise ValueError("Missing selected signals in the recorded DUT scope")
+        if any(traces[name].signal.width != 1 for name in pins):
+            raise ValueError("Each selected pin must be a single bit")
         samples = {}
         for phase in ("pre_edge", "post_edge"):
             samples[phase] = list(CycleSampler(traces, clock, sample_phase=phase).samples())
     rows = samples["post_edge"]
-    if not rows or (cycle is not None and not 0 <= cycle < len(rows)):
+    if (not rows and not allow_static) or (cycle is not None and not 0 <= cycle < len(rows)):
         raise ValueError("Missing selected rising edge")
 
     def signature(names):
@@ -146,6 +225,22 @@ def _trace(workspace, project, dut, checked, node, scope, clock, output, witness
     if cycle is not None:
         row = rows[cycle]
         result.update(time=row["time"], sample={key: row["values"][key] for key in (output, witness)})
+        if pins:
+            result["pins"] = {
+                pin: {phase: [r["values"][pin] for r in values] for phase, values in samples.items()}
+                for pin in pins
+            }
+        if edge_signatures:
+            for field, signals in (("edge_inputs", inputs), ("edge_other_outputs", outputs - {output})):
+                result[field] = [
+                    _hash(
+                        [
+                            r["time"],
+                            {k: [samples["pre_edge"][i]["values"][k], r["values"][k]] for k in signals},
+                        ]
+                    )
+                    for i, r in enumerate(rows)
+                ]
         if handshake is not None:
             valid, ready = handshake
             if (
@@ -162,6 +257,8 @@ def _trace(workspace, project, dut, checked, node, scope, clock, output, witness
                 for key, pin in (("valid", valid), ("ready", ready))
             }
     proof = dict(path=relative, sha256=digest(path))
+    if survey is not None:
+        proof["signature"] = _survey(samples, inputs, outputs, traces, survey, result)
     if file_revision(path) != revision:
         raise ValueError("Recording changed during verification")
     return result, proof
@@ -208,6 +305,14 @@ def _observations(workspace, project, dut, checked, node, time, signals):
     return found
 
 
+def has_native_run(workspace, dut, *, project="ut_project"):
+    """Report whether this project has attempted a run. No completion or validity is inferred."""
+    root = Path(workspace).resolve(strict=True)
+    if not isinstance(project, str) or len(Path(project).parts) != 1 or project in (".", ".."):
+        raise ValueError("Select one local project")
+    return read_run_state(root, project, dut)["sequence"] > 0
+
+
 def verify_native_regression(
     workspace,
     dut,
@@ -222,12 +327,18 @@ def verify_native_regression(
     cycle,
     require_observation=True,
     handshake=None,
+    pins=(),
+    edge_signatures=False,
+    diagnostic_nodes=(),
+    survey=None,
     project="ut_project",
 ):
     """Verify a full run followed by an exact delta against the current build, runtime and recordings.
 
     The first target is the sampled node. The others are checked over their complete captures.
     Optional (valid, ready) names add their measured pre-edge values to the first target.
+    A survey mapping requests signatures for every native case. Optional keys reset and
+    qualifiers identify an active-high reset and payload-to-valid pin associations.
     No tool, simulator or agent is started. Only the current project location is accepted.
     """
     root = Path(workspace).resolve(strict=True)
@@ -240,6 +351,28 @@ def verify_native_regression(
         )
         or len({clock, output, witness}) != 3
         or len(set(targets)) != len(targets)
+        or not isinstance(pins, (tuple, list))
+        or not all(isinstance(pin, str) and pin and all(pin.split(".")) for pin in pins)
+        or len(set(pins)) != len(pins)
+        or not isinstance(diagnostic_nodes, (list, tuple))
+        or not all(isinstance(n, str) and n for n in diagnostic_nodes)
+        or len(set(diagnostic_nodes)) != len(diagnostic_nodes)
+        or set(diagnostic_nodes).intersection(targets)
+        or (
+            survey is not None
+            and (
+                not isinstance(survey, dict)
+                or survey.keys() - {"reset", "qualifiers"}
+                or not isinstance(survey.get("qualifiers", {}), dict)
+                or not all(
+                    isinstance(k, str) and k and isinstance(v, str) and v
+                    for k, v in survey.get("qualifiers", {}).items()
+                )
+                or survey.get("reset") is not None
+                and (not isinstance(survey["reset"], str) or not survey["reset"])
+            )
+        )
+        or type(edge_signatures) is not bool
         or type(cycle) is not int
         or cycle < 0
         or type(seed) is not int
@@ -273,7 +406,8 @@ def verify_native_regression(
             or full["status"] != "complete"
             or delta["status"] != "complete"
             or delta["order"] <= full["order"]
-            or len(state["delta"]) != len(targets)
+            # Earlier deltas for other nodes remain diagnostic. Only the exact latest
+            # selection can count, including after a corrected targeted retry.
             or any(state["delta"][f"{seed}:{n}"]["run"] != delta["run"] for n in targets)
         ):
             raise ValueError("Acquire a full RunToffee and then the exact requested targeted run")
@@ -283,15 +417,21 @@ def verify_native_regression(
             record = checked["record"]
             if record["order"] != entry["order"]:
                 raise ValueError("Run order differs from the published index")
-            cases = _cases(checked, layout, seed, selected)
+            cases = _cases(checked, layout, seed, selected, diagnostic_nodes)
             result[key] = dict(
                 run=entry["run"],
                 cases=cases,
                 recordings={},
                 receipt=digest(layout["root"] / entry["run"] / "receipt.json"),
             )
-            result["runtime"] = _hash(record["runtime"])
-            for node in targets:
+            runtime = _hash(record["runtime"])
+            if result.setdefault("runtime", runtime) != runtime:
+                raise ValueError("Full and targeted runtime identities differ")
+            nodes = list(targets)
+            if survey is not None and selected is None:
+                nodes.extend(n for n, row in cases.items() if n not in targets and not row["selftest"])
+            seen_recordings = set()
+            for node in nodes:
                 trace, proof = _trace(
                     root,
                     project,
@@ -304,10 +444,22 @@ def verify_native_regression(
                     witness,
                     cycle if node == targets[0] else None,
                     handshake,
+                    pins if node == targets[0] else (),
+                    edge_signatures,
+                    survey=survey,
+                    allow_static=node not in targets,
                 )
-                if (
+                if proof["path"] in seen_recordings:
+                    raise ValueError("Different cases must have different recordings")
+                seen_recordings.add(proof["path"])
+                if node in targets and (
                     cases[node] != result["full"]["cases"][node]
                     or result["waves"].setdefault(node, trace) != trace
+                    or (
+                        selected is not None
+                        and survey is not None
+                        and result["full"]["recordings"][node]["signature"] != proof["signature"]
+                    )
                 ):
                     raise ValueError(f"Full and targeted regression disagree on {node}")
                 result[key]["recordings"][node] = proof

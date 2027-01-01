@@ -240,6 +240,22 @@ multi:
 
 该阶段只接受一份 `scope=task` 计划，每个命名契约恰好出现一次，任务之间不能声明依赖。省略 `inputs` 时框架填入清单，显式输入必须精确匹配。每个执行尝试都得到独立副本，只能看到登记输入和自己的输出。重试沿用原任务预算。未配置的阶段保留原有行为。
 
+若工具阶段需要一个完整工程，可通过 `multi.super.delegation.scoped_stages` 将原生独占子任务绑定到指定目录和角色。工作流在阶段派发前准备这个目录。
+
+```yaml
+multi:
+  super:
+    delegation:
+      scoped_stages:
+        measure:
+          directory: experiments/baseline
+          profile: observer
+write_dirs: [experiments/baseline/results]
+un_write_dirs: [experiments/baseline/inputs]
+```
+
+每个这样的阶段使用一个 `scope=stage` 子任务，省略输入输出声明。不同阶段的目录不能重叠，路径不能含链接。用含阶段目录前缀的普通路径填写 `write_dirs` 和 `un_write_dirs`，不使用通配符。框架将写权限和保护项投影到当前子目录，未授予的写权限仍然无效。子任务的文件工具只看到当前目录，验收和生命周期仍由父阶段控制。这是原生工具的工作区边界，操作系统沙箱由运行环境另行配置。
+
 任务队列会排队执行超出并发上限的任务，不会直接截断；当 A 和 B 通过产物验收后，才会解锁依赖它们的 C。处于构造中、执行中、已提交待退出或取消待退出的 Sub 都会占用并发名额（Super 本身不占名额）。重试、重新规划或更换 plan/task ID 都不会重置同一逻辑任务的累计预算或绝对时限。
 
 **`Check` 由独占 Sub 发起，子阶段通过 `CompleteSubStage` 完成，授权根阶段的最终 `Complete` 则由框架在所有 Sub 退出后执行。** 所有操作始终共用同一套 StageDriver、StageManager 和 Checker（纯分组节点不追加父 Checker），Skill、人工审核、BatchTask 和签名证据门槛同样生效。需要注意：`SubmitTaskResult` 成功、进程零退出码或推进完最后一个子阶段但超时未提交，都不算阶段验收通过。

@@ -6,7 +6,7 @@ import json
 import re
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .review import _unique, Record, file, publish, read
 from .tasks import ArtifactChecker, Task, install, require_multi
@@ -19,16 +19,33 @@ class Candidate(Record):
     falsifier: str
     line: int = Field(ge=1)
     driver: str
-    rhs: str = Field(max_length=240, pattern=r"^[A-Za-z_0-9~!&|^() \t]+$")
+    operation: Literal["replace", "clear"] = "replace"
+    rhs: str | None = Field(default=None, max_length=240, pattern=r"^[A-Za-z_0-9~!&|^() \t]+$")
+    guard: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z_0-9]*$")
     output: int = Field(ge=0, le=1)
     internal: int = Field(ge=0, le=1)
     recover: list[str]
+
+    @model_validator(mode="after")
+    def one_operation(self):
+        if (self.rhs is not None) != (self.operation == "replace") or (self.guard is not None) != (
+            self.operation == "clear"
+        ):
+            raise ValueError("Replace only an RHS or insert only an authorized guarded clear")
+        return self
 
 
 class Plan(Record):
     role: Literal["plan"]
     packet: str
     candidates: list[Candidate] = Field(min_length=2, max_length=2)
+
+
+def code_only(text):
+    """Blank comments and strings without changing line or character coordinates."""
+    return re.sub(
+        r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', lambda m: re.sub(r"[^\r\n]", " ", m[0]), text, flags=re.S
+    )
 
 
 def check_logic(old, new, driver, text):
@@ -38,7 +55,7 @@ def check_logic(old, new, driver, text):
     except (SyntaxError, RecursionError) as exc:
         raise ValueError("Select simple bitwise expressions") from exc
     names = sorted({t.id for expr in exprs for t in ast.walk(expr) if isinstance(t, ast.Name)})
-    visible = re.sub(r'//[^\n]*|/\*.*?\*/|"[^"]*"', " ", text, flags=re.S)
+    visible = code_only(text)
     if (
         not 1 <= len(names) <= 10
         or driver in names
@@ -71,18 +88,87 @@ def check_logic(old, new, driver, text):
             raise ValueError("Dropped a functional dependency")
 
 
-def statement(text, choice):
+def clear_statement(lines, choice, brief):
+    """Permit a single clearing assignment inside an existing, non-reset clocked guard."""
+    if (
+        not brief
+        or not brief.get("protocol", {}).get("clear_guard")
+        or choice.driver != brief["witness"]
+        or choice.guard == choice.driver
+        or re.search(r"reset|(?:^|_)rst(?:_|$)", choice.guard, re.I)
+        or choice.guard == brief["clock"]
+    ):
+        raise ValueError("A guarded clear requires prior authorization and the registered witness")
+    guard = re.fullmatch(
+        r"([ \t]*)if\s*\(\s*([a-zA-Z_]\w*)\s*\)\s*begin[ \t]*(\r?\n)", lines[choice.line - 1]
+    )
+    if not guard or guard[2] != choice.guard:
+        raise ValueError("Select the exact line of an existing if (signal) begin")
+    # Work on tokens outside comments and strings. An earlier always block cannot license a later edit.
+    source = "".join(lines)
+    visible = code_only(source)
+    offset = sum(map(len, lines[: choice.line - 1]))
+    if visible[offset : offset + len(guard[0])] != guard[0]:
+        raise ValueError("An inactive source line cannot authorize a clear")
+    drivers = re.findall(r"(?m)^\s*(?:reg|logic)\s+" + re.escape(choice.driver) + r"\s*;", visible)
+    blocks = list(re.finditer(r"\balways(?:_ff)?\s*@\s*\(([^)]+)\)\s*begin\b", visible[:offset]))
+    if (
+        len(drivers) != 1
+        or not blocks
+        or not re.match(r"\s*posedge\s+" + re.escape(brief["clock"]) + r"\b", blocks[-1][1])
+    ):
+        raise ValueError("The witness must be a scalar register in the selected clock domain")
+    start = blocks[-1].start()
+    depth = 0
+    stack = []
+    for token in re.finditer(r"\b(?:begin|end)\b", visible[start:]):
+        if token[0] == "begin":
+            opening = start + token.start()
+            parent = re.split(r";|\b(?:begin|end)\b", visible[start:opening])[-1]
+            stack.append(bool(re.search(r"\bif\s*\(.*(?:reset|\brst|_rst)", parent, re.I | re.S)))
+        elif stack:
+            stack.pop()
+        if start + token.start() >= offset and start + token.start() < offset + len(guard[0]) and any(stack):
+            raise ValueError("A clear must not be nested under a reset guard")
+        depth += 1 if token[0] == "begin" else -1
+        if not depth:
+            end = start + token.end()
+            if end > offset and re.search(r"\b" + re.escape(choice.driver) + r"\s*<=", visible[start:end]):
+                return guard[1] + "  " + choice.driver + " <= 1'b0;" + guard[3]
+            break
+    raise ValueError("The guard must occur inside the clocked block that drives the witness")
+
+
+def statement(text, choice, brief=None):
     lines = text.splitlines(keepends=True)
     if choice.line > len(lines):
         raise ValueError("Assignment outside the top module")
-    match = re.fullmatch(
-        r"([ \t]*(?:assign[ \t]+)?([A-Za-z_]\w*)[ \t]*(?:<=|=)[ \t]*)([^;]+)(;[ \t]*\r?\n?)",
-        lines[choice.line - 1],
-    )
-    if not match or match[2] != choice.driver or len(match[3]) > 240:
-        raise ValueError(f"Select one whole assignment to the registered driver at line {choice.line}")
-    check_logic(match[3], choice.rhs, choice.driver, text)
-    return match[1] + choice.rhs + match[4]
+    if choice.operation == "clear":
+        return clear_statement(lines, choice, brief)
+    lhs = r"([ \t]*(?:(?:assign|wire|logic)[ \t]+)?([A-Za-z_]\w*)[ \t]*(?:<=|=)[ \t]*)"
+    tail = r"([^;]+)(;[ \t]*\r?\n?)"
+    row = lines[choice.line - 1]
+    context = code_only(text).splitlines(keepends=True)
+    if context[choice.line - 1] != row:
+        raise ValueError("A commented assignment cannot authorize an intervention")
+    match = re.fullmatch(lhs + tail, row)
+    if match and match[2] == choice.driver:
+        prefix, old, suffix = match[1], match[3], match[4]
+    else:
+        prev = re.fullmatch(lhs + r"\r?\n", lines[choice.line - 2]) if choice.line > 1 else None
+        body = re.fullmatch(r"([ \t]*)" + tail, row)
+        if (
+            not prev
+            or not body
+            or prev[2] != choice.driver
+            or context[choice.line - 2] != lines[choice.line - 2]
+        ):
+            raise ValueError(f"Select a single RHS for the registered driver at line {choice.line}")
+        prefix, old, suffix = body.groups()
+    if len(old) > 240:
+        raise ValueError("RHS exceeds the supported bitwise subset")
+    check_logic(old, choice.rhs, choice.driver, text)
+    return prefix + choice.rhs + suffix
 
 
 def read_json(root, name):
@@ -127,6 +213,10 @@ def prepare_proposal(ctx):
 
 def configure_proposal(cfg, context):
     require_multi(cfg, context)
+    return install(cfg, proposal_tasks())
+
+
+def proposal_tasks():
     planning = Task(
         "Pre-register two distinguishable one-line RTL probes.",
         "Read brief.json and packet.json first. Find the assignments to signal and witness with SearchText in design.sv. "
@@ -137,26 +227,29 @@ def configure_proposal(cfg, context):
         "and witness at the registered cycle as integer bits) and recover (array of OTHER failing node IDs predicted "
         "to recover, [] for unchanged). Each must predict correction of the output. Make opposite internal predictions. "
         "Keep all original dependencies, use only existing names and bitwise &, |, ^, ~. "
-        "No constants or changes to tests. Give specific falsifiers. Submit as soon as you have checked both sites.",
+        "No changes to tests. Only when brief.protocol.clear_guard is true, one candidate may use operation=clear "
+        "instead of replace: driver must be the witness, line the existing if (signal) begin inside its "
+        "clocked block, guard the exact condition signal, omit rhs. This inserts only a nonblocking clear. "
+        "Check registered protected cycles and witness_policy. Treat excluded unrelated diagnostics as unchanged. "
+        "For a two-line assignment give the RHS line number. Give specific falsifiers. Submit as soon as you have checked both sites.",
         ("role", "packet", "candidates"),
     )
     edits = {
         f"edit_{key.lower()}": Task(
             f"Implement candidate {key} only.",
             f"Read rca_output/plan.json and verify the original assignment in design.sv for {key}. "
-            "Copy only that line, replacing its RHS with the exact registered rhs. Keep the assignment operator, "
+            "For operation=clear write only the registered witness name followed by the exact text <= 1'b0; "
+            "with one space before and after <=. For replace copy only the RHS line with the exact new rhs. "
+            "Keep the original assignment operator if it is on this line, "
             "assign keyword if present, and final semicolon. Do not copy the rest of the design.",
             None,
         )
         for key in ("A", "B")
     }
-    return install(
-        cfg,
-        {
-            "predict": (["packet.json", *PROPOSAL], {"plan": planning}),
-            "edit": (["design.sv", "rca_output/plan.json", "frozen.json"], edits),
-        },
-    )
+    return {
+        "predict": (["packet.json", *PROPOSAL], {"plan": planning}),
+        "edit": (["design.sv", "rca_output/plan.json", "frozen.json"], edits),
+    }
 
 
 def forecast(root, dut):
@@ -179,10 +272,11 @@ def forecast(root, dut):
         if (
             choice.output != 1 - int(brief["before"][brief["signal"]])
             or len(choice.recover) != len(set(choice.recover))
-            or not set(choice.recover) <= set(brief["other_failures"])
+            or not set(choice.recover)
+            <= (set(brief["other_failures"]) - set(brief.get("diagnostic_only", {})))
         ):
             raise ValueError("Predict target recovery and list only distinct other failures")
-        statement(source, choice)
+        statement(source, choice, brief)
     return dict(dut=dut, packet=packet, plan=version, baseline=brief["baseline"])
 
 
@@ -190,12 +284,15 @@ def materialize(root, choice, source_path):
     """Apply only the independently submitted line. Derive a conventional patch with context."""
     text = file(root, "design.sv").read_bytes().decode()
     lines = text.splitlines(keepends=True)
-    required = statement(text, choice)
+    required = statement(text, choice, read_json(root, "brief.json"))
     submitted = file(root, f"rca_output/edit_{choice.id.lower()}.sv").read_bytes().decode().strip()
     if submitted != required.strip():
         raise ValueError(f"Candidate {choice.id} must exactly implement the frozen assignment")
     updated = lines.copy()
-    updated[choice.line - 1] = required
+    if choice.operation == "clear":
+        updated.insert(choice.line, required)
+    else:
+        updated[choice.line - 1] = required
     patch = "".join(difflib.unified_diff(lines, updated, "a/" + source_path, "b/" + source_path))
     return "".join(updated).encode(), patch.encode()
 

@@ -240,6 +240,22 @@ multi:
 
 This stage requires one `scope=task` plan with each named contract exactly once and no dependencies. Omit `inputs` to use the declared list or supply the exact same selection. Each attempt receives private copies of the inputs and its own output files. Retries keep the existing task budget. Other stages retain their usual behavior.
 
+For a tool stage that needs an entire prepared project, `multi.super.delegation.scoped_stages` binds one exclusive native Sub to a task-relative directory and a named profile. The workflow prepares that directory before admission.
+
+```yaml
+multi:
+  super:
+    delegation:
+      scoped_stages:
+        measure:
+          directory: experiments/baseline
+          profile: observer
+write_dirs: [experiments/baseline/results]
+un_write_dirs: [experiments/baseline/inputs]
+```
+
+Use one `scope=stage` task without artifact declarations. Keep the directories disjoint, with no links in their paths. Use literal paths in `write_dirs` and `un_write_dirs`, including the stage prefix. The framework projects those permissions onto the stage directory. An undeclared write grant stays unavailable. The Sub's file tools see only that directory. Checkers and lifecycle control remain with the parent. This is a workspace boundary for native tools. Configure OS sandboxing separately.
+
 Tasks exceeding the concurrency limit stay queued rather than being dropped, and dependent task C waits until A and B pass artifact acceptance. Subs in construction, execution, post-submission teardown, or post-cancel teardown all count against Sub capacity (Super itself does not). Retries, replanning, and renamed plan/task IDs never reset a logical task's cumulative budget or absolute deadline.
 
 **The exclusive Sub runs `Check`, `CompleteSubStage` advances substages, and the framework executes the final `Complete` for the authorized root stage after all Subs exit.** Everything flows through the same `StageDriver`, `StageManager`, and `Checker` (pure grouping nodes add no parent Checker), keeping Skill, human review, `BatchTask`, and signed-evidence gates intact. Note that neither `SubmitTaskResult`, a zero process exit code, nor timing out after advancing the last substage counts as passing acceptance.

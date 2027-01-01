@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -253,6 +254,13 @@ def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, nam
     build_artifact(standalone, "wheel")
     for policy in ("LICENSE", "NOTICE.md"):
         assert (standalone / policy).read_bytes() == (ROOT / policy).read_bytes()
+
+
+def test_local_build_identity_normalizes_only_numeric_source_segments():
+    """PEP 440 strips leading zeroes from numeric local version components."""
+    identity = runpy.run_path(str(ROOT / "make/build_local.py"))["build_identity"]
+    assert identity("2.6.0", "0012345678901234") == ("2.6.0+src.12345678901234", "src.12345678901234")
+    assert identity("2.6.0", "00a3456789012345") == ("2.6.0+src.00a3456789012345", "src.00a3456789012345")
 
 
 def test_local_wheels_pin_one_source_build_for_installation_and_execution(tmp_path):

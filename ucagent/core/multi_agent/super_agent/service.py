@@ -686,13 +686,20 @@ class MultiAgentService(RecoveryControl):
                                  "in one sub; stage/task requires scope_reason for intentional narrowing. "
                                  "scope=task has no Check, ListSkill, SetSkillUsage or stage journal tools.")
             split = plan.scope == "task"
-            if self.settings.isolated_stages:
+            if self.settings.isolated_stages or self.settings.scoped_stages:
                 names = [stage.name for stage in self.agent.stage_manager.stages]
-                if any(names.count(key) != 1 for key in self.settings.isolated_stages):
+                registered = self.settings.isolated_stages.keys() | self.settings.scoped_stages.keys()
+                if any(names.count(key) != 1 for key in registered):
                     raise ValueError("Each isolated stage must name one existing workflow stage")
                 scope = self.settings.delegation_scope if plan.scope == "auto" else plan.scope
                 root, steps = self.driver.resolve_scope(scope)
                 for stage in (root, *steps):
+                    scoped = self.settings.scoped_stages.get(getattr(stage, "name", None))
+                    if scoped:
+                        if steps or not self.path(scoped.directory).is_dir():
+                            raise ValueError("Scoped stages require a prepared directory and a single stage lease")
+                        plan = plan.model_copy(deep=True)
+                        scoped.bind(plan)
                     group = self.settings.isolated_stages.get(getattr(stage, "name", None))
                     if group is not None:
                         plan = plan.model_copy(deep=True)
@@ -998,8 +1005,10 @@ class MultiAgentService(RecoveryControl):
                     view = {"mission": scope_mission(self.agent.stage_manager,
                         (record.lease.root, *record.lease.steps), time_costs={}), "tools": [], "changed_files": [],
                         "statistics": {}, "backend": record.profile.backend}
-                views[record.key] = {**view, **row, "workspace_active": sub is not None,
-                                     "workspace_mode": ("isolated" if sub.isolated else "shared") if sub else None}
+                mode = None
+                if sub is not None:
+                    mode = "isolated" if sub.isolated else "scoped" if getattr(sub, "scope", None) else "shared"
+                views[record.key] = {**view, **row, "workspace_active": sub is not None, "workspace_mode": mode}
             with self._cv:
                 if all(self.records.get(record.key) is record and record.sub_attempt == row["sub_attempt"]
                        and record.state == row["state"] and record.sub is sub
@@ -1406,6 +1415,10 @@ class MultiAgentService(RecoveryControl):
 
     def _split_policy(self, current):
         """Give the planner only the active stage's additional constraints."""
+        scoped = self.settings.scoped_stages.get(getattr(current, "name", None))
+        if scoped:
+            return (f"Use scope=stage with one {scoped.profile} task. Its prepared workspace "
+                    "is supplied by the workflow. Omit contract, inputs and outputs.")
         group = self.settings.isolated_stages.get(getattr(current, "name", None))
         if group is not None:
             return ("Use one scope=task plan. Set contract on each task. No dependencies. "

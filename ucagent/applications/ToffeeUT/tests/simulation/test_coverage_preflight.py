@@ -792,3 +792,46 @@ def test_preservation_rejects_forced_refresh_before_execution(launch_gate, monke
         True if key == "runtime_options.ut_preserve_runs" else get_value(key, default)))
     result = tool.invoke({"refresh": True})
     assert not result["ok"] and "ut_preserve_runs" in result["error"] and not calls
+
+
+@pytest.mark.parametrize("registered, query", [
+    ([NODE], {"targets": [NODE, "tests/other.py::test_case"]}),
+    ([NODE], {"targets": [NODE], "keyword": "probe"}),
+    ([NODE], {"targets": [NODE], "markers": "custom"}),
+    ([NODE, "tests/other.py::test_case"], {"targets": ["tests/other.py::test_case", NODE]}),
+    ([NODE, NODE], {}),
+    (["test_module.py"], {}),
+    ([], {}),
+])
+def test_registered_target_selection_is_checked_before_execution(launch_gate, registered, query):
+    tool, calls, *_ = launch_gate
+    tool.manager.cfg.set_value("runtime_options.ut_target_nodes", registered)
+    response = tool.invoke(query)
+    assert not response["ok"] and ("targets" in response["error"] or "ut_target_nodes" in response["error"])
+    assert not calls
+
+
+def test_scoped_run_binds_selected_project_without_changing_manager(launch_gate, tmp_path):
+    tool, calls, *_ = launch_gate
+    cfg = Config({"runtime_options": {"ut_target_nodes": [NODE]}, "write_dirs": []})
+    manager = SimpleNamespace(workspace=str(tmp_path), cfg=Config({"_temp_cfg": {"OUT": "out", "DUT": "Block"}}))
+    view = SimpleNamespace(workspace=tmp_path / "view", output_dir="ut_project", cfg=cfg)
+    tool.bind_workspace(manager, view)
+    assert tool.workspace == str(view.workspace) and tool.project == "ut_project" and tool.stage_cfg is cfg
+    assert manager.workspace == str(tmp_path) and not calls
+
+
+@pytest.mark.parametrize("query", [{}, {"targets": [NODE]}])
+def test_requested_waveforms_are_required_before_full_or_targeted_execution(launch_gate, query):
+    tool, calls, *_ = launch_gate
+    tool.manager.cfg.set_value("runtime_options.ut_require_waveforms", True)
+    response = tool.invoke(dict(query, waveforms=False))
+    assert not response["ok"] and "waveforms=true" in response["error"]
+    assert not calls
+
+
+def test_waveform_policy_has_no_implicit_coercion(launch_gate):
+    tool, calls, *_ = launch_gate
+    tool.manager.cfg.set_value("runtime_options.ut_require_waveforms", "false")
+    result = tool.invoke({"waveforms": True})
+    assert not result["ok"] and "ut_require_waveforms must be a boolean" in result["error"] and not calls

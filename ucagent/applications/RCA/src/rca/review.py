@@ -31,10 +31,13 @@ class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True, str_min_length=1)
 
 
+SourceKind = Literal["rtl", "requirement", "observation", "consumer", "context", "dependency"]
+
+
 class Case(Record):
     dut: str
     claim: str
-    sources: dict[str, Literal["rtl", "requirement", "observation", "consumer", "context", "dependency"]]
+    sources: dict[str, SourceKind]
 
 
 class Citation(Record):
@@ -89,16 +92,20 @@ def load_case(root, dut, *, evidence_root=None):
     if case.dut != dut or "rtl" not in case.sources.values():
         raise ValueError("case.json must identify the selected DUT and at least one RTL file")
     for name in case.sources:
-        path = Path(name)
-        if (
-            path.as_posix() != name
-            or path.parts[:1] != ("evidence",)
-            or any(p.startswith(".") for p in path.parts)
-            or any(c in name for c in "*?[]\\\x00\n\r")
-        ):
-            raise ValueError("List exact regular files below evidence/ in case.json")
-        file(evidence_root or root, name)
+        selected_file(evidence_root or root, name, "evidence")
     return case, version
+
+
+def selected_file(root, name, folder):
+    path = Path(name)
+    if (
+        path.as_posix() != name
+        or path.parts[:1] != (folder,)
+        or any(p.startswith(".") for p in path.parts)
+        or any(c in name for c in "*?[]\\\x00\n\r")
+    ):
+        raise ValueError(f"List exact regular files below {folder}/")
+    return file(root, name)
 
 
 def snapshot(root, case, version):
@@ -119,7 +126,11 @@ def snapshot(root, case, version):
 
 def publish(path, data):
     """Accept an identical completion replay. Never replace a different result."""
-    raw = (json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
+    write_once(path, (json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode())
+
+
+def write_once(path, raw):
+    """Publish immutable input or output bytes. Identical retries are idempotent."""
     if path.resolve() != path:
         raise ValueError("Unexpected link in the review destination")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -141,7 +152,7 @@ def check_refs(refs, lines, sources, axis, name, decisive):
         key = ref.path, ref.line
         # Master can pass diagnostics to retries. Only echo registered input coordinates.
         if ref.path not in sources or ref.path not in lines:
-            raise ValueError(f"{name}: {axis} needs a path from the selected evidence")
+            raise ValueError(f"{name}: {axis} needs the exact selected evidence path including evidence/")
         source = lines[ref.path]
         location = f"{name}: {axis} at {ref.path}:{ref.line}"
         if key in cited:
@@ -156,6 +167,30 @@ def check_refs(refs, lines, sources, axis, name, decisive):
     if (axis == "driver" or decisive) and not any(sources[path] == kind for path, _ in cited):
         hint = " to anchor the review" if axis == "driver" else " or mark it unknown"
         raise ValueError(f"{name}: cite {kind} for {axis}{hint}")
+
+
+def count_findings(states, findings, sources, lines, name):
+    """Apply the same citation and voting rules in single and batch reviews."""
+    if findings.keys() != AXES.keys():
+        raise ValueError(f"{name}: review all four evidence axes")
+    for axis, (_, supports, refutes) in AXES.items():
+        finding = findings[axis]
+        if finding.state not in (supports, refutes, "unknown"):
+            raise ValueError(f"{name}: {axis} requires {supports}, {refutes} or unknown")
+        check_refs(finding.refs, lines, sources, axis, name, finding.state != "unknown")
+        states[axis][finding.state] += 1
+
+
+def agreement_for(states):
+    agreement = {
+        axis: next(iter(counts)) if len(counts) == 1 else "disputed" for axis, counts in states.items()
+    }
+    disposition = "unresolved"
+    if any(agreement[k] == negative for k, (_, _, negative) in AXES.items()):
+        disposition = "counterevidence"
+    elif all(agreement[k] == positive for k, (_, positive, _) in AXES.items()):
+        disposition = "candidate_for_engineering_review"
+    return agreement, disposition
 
 
 def assess(root, dut, *, roles=ROLES):
@@ -174,20 +209,8 @@ def assess(root, dut, *, roles=ROLES):
             or opinion.findings.keys() != AXES.keys()
         ):
             raise ValueError(f"{name}: check role, packet and the four required axes")
-        for axis, (_, supports, refutes) in AXES.items():
-            finding = opinion.findings[axis]
-            if finding.state not in (supports, refutes, "unknown"):
-                raise ValueError(f"{name}: {axis} requires {supports}, {refutes} or unknown")
-            check_refs(finding.refs, lines, case.sources, axis, name, finding.state != "unknown")
-            states[axis][finding.state] += 1
-    agreement = {
-        axis: next(iter(counts)) if len(counts) == 1 else "disputed" for axis, counts in states.items()
-    }
-    disposition = "unresolved"
-    if any(agreement[k] == negative for k, (_, _, negative) in AXES.items()):
-        disposition = "counterevidence"
-    elif all(agreement[k] == positive for k, (_, positive, _) in AXES.items()):
-        disposition = "candidate_for_engineering_review"
+        count_findings(states, opinion.findings, case.sources, lines, name)
+    agreement, disposition = agreement_for(states)
     return dict(
         dut=dut,
         packet=index["packet"],

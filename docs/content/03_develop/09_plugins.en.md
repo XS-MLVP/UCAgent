@@ -404,6 +404,8 @@ The workflow must list a stage manager tool by name in YAML `manager_tools` to e
 | `cfg` | Final resolved, frozen UCAgent configuration; must not be written to logs or reports in whole |
 | `plugin_root` | Absolute `Path` of the current plugin provider package directory |
 
+In an exclusive stage workspace, `context.workspace` is the selected directory and `context.output_dir` is relative to it. `context.task_workspace` provides the parent path only for task metadata such as `load_runtime_config`. Read and write project artifacts exclusively through the scoped context. Manager tools opt in with `bind_workspace(manager, context)`. The default rejects a scoped binding.
+
 Tools must inherit `UCTool`, use a Pydantic `BaseModel` as `args_schema`, and follow workspace path and write policies. A factory may return a single tool, a list, or a tuple. UCAgent rejects non-`UCTool` instances and names that collide with other plugin, core, or external tools. The same `tools.ignore_tools` and `tools.selected_tools` filters apply to Agent and MCP tools.
 
 Tools may declare files or directories owned by dedicated publication or repair operations through `UCTool.managed_artifacts`—for example, `{"out/published": "Use PublishResult to publish or repair this artifact."}`. Keys must be canonical workspace-relative paths without wildcards, and values specify an actionable owning operation. Assembly collects these declarations even when a Sub lacks the owning tool:

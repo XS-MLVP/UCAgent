@@ -547,7 +547,8 @@ def create_tools(context: PluginContext) -> list[UCTool]:
     """Bind the tool to the active workspace and its resolved write policy."""
     from .plugin import get_plugin
 
-    launch = load_runtime_config(str(context.workspace)).get("launch_context") or {}
+    runtime_root = getattr(context, "task_workspace", None) or context.workspace
+    launch = load_runtime_config(str(runtime_root)).get("launch_context") or {}
     selector = launch.get("workflow_ref")
     applications = launch.get("applications", [])
     # The core records the owner by its qualified workflow and additional apps by bare ID.

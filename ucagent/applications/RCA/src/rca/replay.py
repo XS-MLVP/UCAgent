@@ -5,6 +5,8 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from .ledger import audit
+from .analysis import assess_analysis
 from .group import assess_group
 from .extract import assess_extract
 from .trial import assess_trial
@@ -17,6 +19,8 @@ from .series import replay_review
 
 
 VERIFIERS = {
+    "audit": audit,
+    "analyze": assess_analysis,
     "investigate": assess_inquiry,
     "challenge": assess_challenge,
     "propose": assess_proposal,
@@ -46,10 +50,17 @@ def main():
             )
         result = history(root, args.expect, args.rounds)
     elif args.kind in VERIFIERS:
-        if args.rounds is not None:
-            parser.error("Only review and history support --rounds")
+        if args.rounds is not None and args.kind != "analyze":
+            parser.error("Only review, analyze and history support --rounds")
         stored = json.loads(summary.read_bytes(), object_pairs_hook=_unique)
-        result = VERIFIERS[args.kind](root, stored["dut"])
+        if args.kind == "audit":
+            if not args.expect:
+                parser.error("Supply the independently retained --expect digest of the audit summary")
+            result = audit(root, stored["dut"], expected=stored["manifest"])
+        elif args.kind == "analyze":
+            result = assess_analysis(root, stored["dut"], count=args.rounds)
+        else:
+            result = VERIFIERS[args.kind](root, stored["dut"])
         if json.dumps(result, sort_keys=True, allow_nan=False) != json.dumps(
             stored, sort_keys=True, allow_nan=False
         ):

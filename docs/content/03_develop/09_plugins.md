@@ -402,6 +402,8 @@ def create_tools(context: PluginContext) -> list[AnalyzePPA]:
 | `cfg` | 最终解析、已冻结的 UCAgent 配置；不得整体写入日志或报告 |
 | `plugin_root` | 当前插件 provider 包目录的绝对 `Path` |
 
+独占工具阶段使用独立工作区时，`context.workspace` 是当前子目录，`context.output_dir` 相对于该目录。`context.task_workspace` 仅供通过 `load_runtime_config` 等公开接口查询父任务元数据。所有业务文件均按当前子目录和权限处理。管理工具通过实现 `bind_workspace(manager, context)` 显式支持这种绑定，默认拒绝。
+
 工具必须继承 `UCTool`，使用 Pydantic `BaseModel` 作为 `args_schema`，并遵守 workspace 路径和读写策略。一个工厂可以返回单个工具、列表或元组；UCAgent 会拒绝非 `UCTool` 实例，以及与核心、外部或其他插件重名的工具。插件工具与普通工具走同一套过滤流程，因此 `tools.ignore_tools` 和 `tools.selected_tools` 同样适用。
 
 工具可以通过 `UCTool.managed_artifacts` 声明由专用发布或修复工具托管的文件或目录，例如 `{"out/published": "Use PublishResult to publish or repair this artifact."}`。键必须是规范的工作区相对路径（不支持通配符），值说明对应的修复动作。框架在装配阶段统一收集这些声明——即便某个 Sub 自身没有该工具，对应路径也会受到保护：

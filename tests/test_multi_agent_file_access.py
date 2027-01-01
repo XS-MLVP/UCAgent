@@ -494,3 +494,183 @@ def test_invalid_isolated_stage_contracts(contracts, inputs, other):
             task_contracts={"a": {"rules": [{"path": "out/a"}]}, "b": {"rules": [{"path": other}]}},
             isolated_stages={"review": {"contracts": contracts, "inputs": inputs}},
         )
+
+
+def scoped_agent(tmp_path):
+    for key in ("left", "right"):
+        folder = tmp_path / "jobs" / key
+        folder.mkdir(parents=True)
+        (folder / "input.txt").write_text("OBSERVATION " + key)
+    return make_agent(
+        tmp_path,
+        stages=[stage(k, output_files=[f"jobs/{k}/out/result.md"]) for k in ("left", "right")],
+        profiles={
+            "observer": {
+                "system": "Check this experiment",
+                "allowed_tools": ["SearchText", "ReadTextFile", "EditTextFile"],
+            },
+            "another": {"system": "Unrelated"},
+        },
+        default_profile="observer",
+        scoped_stages={k: {"directory": f"jobs/{k}", "profile": "observer"} for k in ("left", "right")},
+        config_overrides={
+            "write_dirs": ["jobs/left/out", "jobs/right/out"],
+            "un_write_dirs": ["jobs/left/out/locked", "jobs/right/out/locked"],
+        },
+    )
+
+
+def test_scoped_stage_uses_fresh_directory_and_the_parent_gate(tmp_path):
+    agent = scoped_agent(tmp_path)
+    observed = []
+
+    def run(sub):
+        name = sub.record.lease.root.name
+        assert Path(sub.workspace) == tmp_path / "jobs" / name
+        policy = tool(sub, "CurrentTips")["file_access"]
+        assert policy["write_dirs"] == ["out"] and policy["un_write_dirs"] == ["out/locked"]
+        observed.append(str(tool(sub, "SearchText", pattern="OBSERVATION")))
+        with pytest.raises(PermissionError):
+            tool(sub, "EditTextFile", path="out/locked", content="denied")
+        tool(sub, "EditTextFile", path="out/result.md", content="OBSERVATION previous " + name)
+        submit_ready(sub, summary="Checked selected workspace")
+
+    agent.multi_agent.runner_factory = run
+    try:
+        for name in ("left", "right"):
+            agent.multi_agent.submit(
+                {
+                    "plan_id": name,
+                    "scope": "stage",
+                    "tasks": [{"instruction": "Check the isolated experiment."}],
+                }
+            )
+            state = finish(agent.multi_agent, name)
+            assert state["plans"][name]["state"] == "completed", state
+        assert len(observed) == 2 and "left" in observed[0] and "right" not in observed[0]
+        assert "right" in observed[1] and "left" not in observed[1]
+        assert agent.cfg.get_value("write_dirs") == ["jobs/left/out", "jobs/right/out"]
+    finally:
+        agent._startup_cleanup.close()
+
+
+@pytest.mark.parametrize("change", ["contract", "role", "widen", "link", "missing", "task"])
+def test_scoped_stage_rejects_misdirected_plans_before_execution(tmp_path, change):
+    agent = scoped_agent(tmp_path)
+    task = {"instruction": "Read only the chosen input."}
+    plan = {"plan_id": "x", "scope": "stage", "tasks": [task]}
+    root = tmp_path / "jobs/left"
+    if change == "role":
+        task["profile"] = "another"
+    elif change == "widen":
+        task["inputs"] = ["jobs/right/input.txt"]
+    elif change == "task":
+        plan["scope"] = "task"
+        task["outputs"] = ["jobs/right/out/result.md"]
+    elif change == "contract":
+        task["contract"] = "other"
+    else:
+        root.rename(tmp_path / "removed")
+        if change == "link":
+            root.symlink_to(tmp_path / "jobs/right", target_is_directory=True)
+    try:
+        with pytest.raises((ValueError, PermissionError)):
+            agent.multi_agent.submit(plan)
+        assert not agent.multi_agent.records
+    finally:
+        agent._startup_cleanup.close()
+
+
+@pytest.mark.parametrize("directory", [".", "../source", "/absolute", "views//one", ".git/copy", "view/*"])
+def test_stage_workspace_accepts_only_literal_non_hidden_directories(directory):
+    from ucagent.core.multi_agent.super_agent.contracts import ScopedStage
+
+    with pytest.raises(ValueError):
+        ScopedStage(directory=directory, profile="observer")
+
+
+def test_scoped_policy_projects_parent_exclusions_and_rejects_overlapping_stages():
+    from ucagent.core.multi_agent.super_agent.contracts import DelegationSettings
+    from ucagent.core.multi_agent.super_agent.sub import scoped_paths
+    from ucagent.util.config import Config
+    from ucagent.util.file_policy import is_file_writeable
+
+    with pytest.raises(ValueError, match="disjoint"):
+        DelegationSettings(
+            scoped_stages={
+                "first": dict(directory="trials/a", profile="x"),
+                "next": dict(directory="trials/a/other", profile="y"),
+            }
+        )
+    cfg = Config(
+        dict(write_dirs=["jobs/sibling", "jobs/selected/report"], un_write_dirs=["jobs/selected/report/raw"])
+    )
+    scoped_paths(cfg, "jobs/selected")
+    assert not is_file_writeable("sibling/raw", cfg.un_write_dirs, cfg.write_dirs)[0]
+    assert is_file_writeable("report/new", cfg.un_write_dirs, cfg.write_dirs)[0]
+    assert not is_file_writeable("report/raw/index", cfg.un_write_dirs, cfg.write_dirs)[0]
+    cfg = Config(dict(write_dirs=["jobs/sibling"], un_write_dirs=[]))
+    scoped_paths(cfg, "jobs/selected")
+    assert not is_file_writeable("anything", cfg.un_write_dirs, cfg.write_dirs)[0]
+
+
+def test_scoped_directory_replacement_keeps_parent_and_sibling_private(tmp_path):
+    agent = scoped_agent(tmp_path)
+    seen = []
+
+    def run(sub):
+        assert not {"StageJournal", "AllStageJournal"} & {t.name for t in sub.test_tools}
+        directory = Path(sub.workspace)
+        directory.rename(tmp_path / "saved")
+        directory.mkdir()
+        with pytest.raises(PermissionError, match="directory changed"):
+            tool(sub, "ReadTextFile", path="input.txt")
+        seen.append(True)
+        raise RuntimeError("external replacement")
+
+    agent.multi_agent.runner_factory = run
+    try:
+        agent.multi_agent.submit(
+            {"plan_id": "replace", "scope": "stage", "tasks": [{"instruction": "inspect"}]}
+        )
+        finish(agent.multi_agent, "replace")
+        assert seen
+    finally:
+        agent._startup_cleanup.close()
+
+
+@pytest.mark.parametrize(
+    "writes,exclusions",
+    [
+        (["jobs"], []),
+        (["jobs"], ["jobs/selected/locked"]),
+        (["jobs/selected"], ["jobs"]),
+        (["jobs"], ["jobs/selected"]),
+        (["jobs/selected"], ["jobs/selected"]),
+        (["jobs/selected/out"], ["jobs"]),
+        (["jobs", "jobs/selected/locked/review"], ["jobs/selected/locked"]),
+        (["jobs"], [r"jobs\selected\locked"]),
+    ],
+)
+def test_scoped_permissions_preserve_parent_decisions_at_each_depth(writes, exclusions):
+    from ucagent.core.multi_agent.super_agent.sub import scoped_paths
+    from ucagent.util.config import Config
+    from ucagent.util.file_policy import is_file_writeable
+
+    cfg = Config(dict(write_dirs=writes, un_write_dirs=exclusions))
+    scoped_paths(cfg, "jobs/selected")
+    for name in ["new", "out/new", "locked", "locked/new", "locked/review/result"]:
+        expected = is_file_writeable("jobs/selected/" + name, exclusions, writes)[0]
+        assert is_file_writeable(name, cfg.un_write_dirs, cfg.write_dirs)[0] == expected
+    assert not is_file_writeable(".ucagent/task", cfg.un_write_dirs, cfg.write_dirs)[0]
+
+
+def test_unsupported_scoped_policy_does_not_partially_change_config():
+    from ucagent.core.multi_agent.super_agent.sub import scoped_paths
+    from ucagent.util.config import Config
+
+    cfg = Config(dict(write_dirs=["jobs"], un_write_dirs=["jobs/*/raw"]))
+    before = cfg.as_dict()
+    with pytest.raises(ValueError, match="literal"):
+        scoped_paths(cfg, "jobs/selected")
+    assert cfg.as_dict() == before

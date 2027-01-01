@@ -1,0 +1,13 @@
+{
+  "dut": "Ready",
+  "reports": {
+    "D1": "reports/D1.md",
+    "S1": "reports/S1.md"
+  },
+  "sources": {
+    "evidence/Ready.sv": "rtl",
+    "evidence/consumer.sv": "consumer",
+    "evidence/contract.md": "requirement",
+    "evidence/stimulus.txt": "observation"
+  }
+}

@@ -269,6 +269,8 @@ class PluginContext:
     cfg: Any
     plugin_root: Path
     dut_name: str = ""
+    # For a scoped stage only. Resolve task metadata here, never business input or output paths.
+    task_workspace: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -1648,6 +1650,7 @@ def create_plugin_tools(
             un_write_dirs=context.un_write_dirs,
             cfg=context.cfg,
             plugin_root=loaded.plugin.root,
+            task_workspace=context.task_workspace,
             dut_name=context.dut_name,
         )
         for factory in loaded.plugin.tool_factories:

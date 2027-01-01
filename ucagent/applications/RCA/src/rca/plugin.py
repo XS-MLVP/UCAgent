@@ -4,6 +4,9 @@ from pathlib import Path
 
 from ucagent import Plugin, PluginWorkflow, WorkspacePreparation
 
+from .ledger import AuditChecker, configure_audit, prepare_audit
+from .analysis import AnalysisChecker, configure_analysis
+from .panel import prepare_analysis
 from .group import GroupChecker, prepare_group, configure_group
 from .extract import ExtractionChecker, prepare_extract
 from .trial import TrialChecker, prepare_trial, configure_trial
@@ -75,6 +78,8 @@ def get_plugin():
         default_workflow="review",
         checkers=(
             ReviewChecker,
+            AnalysisChecker,
+            AuditChecker,
             SupplementChecker,
             InquiryChecker,
             ChallengeChecker,
@@ -139,6 +144,22 @@ def get_plugin():
                 prepare_workspace=prepare_inquiry,
                 template_context_factory=configure_inquiry,
                 launch_source_help="Provide a group packet with an optional trial.json. Enable --multi --app toffee-ut --app rtl2spec --plugin dvspec.",
+            ),
+            PluginWorkflow(
+                name="analyze",
+                config_file=root / "workflows/analyze.yaml",
+                purpose="Run report splitting, independent panels, active investigation, grouping and optional RTL probes.",
+                prepare_workspace=prepare_analysis,
+                template_context_factory=configure_analysis,
+                launch_source_help="Provide analysis.json and the listed reports and evidence. Use --multi --app toffee-ut --app rtl2spec --plugin dvspec.",
+            ),
+            PluginWorkflow(
+                name="audit",
+                config_file=root / "workflows/audit.yaml",
+                purpose="Recompute decisions, follow-ups, alignments and stability from a pinned public export.",
+                prepare_workspace=prepare_audit,
+                template_context_factory=configure_audit,
+                launch_source_help="Select archive.json and records/ with --multi. Pin runtime_options.rca_archive_sha256.",
             ),
         ),
     )
