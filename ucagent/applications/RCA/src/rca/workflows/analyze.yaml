@@ -1,0 +1,41 @@
+output: ut_project
+template: null
+manager_tools: [RunToffee]
+runtime_options:
+  rca_rounds: 1
+  ut_timeout: 1800
+  ut_workers: 1
+  ut_run_seed: null
+  ut_target_nodes: null
+  ut_native_build_recipe: null
+  ut_preserve_runs: true
+  ut_record_observations: true
+  ut_require_waveforms: true
+  ut_waveform_readers: {}
+  ut_native_coverage_thresholds: default
+  ut_case_followup: reproduce
+  ut_authorize_fix: false
+write_dirs: [rca_output, '{OUT}/logs', '{OUT}/evidence', '{OUT}/results', '{OUT}/dut']
+un_write_dirs: [reports, evidence, analysis.json, intake.json, trial-inputs.json, trial.json, specification.md, '{DUT}_RTL', '{OUT}']
+guide_doc: {enable: false}
+tools:
+  selected_tools: [CurrentTips, Check, Complete, SetCurrentStageJournal, ReadTextFile, SearchText, GetFileInfo, EditTextFile, ReadDVSpec, RTL2SpecCommand, UTProject, BuildToffeeDUT, RunToffee, WaveInfo, CoverageInfo, ReviewUTCase]
+  ignore_tools: [RunBashCommand, WorkDiff, WorkCommit, ReplaceStringInFile, DeleteTextLines, UTBatchWrite]
+mission:
+  name: '{DUT} RCA end-to-end analysis'
+  prompt:
+    system: |
+      Follow CurrentTips one stage at a time. Each round uses fresh evidence and independent role views.
+      Delegate once for each stage. File tasks use scope=task and matching profile/contract names.
+      Tool stages use a single scope=stage task with the specified profile.
+      Do not pass other opinions or expand original reports, RTL or traces into task instructions.
+      The parent checker automatically prepares the next stage. Never run external commands.
+# configure_analysis expands the operator-selected native stages before admission.
+stage:
+  - name: split
+    desc: Read registered Markdown reports and extract atomic claims.
+    task: [Read the selected inputs.]
+    checker:
+      - name: intake
+        clss: AnalysisChecker
+        args: {dut: "{DUT}"}

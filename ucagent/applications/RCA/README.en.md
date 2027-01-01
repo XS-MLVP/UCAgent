@@ -1,8 +1,10 @@
-# RCA v1 · RTL claim review
+# RCA v1 · RTL root cause analysis
 
 [简体中文](README.md)
 
 `rca:review` evaluates one allegation against a supplied text packet. The Master schedules three independent file tasks in one stage. The design, test and counterexample reviewers each evaluate all four axes. The parent checker validates citations and reports disagreements.
+
+For a complete investigation, run [`rca:analyze`](docs/workflows.en.md) on [indexed reports](examples/analysis/analysis.json). One native Master task splits reports, runs independent reviews, collects evidence, reassesses claims and compares causes. A registered experiment can also test two competing interventions. Each round has its own workspace. The default is one round.
 
 ## Run
 
@@ -30,7 +32,7 @@ Supply [case.json](examples/ready/case.json) with a DUT name, one falsifiable cl
 
 Use `unknown` with a specific gap for missing evidence. Always cite at least one RTL line to identify the reviewed scope. The example omits the consumer deliberately.
 
-The public `PluginWorkflow.prepare_workspace` hook copies only the case and its listed sources via `WorkspacePreparation.copy`. It creates `packet.json` with content digests. `multi.super.delegation.isolated_stages` gives each file task its own view before any reviewer runs. An unrestricted search of that view cannot see a peer's output. This is file isolation, not an OS sandbox. The caller configures execution. RCA relies on Master's accepted artifacts and does not attest model identity or tool use.
+The public `PluginWorkflow.prepare_workspace` hook copies only the case and its listed sources via `WorkspacePreparation.copy`. It creates `packet.json` with content digests. `multi.super.delegation.isolated_stages` gives each file task its own view before any reviewer runs. An unrestricted search of that view cannot see a peer's output. The isolation applies to file views. OS sandboxing is configured separately. The caller configures execution. RCA relies on Master's accepted artifacts and does not attest model identity or tool use.
 
 ## Opinion format
 
@@ -60,4 +62,21 @@ Write one file per role under `rca_output/`, named `design.json`, `test.json` or
 
 The checker rehashes the packet, validates each role's evidence and records opinion digests. A different existing summary cannot be overwritten. Non-unanimous axes are `disputed`. A unanimous negative axis yields `counterevidence`. Unanimous support on all axes yields `candidate_for_engineering_review`. Other cases remain `unresolved`.
 
-Exact citations cannot prove the reasoning. This workflow does not run simulations, authenticate builds or verify repairs. It always reports `reproduction=not_verified` and `repair=not_tested`. Collect new evidence separately using the owning verification application.
+Exact citations cannot prove the reasoning. This workflow does not run simulations, authenticate builds or verify repairs. It always reports `reproduction=not_verified` and `repair=not_tested`.
+
+## When more evidence is needed
+
+A standard review runs one panel. Request a repeatability study explicitly with `--override runtime_options.rca_rounds=3`. Each panel has its own three roles. Use a fresh task for each of the following workflows.
+
+|Purpose|Workflow|New artifacts|
+|---|---|---|
+|Investigate from original reports|`rca:analyze`|One or three complete rounds, optional RTL probes and per-round evidence|
+|Recompute archived decisions|`rca:audit`|Independently pinned ballots, follow-ups, partitions and stability|
+|Compare indexed reports|`rca:group`|Agreed candidate partitions with shared RTL anchors and unresolved members|
+|Investigate before grouping|`rca:investigate`|Rechecked provider evidence followed by independent analysis and challenge|
+|Inspect implementation facts|`rca:extract`|An RTL2Spec source map and port inventory|
+|Reproduce and regress|`rca:trial`|Build receipts, full and targeted results and measured waveform observations|
+|Propose minimal interventions|`rca:propose`|Two frozen predictions and independent editor outputs|
+|Challenge the causal explanation|`rca:challenge`|Per-node recovery, regression, first failure changes and symptom masking|
+
+See the [investigation, handoff and replay guide](docs/workflows.en.md) for the full sequence, historical aggregate replay and closure reports. Probes leave the original project untouched. An engineer decides whether a defect or repair is justified.

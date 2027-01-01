@@ -1,0 +1,4 @@
+Illustrative trace supplied for review, with input values sampled before each rising edge.
+Edge 1: reset=1 valid=0 ready=0
+Edge 2: reset=0 valid=1 ready=0
+Cycle after edge 2: response=1

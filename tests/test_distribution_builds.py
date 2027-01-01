@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -83,7 +84,7 @@ def test_framework_wheel_and_sdist_load_default_workflow_without_source_checkout
             metadata = BytesParser().parsebytes(archive.read(metadata_file))
             requirements = set(map(Requirement, metadata.get_all("Requires-Dist", [])))
             assert {Requirement("uc-toffee[runner]>=2.5.0,<3"), Requirement("pydantic>=2.7,<3"),
-                    Requirement("markdown-it-py>=3,<5"), Requirement("wavekit>=0.7.0,<0.8")} <= requirements
+                    Requirement("markdown-it-py>=3,<5"), Requirement("wavekit>=0.7.0,<0.8.0")} <= requirements
             assert "ucagent/applications/ToffeeUT/src/toffee_ut/plugin.py" in names
             references = "ucagent/applications/ToffeeUT/src/toffee_ut/skills/ucv4xs-workflow/references/"
             assert metadata["License-Expression"] == "Apache-2.0 AND MPL-2.0"
@@ -192,7 +193,9 @@ def test_standalone_launch_plugins_require_a_compatible_host(tmp_path, name):
     with zipfile.ZipFile(wheel) as archive:
         archive.extractall(installed)
     if name == "RCA":
-        assert (installed / "rca/workflows/review.yaml").read_bytes() == (project / "src/rca/workflows/review.yaml").read_bytes()
+        for workflow in (project / "src/rca/workflows").glob("*.yaml"):
+            assert (installed / "rca/workflows" / workflow.name).read_bytes() == workflow.read_bytes()
+        assert (installed / "rca/workflows/review.yaml").exists()
     if name == "RTL2Spec":
         for resource in ("assets/artifact_templates.json", "templates/document_quality_review.md",
                          "skills/evidence-figures/SKILL.md"):
@@ -251,6 +254,13 @@ def test_standalone_plugin_builds_from_checkout_and_complete_sdist(tmp_path, nam
     build_artifact(standalone, "wheel")
     for policy in ("LICENSE", "NOTICE.md"):
         assert (standalone / policy).read_bytes() == (ROOT / policy).read_bytes()
+
+
+def test_local_build_identity_normalizes_only_numeric_source_segments():
+    """PEP 440 strips leading zeroes from numeric local version components."""
+    identity = runpy.run_path(str(ROOT / "make/build_local.py"))["build_identity"]
+    assert identity("2.6.0", "0012345678901234") == ("2.6.0+src.12345678901234", "src.12345678901234")
+    assert identity("2.6.0", "00a3456789012345") == ("2.6.0+src.00a3456789012345", "src.00a3456789012345")
 
 
 def test_local_wheels_pin_one_source_build_for_installation_and_execution(tmp_path):

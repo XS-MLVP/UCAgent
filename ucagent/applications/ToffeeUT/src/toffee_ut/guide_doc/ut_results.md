@@ -9,6 +9,8 @@
 调用 `RunToffee()` 取得完整证据；适用的已有全量会返回 `reused: true`。覆盖补测可按
 `guide_doc/ut_coverage.md` 的“原生覆盖补测与全量执行”可选提交批次声明。有缺口也可执行全量。引用实际 `run` 和完整 `nodeid`；中断时查看最新尝试和日志，不把中断当成已发布的全量。
 
+需要逐次保留证据时，由工作流设置 `runtime_options.ut_preserve_runs: true`。该模式在发布新全量后保留已完成的运行目录及波形，并拒绝 `refresh=true`。如需重新取得全量，请使用新工作区。结果索引仍正常更新，历史证据按原始运行编号引用。未启用时沿用常规清理策略。
+
 `error_code: UT_RUN_ERROR` 不带新 `run`。先读 `error`，按提示核对工程、输入和测试选择；运行环境不可用时请操作者修复后重试。复用全量时，若 `error` 以 `RUN_EVIDENCE_MISMATCH` 开头，核对原全量的 `receipt.json`、`cases.json` 和 `manifest.json`。新执行因证据冲突、收集失败或输入变化等返回 `RUN_INCOMPLETE` 时，按返回的 `run` 查看 `attempt.json` 和实际生成的日志，该次尝试没有已发布回执。保留原件；查清冲突后用 `RunToffee(refresh=true)` 重新取全量，不传筛选条件或 `coverage_batch`。
 
 每次实际执行的结果保存在新的 `results/<run-id>/`：cases.json 保留精确 nodeid 和 setup/call/
@@ -355,3 +357,9 @@ Toffee 功能覆盖率：—。覆盖检查达标：false。原生覆盖是否�
 最后核对生成结果的运行、范围、失败与覆盖缺口，再调用 `Check` 和 `Complete`。生成内容
 与当前证据不符时核对原件、问题关联并重新调用 `summary`。允许交付报告，不等于 DUT
 通过或根因确认；原任务要求硬件通过而尚未达到时，明确报告未达成。
+
+## 工作流指定的定向节点
+
+工作流要求录制时，请为全量和定向运行都保留默认的 `waveforms=true`。如果重新执行全量，需用最新结果重新取得定向运行和波形观察。
+
+当操作者设置 `runtime_options.ut_target_nodes` 时，工作流仍可用 `RunToffee()` 取得全量。定向执行必须按登记顺序传入所有精确节点名，不得附加关键字或标记过滤。选错时工具会在运行前拒绝并给出允许的选择。未设置时沿用常规选项。即使更早的定向记录仍然保留，比较也只采用成功发布且选择与登记一致的运行。

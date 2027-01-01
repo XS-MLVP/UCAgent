@@ -31,10 +31,13 @@ class Record(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True, str_min_length=1)
 
 
+SourceKind = Literal["rtl", "requirement", "observation", "consumer", "context", "dependency"]
+
+
 class Case(Record):
     dut: str
     claim: str
-    sources: dict[str, Literal["rtl", "requirement", "observation", "consumer"]]
+    sources: dict[str, SourceKind]
 
 
 class Citation(Record):
@@ -51,7 +54,7 @@ class Finding(Record):
 
 class Opinion(Record):
     packet: str
-    role: Literal["design", "test", "counter"]
+    role: str = Field(pattern=r"^(?:r[123]_)?(?:design|test|counter)$")
     findings: dict[str, Finding]
     counterexample: str
 
@@ -84,21 +87,25 @@ def read(root, name, schema):
         raise ValueError(f"Check {name} for a missing file or invalid JSON") from exc
 
 
-def load_case(root, dut):
+def load_case(root, dut, *, evidence_root=None):
     case, version = read(root, "case.json", Case)
     if case.dut != dut or "rtl" not in case.sources.values():
         raise ValueError("case.json must identify the selected DUT and at least one RTL file")
     for name in case.sources:
-        path = Path(name)
-        if (
-            path.as_posix() != name
-            or path.parts[:1] != ("evidence",)
-            or any(p.startswith(".") for p in path.parts)
-            or any(c in name for c in "*?[]\\\x00\n\r")
-        ):
-            raise ValueError("List exact regular files below evidence/ in case.json")
-        file(root, name)
+        selected_file(evidence_root or root, name, "evidence")
     return case, version
+
+
+def selected_file(root, name, folder):
+    path = Path(name)
+    if (
+        path.as_posix() != name
+        or path.parts[:1] != (folder,)
+        or any(p.startswith(".") for p in path.parts)
+        or any(c in name for c in "*?[]\\\x00\n\r")
+    ):
+        raise ValueError(f"List exact regular files below {folder}/")
+    return file(root, name)
 
 
 def snapshot(root, case, version):
@@ -119,7 +126,11 @@ def snapshot(root, case, version):
 
 def publish(path, data):
     """Accept an identical completion replay. Never replace a different result."""
-    raw = (json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode()
+    write_once(path, (json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2) + "\n").encode())
+
+
+def write_once(path, raw):
+    """Publish immutable input or output bytes. Identical retries are idempotent."""
     if path.resolve() != path:
         raise ValueError("Unexpected link in the review destination")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -134,39 +145,43 @@ def publish(path, data):
                 raise ValueError(f"Preserve {path.name} and start a new task for revised evidence")
 
 
-def assess(root, dut):
-    case, version = load_case(root, dut)
-    index, lines = snapshot(root, case, version)
-    if json.loads(file(root, "packet.json").read_bytes(), object_pairs_hook=_unique) != index:
-        raise ValueError("Input packet changed. Prepare a fresh task.")
-    states = {axis: Counter() for axis in AXES}
-    hashes = {}
-    for role in ROLES:
-        name = f"rca_output/{role}.json"
-        opinion, hashes[role] = read(root, name, Opinion)
-        if (
-            opinion.role != role
-            or opinion.packet != index["packet"]
-            or opinion.findings.keys() != AXES.keys()
-        ):
-            raise ValueError(f"{name}: check role, packet and the four required axes")
-        for axis, (kind, supports, refutes) in AXES.items():
-            finding = opinion.findings[axis]
-            if finding.state not in (supports, refutes, "unknown"):
-                raise ValueError(f"{name}: {axis} requires {supports}, {refutes} or unknown")
-            cited = set()
-            for ref in finding.refs:
-                key = ref.path, ref.line
-                source = lines.get(ref.path, [])
-                if key in cited or ref.line > len(source) or source[ref.line - 1].strip() != ref.quote:
-                    raise ValueError(f"{name}: {axis} needs distinct, exact, nonempty source lines")
-                cited.add(key)
-            if (axis == "driver" or finding.state != "unknown") and not any(
-                case.sources[path] == kind for path, _ in cited
-            ):
-                hint = " to anchor the review" if axis == "driver" else " or mark it unknown"
-                raise ValueError(f"{name}: cite {kind} for {axis}{hint}")
-            states[axis][finding.state] += 1
+def check_refs(refs, lines, sources, axis, name, decisive):
+    kind = AXES[axis][0]
+    cited = set()
+    for ref in refs:
+        key = ref.path, ref.line
+        # Master can pass diagnostics to retries. Only echo registered input coordinates.
+        if ref.path not in sources or ref.path not in lines:
+            raise ValueError(f"{name}: {axis} needs the exact selected evidence path including evidence/")
+        source = lines[ref.path]
+        location = f"{name}: {axis} at {ref.path}:{ref.line}"
+        if key in cited:
+            raise ValueError(f"{location} is cited twice")
+        if ref.line > len(source):
+            raise ValueError(
+                f"{location} exceeds the file length ({len(source)}). Use the staged file's line number."
+            )
+        if source[ref.line - 1].strip() != ref.quote:
+            raise ValueError(f"{location} needs the exact trimmed line including any excerpt prefix")
+        cited.add(key)
+    if (axis == "driver" or decisive) and not any(sources[path] == kind for path, _ in cited):
+        hint = " to anchor the review" if axis == "driver" else " or mark it unknown"
+        raise ValueError(f"{name}: cite {kind} for {axis}{hint}")
+
+
+def count_findings(states, findings, sources, lines, name):
+    """Apply the same citation and voting rules in single and batch reviews."""
+    if findings.keys() != AXES.keys():
+        raise ValueError(f"{name}: review all four evidence axes")
+    for axis, (_, supports, refutes) in AXES.items():
+        finding = findings[axis]
+        if finding.state not in (supports, refutes, "unknown"):
+            raise ValueError(f"{name}: {axis} requires {supports}, {refutes} or unknown")
+        check_refs(finding.refs, lines, sources, axis, name, finding.state != "unknown")
+        states[axis][finding.state] += 1
+
+
+def agreement_for(states):
     agreement = {
         axis: next(iter(counts)) if len(counts) == 1 else "disputed" for axis, counts in states.items()
     }
@@ -175,6 +190,27 @@ def assess(root, dut):
         disposition = "counterevidence"
     elif all(agreement[k] == positive for k, (_, positive, _) in AXES.items()):
         disposition = "candidate_for_engineering_review"
+    return agreement, disposition
+
+
+def assess(root, dut, *, roles=ROLES):
+    case, version = load_case(root, dut)
+    index, lines = snapshot(root, case, version)
+    if json.loads(file(root, "packet.json").read_bytes(), object_pairs_hook=_unique) != index:
+        raise ValueError("Input packet changed. Prepare a fresh task.")
+    states = {axis: Counter() for axis in AXES}
+    hashes = {}
+    for role in roles:
+        name = f"rca_output/{role}.json"
+        opinion, hashes[role] = read(root, name, Opinion)
+        if (
+            opinion.role != role
+            or opinion.packet != index["packet"]
+            or opinion.findings.keys() != AXES.keys()
+        ):
+            raise ValueError(f"{name}: check role, packet and the four required axes")
+        count_findings(states, opinion.findings, case.sources, lines, name)
+    agreement, disposition = agreement_for(states)
     return dict(
         dut=dut,
         packet=index["packet"],
@@ -190,15 +226,18 @@ def assess(root, dut):
 class ReviewChecker(Checker):
     """Accept only complete, source-bound opinions after Master finishes collecting them."""
 
-    def __init__(self, dut, **kwargs):
+    def __init__(self, dut, cfg=None, **kwargs):
         super().__init__()
         self.dut_name = dut
+        self.count = cfg.get_value("runtime_options.rca_rounds", 1) if cfg is not None else 1
 
     def do_check(self, is_complete=False, **kwargs):
-        """Check all three opinions against the original packet and summarize agreement by axis."""
+        """Check each complete panel against the original packet and compare independent rounds."""
         try:
             root = Path(self.workspace).resolve()
-            result = assess(root, self.dut_name)
+            from .series import study
+
+            result = study(root, self.dut_name, self.count)
             if is_complete:
                 publish(root / "rca_output/summary.json", result)
             return True, result

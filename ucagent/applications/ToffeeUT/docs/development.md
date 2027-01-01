@@ -209,3 +209,33 @@ python -m build ucagent/applications/ToffeeUT
 ```
 
 插件回归在临时工作区中运行真实 Toffee/pytest 适配器；编译用受控工具核对参数、产物和取消。硬件结论要另看实际 DUT 的构建与运行。改动资源或模块位置后，在安装包中核对插件入口、工作流 YAML、指南、模板、Skill 及许可，避免源码可用而 wheel 缺文件。
+
+## 公开的原生回归校验接口
+
+`from toffee_ut import verify_native_regression` 供依赖应用只读核对当前工程中已发布的全量和随后一次完整定向运行。包、构建输入、登记配方、Python 与 Toffee 运行时须仍可复查。校验不会启动仿真。
+
+```python
+from toffee_ut import verify_native_regression
+
+report = verify_native_regression(
+    workspace, dut, recipe=registered_recipe, seed=seed, targets=ordered_nodes,
+    scope=top_scope, clock="clk", output="response", witness="pending", cycle=4,
+)
+```
+
+`recipe` 与 `runtime_options.ut_native_build_recipe` 使用相同的显式顶层、源文件和仿真器字段。`targets` 是定向节点名列表，第一项是观察目标。`cycle` 从录制开始按实际上升沿从零计数。当前接口要求一个原生实例、明确的数字端口方向、独立单比特输出与内部信号，以及不含跳过、预期失败或基础设施故障的运行。辅助用例仅允许出现在全量。可选 `handshake=(valid, ready)` 给出两个引脚的沿前轨迹。
+
+返回值包含 `seed`、`runtime`、`build`、`full`、`targeted`、`waves` 和通过核对的 `observations`。每次运行包含编号、回执摘要、逐节点状态、首错摘要与录制来源。`waves` 包含逐沿输入和输出摘要、目标响应与内部信号轨迹、指定沿的时间与采样值。默认要求 `runtime_options.ut_record_observations: true` 下生成的目标采样回执，读回时会重放原始时间窗。仅复核物理轨迹的调用者可选择 `require_observation=False`，此时没有 `observations` 字段，也无法据此声称做过主动采样。校验不通过会抛出异常。调用方须独立检查任务状态。
+
+`from toffee_ut import has_native_run` 用于按需取证。`has_native_run(workspace, dut)` 只表明该工程曾尝试运行。失败或中断的尝试也要继续校验。索引无效时会抛出异常，调用方不能将其视为没有运行。
+
+工作流可显式设置 `runtime_options.ut_require_waveforms: true`，在任何运行开始前拒绝 `waveforms=false`。该选项默认关闭，与保留既有运行和保存 WaveInfo 观察的选项彼此独立。发起录制后，仍须通过公开证据接口核对实际录制。
+
+可用 `runtime_options.ut_target_nodes` 预先登记按顺序排列的精确节点列表。启用时仍能执行全量，定向选择必须完整匹配，否则在启动前退回。未设置时保持原有选择规则。更正定向运行后，校验只接受当前全量之后最近一次完整且完全匹配的定向执行。更早的回执保留供排查。
+
+以下参数供需要逐沿比较的应用按需启用。
+
+- `pins` 列出相对 DUT 层级的单比特名称，返回首个目标的 `pre_edge` 和 `post_edge` 采样。
+- `edge_signatures=True` 额外返回每个上升沿的输入和其他输出摘要。调用方可据此比较长短不同录制的公共前缀。
+- `diagnostic_nodes` 只对全量独有的指定节点保留 `TimeoutError` 或 `KeyError` 诊断。定向节点不能降级为诊断，其他基础设施故障仍拒绝。诊断不构成断言恢复的证据。
+- `survey={}` 要求核对全量中每个原生用例的录制。在 `full.recordings` 的逐节点 `signature` 中保留上升沿数、原始输入和输出摘要。可登记 `reset` 高有效输入和 `qualifiers` 输出载荷到有效位的映射，分别附加复位外、载荷有效时的摘要。有效位未知时仍保留载荷。零边沿录制仅能说明存在静态用例。默认仅核对定向集合在两次运行中的录制。

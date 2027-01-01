@@ -1,0 +1,26 @@
+output: rca_output
+template: null
+manager_tools: []
+write_dirs: ['{OUT}']
+un_write_dirs: [catalog.json, packet.json, evidence]
+guide_doc: {enable: false}
+tools:
+  selected_tools: [CurrentTips, ReadTextFile, SearchText, GetFileInfo, EditTextFile]
+mission:
+  name: '{DUT} RCA cross-report comparison'
+  prompt:
+    system: |
+      Compare original reports using their shared evidence index. Never reveal one role's opinion to another.
+      Common symptoms do not imply a common driver. Preserve disagreements for follow-up investigation.
+stage:
+  - name: group
+    desc: Compare drivers, requirements, triggers and consumer reachability across reports.
+    task:
+      - Use one SubAgentTool plan with scope=task. Create one file task per contract, analyst and skeptic.
+      - Use matching contract and profile names with the exact declared outputs. Omit inputs and depends_on.
+      - Each role independently reads catalog.json and packet.json and finishes with SubmitTaskResult.
+    checker:
+      - name: compare_partitions
+        clss: GroupChecker
+        args: {dut: "{DUT}"}
+    output_files: ['{OUT}/analyst.json', '{OUT}/skeptic.json']

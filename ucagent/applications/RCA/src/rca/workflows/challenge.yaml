@@ -1,0 +1,25 @@
+output: rca_output
+template: null
+manager_tools: []
+write_dirs: ['{OUT}']
+un_write_dirs: [comparison.json, packet.json, specification.md, A.patch, B.patch]
+guide_doc: {enable: false}
+tools:
+  selected_tools: [CurrentTips, ReadTextFile, SearchText, GetFileInfo, EditTextFile]
+mission:
+  name: '{DUT} RCA independent counterevidence'
+  prompt:
+    system: |
+      Treat the registered probes as competing explanations. Never certify a repair or publish an issue.
+      Check for first failure migration, collateral changes, stimulus drift and symptom masking.
+stage:
+  - name: challenge
+    desc: Independently challenge both measured variants.
+    task:
+      - Submit one SubAgentTool scope=task plan for two independent file tasks, counter and mechanism.
+      - Match profile and contract names exactly. Omit inputs and depends_on. Each writes its declared output and calls SubmitTaskResult.
+    checker:
+      - name: counterevidence
+        clss: ChallengeChecker
+        args: {dut: "{DUT}"}
+    output_files: ['{OUT}/counter.json', '{OUT}/mechanism.json']

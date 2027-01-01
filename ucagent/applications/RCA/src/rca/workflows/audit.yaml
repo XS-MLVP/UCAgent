@@ -1,0 +1,37 @@
+output: rca_output
+template: null
+manager_tools: []
+runtime_options:
+  rca_archive_sha256: null
+write_dirs: ['{OUT}']
+un_write_dirs: [archive.json, records]
+guide_doc: {enable: false}
+tools:
+  selected_tools: [CurrentTips, Check, Complete, SetCurrentStageJournal, ReadTextFile, SearchText, GetFileInfo]
+multi:
+  super:
+    delegation:
+      default_profile: auditor
+      stage_profiles: {audit: auditor}
+  sub:
+    profiles:
+      auditor:
+        description: Review a pinned evidence ledger.
+        system: Inspect archive.json and sample a batch using bounded file queries. Check recomputes all batches. Report missing evidence honestly and never upgrade labels to engineering approvals.
+        allowed_tools: [ReadTextFile, SearchText, GetFileInfo]
+mission:
+  name: '{DUT} RCA decision replay'
+  prompt:
+    system: |
+      Review the submitted evidence through the native read-only tools. Preserve unresolved outcomes.
+      The checker recomputes all results. Never start a test, agent job or simulator for this audit.
+stage:
+  - name: audit
+    desc: Verify all pinned votes, follow-ups and group comparisons.
+    task:
+      - Use one scope=stage task with the auditor profile. Inspect archive.json and a sample using narrow line ranges.
+      - Use Check for the full recomputation. Journal the source limits, counts, quorum and remaining gaps. SubmitTaskResult.
+    checker:
+      - name: reconstruct
+        clss: AuditChecker
+        args: {dut: "{DUT}"}

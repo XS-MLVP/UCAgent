@@ -1,6 +1,8 @@
 output: rca_output
 template: null
 manager_tools: []
+runtime_options:
+  rca_rounds: 1
 write_dirs: ['{OUT}']
 un_write_dirs: [case.json, packet.json, evidence]
 guide_doc: {enable: false}
@@ -16,9 +18,8 @@ stage:
   - name: review
     desc: Assess the RTL driver, independent obligation, trigger and consumer.
     task:
-      - Submit one SubAgentTool plan with scope=task and three independent file tasks.
-      - Use design, test and counter as both contract and profile. Each task owns only its matching
-        file in rca_output, respectively design.json, test.json and counter.json.
+      - Submit one SubAgentTool plan with scope=task and one independent file task for every contract in CurrentTips.
+      - Each task uses exactly the same name as its contract and profile, including any round prefix. Use only its declared output.
       - Omit inputs and depends_on. The workflow supplies each task with the same registered packet.
         Do not pass any other opinion. Sub tasks finish with SubmitTaskResult.
     checker:
@@ -26,7 +27,6 @@ stage:
         clss: ReviewChecker
         args: {dut: "{DUT}"}
     output_files:
-      - '{OUT}/design.json'
-      - '{OUT}/test.json'
-      - '{OUT}/counter.json'
-      - '{OUT}/summary.json'
+      - '{OUT}/*design.json'
+      - '{OUT}/*test.json'
+      - '{OUT}/*counter.json'

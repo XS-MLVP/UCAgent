@@ -2,11 +2,15 @@
 
 from ._distribution import __version__
 
-__all__ = ["generate_documents", "revise_documents", "publish_revision"]
+__all__ = ["validate_generic_evidence", "generate_documents", "revise_documents", "publish_revision"]
 
 
 def __getattr__(name):
     """Expose the Python entry points without loading the agent during CLI discovery."""
+    if name == "validate_generic_evidence":
+        from .generic_evidence import validate_generic_evidence
+
+        return validate_generic_evidence
     if name == "generate_documents":
         from .launch import generate_documents
 

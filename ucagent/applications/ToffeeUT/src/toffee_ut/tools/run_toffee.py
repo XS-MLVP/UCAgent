@@ -58,12 +58,13 @@ class RunToffee(ManagerTool):
     """Run real tests with the selected interpreter and expose verifiable outcomes."""
 
     name: str = "RunToffee"
-    description: str = "Execute registered DUT tests and collect exact outcomes and coverage. Empty targets acquire current full evidence or reuse an applicable complete run. Exact targets execute selected cases. refresh=true forces an unfiltered full run. Optional coverage_batch validates comparison claims; coverage gaps and FAIL outcomes do not block a full. Final acceptance still requires Check."
+    description: str = "Execute registered DUT tests and collect exact outcomes and coverage. Empty targets acquire current full evidence or reuse an applicable complete run. Exact targets execute selected cases. refresh=true forces an unfiltered full run unless the workflow preserves prior runs. Optional coverage_batch validates comparison claims; coverage gaps and FAIL outcomes do not block a full. Final acceptance still requires Check."
     args_schema: type[BaseModel] = RunArgs
     manager: Any = None
     workspace: str = ""
     project: str = ""
     dut: str = ""
+    stage_cfg: Any = None
 
     def bind(self, manager):
         """Bind once to resolved task configuration and stage cancellation ownership."""
@@ -72,6 +73,14 @@ class RunToffee(ManagerTool):
         values = manager.cfg.get_value("_temp_cfg")
         self.project = values["OUT"]
         self.dut = values["DUT"]
+        return self
+
+    def bind_workspace(self, manager, context):
+        """Run inside the delegated directory. Cancellation and package discovery stay task-owned."""
+        self.bind(manager)
+        self.workspace = str(context.workspace)
+        self.project = context.output_dir
+        self.stage_cfg = context.cfg
         return self
 
     def _run(self, targets=None, keyword="", markers="", timeout=0, seed=None, waveforms=True, run_manager=None,
@@ -83,8 +92,19 @@ class RunToffee(ManagerTool):
             if args.refresh and (args.targets or args.keyword or args.markers or args.coverage_batch is not None):
                 raise ValueError("RunToffee(refresh=true) requires an unfiltered full run without coverage_batch")
             root = local_path(self.workspace, self.project, allow_root=True)
-            require_writable(self.workspace, self.manager.cfg, [root / "results"], tree=True)
-            cfg = self.manager.cfg
+            cfg = self.stage_cfg if self.stage_cfg is not None else self.manager.cfg
+            require_writable(self.workspace, cfg, [root / "results"], tree=True)
+            require_waves = cfg.get_value("runtime_options.ut_require_waveforms", False)
+            if type(require_waves) is not bool:
+                raise ValueError("ut_require_waveforms must be a boolean")
+            if require_waves and not args.waveforms:
+                raise ValueError("This workflow requires recordings. Use RunToffee(waveforms=true) "
+                                 "for both full and targeted runs.")
+            preserve_runs = cfg.get_value("runtime_options.ut_preserve_runs", False)
+            if type(preserve_runs) is not bool:
+                raise ValueError("ut_preserve_runs must be a boolean")
+            if preserve_runs and args.refresh:
+                raise ValueError("ut_preserve_runs is enabled. Keep the prior run and use a new workspace for a fresh full.")
             configured_seed = cfg.get_value("runtime_options.ut_run_seed", None)
             if configured_seed is not None and args.seed not in (None, configured_seed):
                 raise ValueError(f"This task requires the registered seed {configured_seed}")
@@ -98,6 +118,14 @@ class RunToffee(ManagerTool):
             build_options = registered_build_options(cfg)
             defaults = default_targets(root, layout)
             full = is_full_selection(args.targets, defaults, keyword=args.keyword, markers=args.markers)
+            registered = cfg.get_value("runtime_options.ut_target_nodes", None)
+            if registered is not None:
+                if (not isinstance(registered, list) or not registered
+                        or any(not isinstance(node, str) or "::" not in node for node in registered)
+                        or len(registered) != len(set(registered))):
+                    raise ValueError("ut_target_nodes must list distinct exact pytest node IDs")
+                if not full and (args.targets != registered or args.keyword or args.markers):
+                    raise ValueError(f"Use the full selection or exactly these targets without filters: {registered}")
             if args.coverage_batch is not None and (not full or not line_required):
                 raise RunCoveragePreflight("coverage_batch requires a full selection with native coverage enabled")
             if args.coverage_batch is not None and simulator not in (None, "verilator"):
@@ -113,7 +141,7 @@ class RunToffee(ManagerTool):
             except (ValueError, KeyError, TypeError, OSError) as error:
                 return {"ok": False, "error_code": "UT_INPUT_SELECTION_CHANGED", "error": str(error)[:2000],
                         "next_action": "核对输入，调用 UTProject(action='inspect') 重新盘点并复审受影响的内容。"}
-            runtime = load_runtime_config(self.workspace)
+            runtime = load_runtime_config(self.manager.workspace if self.stage_cfg is not None else self.workspace)
             from ..lemmas import lemma_catalog
 
             catalog = None
@@ -183,11 +211,14 @@ class RunToffee(ManagerTool):
                             check_run_build(self.workspace, layout, build_options)
                             result = run_result(root, checked, {"full_run": record["run"], "delta_count": len(state["delta"])}, reused=True)
                             if result.get("vendor_coverage_error"):
-                                result["next_action"] += " After repairing optional coverage reporting, call RunToffee(refresh=true)."
+                                result["next_action"] += (" Use a new workspace after repairing coverage reporting."
+                                                          if preserve_runs else
+                                                          " After repairing optional coverage reporting, call RunToffee(refresh=true).")
                             return result
                     except (RunNotApplicable, FileNotFoundError):
                         pass
                 result = run_tests(self.workspace, self.dut, self.project, args.targets,
+                                   preserve_runs=preserve_runs,
                                    keyword=args.keyword, markers=args.markers,
                                    workers=cfg.get_value("runtime_options.ut_workers", 1),
                                    timeout=args.timeout or cfg.get_value("runtime_options.ut_timeout", 1200),
@@ -199,7 +230,9 @@ class RunToffee(ManagerTool):
                                    cancelled=lambda: self.is_force_exit() or self.manager.agent.is_break(),
                                    progress=lambda message: self.stream_queue.put(message))
                 if result.get("vendor_coverage_error"):
-                    result["next_action"] += " After repairing optional coverage reporting, call RunToffee(refresh=true)."
+                    result["next_action"] += (" Use a new workspace after repairing coverage reporting."
+                                              if preserve_runs else
+                                              " After repairing optional coverage reporting, call RunToffee(refresh=true).")
                 if not full and result["ok"] and line_required:
                     if simulator == "vcs":
                         result["next_action"] = ("Check the targeted outcomes, then use RunToffee() for new full coverage. "
